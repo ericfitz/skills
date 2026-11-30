@@ -384,6 +384,34 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertFalse((self.sdir() / "fired").exists())
         self.assertEqual(self.arm()[0], 2)
 
+    def test_cancel_ignores_task_notification(self):
+        notif = '{"session_id":"s1","prompt":"<task-notification>\\n<summary>Stop hook feedback</summary>"}'
+        spaced = '{"session_id":"s1", "prompt" : "<task-notification>x"}'
+        self.assertEqual(self.arm()[0], 2)
+        for payload in (notif, spaced):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.run_hook("cancel", payload=payload), (0, "", ""))
+                self.assertTrue((self.sdir() / "fired").exists())
+                self.assertFalse((self.sdir() / "cancelled-at").exists())
+                t0 = time.monotonic()
+                self.assertEqual(self.arm(), (0, "", ""))
+                self.assertLess(time.monotonic() - t0, 1)
+        # A user prompt that merely mentions the tag later in its text still cancels
+        mention = '{"session_id":"s1","prompt":"see <task-notification> above"}'
+        self.assertEqual(self.run_hook("cancel", payload=mention)[0], 0)
+        self.assertFalse((self.sdir() / "fired").exists())
+        self.assertTrue((self.sdir() / "cancelled-at").exists())
+
+    def test_task_notification_does_not_cancel_sleeper(self):
+        p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)})
+        self.wait_armed()
+        notif = '{"session_id":"s1","prompt":"<task-notification>\\nbg task done"}'
+        self.assertEqual(self.run_hook("cancel", payload=notif)[0], 0)
+        self.assertTrue((self.sdir() / "armed").exists())
+        rc, _, err = self.finish(p)
+        self.assertEqual(rc, 2, err)
+        self.assertFalse((self.sdir() / "cancelled-at").exists())
+
     def test_guard_rejects(self):
         envs = {
             "grok": self.env(GROK_HOOK_EVENT="stop"),

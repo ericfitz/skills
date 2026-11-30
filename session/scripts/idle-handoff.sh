@@ -6,7 +6,7 @@
 #           until 0.8 x TTL after the hook started, then print the wake prompt on stderr
 #           and exit 2. Any newer arm, cancel or end silences an older sleeper.
 #   cancel  UserPromptSubmit hook: remove armed and fired, record the time in
-#           cancelled-at. Builtins only (no python3), so every prompt stays fast.
+#           cancelled-at (ignores prompts starting <task-notification>: harness-injected). Builtins only (no python3), so every prompt stays fast.
 #   end     SessionEnd hook: delete the session's state directory.
 # State: ${XDG_STATE_HOME:-~/.local/state}/session-plugin/idle/<session_id>/ with files
 # armed ("<token> <deadline-epoch>"), fired, cancelled-at. A cancel newer than the arm's
@@ -159,6 +159,10 @@ do_arm() {
 do_cancel() {
   local sid base dir
   parse_session "$1" || return 0
+  # Harness-injected prompts (asyncRewake wake turn, background-task notifications) also
+  # fire UserPromptSubmit but are not the user: ignore them entirely
+  local re_notif='"prompt"[[:space:]]*:[[:space:]]*"<task-notification>'
+  [[ $1 =~ $re_notif ]] && return 0
   base=${XDG_STATE_HOME:-$HOME/.local/state}/session-plugin/idle
   dir=$base/$sid
   mkdir -p "$dir" 2>/dev/null || return 0
@@ -230,6 +234,14 @@ selftest() {
   [[ $rc == 0 && -e $idle/fire-1/cancelled-at && ! -e $idle/fire-1/fired ]] || fail "(b) cancel rc=$rc"
   run arm fire-1
   [[ $rc == 2 ]] || fail "(b) re-arm after cancel rc=$rc"
+
+  # (b2) a harness-injected task-notification prompt does not cancel anything
+  rm -f "$idle/fire-1/cancelled-at"
+  printf '{"session_id":"fire-1","prompt":"<task-notification>\\nx"}' |
+    bash "$self" cancel --harness claude
+  [[ -e $idle/fire-1/fired && ! -e $idle/fire-1/cancelled-at ]] || fail "(b2) notification cancelled"
+  run arm fire-1
+  [[ $rc == 0 && ! -s $tmp/err.run ]] || fail "(b2) arm after notification rc=$rc"
 
   # (c) 5m bucket and a missing transcript do not arm
   run arm five-m "$tmp/tx5m"
