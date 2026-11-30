@@ -510,6 +510,81 @@ class TestIdleHandoff(unittest.TestCase):
                     self.fail("blocked reading stdin")
                 self.assertEqual(proc.returncode, 0)
 
+    def fake_codex(self, sub, payload, args=("--harness", "codex"), extra="x", wrap=False, env=None):
+        """Run the script as a child of a fake Codex TUI: a symlink named codex to bash.
+
+        The two-command -c string keeps bash from exec-ing, so the script's parent stays the
+        fake TUI. extra becomes $0 (and so a word in the TUI's args). wrap inserts an sh."""
+        fake = self.tmp / "fakebin"
+        fake.mkdir(exist_ok=True)
+        if not (fake / "codex").exists():
+            (fake / "codex").symlink_to("/bin/bash")
+        inner = """sh -c 'bash "$@"; exit $?' sh "$@"; exit $?""" if wrap else 'bash "$@"; exit $?'
+        n = len(self.procs)
+        stdin = self.tmp / f"in{n}"
+        stdin.write_text(json.dumps(payload))
+        proc = subprocess.Popen(
+            [str(fake / "codex"), "-c", inner, extra, str(IDLE_SCRIPT), sub, *args],
+            stdin=stdin.open("rb"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env or self.env(),
+            start_new_session=True,
+        )
+        self.procs.append((proc, None))
+        return self.finish(proc)
+
+    def test_codex_guard_accepts_codex_parent(self):
+        rc, out, err = self.fake_codex("cancel", {"session_id": "s1"})
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertTrue((self.sdir() / "canceled-at").exists())
+
+    def test_codex_guard_accepts_shell_wrapped_parent(self):
+        rc, out, err = self.fake_codex("cancel", {"session_id": "s1"}, wrap=True)
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertTrue((self.sdir() / "canceled-at").exists())
+
+    def test_codex_guard_rejects_exec(self):
+        rc, out, err = self.fake_codex("cancel", {"session_id": "s1"}, extra="exec")
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertFalse(self.sdir().exists())
+
+    def test_codex_guard_rejects_non_codex_parent(self):
+        for sub in ("arm", "cancel", "end"):
+            with self.subTest(sub=sub):
+                rc, out, err = self.run_hook(sub, args=["--harness", "codex"])
+                self.assertEqual((rc, out, err), (0, "", ""))
+                self.assertFalse(self.sdir().exists())
+
+    def test_claude_guard_rejects_codex_parent(self):
+        rc, out, err = self.fake_codex("cancel", {"session_id": "s1"}, args=("--harness", "claude"))
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertFalse(self.sdir().exists())
+
+    def test_codex_open_stdin_does_not_block_rejections(self):
+        for sub in ("arm", "cancel", "end"):
+            with self.subTest(sub=sub):
+                proc = subprocess.Popen(
+                    ["bash", str(IDLE_SCRIPT), sub, "--harness", "codex"],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    env=self.env(),
+                )
+                self.procs.append((proc, None))
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    self.fail("blocked reading stdin")
+                self.assertEqual(proc.returncode, 0)
+
+    def test_codex_end_removes_state(self):
+        self.sdir().mkdir(parents=True)
+        (self.sdir() / "armed").write_text("tok 9999999999")
+        rc, out, err = self.fake_codex("end", {"session_id": "s1"})
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertFalse(self.sdir().exists())
+
     def test_open_stdin_does_not_block_cancel_and_end_rejections(self):
         for sub in ("cancel", "end"):
             for entry in ("sdk-cli", None):

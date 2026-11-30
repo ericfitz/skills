@@ -1,7 +1,8 @@
 #!/bin/bash
 # Idle-handoff hook: wake an idle Claude Code session so it can run the session:handoff
 # skill before its 1-hour prompt cache expires. Usage: idle-handoff.sh <arm|cancel|end>
-# --harness claude, hook JSON on stdin.
+# --harness claude|codex, hook JSON on stdin. The claude guard needs a real interactive CLI
+# parent (CLAUDE_PID); the codex guard needs the Codex TUI as parent (codex_tui_pid).
 #   arm     Stop hook (asyncRewake): when the transcript shows the 1h cache bucket, sleep
 #           until 0.8 x TTL after the hook started, then print the wake prompt on stderr
 #           and exit 2. Any newer arm, cancel or end silences an older sleeper.
@@ -107,6 +108,29 @@ arm_guard() {
   [[ -z $(compgen -v GROK_) ]] || return 1
   [[ ${CLAUDE_CODE_ENTRYPOINT:-} == cli ]] || return 1
   [[ -n ${CLAUDE_PID:-} && $PPID == "$CLAUDE_PID" ]] || return 1
+}
+
+# codex_tui_pid: print the PID of the interactive Codex TUI and return 0, else return 1 and
+# print nothing. Codex runs hooks through at most one shell, so start at $PPID and step over
+# one sh/bash/zsh/dash. Accept a process whose comm basename is exactly codex and whose args
+# have no word equal to exec (codex exec is non-interactive).
+codex_tui_pid() {
+  local p=$PPID c a w
+  c=$(ps -o comm= -p "$p" 2>/dev/null) || return 1
+  case ${c##*/} in
+    sh | bash | zsh | dash)
+      p=$(ps -o ppid= -p "$p" 2>/dev/null) || return 1
+      p=${p//[[:space:]]/}
+      [[ $p =~ ^[0-9]+$ ]] || return 1
+      c=$(ps -o comm= -p "$p" 2>/dev/null) || return 1
+      ;;
+  esac
+  [[ ${c##*/} == codex ]] || return 1
+  a=$(ps -o args= -p "$p" 2>/dev/null) || return 1
+  for w in $a; do
+    [[ $w == exec ]] && return 1
+  done
+  printf '%s\n' "$p"
 }
 
 # active_since <transcript> <start> <slack>: true when the transcript's mtime is later than
@@ -426,6 +450,24 @@ selftest() {
     done
   done
 
+  # (g2) the codex guard: a non-codex parent does nothing; a parent whose comm basename is
+  # codex (a symlink to bash) is accepted
+  local csub
+  for csub in arm cancel end; do
+    out=$(printf '{"session_id":"g5"}' | bash "$self" "$csub" --harness codex 2>&1)
+    rc=$?
+    [[ $rc == 0 && -z $out && ! -e $idle/g5 ]] || fail "(g2) codex $csub non-codex parent rc=$rc out=$out"
+  done
+  mkdir -p "$tmp/fakebin"
+  ln -sf /bin/bash "$tmp/fakebin/codex"
+  printf '{"session_id":"g6"}' >"$tmp/in.g6"
+  "$tmp/fakebin/codex" -c 'bash "$@"; exit $?' x "$self" cancel --harness codex <"$tmp/in.g6" >"$tmp/out.g6" 2>&1
+  rc=$?
+  [[ $rc == 0 && ! -s $tmp/out.g6 && -e $idle/g6/canceled-at ]] || fail "(g2) codex parent rc=$rc"
+  rm -rf "$idle/g6"
+  "$tmp/fakebin/codex" -c 'bash "$@"; exit $?' exec "$self" cancel --harness codex <"$tmp/in.g6" >"$tmp/out.g6" 2>&1
+  [[ ! -e $idle/g6 ]] || fail "(g2) codex exec accepted"
+
   # (h) bad input and bad arguments do nothing, quietly
   local in sub
   for in in '{"session_id":"../x"}' '{"session_id":5}' '[]' 'not json' ''; do
@@ -457,10 +499,23 @@ main() {
     shift
   done
   # Reject before reading stdin, so a harness that leaves stdin open cannot block us
-  [[ $harness == claude ]] || return 0
-  case $sub in
-    arm) arm_guard || return 0 ;;
-    cancel | end) [[ ${CLAUDE_CODE_ENTRYPOINT:-} == cli ]] || return 0 ;;
+  case $harness in
+    claude)
+      case $sub in
+        arm) arm_guard || return 0 ;;
+        cancel | end)
+          [[ ${CLAUDE_CODE_ENTRYPOINT:-} == cli ]] || return 0
+          [[ -n ${CLAUDE_PID:-} && $PPID == "$CLAUDE_PID" ]] || return 0
+          ;;
+        *) return 0 ;;
+      esac
+      ;;
+    codex)
+      case $sub in
+        arm | cancel | end) codex_tui_pid >/dev/null || return 0 ;;
+        *) return 0 ;;
+      esac
+      ;;
     *) return 0 ;;
   esac
   IFS= read -r -d '' input 2>/dev/null || true
