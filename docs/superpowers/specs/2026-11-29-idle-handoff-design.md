@@ -259,7 +259,9 @@ made, and the README wording.
 ## Amendment 2026-11-30: hardening (issue #121)
 
 Builder decisions, taken autonomously under the user's instruction to work #121 without
-stopping; each narrows when the trigger fires, none widens it.
+stopping. Items 1, 2, 4, 5 and 8 only narrow when the trigger fires. Item 7 widens it: writes
+that no turn follows no longer suppress the wake, which is the fix the review asked for. Items
+3, 6, 9 and 10 do not change behavior.
 
 1. **Delivery marker (prefix-independent re-fire guard).** Just before delivering, the
    sleeper writes `delivered` (the epoch second) beside `fired`. `cancel` keeps `fired` when the
@@ -322,8 +324,11 @@ decision about timing (#118).**
 - When the TUI dies, async hook children keep running and no SessionEnd runs. `codex queue` to
   an exited thread still returns 0 and the message waits for the next resume. An adapter must
   check that the TUI (the hook's parent) is alive before queueing.
-- Codex 0.172 loads plugin-shipped hooks, so an adapter ships in `session/hooks/hooks.json`.
-  Each hook runs only after the user trusts it in the TUI. Codex sets no `CODEX_*` variable for
+- Codex 0.172 parses plugin-shipped hooks (`codex exec` warned about the session plugin's
+  `hooks.json`, and the TUI's hook review counted the estack plugins' hooks), so an adapter can
+  ship in `session/hooks/hooks.json`. Each hook runs only after the user trusts it in the TUI.
+  Whether a trusted plugin hook runs end to end (for example `${CLAUDE_PLUGIN_ROOT}` expansion)
+  is unverified and tracked in #122. Codex sets no `CODEX_*` variable for
   hooks; the hook input carries `turn_id`.
 - Open: Codex rollouts record cached tokens but no cache TTL, so the idle time cannot come
   from a cache bucket. The options are on #118.

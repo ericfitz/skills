@@ -12,11 +12,12 @@
 #   --codex-session-hook   Opt-in: merge a SessionStart entry into
 #                           ~/.codex/hooks.json that refreshes
 #                           .local/gh-projects.json at the start of each
-#                           top-level Codex session. Codex does not execute
-#                           plugin-shipped hooks (unlike Claude Code, which
-#                           runs issues/hooks/hooks.json natively), so this
-#                           is the only way to get the same refresh there.
-#                           Never applied without this flag.
+#                           top-level Codex session. Codex before 0.172 does
+#                           not execute plugin-shipped hooks (unlike Claude
+#                           Code, which runs issues/hooks/hooks.json
+#                           natively); 0.172 loads them but needs each one
+#                           trusted (see #122). Never applied without this
+#                           flag or the codex-hook target.
 #
 # Never touches .local/ in this repo, and never modifies
 # ~/.codex/hooks.json unless --codex-session-hook or codex-hook is passed.
@@ -39,7 +40,8 @@ when you install Codex plugins selectively; it installs no plugins.
   --codex-session-hook   Also merge a SessionStart entry into
                           ~/.codex/hooks.json that refreshes
                           .local/gh-projects.json at Codex session start.
-                          Opt-in; never applied without this flag.
+                          Opt-in; never applied without this flag or the
+                          codex-hook target.
 EOF
 }
 
@@ -179,7 +181,7 @@ command = (
 def refuse(reason: str) -> None:
     print(
         f"REFUSING to modify {hooks_path}: {reason}\n"
-        f"Fix or remove the file by hand, then re-run with --codex-session-hook.",
+        f"Fix or remove the file by hand, then re-run with --codex-session-hook or the codex-hook target.",
         file=sys.stderr,
     )
     sys.exit(1)
@@ -340,7 +342,7 @@ sys.exit(0 if '$name@$MARKETPLACE_NAME' in ids else 1)
   if [ "$CODEX_SESSION_HOOK" -eq 1 ]; then
     install_codex_session_hook
   else
-    echo "Hint: pass --codex-session-hook to enable the .local/gh-projects.json session-start refresh for Codex (plugin-shipped hooks don't run there; a user-level ~/.codex/hooks.json entry is needed instead)."
+    echo "Hint: pass --codex-session-hook to enable the .local/gh-projects.json session-start refresh for Codex (Codex before 0.172 does not run plugin-shipped hooks, so a user-level ~/.codex/hooks.json entry is needed; see #122)."
   fi
 }
 
