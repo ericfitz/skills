@@ -186,7 +186,9 @@ the `docs/journeys.md` written by `/test-integration:integration-test-plan`.
 - **handoff** — End or checkpoint a session: rewrite a machine-local, untracked `HANDOFF.md` holding only current state, route long-lived knowledge to CLAUDE.md, ADRs or the memory of an inter-agent communication mechanism (such as agentbus or agentmesh), and report everything not yet landed. Never commits, pushes, or deploys.
 - **go** — Resume from `HANDOFF.md`: compare it with live repo facts (branch, dirty files, worktrees, open PRs, main CI, optional `.local/state-checks.sh` deployed versions), report drift, propose the next action, and stop without starting work. When the handoff queues no work and there is no drift, it hands off to `issues:backlog` to recommend the next issue; the same happens when every NEXT item is already confirmed done. After the user's first reply it names the session via a UserPromptSubmit hook.
 
-Two hooks: SessionStart prints a one-line reminder to run `go` when the repo has a `HANDOFF.md`; UserPromptSubmit applies the title `go` chose. Requires `git` and `perl`; `python3` (the title hook), `gh`, an inter-agent communication mechanism (such as agentbus or agentmesh) and the `issues` plugin are optional.
+Four hooks: SessionStart prints a one-line reminder to run `go` when the repo has a `HANDOFF.md`; UserPromptSubmit applies the title `go` chose and cancels any pending idle watchdog; Stop arms the idle watchdog; SessionEnd cleans up its state. Requires `git` and `perl`; `python3` (the title and idle hooks), `gh`, an inter-agent communication mechanism (such as agentbus or agentmesh) and the `issues` plugin are optional.
+
+Idle trigger: when an interactive Claude Code session goes idle, the Stop hook waits until 80% of a 1h prompt cache has elapsed, then wakes the session to run an end-of-session `handoff`, once, until the user types again. It does nothing on the 5m cache, in `claude -p`, or under other harnesses (Codex, grok and agy are tracked in #118, #119 and #120). Tune the defaults with the `SESSION_IDLE_TTL_1H`, `SESSION_IDLE_FACTOR`, `SESSION_IDLE_SLICE` and `SESSION_IDLE_TRANSCRIPT_WAIT` env vars.
 
 ---
 

@@ -20,6 +20,37 @@
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/apply-title.sh\"",
             "shell": "bash",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/idle-handoff.sh\" cancel --harness claude",
+            "shell": "bash",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/idle-handoff.sh\" arm --harness claude",
+            "shell": "bash",
+            "asyncRewake": true,
+            "timeout": 3300
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/idle-handoff.sh\" end --harness claude",
+            "shell": "bash",
+            "timeout": 5
           }
         ]
       }

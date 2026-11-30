@@ -74,11 +74,16 @@ class TestSessionScripts(unittest.TestCase):
 class TestSessionHooks(unittest.TestCase):
     def test_hooks_json_points_at_existing_script(self):
         data = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+        idle = "scripts/idle-handoff.sh"
+        # event -> (matcher, [(script, args)])
         expected = {
-            "SessionStart": ("startup|resume", "scripts/handoff-hint.sh"),
-            "UserPromptSubmit": (None, "scripts/apply-title.sh"),
+            "SessionStart": ("startup|resume", [("scripts/handoff-hint.sh", "")]),
+            "UserPromptSubmit": (None, [("scripts/apply-title.sh", ""), (idle, "cancel --harness claude")]),
+            "Stop": (None, [(idle, "arm --harness claude")]),
+            "SessionEnd": (None, [(idle, "end --harness claude")]),
         }
-        for event, (matcher, script) in expected.items():
+        self.assertEqual(set(data["hooks"]), set(expected))
+        for event, (matcher, scripts) in expected.items():
             entries = data["hooks"][event]
             self.assertEqual(len(entries), 1, event)
             if matcher is None:
@@ -86,14 +91,20 @@ class TestSessionHooks(unittest.TestCase):
             else:
                 self.assertEqual(entries[0]["matcher"], matcher, event)
             hooks = entries[0]["hooks"]
-            self.assertEqual(len(hooks), 1, event)
-            command = hooks[0]["command"]
-            match = re.search(r"\$\{CLAUDE_PLUGIN_ROOT\}/(\S+?)\"?$", command)
-            self.assertIsNotNone(match, f"no ${{CLAUDE_PLUGIN_ROOT}} script in {command!r}")
-            self.assertEqual(match.group(1), script, event)
-            self.assertTrue((PLUGIN / match.group(1)).is_file(), f"hook script {match.group(1)} missing")
-            if event == "UserPromptSubmit":
-                self.assertLessEqual(hooks[0]["timeout"], 10)
+            self.assertEqual(len(hooks), len(scripts), event)
+            for hook, (script, args) in zip(hooks, scripts, strict=True):
+                command = hook["command"]
+                match = re.fullmatch(r"bash \"\$\{CLAUDE_PLUGIN_ROOT\}/(\S+?)\"(?: (.*))?", command)
+                self.assertIsNotNone(match, f"no ${{CLAUDE_PLUGIN_ROOT}} script in {command!r}")
+                self.assertEqual(match.group(1), script, event)
+                self.assertEqual(match.group(2) or "", args, event)
+                self.assertTrue((PLUGIN / match.group(1)).is_file(), f"hook script {match.group(1)} missing")
+                if event == "UserPromptSubmit":
+                    self.assertLessEqual(hook["timeout"], 10)
+        stop = data["hooks"]["Stop"][0]["hooks"][0]
+        self.assertIs(stop["asyncRewake"], True)
+        self.assertEqual(stop["timeout"], 3300)
+        self.assertEqual(data["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"], 5)
 
 
 class TestSessionSkills(unittest.TestCase):
