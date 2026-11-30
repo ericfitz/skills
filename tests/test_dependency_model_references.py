@@ -7,7 +7,7 @@ sys.dont_write_bytecode = True
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
-from depscanlib.source import RESILIENCE_PATTERNS
+from depscanlib.source import DYNAMIC_LOAD_PATTERNS, RESILIENCE_PATTERNS
 
 REPO = Path(__file__).resolve().parents[1]
 REFERENCES = REPO / "discover" / "references"
@@ -16,7 +16,12 @@ CATEGORIES = ["config", "network", "package", "platform", "security", "service"]
 
 class TestReferencesExist(unittest.TestCase):
     def test_the_three_references_are_present(self):
-        for name in ("categories.md", "resilience-signatures.md", "running-discovery.md"):
+        for name in (
+            "categories.md",
+            "resilience-signatures.md",
+            "dynamic-loading-signatures.md",
+            "running-discovery.md",
+        ):
             with self.subTest(reference=name):
                 self.assertTrue((REFERENCES / name).exists())
 
@@ -122,6 +127,97 @@ class TestResilienceSignaturesMatchCode(unittest.TestCase):
                         i for i, (pattern, _) in enumerate(RESILIENCE_PATTERNS[language]) if pattern.search(sample)
                     )
                 self.assertEqual(covered, set(range(len(RESILIENCE_PATTERNS[language]))))
+
+
+DYNAMIC_SAMPLES = {
+    "python": {
+        "`importlib.import_module(...)`": "m = importlib.import_module(name)",
+        "`__import__(...)`": "m = __import__(name)",
+        "`CDLL(...)` (e.g. `ctypes.CDLL`)": 'lib = ctypes.CDLL("libfoo.so")',
+        "`cdll.LoadLibrary(...)`": "lib = ctypes.cdll.LoadLibrary(path)",
+    },
+    "go": {"`plugin.Open(...)`": 'p, err := plugin.Open("auth.so")'},
+    "js": {
+        "`require(...)` with a computed argument": "const m = require(name)",
+        "`import(...)` with a computed argument": "const m = await import(path)",
+        "`process.dlopen(...)`": "process.dlopen(module, filename)",
+    },
+    "java": {
+        "`Class.forName(...)`": 'Class.forName("org.postgresql.Driver");',
+        "`DriverManager.getConnection(...)`": "Connection c = DriverManager.getConnection(url);",
+        "`DriverManager.registerDriver(...)`": "DriverManager.registerDriver(d);",
+    },
+    "c": {"`dlopen(...)`": 'void *h = dlopen("libfoo.so", RTLD_NOW);'},
+}
+DYNAMIC_HEADINGS = {
+    "Python": "python",
+    "Go": "go",
+    "TypeScript / JavaScript": "js",
+    "Java / Kotlin": "java",
+    "C / C++": "c",
+}
+
+
+def dynamic_doc_rows():
+    """Return {language: [(pattern cell, call, kind), ...]} from the five tables."""
+    rows, language = {}, None
+    text = (REFERENCES / "dynamic-loading-signatures.md").read_text(encoding="utf-8")
+    for line in text.splitlines():
+        if line.startswith("## "):
+            language = DYNAMIC_HEADINGS.get(line[3:].strip())
+            if language:
+                rows[language] = []
+        elif language and line.startswith("|"):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cells) == 3 and cells[0] != "Pattern" and not set(cells[0]) <= {"-"}:
+                rows[language].append((cells[0], cells[1].strip("`"), cells[2].strip("`")))
+    return rows
+
+
+def dynamic_hits(language, sample):
+    return [
+        (match.group(1), kind)
+        for pattern, kind in DYNAMIC_LOAD_PATTERNS[language]
+        for match in pattern.finditer(sample)
+    ]
+
+
+class TestDynamicLoadingSignaturesMatchCode(unittest.TestCase):
+    def test_every_language_table_is_parsed(self):
+        self.assertEqual(sorted(dynamic_doc_rows()), sorted(DYNAMIC_SAMPLES))
+
+    def test_aliases(self):
+        self.assertIs(DYNAMIC_LOAD_PATTERNS["ts"], DYNAMIC_LOAD_PATTERNS["js"])
+        self.assertIs(DYNAMIC_LOAD_PATTERNS["kotlin"], DYNAMIC_LOAD_PATTERNS["java"])
+        self.assertIs(DYNAMIC_LOAD_PATTERNS["cpp"], DYNAMIC_LOAD_PATTERNS["c"])
+
+    def test_documented_headings_cover_every_distinct_pattern_list(self):
+        distinct = {id(patterns) for patterns in DYNAMIC_LOAD_PATTERNS.values()}
+        documented = {id(DYNAMIC_LOAD_PATTERNS[language]) for language in dynamic_doc_rows()}
+        self.assertEqual(documented, distinct)
+
+    def test_each_row_has_a_sample_and_each_sample_a_row(self):
+        for language, rows in dynamic_doc_rows().items():
+            with self.subTest(language=language):
+                self.assertEqual({cell for cell, _, _ in rows}, set(DYNAMIC_SAMPLES[language]))
+                self.assertEqual(len(rows), len({cell for cell, _, _ in rows}))
+
+    def test_each_row_sample_yields_exactly_its_call_and_kind(self):
+        for language, rows in dynamic_doc_rows().items():
+            for cell, call, kind in rows:
+                with self.subTest(language=language, row=cell):
+                    self.assertEqual(dynamic_hits(language, DYNAMIC_SAMPLES[language][cell]), [(call, kind)])
+
+    def test_every_pattern_is_documented_by_some_row(self):
+        for language, rows in dynamic_doc_rows().items():
+            with self.subTest(language=language):
+                covered = set()
+                for cell, _, _ in rows:
+                    sample = DYNAMIC_SAMPLES[language][cell]
+                    covered.update(
+                        i for i, (pattern, _) in enumerate(DYNAMIC_LOAD_PATTERNS[language]) if pattern.search(sample)
+                    )
+                self.assertEqual(covered, set(range(len(DYNAMIC_LOAD_PATTERNS[language]))))
 
 
 class TestRunningDiscovery(unittest.TestCase):

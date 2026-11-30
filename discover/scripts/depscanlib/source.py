@@ -1,9 +1,13 @@
 """Source-literal extraction for Go, TypeScript/JavaScript, and Python.
 
-Per D9 these three ecosystems are the whole scope: per-language literal
-matching does not generalise the way manifest detection does. Every other
-language's source files are counted and reported in coverage.skipped so the
-gap lands in the contract instead of vanishing.
+Per D9 these ecosystems are the whole scope of env_refs and resilience_calls:
+per-language literal matching does not generalise the way manifest detection
+does. Every other language's source files are counted and reported in
+coverage.skipped so the gap lands in the contract instead of vanishing.
+
+dynamic_loads has its own language set (those four plus Java, Kotlin, C and
+C++): it records only the callee name and its location, never the arguments.
+Java, Kotlin, C and C++ files are matched for it alone and stay in skipped.
 """
 
 import re
@@ -49,7 +53,7 @@ OTHER_LANGUAGES = {
     ".m": "objc",
 }
 
-SKIP_REASON = "source-literal scanning covers go, js, python, and ts only"
+SKIP_REASON = "env_refs and resilience_calls scanning covers go, js, python, and ts only"
 
 # raw text captured by the end-of-line resilience patterns is attacker/bundle
 # controlled (a minified vendor file's single line can run tens of KB) — cap
@@ -136,6 +140,39 @@ RESILIENCE_PATTERNS = {
 RESILIENCE_PATTERNS["ts"] = RESILIENCE_PATTERNS["js"]
 
 
+_PLAIN_LITERAL = r"""(?:"[^"\n]*"|'[^'\n]*'|`[^`$\n]*`)"""
+
+
+def _computed_call(name):
+    """`name(` whose argument is not one plain string literal on the same line."""
+    return re.compile(r"(?<![.\w$])(" + name + r")\((?!\s*" + _PLAIN_LITERAL + r"\s*\))\s*[^\s)]")
+
+
+# (compiled pattern with one capture group for the callee, kind). Only the
+# callee is recorded, never the argument text. Documented for humans in
+# references/dynamic-loading-signatures.md — keep the two in step.
+DYNAMIC_LOAD_PATTERNS = {
+    "python": [
+        (re.compile(r"\b(importlib\.import_module|__import__)\("), "dynamic-import"),
+        (re.compile(r"\b(CDLL|cdll\.LoadLibrary)\("), "native-library"),
+    ],
+    "go": [(re.compile(r"\b(plugin\.Open)\("), "native-library")],
+    "js": [
+        (_computed_call("require"), "dynamic-import"),
+        (_computed_call("import"), "dynamic-import"),
+        (re.compile(r"\b(process\.dlopen)\("), "native-library"),
+    ],
+    "java": [
+        (re.compile(r"\b(Class\.forName)\("), "reflective-class"),
+        (re.compile(r"\b(DriverManager\.(?:getConnection|registerDriver))\("), "jdbc-driver"),
+    ],
+    "c": [(re.compile(r"\b(dlopen)\("), "native-library")],
+}
+DYNAMIC_LOAD_PATTERNS["ts"] = DYNAMIC_LOAD_PATTERNS["js"]
+DYNAMIC_LOAD_PATTERNS["kotlin"] = DYNAMIC_LOAD_PATTERNS["java"]
+DYNAMIC_LOAD_PATTERNS["cpp"] = DYNAMIC_LOAD_PATTERNS["c"]
+
+
 # Struct-tag config (`env:"NAME,required"`, `envconfig:"NAME"`). Prefix-built
 # names (`os.Getenv(prefix + "_X")`) stay out of scope: not statically a literal.
 GO_TAG_RE = re.compile(r'\b(env|envconfig):"([A-Za-z_][A-Za-z0-9_]*)')
@@ -146,11 +183,26 @@ def _suffix(path):
     return path[dot:].lower() if dot > 0 else ""
 
 
-def _scan_file(root, path, language, env_out, resilience_out):
+def _scan_dynamic_loads_line(path, language, number, line, out):
+    for pattern, kind in DYNAMIC_LOAD_PATTERNS.get(language, []):
+        for match in pattern.finditer(line):
+            out.append({"kind": kind, "call": match.group(1), "file": path, "line": number, "language": language})
+
+
+def _scan_dynamic_loads(root, path, language, out):
     text = read_text(root, path)
     if not text:
         return
     for number, line in enumerate(text.splitlines(), start=1):
+        _scan_dynamic_loads_line(path, language, number, line, out)
+
+
+def _scan_file(root, path, language, env_out, resilience_out, dynamic_out):
+    text = read_text(root, path)
+    if not text:
+        return
+    for number, line in enumerate(text.splitlines(), start=1):
+        _scan_dynamic_loads_line(path, language, number, line, dynamic_out)
         for pattern, extractor in ENV_PATTERNS.get(language, []):
             for match in pattern.finditer(line):
                 for name in extractor(match):
@@ -172,23 +224,26 @@ def _scan_file(root, path, language, env_out, resilience_out):
 
 
 def scan_source(root, paths):
-    """Return ({"env_refs": [...], "resilience_calls": [...]}, skipped).
+    """Return ({"env_refs", "resilience_calls", "dynamic_loads"}, skipped).
 
     skipped carries one record per out-of-scope language actually present,
-    so each skill can turn it into a named assumption.
+    so each skill can turn it into a named assumption. A skipped language
+    that has DYNAMIC_LOAD_PATTERNS is still matched for dynamic_loads only.
     """
-    env_refs, resilience_calls = [], []
+    env_refs, resilience_calls, dynamic_loads = [], [], []
     unscanned = Counter()
 
     for path in sorted(paths):
         suffix = _suffix(path)
         language = SOURCE_LANGUAGES.get(suffix)
         if language:
-            _scan_file(root, path, language, env_refs, resilience_calls)
+            _scan_file(root, path, language, env_refs, resilience_calls, dynamic_loads)
         elif suffix in OTHER_LANGUAGES:
             unscanned[OTHER_LANGUAGES[suffix]] += 1
+            if OTHER_LANGUAGES[suffix] in DYNAMIC_LOAD_PATTERNS:
+                _scan_dynamic_loads(root, path, OTHER_LANGUAGES[suffix], dynamic_loads)
 
     skipped = [
         {"reason": SKIP_REASON, "language": language, "count": count} for language, count in sorted(unscanned.items())
     ]
-    return {"env_refs": env_refs, "resilience_calls": resilience_calls}, skipped
+    return {"env_refs": env_refs, "resilience_calls": resilience_calls, "dynamic_loads": dynamic_loads}, skipped

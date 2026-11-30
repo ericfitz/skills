@@ -1,4 +1,5 @@
 # tests/test_depscan_source.py
+import json
 import sys
 import tempfile
 import unittest
@@ -185,7 +186,13 @@ class TestSkippedLanguages(unittest.TestCase):
         _, skipped = scan({"main.rs": "fn main() {}\n", "lib.rs": "pub fn a() {}\n", "app.py": "x = 1\n"})
         self.assertEqual(
             skipped,
-            [{"reason": "source-literal scanning covers go, js, python, and ts only", "language": "rust", "count": 2}],
+            [
+                {
+                    "reason": "env_refs and resilience_calls scanning covers go, js, python, and ts only",
+                    "language": "rust",
+                    "count": 2,
+                }
+            ],
         )
 
     def test_in_scope_only_repo_reports_nothing_skipped(self):
@@ -202,3 +209,120 @@ class TestSkippedLanguages(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def loads(files):
+    findings, skipped = scan(files)
+    return findings["dynamic_loads"], skipped
+
+
+def sites(files):
+    return [(r["call"], r["kind"], r["line"]) for r in loads(files)[0]]
+
+
+class TestDynamicLoads(unittest.TestCase):
+    def test_record_shape(self):
+        records, _ = loads(
+            {"app/plugins.py": 'import importlib\n\nmod = importlib.import_module("acme_plugins.csv")\n'}
+        )
+        self.assertEqual(
+            records,
+            [
+                {
+                    "kind": "dynamic-import",
+                    "call": "importlib.import_module",
+                    "file": "app/plugins.py",
+                    "line": 3,
+                    "language": "python",
+                }
+            ],
+        )
+
+    def test_python_forms(self):
+        text = 'import importlib\nm = __import__(name)\nlib = ctypes.CDLL("libfoo.so")\nl2 = ctypes.cdll.LoadLibrary(path)\n'
+        self.assertEqual(
+            sites({"a.py": text}),
+            [
+                ("__import__", "dynamic-import", 2),
+                ("CDLL", "native-library", 3),
+                ("cdll.LoadLibrary", "native-library", 4),
+            ],
+        )
+
+    def test_go_plugin_open(self):
+        self.assertEqual(sites({"a.go": 'p, _ := plugin.Open("auth.so")\n'}), [("plugin.Open", "native-library", 1)])
+        self.assertEqual(sites({"a.go": 'p, _ := myplugin.Open("x")\n'}), [])
+
+    def test_js_computed_require_and_import(self):
+        lines = [
+            "const a = require(name);",
+            'const b = require("./plugins/" + name);',
+            "const c = require(`./plugins/${name}`);",
+            "const d = await import(path);",
+            "process.dlopen(module, filename);",
+        ]
+        got = sites({"a.js": "\n".join(lines) + "\n"})
+        self.assertEqual(
+            got,
+            [
+                ("require", "dynamic-import", 1),
+                ("require", "dynamic-import", 2),
+                ("require", "dynamic-import", 3),
+                ("import", "dynamic-import", 4),
+                ("process.dlopen", "native-library", 5),
+            ],
+        )
+        self.assertEqual(len(sites({"b.js": 'const x = require("a"); const y = require(b);\n'})), 1)
+
+    def test_js_static_forms_are_not_sites(self):
+        lines = [
+            'require("express")',
+            "require('express')",
+            "require(`express`)",
+            "require( 'express' )",
+            'import("./static.js")',
+            "require.resolve(name)",
+            "loader.require(name)",
+            "foo = require(",
+        ]
+        self.assertEqual(sites({"a.js": "\n".join(lines) + "\n"}), [])
+
+    def test_typescript_is_scanned_like_javascript(self):
+        self.assertEqual(sites({"a.ts": "const m = await import(p);\n"}), [("import", "dynamic-import", 1)])
+
+    def test_jvm_and_c_sites_are_found_and_still_reported_skipped(self):
+        files = {
+            "Main.java": 'Class.forName("org.postgresql.Driver");\n',
+            "Db.kt": "val c = DriverManager.getConnection(url)\nDriverManager.registerDriver(d)\n",
+            "loader.c": 'void *h = dlopen("libfoo.so", RTLD_NOW);\nmy_dlopen(x);\n',
+        }
+        records, skipped = loads(files)
+        got = sorted((r["file"], r["call"], r["kind"], r["line"]) for r in records)
+        self.assertEqual(
+            got,
+            [
+                ("Db.kt", "DriverManager.getConnection", "jdbc-driver", 1),
+                ("Db.kt", "DriverManager.registerDriver", "jdbc-driver", 2),
+                ("Main.java", "Class.forName", "reflective-class", 1),
+                ("loader.c", "dlopen", "native-library", 1),
+            ],
+        )
+        self.assertEqual({s["language"]: s["count"] for s in skipped}, {"c": 1, "java": 1, "kotlin": 1})
+
+    def test_no_argument_text_is_recorded(self):
+        records, _ = loads({"Db.java": 'DriverManager.getConnection(url, "user", "hunter2");\n'})
+        blob = json.dumps(records)
+        self.assertNotIn("hunter2", blob)
+        self.assertNotIn('user"', blob)
+        self.assertEqual(len(records), 1)
+        for record in records:
+            self.assertEqual(sorted(record), ["call", "file", "kind", "language", "line"])
+
+    def test_out_of_scope_language_yields_no_dynamic_loads(self):
+        self.assertEqual(loads({"main.rs": "dlopen(x)\n"})[0], [])
+
+    def test_sorted_by_file_then_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = build_repo(tmp, {"b.py": "__import__(n)\n", "a.py": "x = 1\n__import__(n)\n"})
+            findings, _ = scan_source(root, ["b.py", "a.py"])
+        self.assertEqual([(r["file"], r["line"]) for r in findings["dynamic_loads"]], [("a.py", 2), ("b.py", 1)])
