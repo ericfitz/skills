@@ -285,9 +285,9 @@ class TestClassifyRoots(unittest.TestCase):
             self.assertEqual(pkglifecycle.classify_roots(Path(root)), {})
 
     def test_repo_nested_under_a_skip_dir_name_is_still_walked(self):
-        """SKIP_DIRS must be tested against the path relative to the scanned
-        root, not the absolute path: a checkout under /build/ or /target/ (or
-        any ancestor named like a SKIP_DIRS entry) must not silently prune
+        """repowalk's EXCLUDE_DIRS must be tested against the path relative to
+        the scanned root, not the absolute path: a checkout under /build/ or
+        /target/ (or any ancestor named like an EXCLUDE_DIRS entry) must not silently prune
         the whole walk and no-op the feature."""
         with tempfile.TemporaryDirectory() as tmp:
             nested = Path(tmp) / "build" / "myrepo"
