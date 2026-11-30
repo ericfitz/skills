@@ -8,8 +8,8 @@
 #   cancel  UserPromptSubmit hook: remove armed, record the time in canceled-at, and
 #           remove fired unless the prompt is harness-injected: it starts
 #           <task-notification> or <cross-session-message, or a delivered marker at most
-#           120 s old exists (the wake turn). Always removes delivered. Builtins only (no
-#           python3, no perl), so every prompt stays fast.
+#           120 s old exists (the wake turn). Always removes delivered. No python3 or perl
+#           (builtins plus date, mkdir and rm), so every prompt stays fast.
 #   end     SessionEnd hook: delete the session's state directory.
 # State: ${XDG_STATE_HOME:-~/.local/state}/session-plugin/idle/<session_id>/ with files
 # armed ("<token> <deadline-epoch>"), fired, delivered (epoch of the last fire), canceled-at.

@@ -205,10 +205,6 @@ class TestCodexSessionHookMerge(unittest.TestCase):
         self.assertEqual(self.commands(), [current, STALE + " "])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestCodexHookOnlyTarget(unittest.TestCase):
     """The codex-hook target merges the SessionStart hook without installing any plugin."""
 
@@ -265,3 +261,7 @@ class TestCodexHookOnlyTarget(unittest.TestCase):
         result = self.run_installer("codex-hook", "codex")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.hooks.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
