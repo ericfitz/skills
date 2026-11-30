@@ -255,12 +255,22 @@ class TestIdleHandoff(unittest.TestCase):
     def sdir(self, sid="s1"):
         return self.idle / sid
 
+    def wait_armed(self, sid="s1", timeout=5.0):
+        """Poll until the sleeper has written armed (python3 latency varies by machine)."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if (self.sdir(sid) / "armed").exists():
+                return
+            time.sleep(0.05)
+        self.fail("armed was never written")
+
     def test_fires_once_on_1h(self):
         rc, out, err = self.arm()
         self.assertEqual(rc, 2, err)
         self.assertEqual(out, "")
         self.assertIn("Invoke the session:handoff skill now (Skill tool)", err)
         self.assertIn("about 0 minutes", err)
+        self.assertIn("expires in about 0 minutes. The user is away.", err)
         self.assertTrue((self.sdir() / "fired").exists())
         self.assertFalse((self.sdir() / "armed").exists())
         t0 = time.monotonic()
@@ -300,7 +310,7 @@ class TestIdleHandoff(unittest.TestCase):
 
     def test_cancel_stops_sleeper(self):
         p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)})
-        time.sleep(0.5)
+        self.wait_armed()
         self.assertEqual(self.run_hook("cancel")[0], 0)
         self.assertEqual(self.finish(p), (0, "", ""))
         self.assertFalse((self.sdir() / "fired").exists())
@@ -319,9 +329,26 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertFalse((self.sdir() / "armed").exists())
         self.assertFalse((self.sdir() / "fired").exists())
 
+    def test_cancel_between_probe_and_armed_write(self):
+        # A mv shim stands in for a cancel that lands after the probe but before armed
+        # is written: it records the cancel, then performs the real mv a moment later.
+        shim = self.tmp / "shim"
+        shim.mkdir()
+        real_mv = subprocess.run(["bash", "-c", "command -v mv"], capture_output=True, text=True).stdout.strip()
+        cancelled = self.sdir() / "cancelled-at"
+        (shim / "mv").write_text(
+            f'#!/bin/bash\ncase "$3" in */armed) echo 1 > {cancelled}; sleep 1.1; touch "$2" ;; esac\nexec {real_mv} "$@"\n'
+        )
+        (shim / "mv").chmod(0o755)
+        env = self.env(PATH=f"{shim}{os.pathsep}{os.environ['PATH']}")
+        self.assertEqual(self.arm(env=env), (0, "", ""))
+        self.assertTrue(cancelled.exists())
+        self.assertFalse((self.sdir() / "armed").exists())
+        self.assertFalse((self.sdir() / "fired").exists())
+
     def test_supersede(self):
         a = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)})
-        time.sleep(0.5)
+        self.wait_armed()
         b = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)})
         self.assertEqual(self.finish(a), (0, "", ""))
         rc, _, err = self.finish(b)
@@ -329,7 +356,7 @@ class TestIdleHandoff(unittest.TestCase):
 
     def test_end_mid_sleep(self):
         p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)})
-        time.sleep(0.5)
+        self.wait_armed()
         self.assertEqual(self.run_hook("end")[0], 0)
         self.assertEqual(self.finish(p), (0, "", ""))
         self.assertFalse(self.sdir().exists())

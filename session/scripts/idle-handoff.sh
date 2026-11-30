@@ -77,6 +77,11 @@ except BaseException:
     pass' "$1" "$2" "$3" 2>/dev/null
 }
 
+# cancelled_since <file> <start>: true when the file exists with mtime >= start (perl only)
+cancelled_since() {
+  perl -MTime::HiRes=stat -e '@s = stat($ARGV[0]); exit(@s && $s[9] >= $ARGV[1] ? 0 : 1)' "$1" "$2" 2>/dev/null
+}
+
 do_arm() {
   # Harness guard: a real interactive Claude Code CLI, and we are its direct child
   [[ -z $(compgen -v GROK_) ]] || return 0
@@ -125,8 +130,9 @@ do_arm() {
   }
 
   local now idle left cur _
-  # A cancel that landed between the probe and the write must still win (second resolution)
-  if [[ $dir/cancelled-at -nt $dir/armed ]]; then
+  # A cancel that landed between the probe and the write must still win: re-check by
+  # mtime against the hook start (sub-second with perl), then fall back to -nt
+  if cancelled_since "$dir/cancelled-at" "$start" || [[ $dir/cancelled-at -nt $dir/armed ]]; then
     read -r cur _ 2>/dev/null <"$dir/armed"
     [[ $cur == "$token" ]] && rm -f "$dir/armed" 2>/dev/null
     return 0
@@ -145,7 +151,7 @@ do_arm() {
     idle=$(((now - start_s) / 60))
     left=$(((start_s + ttl - now) / 60))
     ((left >= 0)) || left=0
-    printf 'Idle watchdog (session plugin): this session has been idle about %s minutes and its prompt cache expires in about %s. The user is away. Invoke the session:handoff skill now (Skill tool) as an end-of-session handoff, including its go-quiet step. Do not start other work.\n' "$idle" "$left" >&2
+    printf 'Idle watchdog (session plugin): this session has been idle about %s minutes and its prompt cache expires in about %s minutes. The user is away. Invoke the session:handoff skill now (Skill tool) as an end-of-session handoff, including its go-quiet step. Do not start other work.\n' "$idle" "$left" >&2
     exit 2
   done
 }
@@ -178,6 +184,14 @@ selftest() {
   local idle=$tmp/state/session-plugin/idle
 
   fail() { echo "FAIL: $1"; fails=1; }
+  # wait_armed <sid>: poll up to 5 s until the sleeper has written armed
+  wait_armed() {
+    local n
+    for ((n = 0; n < 50; n++)); do
+      [[ -e $idle/$1/armed ]] && return 0
+      sleep 0.1
+    done
+  }
   usage_line() {
     printf '{"type":"assistant","message":{"usage":{"cache_creation":{"ephemeral_1h_input_tokens":%s,"ephemeral_5m_input_tokens":%s}}}}\n' "$1" "$2"
   }
@@ -225,14 +239,14 @@ selftest() {
 
   # (d) cancel stops a sleeper
   bg d arm cancel-me
-  sleep 0.5
+  wait_armed cancel-me
   run cancel cancel-me
   finish d
   [[ $rc == 0 && ! -s $tmp/err.d && ! -e $idle/cancel-me/fired && -e $idle/cancel-me/cancelled-at ]] || fail "(d) cancel stops sleeper rc=$rc"
 
   # (e) only the newest sleeper fires
   bg e1 arm super
-  sleep 0.5
+  wait_armed super
   bg e2 arm super
   finish e1
   [[ $rc == 0 && ! -s $tmp/err.e1 ]] || fail "(e) older sleeper rc=$rc"
@@ -241,7 +255,7 @@ selftest() {
 
   # (f) end mid sleep removes the dir and the sleeper exits quietly
   bg f arm end-me
-  sleep 0.5
+  wait_armed end-me
   run end end-me
   finish f
   [[ $rc == 0 && ! -s $tmp/err.f && ! -e $idle/end-me ]] || fail "(f) end rc=$rc"
