@@ -130,7 +130,7 @@ State lives in `${XDG_STATE_HOME:-~/.local/state}/session-plugin/idle/<session_i
    `hook start + 0.8 × TTL` (2880 s for 1h). Stop fires right after the last model call, so
    the hook's start time is the cache's start.
 5. Sleep in short slices (30 s). After each slice, exit 0 if `armed` no longer holds this
-   token (superseded or cancelled), or if the session's state directory is gone. Compare wall
+   token (superseded or canceled), or if the session's state directory is gone. Compare wall
    clock to the deadline, not slice counts, so laptop sleep cannot stretch the wait. A
    machine that wakes past the deadline fires on its first slice (builder call: the user is
    away, and recording state is still worth one turn even if the cache is already gone).
@@ -235,10 +235,13 @@ delivery path. Then either an adapter (`--harness codex|grok|agy`) or a document
 
 ## Testing
 
-- Self-test (`--self-test`), run by pytest: recorded hook inputs and transcript fixtures
-  covering 1h, 5m, unknown and lagging transcripts; supersede, cancel, fire-once, wall-clock
-  jump, unsafe session IDs, unknown subcommand or harness, the foreground guard, and cleanup.
-  A 2 s TTL stand-in keeps it fast.
+- Self-test (`--self-test`, which pytest also runs): a smoke set covering fire-once, cancel,
+  supersede, the harness guard and bad input, with short env timings. Pytest
+  (`TestIdleHandoff` in `tests/test_session_scripts.py`) covers the full matrix: 1h, 5m,
+  unknown, garbage and lagging transcripts; every cancel race window; task-notification
+  prompts; the activity check; wall-clock jump; `end` mid-sleep; pruning; unsafe session IDs;
+  unknown subcommand or harness; and the slice and stdin guards. A TTL stand-in of a few
+  seconds keeps it fast.
 - Live check, Claude, before real timings: the scratchpad spike harness (interactive
   `claude` under `expect`, `--plugin-dir` pointing at the repo's `session` plugin, a
   throwaway git repo as cwd) runs with a 30 s TTL stand-in. Pass means: a wake after 24 s
