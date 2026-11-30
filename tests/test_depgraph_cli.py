@@ -114,5 +114,32 @@ class UsedByErrorsTest(unittest.TestCase):
         self.assertIn("'grpc'", err)
 
 
+class ScanProvenanceTest(unittest.TestCase):
+    def run_with(self, scan):
+        envelope = {
+            "scan": scan,
+            "categories": {"service": {"status": "discovered", "assumptions": [], "dependencies": []}},
+        }
+        with tempfile.TemporaryDirectory() as d:
+            env = Path(d, "env.json")
+            env.write_text(json.dumps(envelope))
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = depgraph.main([str(env)])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_invalid_scan_provenance_exits_2(self):
+        code, _, err = self.run_with({"scan_version": "1.3.0", "confidence": "medium"})
+        self.assertEqual(code, 2)
+        message = json.loads(err)["error"]
+        self.assertIn("invalid scan provenance", message)
+        self.assertIn("service", message)
+
+    def test_provenance_reaches_the_document(self):
+        code, out, _ = self.run_with({"scan_version": "1.3.0", "confidence": "partial"})
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["inventory"]["provenance"], {"service": {"confidence": "partial"}})
+
+
 if __name__ == "__main__":
     unittest.main()
