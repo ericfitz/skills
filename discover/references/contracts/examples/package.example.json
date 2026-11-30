@@ -2,7 +2,7 @@
   "contract_version": "1.0.0",
   "target": "/abs/path/to/repo",
   "seeded_by": { "contract": "discover:topology", "contract_version": "1.0.0" },
-  "scan": null,
+  "scan": { "scan_version": "1.3.0", "confidence": "partial" },
   "categories": {
     "package": {
       "status": "discovered",
@@ -31,12 +31,42 @@
             "direct": true,
             "depends_on": ["package:puddle-v2-2.2.1"]
           }
+        },
+        {
+          "id": "package:acme-plugins-1.2.0",
+          "name": "acme-plugins",
+          "lifecycle": "run",
+          "evidence": ["worker/uv.lock"],
+          "related_ids": ["component:worker"],
+          "resilience": {
+            "timeout": null,
+            "retry": null,
+            "fallback": null,
+            "health_check": null,
+            "on_path": ["build"]
+          },
+          "details": {
+            "ecosystem": "python",
+            "package_manager": "uv",
+            "purl": "pkg:pypi/acme-plugins@1.2.0",
+            "version": "1.2.0",
+            "version_constraint": "==1.2.0",
+            "pinned": true,
+            "resolution": "locked",
+            "direct": true,
+            "depends_on": [],
+            "loading_sites": [{ "kind": "dynamic-import", "evidence": ["worker/plugins.py:5"] }]
+          }
         }
       ],
       "assumptions": [
         {
           "claim": "the locked version is the one actually deployed",
           "why_unconfirmed": "no build manifest for the deployed artifact is committed alongside go.sum"
+        },
+        {
+          "claim": "the computed __import__ call at worker/loader.py:9 loads no package in the inventory",
+          "why_unconfirmed": "its argument is computed, so no package could be tied to it, and none was"
         }
       ]
     }

@@ -72,6 +72,9 @@ Look by hand (`rg` the snapshot) for these; do not assume absence:
 - Config keys built from a prefix at runtime (`os.Getenv(envPrefix + "ENABLED")`)
   and `SettingDef.EnvVar`-style tables. Only literal `os.Getenv`/`environ`/
   `process.env` names and Go `env:`/`envconfig:` struct tags are in `env_refs`.
+- Dynamic loads (`findings.dynamic_loads`) split across lines, in a language
+  `dynamic-loading-signatures.md` does not list, or through an API it does
+  not list.
 - Pod specs embedded in Terraform (`kubernetes_*` resources) and Terraform
   security-group rules; `files.iac` lists the files.
 - Kubernetes RBAC and cloud IAM, and `envFrom` secret refs (only
@@ -139,10 +142,16 @@ Each skill emits a full envelope — `contract_version`, `target`, `seeded_by`,
 and a `categories` object — with exactly one key populated under `categories`
 (per D6 in the design spec). Merging six such envelopes into one complete
 picture is a **key union under `categories`**: take the single populated key
-from each envelope and union them into one `categories` object. No conflict
-resolution is needed because no two skills ever populate the same key, and no
-transform is needed because every skill's single-category output is already
-valid against the shared envelope schema on its own. `scripts/depgraph.py`
+from each envelope and union them into one `categories` object. Conflicts are
+rare because no two skills normally populate the same key, and no transform is
+needed because every skill's single-category output is already valid against
+the shared envelope schema on its own. When two envelopes do populate one key,
+two precedence rules apply: a `status` of `failed` is never downgraded, and
+the least confident scan confidence wins (`low`, `partial`, not stated,
+`high`, weakest first), so `high` survives only when every envelope stated it.
+The result is `inventory.provenance`, one `confidence` per category beside
+`inventory.categories`; an envelope whose `scan` is present but malformed is
+refused with `invalid scan provenance`. `scripts/depgraph.py`
 implements exactly this union, plus the typed-edge graph and cycle detection
 built on top of it; `synthesize` invokes it rather than re-deriving the merge
 in prose.

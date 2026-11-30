@@ -49,8 +49,12 @@ concurrently and would overwrite it.
 Read evidence files from the scan's `scan_root`, not from `<path>`: with
 `--ref` they differ, and `scan_root` is the snapshot of that branch. Copy the
 scan's `target` and `ref` into the envelope unchanged. The envelope
-carries `ref` (the scan's `ref` object, or null for the working tree) and
-`scan: null`, since this category reads syft, not the shared scan.
+carries `ref` (the scan's `ref` object, or null for the working tree) and a
+`scan` set to the index's `scan_version` and `coverage.confidence`, both copied
+unchanged from `<run_dir>/depscan.json`, never from the example:
+`{"scan_version": ..., "confidence": ...}`. This skill reads the shared scan's
+loading sites; the inventory itself still comes from syft. Never raise or lower
+the confidence yourself.
 
 Follow a symlink only if it is relative and stays inside the repo. The scan
 lists every other link in `unsafe_links[]` and never reads through them; do
@@ -65,9 +69,10 @@ use the ids it lists for the components and services the topology names (rule:
 
 ## Procedure
 
-1. Read `scan_root` and `syft_excludes[]` from `<run_dir>/depscan.json` —
-   this skill needs nothing else from the shared scan; `package`'s own
-   evidence comes from syft.
+1. Read `scan_root` and `syft_excludes[]` from `<run_dir>/depscan.json`, and
+   also `findings.dynamic_loads` and `coverage.skipped`; `package`'s inventory
+   evidence comes from syft, and these two feed only the loading sites in
+   step 5a.
 
 2. Run syft on `scan_root` with every entry of `syft_excludes[]` passed as
    its own quoted `--exclude`, exactly as written:
@@ -153,18 +158,32 @@ use the ids it lists for the components and services the topology names (rule:
      (tmi: 779 artifacts, 538 distinct ids). The id is the merge key: emit one
      dependency per id, with `evidence` the union of every occurrence's
      paths, `lifecycle` `run` if any occurrence is `run`, `direct` true if
-     any occurrence is true, `depends_on` the union, and `resolution` the
-     strongest seen (`installed` over `locked` over `declared`). Merge only
+     any occurrence is true, `depends_on` and `loading_sites` the union, and
+     `resolution` the strongest seen (`installed` over `locked` over `declared`). Merge only
      identical ids: the same package at two versions stays two entries.
 5. Read syft's `artifactRelationships` and fill `details.depends_on[]` from the
    `dependency-of` edges, mapping syft artifact ids to your `package:` ids.
    Ignore `contains` and `evident-by`.
+5a. Record loading sites. Keep the `findings.dynamic_loads` records whose
+   `path_class: first-party`. Open each `file:line` under `scan_root`. When
+   exactly one inventory package is plainly the one loaded, add
+   `{kind, evidence}` to its `details.loading_sites`, with `evidence` the
+   `file:line` strings. Never copy argument text. A computed argument, or a
+   target that is not in the inventory, is one assumption naming the
+   `file:line` and why; never guess and never invent a package entry. A
+   missing `findings.dynamic_loads` key means the index predates this finding:
+   record one assumption that loading sites were not scanned, never "none".
+   Record one assumption per `coverage.skipped` language that
+   `references/dynamic-loading-signatures.md` does not list.
 6. Set `resilience` on every package entry: all four facts `null` and
    `on_path: ["build"]`. A library declaration carries no timeout or retry of
    its own; the code that calls it does, and that belongs to `service`.
 7. Link `related_ids` to `service` entries where a package is unmistakably a
    client for a discovered service, and say so in an assumption if the link is
-   an inference rather than a fact. Build each id by the rule in `categories.md` ("Ids").
+   an inference rather than a fact. A package with loading sites also links to
+   the `component:` id (from `ids.json`) whose code holds the site, when one is
+   plain; say so in an assumption when it is an inference. Build each id by the
+   rule in `categories.md` ("Ids").
 8. Emit the full envelope, then a short prose summary: package count by
    ecosystem, how many are direct, and how many are pinned.
 
@@ -172,7 +191,10 @@ use the ids it lists for the components and services the topology names (rule:
 
 - Read-only. Nothing is installed, built, or resolved over the network.
 - Evidence for this category is a **file path**, not `file:line`. Every other
-  category carries `file:line`.
+  category carries `file:line`. The one exception is
+  `details.loading_sites[].evidence`, which is `file:line`. An empty
+  `loading_sites` means no site was found, never that the package is
+  confirmed bundled.
 - `null` in `resilience` means no declaration was found — never that the
   behaviour is confirmed absent.
 - `lifecycle` has two values and never a third. It records which environment

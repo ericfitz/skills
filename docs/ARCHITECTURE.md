@@ -182,30 +182,31 @@ it needs handed to it, blank when it needs nothing from another skill.
 | `topology` | How the system deploys — components, real dependencies, third parties, config mechanism, startup order, standup difficulty | `topology` contract | `stack` |
 | `journeys` | The workflows users actually perform, ranked, with dependency edges — **candidates for a human to confirm** | `journeys` contract | `stack`, `docs` |
 | `project-report` | A human summary with expandable evidence, tables and offline diagrams | One self-contained HTML file | Saved `stack`, `docs`, `journeys`, `topology`; optional explicit support files |
-| `package` | The libraries the system ships with, with declared/locked/installed resolution and the dependency edges between them | `discovery` contract, `package` category | `topology`, `ids.json`; `syft` |
+| `package` | The libraries the system ships with, with declared/locked/installed resolution and the dependency edges between them | `discovery` contract, `package` category | `topology`, `ids.json`, `depscan.py` index (dynamic-loading sites); `syft` |
 | `service` | Out-of-project services — databases, caches, queues, object stores, search, APIs — with how each is brought up and how it is declared to fail | `discovery` contract, `service` category | `topology`, `ids.json`, `depscan.py` index |
 | `config` | The configuration the system must be supplied with, with what reads each key and what it declares as required or defaulted | `discovery` contract, `config` category | `topology`, `ids.json`, `depscan.py` index |
 | `security` | The credential and permission surface — what each secret is named and where it is read, never its value | `discovery` contract, `security` category | `topology`, `ids.json`, `depscan.py` index |
 | `platform` | Declared OS and cloud resources — CPU, memory, disk, GPU, architecture, runtime versions, managed services | `discovery` contract, `platform` category | `topology`, `ids.json`, `depscan.py` index |
 | `network` | The names, hosts, and ports that must resolve and connect, inbound and outbound | `discovery` contract, `network` category | `topology`, `ids.json`, `depscan.py` index |
-| `synthesize` | Merges the six discovery contracts into one inventory and graph, adds the system's own components as nodes, and derives which dependencies carry a failure-relevant health condition | `synthesis` contract | all six `discovery` contracts, `topology` (components), `idmap.py`, `depgraph.py`, `health.py` |
-| `dependency-report` | Renders the `synthesis` contract into a human-readable document — inventory by category, health definitions, dependency graph, cycles, and assumptions | `docs/dependencies.md` (`<run_dir>/dependencies.md` for a `--ref` run, or the file named by `--out`) | `synthesis` contract |
+| `synthesize` | Merges the six discovery contracts into one inventory (carrying each category's scan confidence into `inventory.provenance`) and graph, adds the system's own components as nodes, and derives which dependencies carry a failure-relevant health condition | `synthesis` contract | all six `discovery` contracts, `topology` (components), `idmap.py`, `depgraph.py`, `health.py` |
+| `dependency-report` | Renders the `synthesis` contract into a human-readable document — inventory by category, health definitions, dependency graph, cycles, and assumptions, and states any scan confidence that is not `high` | `docs/dependencies.md` (`<run_dir>/dependencies.md` for a `--ref` run, or the file named by `--out`) | `synthesis` contract |
 | `project-profile` | Shortcut: one offline HTML profile of a project, chaining `stack`, `docs`, `journeys`, `topology`, then `project-report` (user-invoked only) | The four saved project contracts in a temp artifact directory, plus the HTML report | — (runs the skills it chains) |
 | `dependency-model` | Shortcut: the whole dependency model in one command, chaining `synthesize` then `dependency-report` (user-invoked only) | `synthesis` contract and the `dependency-report` document (`docs/dependencies.md` unless `--ref` or `--out`) | — (runs the skills it chains) |
 
 All six discovery skills emit the same `discovery` envelope with exactly one key
 under `categories` populated, so merging them is a key union rather than a
 transform. `synthesize` is the dependency half's orchestrator: it gathers all six
-contracts, merges them via `depgraph.py` into one inventory and graph — adding
+contracts, merges them via `depgraph.py` into one inventory and graph — carrying each category's scan confidence into `inventory.provenance` and adding
 one `component:<slug>` node per first-party component in the `topology`
 contract, so the system's own parts are health anchors without ever being
 inventory entries —
 reconciles any `related_ids` that `depgraph.py` reports as `unresolved`, and
 derives the health view with `health.py` — a deterministic pass over the
-merged graph and its resilience facts — in which the script fills `required_for`
+merged graph and its resilience facts, in which a dynamically loaded package
+(one with a recorded loading site) contributes a condition — with the script filling `required_for`
 from each service's `details.used_by` and `synthesize` may only add ids, while it
 also records the gaps the envelopes cannot — emitting the `synthesis` contract. `dependency-report` renders that contract into
-`docs/dependencies.md`, adding no facts of its own; a `--ref` run writes it to
+`docs/dependencies.md`, stating any scan confidence that is not `high` and adding no facts of its own; a `--ref` run writes it to
 the scan's run dir instead, so the checked-out tree is never touched, and `--out <file.md>` names the file explicitly.
 
 ### test-integration

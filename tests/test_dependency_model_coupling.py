@@ -275,6 +275,27 @@ class TestFailabilityRuleIsStated(unittest.TestCase):
         assert_phrase_in(self, "loading site", text)
 
 
+class TestSynthesizeTakesTheDynamicCondition(unittest.TestCase):
+    def test_synthesize_takes_the_dynamic_condition_from_the_script(self):
+        text = body(skill_path("synthesize")).lower()
+        assert_phrase_in(self, "`details.loading_sites`", text)
+        assert_phrase_in(self, "never add one by hand", text)
+        assert_phrase_not_in(self, "nothing in layer 1 today records one", text)
+
+    def test_report_scopes_package_confidence_to_loading_sites(self):
+        text = body(skill_path("dependency-report")).lower()
+        assert_phrase_in(self, "qualifies only its loading sites", text)
+        assert_phrase_in(self, "in place of the incomplete-list sentence", text)
+
+    def test_architecture_and_readme_mention_loading_sites(self):
+        arch = (REPO / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
+        row = next(line for line in arch.splitlines() if line.startswith("| `package` |"))
+        self.assertIn("`depscan.py` index", row)
+        readme = (REPO / "README.md").read_text(encoding="utf-8")
+        bullet = next(line for line in readme.splitlines() if line.startswith("- **package**"))
+        self.assertIn("dynamically", bullet)
+
+
 class TestRegistration(unittest.TestCase):
     def test_plugin_manifest_is_semver_and_named_for_its_directory(self):
         data = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
@@ -369,6 +390,58 @@ class TestSharedIdList(unittest.TestCase):
         self.assertNotIn("refining only `required_for`", arch)
         self.assertIn("used_by", arch)
         self.assertIn("ids.json", arch)
+
+
+class TestScanConfidenceIsCarriedAndStated(unittest.TestCase):
+    def test_scan_reading_skills_copy_scan_from_the_index(self):
+        for name in ("service", "config", "security", "platform", "network"):
+            with self.subTest(skill=name):
+                text = body(skill_path(name)).lower()
+                assert_phrase_in(self, "`scan_version`", text)
+                assert_phrase_in(self, "`coverage.confidence`", text)
+                assert_phrase_in(self, "copied unchanged", text)
+
+    def test_synthesize_carries_provenance_unchanged(self):
+        text = body(skill_path("synthesize")).lower()
+        assert_phrase_in(self, "`inventory.provenance`", text)
+        assert_phrase_in(self, "never raise a confidence", text)
+        assert_phrase_in(self, "invalid scan provenance", text)
+
+    def test_architecture_and_readme_mention_scan_confidence(self):
+        arch = (REPO / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
+        row = next(ln for ln in arch.splitlines() if ln.startswith("| `dependency-report` | Renders"))
+        self.assertIn("scan confidence", row)
+        self.assertIn("--out", row)
+        readme = (REPO / "README.md").read_text(encoding="utf-8")
+        bullet = next(ln for ln in readme.splitlines() if ln.startswith("- **dependency-report**"))
+        self.assertIn("scan confidence", bullet)
+
+    def test_report_states_non_high_confidence(self):
+        text = body(skill_path("dependency-report")).lower()
+        assert_phrase_in(self, "`inventory.provenance`", text)
+        assert_phrase_in(self, "not `high`", text)
+        assert_phrase_in(self, "not recorded", text)
+        assert_phrase_in(self, "never present a low-confidence result as settled", text)
+        assert_phrase_in(self, "none found", text)
+        assert_phrase_in(self, "a missing condition is not evidence that none exists", text)
+        assert_phrase_in(self, "the categories whose scan confidence is not `high`", text)
+
+
+class TestPackageRecordsLoadingSites(unittest.TestCase):
+    def test_package_skill_records_loading_sites_from_the_scan(self):
+        text = body(skill_path("package")).lower()
+        for needle in (
+            "`findings.dynamic_loads`",
+            "`details.loading_sites`",
+            "`path_class: first-party`",
+            "never invent",
+            "dynamic-loading-signatures.md",
+            "`scan_version`",
+            "`coverage.confidence`",
+        ):
+            with self.subTest(needle=needle):
+                assert_phrase_in(self, needle, text)
+        assert_phrase_not_in(self, "`scan: null`", text)
 
 
 if __name__ == "__main__":

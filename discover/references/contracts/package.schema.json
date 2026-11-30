@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "discover:package category",
-  "description": "Libraries the system ships with, catalogued by syft. Evidence is a file path, not file:line: syft reports file-level locations only.",
+  "description": "Libraries the system ships with, catalogued by syft. Evidence is a file path, not file:line: syft reports file-level locations only. details.loading_sites[].evidence is the one place this category carries file:line, because it comes from the shared source scan rather than from syft.",
   "type": "object",
   "required": ["status", "dependencies", "assumptions"],
   "properties": {
@@ -34,6 +34,24 @@
                 "type": "array",
                 "description": "Ids of other package dependencies this one requires, from syft's dependency-of relationships.",
                 "items": { "type": "string" }
+              },
+              "loading_sites": {
+                "type": "array",
+                "description": "Sites where first-party code loads this package at run time, from the shared scan's findings.dynamic_loads. An absent or empty list means no site was tied to this package, never that it is confirmed statically linked.",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["kind", "evidence"],
+                  "properties": {
+                    "kind": { "enum": ["dynamic-import", "native-library", "reflective-class", "jdbc-driver"] },
+                    "evidence": {
+                      "type": "array",
+                      "minItems": 1,
+                      "description": "file:line of each loading site.",
+                      "items": { "type": "string" }
+                    }
+                  }
+                }
               }
             }
           }

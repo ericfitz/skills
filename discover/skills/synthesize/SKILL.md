@@ -63,9 +63,15 @@ each skill by name and take its envelope.
    others on stderr, which goes in `assumptions[]`), the
    typed-edge graph with `depends_on` and `relates_to` edges and any cycles
    found, and a Mermaid
-   rendering. If it exits 2 because the envelopes disagree on `target` or
+   rendering. The `inventory` includes `provenance`: each category's scan
+   confidence, merged so the least confident envelope wins. It is taken
+   unchanged with the rest of `inventory` — never raise a confidence. If it
+   exits 2 because the envelopes disagree on `target` or
    `ref`, they came from different repos or branches: re-run discovery for
-   one of them instead of merging. Take `inventory`, `components` and `graph` unchanged into the contract.
+   one of them instead of merging. If it exits 2 with `invalid scan
+   provenance`, the named envelope's `scan` is malformed: correct it in the
+   saved envelope from `<run_dir>/depscan.json` (`scan_version`,
+   `coverage.confidence`) and re-run. Take `inventory`, `components` and `graph` unchanged into the contract.
    `mermaid` is a working-document extra the dependency-report skill consumes — it is
    deliberately not in the contract, so do not carry it forward.
 
@@ -111,7 +117,9 @@ each skill by name and take its envelope.
    from an anchor through other network paths only (an ingress fronting a
    listener) count as linked:
    - `kind`: `presence` when the subject must exist or resolve (a network
-     path, a credential, a config key being set, a managed cloud service);
+     path, a credential, a config key being set, a managed cloud service, a
+     dynamically loaded package, one whose `details.loading_sites` is
+     non-empty, citing each loading site's `file:line`);
      `bound` when a declared metric limit applies (the service's timeout —
      always emitted — and retry when declared, a platform cpu/memory/disk/gpu
      limit); `upstream_health` when the subject is another service whose own
@@ -122,9 +130,9 @@ each skill by name and take its envelope.
      declaration was found — it never means no bound is needed.** Whether an
      unbounded request-path dependency is a real gap is a judgment for a
      later layer, not this contract.
-   - Never a condition: packages — a bundled library self-excludes, and
-     layer 1 records no loading site for a dynamically loaded one —
-     `build` dependencies, and platform runtime versions, OS, and arch.
+   - Never a condition: a package with no loading site (a bundled library
+     self-excludes), `build` dependencies, and platform runtime versions, OS,
+     and arch.
    - `unattached` lists failable dependencies no anchor links to (remote
      config, unlinked network paths, credentials, resource limits). The
      contract keys health on an anchor id, so they have no entry.
@@ -138,17 +146,18 @@ each skill by name and take its envelope.
      condition — a `component:<slug>` id from `components[]`, an entry point,
      a consuming file — and never remove one. It records which callers need
      the condition met, never how important any of them are.
-   - Add a `presence` condition for a dynamically loaded package — a
-     reflectively resolved JDBC driver, an `importlib` plugin, a `dlopen`ed
-     `.so` — citing the `file:line` of its loading site, **only when one
-     appears in the evidence this skill can read**. Nothing in layer 1 today
-     records one; when none appears, record an assumption naming the gap.
+   - The script emits the `presence` condition for a dynamically loaded
+     package (one whose `details.loading_sites` is non-empty); never add one
+     by hand. When no package in the inventory carries a loading site, record
+     one assumption naming the gap: every package was treated as bundled
+     because no loading site was found or none could be tied to a package,
+     and a site the line-based patterns do not match is not ruled out.
    - Record one assumption naming the `unattached` ids (or their count by
      category) and that they carry no health entry because no discovery
      skill linked them to a service or a component.
 
-5. Carry every category's `status` through unchanged from the merged
-   inventory. A `failed` category stays `failed` — never flattened to an
+5. Carry every category's `status` and `inventory.provenance` through
+   unchanged from the merged inventory. A `failed` category stays `failed` — never flattened to an
    empty list, because that would assert absence where a scan merely broke.
 
 6. Emit the contract: `contract_version`, `target`, `ref` (from the
@@ -160,8 +169,8 @@ each skill by name and take its envelope.
    `inventory.categories.<cat>.assumptions` (most of them do); they stay
    there, unchanged and not copied up, and `dependency-report` reads both locations.
    Follow with a short prose summary: service and component
-   count, condition count by `kind`, and any category whose status is
-   `failed`.
+   count, condition count by `kind`, any category whose status is
+   `failed`, and every category whose scan confidence is not `high`.
 
 ## Rules
 

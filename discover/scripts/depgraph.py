@@ -26,7 +26,10 @@ Exit codes:
        or is otherwise malformed (e.g. a bare string instead of an object,
        or a category value that isn't a dict), or a topology component id
        cannot be built (the topology is not an object, a component lacks a
-       string `name`, a name slugs to empty, or two names collide)
+       string `name`, a name slugs to empty, or two names collide), or an
+       envelope's `scan` is present but malformed (not an object, its
+       `scan_version` is not a string, or its `confidence` is not high,
+       partial or low): "invalid scan provenance"
 """
 
 import json
@@ -34,7 +37,7 @@ import sys
 
 from depgraphlib.graph import InvalidDependencyError, dedupe_components, link_graph, role_conflicts
 from depgraphlib.ids import assign_ids
-from depgraphlib.merge import MixedProvenanceError, merge_envelopes
+from depgraphlib.merge import InvalidProvenanceError, MixedProvenanceError, merge_envelopes
 from depgraphlib.mermaid import to_mermaid
 from jsonargs import JsonErrorParser
 
@@ -80,6 +83,10 @@ def main(argv=None):
         graph, unresolved = link_graph(merged, components)
     except MixedProvenanceError as exc:
         json.dump({"error": str(exc)}, sys.stderr)
+        sys.stderr.write("\n")
+        return 2
+    except InvalidProvenanceError as exc:
+        json.dump({"error": f"invalid scan provenance: {exc}"}, sys.stderr)
         sys.stderr.write("\n")
         return 2
     except (InvalidDependencyError, TypeError, AttributeError, KeyError) as exc:

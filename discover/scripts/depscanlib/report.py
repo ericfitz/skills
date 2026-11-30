@@ -19,6 +19,7 @@ EMPTY_FINDINGS = (
     "secret_shaped_keys",
     "resource_limits",
     "resilience_calls",
+    "dynamic_loads",
     "k8s_network",
     "secret_refs",
 )

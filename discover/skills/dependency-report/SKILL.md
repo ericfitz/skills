@@ -45,7 +45,9 @@ path.
    itself is written after step 4's verification, not here:
    - **Provenance**, one line: the contract's `target`, and its `ref` name
      and commit when present, or "working tree" when absent — so a reader
-     can tell which branch the document describes.
+     can tell which branch the document describes. Add the scan confidence of
+     every category whose `inventory.provenance.<cat>.confidence` is not
+     `high` — `partial`, `low`, or not recorded.
    - **Components**: the system's own parts from `components[]` — id, name,
      role, evidence — or, when the list is absent or empty, that no
      topology was supplied so no component appears in the graph or health.
@@ -53,10 +55,17 @@ path.
    - **Inventory summary**, one subsection per category present in
      `inventory.categories`. For a category whose `status` is `discovered`,
      list its dependencies — name, lifecycle, evidence — or state plainly
-     that the list is empty. For a category whose `status` is
-     `not-applicable`, say the category does not apply to this project. For
-     a category whose `status` is `failed`, state that the scan for that
-     category failed and why, if the contract's assumptions say why — never
+     that the list is empty. A category whose confidence is not `high` opens
+     with the confidence and with the statement that the list may be
+     incomplete; an empty list from such a scan is "none found", never
+     "none". `package` is the exception: in place of the incomplete-list
+     sentence, say that a scan confidence that is not `high` qualifies only
+     its loading sites; the inventory itself is syft's and is not called
+     incomplete on that account. Still state the confidence value. For a
+     category whose `status` is `not-applicable`, say the category does not
+     apply to this project. For a category whose `status` is `failed`, state
+     that the scan for that category failed and why, if the contract's
+     assumptions say why — never
      describe a failed category's empty list as "no dependencies"; a failed
      scan and an empty result are different findings, and this document is
      the last place a reader can still tell them apart. For any of the six
@@ -72,7 +81,9 @@ path.
      historical) — and its `conditions[]`: `kind`, `subject_id`, `expectation` (or, when
      `expectation` is `null`, state plainly that no declaration was found —
      never that a bound is confirmed absent), `required_for`, and
-     `evidence`.
+     `evidence`. When any category's confidence is not `high`, state that
+     the conditions come from an inventory with those categories and that a
+     missing condition is not evidence that none exists.
    - **Dependency graph**: see step 3. Component nodes render in the
      `[[subroutine]]` shape; say so in a one-line legend.
    - **Cycles**: list each cycle detected in `graph.cycles`, or state there
@@ -137,7 +148,8 @@ path.
    one by default.
 
 6. Emit a short prose summary: the path the document was written to,
-   category count by status, component count, health entry
+   category count by status, the categories whose scan confidence is not
+   `high`, component count, health entry
    count, cycle count, and whether the graph was render-verified.
 
 ## Rules
@@ -149,6 +161,9 @@ path.
 - An empty `dependencies` list with `status: "discovered"` is a legitimate finding.
   A category whose `status` is `failed` is a different finding and must be
   stated as failed, never rendered as if it were an empty discovered list.
+- A missing `inventory.provenance`, a missing entry, or a `null` confidence is
+  not recorded, and is never read as `high`. Never present a low-confidence
+  result as settled.
 - The report is a rendering. It adds no facts the contract does not carry —
   no criticality, ranking, or blast radius judgment, and no health state
   beyond what `health[]` already states.

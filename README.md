@@ -139,15 +139,15 @@ destination is `<artifact_dir>/project-report.html`; `--out ~/Downloads/name.htm
 uses that exact location. Destination failures stop generation; browser-opening
 failures are reported separately after the report is saved.
 
-- **package** — Inventory the libraries the project ships with, across every ecosystem syft catalogues, with declared/locked/installed resolution and the dependency edges between them.
+- **package** — Inventory the libraries the project ships with, across every ecosystem syft catalogues, with declared/locked/installed resolution and the dependency edges between them, and record where first-party code loads a library dynamically.
 - **service** — Identify out-of-project services: databases, caches, queues, object stores, search engines, and APIs, with how each is brought up and what config points at it.
 - **config** — Enumerate the configuration the system must be supplied with: environment variables, files, flags, and remote config, with what reads each key and what default it declares.
 - **security** — Enumerate the secrets and permissions the system requires, recording what each credential is named and where it is read — never its value.
 - **platform** — Enumerate the declared OS and cloud resources: CPU, memory, disk, GPU, architecture, runtime versions, and managed services.
 - **network** — Enumerate the names, hosts, and ports that must resolve and connect, inbound and outbound, with how each name is expected to resolve.
-- **synthesize** — Gather the six discovery skills' output into one merged inventory and dependency graph, and derive which dependencies carry a failure-relevant health condition. Emits the `synthesis` contract.
+- **synthesize** — Gather the six discovery skills' output into one merged inventory and dependency graph (carrying each category's scan confidence into `inventory.provenance`), and derive which dependencies carry a failure-relevant health condition, including a condition for a dynamically loaded package. Emits the `synthesis` contract.
 - **dependency-model** — Shortcut: `/dependency-model` (Claude Code, when no other command has that name) or `/discover:dependency-model`; Codex: namespaced form only. Runs `synthesize`, then `dependency-report`, to build and render a system's whole dependency model in one command.
-- **dependency-report** — Render the `synthesis` contract into `docs/dependencies.md` (`<run_dir>/dependencies.md` for a `--ref` run, or the file named by `--out`): a human-readable inventory summary, health definitions, Mermaid dependency graph, cycles, and assumptions.
+- **dependency-report** — Render the `synthesis` contract into `docs/dependencies.md` (`<run_dir>/dependencies.md` for a `--ref` run, or the file named by `--out`): a human-readable inventory summary, health definitions, Mermaid dependency graph, cycles, and assumptions, stating any scan confidence that is not `high`.
 
 The dependency skills (`package`, `service`, `config`, `security`, `platform`, `network`, `synthesize`, `dependency-report`) are static and read-only: nothing is executed, resolved, or probed, because these
 skills run on a developer's machine or in CI rather than inside the environment

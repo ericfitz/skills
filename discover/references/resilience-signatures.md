@@ -10,6 +10,8 @@ Per D9 in the design spec, source-literal matching covers three ecosystems: Go,
 TypeScript/JavaScript, and Python. Every other ecosystem still gets full
 file-based coverage (compose, k8s, IaC, CI, `.env`) — only this source-literal
 layer is bounded to these three.
+`findings.dynamic_loads` is matched in its own language set, documented in
+`dynamic-loading-signatures.md`.
 
 ## Go
 
@@ -122,3 +124,6 @@ When a repository's primary language is outside this set, each affected skill
 records an assumption naming the language and what went unscanned, drawn from the
 scan's `coverage.skipped` field — so the gap is visible in the contract rather
 than silently read as "no resilience declared."
+
+`findings.dynamic_loads` is matched in its own language set, documented in
+`dynamic-loading-signatures.md`; this boundary does not apply to it.

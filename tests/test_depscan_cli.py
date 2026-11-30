@@ -18,6 +18,7 @@ REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "discover" / "scripts" / "depscan.py"
 
 FINDING_KEYS = [
+    "dynamic_loads",
     "env_refs",
     "host_port_literals",
     "k8s_network",
@@ -60,6 +61,14 @@ class TestBuildScan(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = build_repo(tmp, {"README.md": "# hi\n"})
             self.assertEqual(sorted(build_scan(root)["findings"]), FINDING_KEYS)
+
+    def test_dynamic_loads_carry_path_class(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = build_repo(tmp, {"app/plugins.py": "m = __import__(n)\n", "tests/test_x.py": "m = __import__(n)\n"})
+            loads = build_scan(root)["findings"]["dynamic_loads"]
+        self.assertEqual(
+            {r["file"]: r["path_class"] for r in loads}, {"app/plugins.py": "first-party", "tests/test_x.py": "test"}
+        )
 
     def test_exclusions_are_sorted_and_are_the_shared_source_of_truth(self):
         """The package skill passes these to syft --exclude; the file-scanning

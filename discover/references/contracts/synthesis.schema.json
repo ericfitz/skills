@@ -50,6 +50,19 @@
             "security": { "$ref": "security.schema.json" },
             "service": { "$ref": "service.schema.json" }
           }
+        },
+        "provenance": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Scan confidence per category, carried from each discovery envelope's scan.confidence by depgraph.py. When several envelopes populate one category the least confident value wins, in the order low, partial, null, high -- so high survives only when every envelope stated high. null means at least one envelope stated no confidence for the category and none stated low or partial. An absent entry, or an absent provenance object, means not recorded; a consumer must never read either as high.",
+          "properties": {
+            "config": { "type": "object", "additionalProperties": false, "required": ["confidence"], "properties": { "confidence": { "enum": ["high", "partial", "low", null] } } },
+            "network": { "type": "object", "additionalProperties": false, "required": ["confidence"], "properties": { "confidence": { "enum": ["high", "partial", "low", null] } } },
+            "package": { "type": "object", "additionalProperties": false, "required": ["confidence"], "properties": { "confidence": { "enum": ["high", "partial", "low", null] } } },
+            "platform": { "type": "object", "additionalProperties": false, "required": ["confidence"], "properties": { "confidence": { "enum": ["high", "partial", "low", null] } } },
+            "security": { "type": "object", "additionalProperties": false, "required": ["confidence"], "properties": { "confidence": { "enum": ["high", "partial", "low", null] } } },
+            "service": { "type": "object", "additionalProperties": false, "required": ["confidence"], "properties": { "confidence": { "enum": ["high", "partial", "low", null] } } }
+          }
         }
       }
     },
