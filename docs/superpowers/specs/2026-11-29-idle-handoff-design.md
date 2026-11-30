@@ -54,6 +54,9 @@ hooks from a `--settings` file; scripts and logs in the session scratchpad, not 
    Claude Code drops to 5m in usage overage (docs, `prompt-caching` page).
 6. `agentbus stop-hook` already runs on Stop and reads `stop_hook_active`, so that field is
    not a reliable signal that *this* trigger caused the continuation.
+7. A 660 s sleeper under `timeout: 3000` fired and woke the session, so the timeout holds
+   past the 600 s default. A new Stop does not stop an older sleeper: both ran at once. When
+   the session exited, every running sleeper got SIGTERM and none was left running.
 8. Headless `claude -p` waits for a running `asyncRewake` hook and runs the woken turn
    before exiting (a 20 s sleeper made a `-p` run take 30 s and add a reply). Its hooks see
    `CLAUDE_CODE_ENTRYPOINT=sdk-cli` and `CLAUDE_CODE_SESSION_ATTENDED=0`; an interactive
@@ -63,15 +66,12 @@ hooks from a `--settings` file; scripts and logs in the session scratchpad, not 
    fields. A grok started from a Claude Code terminal inherits that terminal's `CLAUDE*`
    variables (including `CLAUDE_CODE_ENTRYPOINT=cli` and a foreign `CLAUDE_PID`), so the
    `CLAUDE*` variables alone do not prove the harness.
+10. Subagents end with `SubagentStop`, not `Stop` (docs), so the `Stop` hook sees only the
+    main conversation.
 11. A wake turn (the `asyncRewake` exit 2, and any other background-task notification)
     fires `UserPromptSubmit` as well, with a `prompt` that starts with `<task-notification>`.
     The live check showed this: a `cancel` on that prompt cleared `fired` and the session
     re-fired every 24 s.
-10. Subagents end with `SubagentStop`, not `Stop` (docs), so the `Stop` hook sees only the
-    main conversation.
-7. A 660 s sleeper under `timeout: 3000` fired and woke the session, so the timeout holds
-   past the 600 s default. A new Stop does not stop an older sleeper: both ran at once. When
-   the session exited, every running sleeper got SIGTERM and none was left running.
 
 From documentation (not exercised here):
 
