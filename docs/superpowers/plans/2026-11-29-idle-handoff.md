@@ -16,7 +16,7 @@
 - `session_id` must match `[A-Za-z0-9_-]+`, or the script does nothing.
 - An unknown subcommand, an unknown `--harness` value, or a missing `--harness` value means do nothing and exit 0.
 - Only `--harness claude` is implemented. Codex, grok and agy are issues #118, #119 and #120.
-- State directory: `${XDG_STATE_HOME:-$HOME/.local/state}/session-plugin/idle/<session_id>/`. Files: `armed` (`<token> <deadline-epoch>`), `fired`, `cancelled-at` (epoch).
+- State directory: `${XDG_STATE_HOME:-$HOME/.local/state}/session-plugin/idle/<session_id>/`. Files: `armed` (`<token> <deadline-epoch>`), `fired`, `canceled-at` (epoch).
 - Defaults, each overridable by env for tests and the live check:
   - `SESSION_IDLE_TTL_1H=3600` (TTL used when the 1h bucket is seen)
   - `SESSION_IDLE_FACTOR=0.8`
@@ -31,7 +31,7 @@
 
 ## Review Focus
 
-1. **A user types while `arm` is still reading the transcript.** `cancel` has run, so the late `arm` must not arm. This is `cancelled-at` versus the hook's start time. Test: Task 1, `race_cancel_during_transcript_wait`.
+1. **A user types while `arm` is still reading the transcript.** `cancel` has run, so the late `arm` must not arm. This is `canceled-at` versus the hook's start time. Test: Task 1, `race_cancel_during_transcript_wait`.
 2. **Laptop sleep past the deadline.** The sleeper must use wall-clock time and fire on its first slice after waking. Test: Task 1, `wallclock_jump` (fake the clock with a deadline already in the past).
 3. **Transcript lines that are huge or not JSON, or a missing transcript.** No crash, no arm. Test: Task 1, `transcript_garbage`.
 4. **Two sleepers alive at once** (verified: the harness does not stop the older one). Only the newest may fire. Test: Task 1, `supersede`.
@@ -59,17 +59,17 @@ Behavior, from spec "Core", steps 1 to 6:
   5. Record `start=$(date +%s)`.
   6. Read the bucket: walk the transcript JSONL backward to the newest `type=="assistant"` entry whose `message.usage.cache_creation` has a nonzero `ephemeral_1h_input_tokens` (→ 1h) or `ephemeral_5m_input_tokens` (→ 5m). Retry once per second for up to `SESSION_IDLE_TRANSCRIPT_WAIT`.
   7. Exit unless the bucket is 1h.
-  8. Exit if `cancelled-at` ≥ `start`.
+  8. Exit if `canceled-at` ≥ `start`.
   9. Atomically write `armed` with a random token and `deadline = start + int(TTL × FACTOR)`.
   10. Loop: sleep `SESSION_IDLE_SLICE`. Exit 0 if the dir is gone or `armed` no longer has this token. When `now ≥ deadline` and the token still matches, write `fired`, remove `armed`, print the wake prompt to stderr and exit 2.
-- **`cancel`** uses builtins only, with no python3: `mkdir -p` the dir, write `$(date +%s)` to `cancelled-at`, and remove `armed` and `fired`.
+- **`cancel`** uses builtins only, with no python3: `mkdir -p` the dir, write `$(date +%s)` to `canceled-at`, and remove `armed` and `fired`.
 - **`end`**: `rm -rf` the session dir.
 
 - [ ] **Step 1: Write the failing pytest cases** in `TestIdleHandoff` (`tests/test_session_scripts.py`). Each runs the script with `XDG_STATE_HOME` set to a temp dir, and with `SESSION_IDLE_SLICE=1`, `SESSION_IDLE_TTL_1H=3`, `SESSION_IDLE_TRANSCRIPT_WAIT=1`, so the deadline is 2 s. Each passes the guard by spawning `bash <script>` directly from pytest with `CLAUDE_PID=str(os.getpid())` and `CLAUDE_CODE_ENTRYPOINT=cli` in the env, and with every `GROK_*` variable removed. `$PPID` in the script is then the pytest process. Transcript fixtures are written as JSONL in the temp dir. Required cases and assertions:
   - `fires_once_on_1h`: rc == 2; stderr contains `Invoke the session:handoff skill now (Skill tool)` and `about 0 minutes`; `fired` exists; `armed` absent. A second `arm` exits 0 immediately (under 1 s) with empty stderr.
   - `no_arm_on_5m` / `no_arm_unknown_bucket` / `transcript_garbage` (a non-JSON line, a 1 MB line, a missing file): rc == 0, no `armed`, no stderr.
   - `bucket_from_newest_nonzero`: the last assistant entry has all-zero `cache_creation` and an earlier one has 1h tokens; the script fires.
-  - `cancel_stops_sleeper`: start `arm`, run `cancel` after 0.5 s; `arm` exits 0, no `fired`, `cancelled-at` exists.
+  - `cancel_stops_sleeper`: start `arm`, run `cancel` after 0.5 s; `arm` exits 0, no `fired`, `canceled-at` exists.
   - `race_cancel_during_transcript_wait`: the transcript appears only after 1.5 s (`SESSION_IDLE_TRANSCRIPT_WAIT=3`), and `cancel` runs at 0.5 s; rc == 0 and `armed` never written.
   - `supersede`: start arm A, then arm B 0.5 s later; A exits 0 without stderr; B exits 2.
   - `end_mid_sleep`: start `arm`, run `end` at 0.5 s; rc == 0, no stderr, dir gone.
@@ -77,7 +77,7 @@ Behavior, from spec "Core", steps 1 to 6:
   - `cancel_clears_fired`: after a fire, `cancel`, then `arm` arms and fires again.
   - `guard_rejects`: with `GROK_HOOK_EVENT=stop` set; with `CLAUDE_CODE_ENTRYPOINT=sdk-cli`; with `CLAUDE_PID` not equal to the parent. Each gives rc == 0 in under 1 s, with no state dir created.
   - `rejects_bad_input`: an unsafe `session_id` (`../x`), an integer `session_id`, a JSON array, non-JSON, empty stdin, the unknown subcommand `frob`, and `--harness codex` or no `--harness`. Each gives rc == 0, no stdout, no stderr, nothing outside the temp dir.
-  - `cancel_without_python`: `cancel` with `PATH` restricted to bash, mkdir, date, rm and cat symlinks (the pattern in `apply-title.sh` self-test case l) works and writes `cancelled-at`.
+  - `cancel_without_python`: `cancel` with `PATH` restricted to bash, mkdir, date, rm and cat symlinks (the pattern in `apply-title.sh` self-test case l) works and writes `canceled-at`.
   - `prunes_old_state`: a sibling session dir with mtime 8 days old is removed by `arm`; one 1 day old is kept.
 
 - [ ] **Step 2: Run them and confirm they fail.** Run `uv run pytest -q tests/test_session_scripts.py -k IdleHandoff`. Expected: FAIL, because the script does not exist.

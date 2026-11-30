@@ -1,6 +1,6 @@
 # Idle handoff trigger: design
 
-Date: 2026-11-29. Status: awaiting approval.
+Date: 2026-11-29. Status: approved 2026-11-29; amended during implementation (facts 8-11, cancel, step 6).
 
 ## Intent
 
@@ -125,7 +125,7 @@ State lives in `${XDG_STATE_HOME:-~/.local/state}/session-plugin/idle/<session_i
 3. Find the cache bucket: walk the transcript backward to the newest assistant entry with
    nonzero `cache_creation`. Retry for up to 10 s, because the transcript is written
    asynchronously. 1h gives a TTL of 3600 s. 5m, or unknown, exits 0 without arming.
-4. Unless `cancel` ran after this hook started (it records the time in `cancelled-at`), write
+4. Unless `cancel` ran after this hook started (it records the time in `canceled-at`), write
    `armed` atomically (temp file plus `mv`). It holds a fresh random token and the deadline
    `hook start + 0.8 × TTL` (2880 s for 1h). Stop fires right after the last model call, so
    the hook's start time is the cache's start.
@@ -134,18 +134,22 @@ State lives in `${XDG_STATE_HOME:-~/.local/state}/session-plugin/idle/<session_i
    clock to the deadline, not slice counts, so laptop sleep cannot stretch the wait. A
    machine that wakes past the deadline fires on its first slice (builder call: the user is
    away, and recording state is still worth one turn even if the cache is already gone).
-6. At the deadline, if `armed` still holds this token: create `fired`, remove `armed`, and
-   deliver through the adapter.
+6. At the deadline, if `armed` still holds this token and the transcript has not been
+   modified since `hook start + 10 s`: create `fired`, remove `armed`, and deliver through the
+   adapter. A newer transcript means the session is working; that covers a Stop that another
+   hook blocked, such as `agentbus stop-hook`, which continues the turn without a prompt. In
+   that case the sleeper exits 0, and the turn's own Stop arms a fresh timer. The 10 s slack
+   covers the entries Claude Code writes just after Stop.
 
 The 0.8 factor and the slice length are script constants, and the self-test overrides them
 through environment variables (for example a 30 s TTL stand-in).
 
-**cancel** (user prompt submitted): a prompt whose text starts with `<task-notification>` is
-harness-injected, not typed by the user (fact 11), so `cancel` ignores it. The wake turn's own
-Stop then supersedes the timer, or finds `fired`. For any other prompt, remove `armed` and `fired`, and write the current time to
-`cancelled-at`. This closes the race where an `arm` still reading the transcript would arm
-after the user has already typed. Builtins only, no python3, so it stays fast on every
-prompt.
+**cancel** (any prompt submitted): remove `armed` and write the current time to `canceled-at`,
+so no timer from before this prompt can fire during the turn it starts. This also closes the
+race where an `arm` still reading the transcript would arm after the prompt. A prompt whose
+text starts with `<task-notification>` is harness-injected, not typed by the user (fact 11),
+so it keeps `fired`; any other prompt also removes `fired`. Builtins only, no python3, so it
+stays fast on every prompt.
 
 **end** (session end, where the harness has one): remove the session's state directory.
 Running sleepers see the directory gone on their next slice and exit.
