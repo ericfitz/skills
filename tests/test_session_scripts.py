@@ -2,12 +2,14 @@
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -192,9 +194,32 @@ class TestSessionSkills(unittest.TestCase):
 IDLE_SCRIPT = PLUGIN / "scripts" / "idle-handoff.sh"
 
 
-def _usage_line(h1=0, m5=0):
+def _usage_line(h1=0, m5=0, ts=None):
     cc = {"ephemeral_1h_input_tokens": h1, "ephemeral_5m_input_tokens": m5}
-    return json.dumps({"type": "assistant", "message": {"usage": {"cache_creation": cc}}}) + "\n"
+    entry = {"type": "assistant", "message": {"usage": {"cache_creation": cc}}}
+    if ts is not None:
+        entry["timestamp"] = ts
+    return json.dumps(entry) + "\n"
+
+
+def _iso(offset=0.0):
+    """ISO-8601 UTC timestamp, offset seconds from now."""
+    t = datetime.now(UTC) + timedelta(seconds=offset)
+    return t.strftime("%Y-%m-%dT%H:%M:%S.") + f"{t.microsecond // 1000:03d}Z"
+
+
+def _poll(cond, timeout=5.0, step=0.02):
+    """Poll cond() until it is truthy or the deadline passes; return its last value."""
+    deadline = time.monotonic() + timeout
+    while True:
+        value = cond()
+        if value or time.monotonic() >= deadline:
+            return value
+        time.sleep(step)
+
+
+def _which(tool):
+    return subprocess.run(["bash", "-c", f"command -v {tool}"], capture_output=True, text=True).stdout.strip()
 
 
 class TestIdleHandoff(unittest.TestCase):
@@ -265,12 +290,16 @@ class TestIdleHandoff(unittest.TestCase):
 
     def wait_armed(self, sid="s1", timeout=5.0):
         """Poll until the sleeper has written armed (python3 latency varies by machine)."""
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if (self.sdir(sid) / "armed").exists():
-                return
-            time.sleep(0.05)
-        self.fail("armed was never written")
+        if not _poll(lambda: (self.sdir(sid) / "armed").exists(), timeout):
+            self.fail("armed was never written")
+
+    def wait_dir(self, sid="s1", timeout=5.0):
+        if not _poll(lambda: self.sdir(sid).is_dir(), timeout):
+            self.fail("state dir was never created")
+
+    def armed_deadline(self, sid="s1"):
+        self.wait_armed(sid)
+        return int((self.sdir(sid) / "armed").read_text().split()[1])
 
     def test_fires_once_on_1h(self):
         rc, out, err = self.arm()
@@ -281,6 +310,8 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertIn("expires in about 0 minutes. The user is away.", err)
         self.assertTrue((self.sdir() / "fired").exists())
         self.assertFalse((self.sdir() / "armed").exists())
+        delivered = (self.sdir() / "delivered").read_text().strip()
+        self.assertLessEqual(abs(int(delivered) - time.time()), 5)
         t0 = time.monotonic()
         rc, out, err = self.arm()
         self.assertEqual((rc, out, err), (0, "", ""))
@@ -328,9 +359,8 @@ class TestIdleHandoff(unittest.TestCase):
         late = self.tmp / "late.jsonl"
         env = self.env(SESSION_IDLE_TRANSCRIPT_WAIT="3")
         p = self.start("arm", {"session_id": "s1", "transcript_path": str(late)}, env=env)
-        time.sleep(0.5)
+        self.wait_dir()
         self.assertEqual(self.run_hook("cancel")[0], 0)
-        time.sleep(1.0)
         late.write_text(_usage_line(h1=100))
         rc, out, err = self.finish(p)
         self.assertEqual((rc, out, err), (0, "", ""))
@@ -377,6 +407,7 @@ class TestIdleHandoff(unittest.TestCase):
 
     def test_cancel_clears_fired(self):
         self.assertEqual(self.arm()[0], 2)
+        (self.sdir() / "delivered").write_text(f"{int(time.time()) - 600}\n")
         self.assertEqual(self.run_hook("cancel")[0], 0)
         self.assertFalse((self.sdir() / "fired").exists())
         self.assertEqual(self.arm()[0], 2)
@@ -412,8 +443,8 @@ class TestIdleHandoff(unittest.TestCase):
         env = self.env(SESSION_IDLE_ACTIVITY_SLACK="0.3")
         p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
         self.wait_armed()
-        time.sleep(0.6)
-        self.tx.write_text(_usage_line(h1=100) + _usage_line(h1=100))
+        with self.tx.open("a") as f:
+            f.write(_usage_line(h1=100, ts=_iso(2)))
         self.assertEqual(self.finish(p), (0, "", ""))
         self.assertFalse((self.sdir() / "fired").exists())
 
@@ -427,8 +458,8 @@ class TestIdleHandoff(unittest.TestCase):
     def test_zero_slice_is_rejected(self):
         env = self.env(SESSION_IDLE_SLICE="0")
         p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
-        time.sleep(4)
-        still_running = p.poll() is None
+        # TTL 3 gives a 2 s deadline: a spinning or exited sleeper shows within 3.5 s
+        still_running = not _poll(lambda: p.poll() is not None, 3.5)
         p.kill()
         p.wait()
         self.assertTrue(still_running, "SLICE=0 must fall back to the default, not spin")
@@ -508,6 +539,243 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertEqual(self.arm(), (0, "", ""))
         self.assertFalse(old.exists())
         self.assertTrue(recent.exists())
+
+    # ---- hardening (issue #121) ----
+
+    def _cancel(self, prompt, sid="s1"):
+        return self.run_hook("cancel", payload={"session_id": sid, "prompt": prompt})
+
+    def _fire_state(self, delivered_age=None):
+        d = self.sdir()
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "fired").write_text("")
+        if delivered_age is not None:
+            (d / "delivered").write_text(f"{int(time.time()) - delivered_age}\n")
+
+    def test_fresh_delivered_marker_keeps_fired(self):
+        self._fire_state(delivered_age=5)
+        self.assertEqual(self._cancel("hello there"), (0, "", ""))
+        self.assertTrue((self.sdir() / "fired").exists())
+        self.assertFalse((self.sdir() / "delivered").exists())
+        self.assertTrue((self.sdir() / "canceled-at").exists())
+
+    def test_stale_delivered_marker_does_not_keep_fired(self):
+        self._fire_state(delivered_age=300)
+        self.assertEqual(self._cancel("hello there"), (0, "", ""))
+        self.assertFalse((self.sdir() / "fired").exists())
+        self.assertFalse((self.sdir() / "delivered").exists())
+
+    def test_garbage_delivered_marker_does_not_keep_fired(self):
+        self._fire_state()
+        (self.sdir() / "delivered").write_text("soon\n")
+        self.assertEqual(self._cancel("hello there"), (0, "", ""))
+        self.assertFalse((self.sdir() / "fired").exists())
+
+    def test_cancel_removes_delivered_even_without_fired(self):
+        self.sdir().mkdir(parents=True)
+        (self.sdir() / "delivered").write_text(f"{int(time.time())}\n")
+        self.assertEqual(self._cancel("hi"), (0, "", ""))
+        self.assertFalse((self.sdir() / "delivered").exists())
+
+    def test_delivered_wake_turn_keeps_fired_end_to_end(self):
+        self.assertEqual(self.arm()[0], 2)
+        self.assertEqual(self._cancel("some future wake prefix"), (0, "", ""))
+        t0 = time.monotonic()
+        self.assertEqual(self.arm(), (0, "", ""))
+        self.assertLess(time.monotonic() - t0, 1)
+
+    def test_cross_session_message_keeps_fired(self):
+        self._fire_state()
+        msg = '{"session_id":"s1","prompt":"<cross-session-message from=\\"a\\" from-name=\\"b\\">hi"}'
+        self.assertEqual(self.run_hook("cancel", payload=msg), (0, "", ""))
+        self.assertTrue((self.sdir() / "fired").exists())
+        mention = '{"session_id":"s1","prompt":"see <cross-session-message in text"}'
+        self.assertEqual(self.run_hook("cancel", payload=mention), (0, "", ""))
+        self.assertFalse((self.sdir() / "fired").exists())
+
+    def test_end_during_transcript_wait(self):
+        late = self.tmp / "late.jsonl"
+        env = self.env(SESSION_IDLE_TRANSCRIPT_WAIT="5")
+        p = self.start("arm", {"session_id": "s1", "transcript_path": str(late)}, env=env)
+        self.wait_dir()
+        self.assertEqual(self.run_hook("end")[0], 0)
+        self.assertFalse(self.sdir().exists())
+        late.write_text(_usage_line(h1=100))
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertFalse(self.sdir().exists())
+
+    def test_cancel_racing_fired_write(self):
+        # A date shim stands in for a cancel landing after the final token check: when the
+        # deadline reading is taken it removes armed, as cancel would. The sleeper has
+        # already passed its token check, writes fired, and must notice and undo it.
+        shim = self.tmp / "shim"
+        shim.mkdir()
+        armed = self.sdir() / "armed"
+        (shim / "date").write_text(
+            "#!/bin/bash\n"
+            f'out=$({_which("date")} "$@")\n'
+            'printf "%s\\n" "$out"\n'
+            f"if [[ $1 == +%s && -e {armed} ]]; then\n"
+            f"  read -r tok dl <{armed}\n"
+            f"  ((out >= dl)) && rm -f {armed}\n"
+            "fi\n"
+        )
+        (shim / "date").chmod(0o755)
+        env = self.env(PATH=f"{shim}{os.pathsep}{os.environ['PATH']}")
+        self.assertEqual(self.arm(env=env), (0, "", ""))
+        self.assertFalse((self.sdir() / "fired").exists())
+        self.assertFalse((self.sdir() / "delivered").exists())
+        self.assertFalse(armed.exists())
+
+    def test_probe_reads_only_the_tail(self):
+        junk = "x" * (5 * 1024 * 1024) + "\n"
+        # newest-first bucket lives in the last 4 MiB: still arms, garbage before it ignored
+        tail = self.tmp / "tail.jsonl"
+        tail.write_text("not json\n" + junk + _usage_line(h1=100))
+        rc, _, err = self.arm(sid="tail", tx=tail)
+        self.assertEqual(rc, 2, err)
+        # a bucket entry only in the first bytes, older than the window, is not seen
+        head = self.tmp / "head.jsonl"
+        head.write_text(_usage_line(h1=100) + junk)
+        self.assertEqual(self.arm(sid="head", tx=head), (0, "", ""))
+        self.assertFalse((self.sdir("head") / "armed").exists())
+        # a transcript just under the window is read whole
+        small = self.tmp / "small.jsonl"
+        small.write_text(_usage_line(h1=100) + "y" * (3 * 1024 * 1024) + "\n")
+        self.assertEqual(self.arm(sid="small", tx=small)[0], 2)
+
+    def test_non_turn_entry_does_not_suppress_fire(self):
+        env = self.env(SESSION_IDLE_ACTIVITY_SLACK="0.3")
+        p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
+        self.wait_armed()
+        with self.tx.open("a") as f:
+            f.write(json.dumps({"type": "queue-operation", "timestamp": _iso(2)}) + "\n")
+            f.write(json.dumps({"type": "ai-title", "timestamp": _iso(2)}) + "\n")
+        rc, _, err = self.finish(p)
+        self.assertEqual(rc, 2, err)
+
+    def test_user_entry_after_slack_suppresses_fire(self):
+        env = self.env(SESSION_IDLE_ACTIVITY_SLACK="0.3")
+        p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
+        self.wait_armed()
+        with self.tx.open("a") as f:
+            f.write(json.dumps({"type": "user", "timestamp": _iso(2)}) + "\n")
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertFalse((self.sdir() / "fired").exists())
+
+    def test_old_and_unparseable_timestamps_are_not_activity(self):
+        env = self.env(SESSION_IDLE_ACTIVITY_SLACK="0.3")
+        p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
+        self.wait_armed()
+        with self.tx.open("a") as f:
+            f.write(json.dumps({"type": "user", "timestamp": _iso(-3600)}) + "\n")
+            f.write(json.dumps({"type": "user", "timestamp": "yesterday-ish"}) + "\n")
+            f.write(json.dumps({"type": "assistant", "timestamp": 12345}) + "\n")
+            f.write(json.dumps({"type": "user"}) + "\n")
+        rc, _, err = self.finish(p)
+        self.assertEqual(rc, 2, err)
+
+    def test_activity_slack_covers_late_entries(self):
+        # Entries stamped within the slack of the hook start are the finished turn's own
+        env = self.env(SESSION_IDLE_ACTIVITY_SLACK="30")
+        p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
+        self.wait_armed()
+        with self.tx.open("a") as f:
+            f.write(json.dumps({"type": "assistant", "timestamp": _iso(5)}) + "\n")
+        rc, _, err = self.finish(p)
+        self.assertEqual(rc, 2, err)
+
+    def test_activity_check_falls_back_to_mtime_without_python(self):
+        # The probe's python3 call works; the later activity check's python3 call fails.
+        shim = self.tmp / "shim"
+        shim.mkdir()
+        counter = self.tmp / "py-calls"
+        (shim / "python3").write_text(
+            f'#!/bin/bash\nif [[ -e {counter} ]]; then exit 127; fi\n: >{counter}\nexec {sys.executable} "$@"\n'
+        )
+        (shim / "python3").chmod(0o755)
+        env = self.env(PATH=f"{shim}{os.pathsep}{os.environ['PATH']}", SESSION_IDLE_ACTIVITY_SLACK="0")
+        p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
+        self.wait_armed()
+        # a non-turn write: only the mtime fallback counts it as activity
+        with self.tx.open("a") as f:
+            f.write(json.dumps({"type": "queue-operation", "timestamp": _iso(2)}) + "\n")
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertFalse((self.sdir() / "fired").exists())
+
+    def test_activity_fallback_fires_when_transcript_untouched(self):
+        shim = self.tmp / "shim"
+        shim.mkdir()
+        counter = self.tmp / "py-calls"
+        (shim / "python3").write_text(
+            f'#!/bin/bash\nif [[ -e {counter} ]]; then exit 127; fi\n: >{counter}\nexec {sys.executable} "$@"\n'
+        )
+        (shim / "python3").chmod(0o755)
+        env = self.env(PATH=f"{shim}{os.pathsep}{os.environ['PATH']}")
+        rc, _, err = self.arm(env=env)
+        self.assertEqual(rc, 2, err)
+
+    def test_factor_is_clamped_to_point_nine(self):
+        for factor, expect in (("0.99", 900), ("5", 900), ("0.5", 500), ("abc", 800)):
+            with self.subTest(factor=factor):
+                sid = "f" + factor.replace(".", "_")
+                env = self.env(SESSION_IDLE_TTL_1H="1000", SESSION_IDLE_FACTOR=factor, SESSION_IDLE_SLICE="30")
+                p = self.start("arm", {"session_id": sid, "transcript_path": str(self.tx)}, env=env)
+                left = self.armed_deadline(sid) - time.time()
+                p.kill()
+                p.wait()
+                self.assertLessEqual(left, expect + 0.5)
+                self.assertGreater(left, expect - 5)
+
+    def test_invalid_ttl_falls_back_to_default(self):
+        env = self.env(SESSION_IDLE_TTL_1H="abc", SESSION_IDLE_SLICE="30")
+        p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
+        left = self.armed_deadline() - time.time()
+        p.kill()
+        p.wait()
+        self.assertGreater(left, 2870)
+        self.assertLessEqual(left, 2880.5)
+
+    def test_invalid_slice_falls_back_to_default(self):
+        env = self.env(SESSION_IDLE_SLICE="abc")
+        p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
+        # a 30 s slice sleeps well past the 2 s deadline
+        self.assertFalse(_poll(lambda: p.poll() is not None, 3.5))
+        p.kill()
+        p.wait()
+
+    def test_invalid_transcript_wait_falls_back_to_default(self):
+        late = self.tmp / "late.jsonl"
+        env = self.env(SESSION_IDLE_TRANSCRIPT_WAIT="abc")
+        p = self.start("arm", {"session_id": "s1", "transcript_path": str(late)}, env=env)
+        self.wait_dir()
+        _poll(lambda: False, 1.5)  # past the 1 s stand-in wait; the default of 10 s is still open
+        late.write_text(_usage_line(h1=100))
+        rc, _, err = self.finish(p)
+        self.assertEqual(rc, 2, err)
+
+    def test_invalid_activity_slack_falls_back_to_default(self):
+        env = self.env(SESSION_IDLE_ACTIVITY_SLACK="abc")
+        p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
+        self.wait_armed()
+        with self.tx.open("a") as f:
+            f.write(json.dumps({"type": "user", "timestamp": _iso(5)}) + "\n")
+        rc, _, err = self.finish(p)
+        self.assertEqual(rc, 2, err)  # inside the default 10 s slack
+
+    def test_arm_without_perl(self):
+        bindir = self.tmp / "noperl"
+        bindir.mkdir()
+        for tool in ("bash", "sleep", "date", "mkdir", "rm", "mv", "find", "awk", "cat"):
+            (bindir / tool).symlink_to(_which(tool))
+        (bindir / "python3").write_text(f'#!/bin/bash\nexec {sys.executable} "$@"\n')
+        (bindir / "python3").chmod(0o755)
+        self.assertIsNone(shutil.which("perl", path=str(bindir)))
+        env = self.env(PATH=str(bindir))
+        rc, _, err = self.finish(
+            self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env, bash=str(bindir / "bash"))
+        )
+        self.assertEqual(rc, 2, err)
 
 
 if __name__ == "__main__":
