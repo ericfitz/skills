@@ -34,7 +34,9 @@ lands in a dead or different process; re-firing every cycle; slowing every promp
   every entry runs under both; each mode's guard must reject the other harness fast, before
   reading stdin. The Claude guard already rejects Codex (`CLAUDE_PID` is not the parent).
 - **Codex guard.** The hook's parent process is the interactive Codex TUI: its command is the
-  `codex` program and its arguments do not run the `exec` subcommand. Environment variables
+  `codex` program and no word in its arguments is one of `exec`, `e`, `review`, `app-server`, `exec-server`,
+  `remote-control`, `cloud`, `sandbox`, `debug` or `mcp`. Under `--harness codex` the deadline offset
+  is clamped to 2900 s, below the 3000 s Codex hook timeout. Environment variables
   are not used: Codex sets no `CODEX_*` variable for hooks, and a Codex started from a Claude
   terminal inherits `CLAUDE_*`. Applies to arm, cancel and end.
 - **Timing.** No cache-bucket probe: arm always uses `SESSION_IDLE_TTL_1H` (3600) ×

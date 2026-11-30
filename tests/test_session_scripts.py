@@ -565,6 +565,21 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertEqual((rc, out, err), (0, "", ""))
         self.assertFalse(self.sdir().exists())
 
+    def test_codex_guard_rejects_non_tui_subcommands(self):
+        for word in ("app-server", "e", "review", "exec-server", "remote-control", "cloud", "sandbox", "debug", "mcp"):
+            with self.subTest(word=word):
+                rc, out, err = self.fake_codex("cancel", {"session_id": "s1"}, extra=word)
+                self.assertEqual((rc, out, err), (0, "", ""))
+                self.assertFalse(self.sdir().exists())
+
+    def test_codex_deadline_clamped_below_hook_timeout(self):
+        before = int(time.time())
+        env = self.codex_env(SESSION_IDLE_TTL_1H="10000", SESSION_IDLE_FACTOR="0.9")
+        self.fake_codex_start("arm", self.codex_payload(), env=env)
+        deadline = self.armed_deadline()
+        self.assertLessEqual(deadline, int(time.time()) + 2900)
+        self.assertGreaterEqual(deadline, before + 2900 - 1)
+
     def test_codex_guard_rejects_non_codex_parent(self):
         for sub in ("arm", "cancel", "end"):
             with self.subTest(sub=sub):

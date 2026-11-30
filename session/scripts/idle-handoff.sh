@@ -123,7 +123,8 @@ arm_guard() {
 # codex_tui_pid: print the PID of the interactive Codex TUI and return 0, else return 1 and
 # print nothing. Codex runs hooks through at most one shell, so start at $PPID and step over
 # one sh/bash/zsh/dash. Accept a process whose comm basename is exactly codex and whose args
-# have no word equal to exec (codex exec is non-interactive).
+# have no word equal to a non-TUI subcommand (exec, e, review, app-server, exec-server,
+# remote-control, cloud, sandbox, debug, mcp).
 codex_tui_pid() {
   local p=$PPID c a w ws
   c=$(ps -o comm= -p "$p" 2>/dev/null) || return 1
@@ -139,7 +140,9 @@ codex_tui_pid() {
   a=$(ps -o args= -p "$p" 2>/dev/null) || return 1
   read -ra ws <<<"$a"
   for w in "${ws[@]}"; do
-    [[ $w == exec ]] && return 1
+    case $w in
+      exec | e | review | app-server | exec-server | remote-control | cloud | sandbox | debug | mcp) return 1 ;;
+    esac
   done
   printf '%s\n' "$p"
 }
@@ -253,6 +256,8 @@ do_arm() {
   local start_s=${start%.*} offset deadline token
   offset=$(awk -v t="$ttl" -v f="$factor" 'BEGIN { printf "%d", t * f }' 2>/dev/null) || return 0
   [[ $offset =~ ^[0-9]+$ ]] || return 0
+  # Codex kills its Stop hook at 3000 s: leave room for the transcript wait and one slice
+  [[ $harness == codex ]] && ((offset > 2900)) && offset=2900
   deadline=$((start_s + offset))
   token=$$-$RANDOM$RANDOM-$start_s
   # end during the transcript wait removed the directory: do not bring it back
@@ -502,6 +507,8 @@ selftest() {
   rm -rf "$idle/g6"
   "$tmp/fakebin/codex" -c 'bash "$@"; exit $?' exec "$self" cancel --harness codex <"$tmp/in.g6" >"$tmp/out.g6" 2>&1
   [[ ! -e $idle/g6 ]] || fail "(g2) codex exec accepted"
+  "$tmp/fakebin/codex" -c 'bash "$@"; exit $?' app-server "$self" cancel --harness codex <"$tmp/in.g6" >"$tmp/out.g6" 2>&1
+  [[ ! -e $idle/g6 ]] || fail "(g2) codex app-server accepted"
 
   # (g3) codex arm under the fake TUI, with a fake codex on PATH that records its arguments:
   # one delivery, then a dead-TUI back-out
