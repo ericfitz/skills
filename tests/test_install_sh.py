@@ -207,3 +207,61 @@ class TestCodexSessionHookMerge(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCodexHookOnlyTarget(unittest.TestCase):
+    """The codex-hook target merges the SessionStart hook without installing any plugin."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        root = Path(self._tmp.name)
+        self.home = root / "home"
+        self.hooks = self.home / ".codex" / "hooks.json"
+        self.calls = root / "codex-calls.log"
+        stub_dir = root / "bin"
+        stub_dir.mkdir()
+        stub = stub_dir / "codex"
+        stub.write_text(f'#!/usr/bin/env bash\necho "$*" >> "{self.calls}"\n{CODEX_STUB.split(chr(10), 1)[1]}')
+        stub.chmod(0o755)
+        self.env = {**os.environ, "HOME": str(self.home), "PATH": f"{stub_dir}{os.pathsep}{os.environ['PATH']}"}
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def run_installer(self, *args):
+        return subprocess.run(["bash", str(INSTALL_SH), *args], capture_output=True, text=True, env=self.env)
+
+    def test_writes_the_hook_and_never_calls_codex(self):
+        result = self.run_installer("codex-hook")
+        self.assertEqual(result.returncode, 0, f"stdout: {result.stdout}\nstderr: {result.stderr}")
+        data = json.loads(self.hooks.read_text())
+        (command,) = [h["command"] for e in data["hooks"]["SessionStart"] for h in e["hooks"]]
+        self.assertIn("cache/estack/issues/", command)
+        self.assertFalse(
+            self.calls.exists(), f"codex was invoked: {self.calls.read_text() if self.calls.exists() else ''}"
+        )
+
+    def test_keeps_existing_unrelated_hooks(self):
+        self.hooks.parent.mkdir(parents=True)
+        other = {"matcher": "startup", "hooks": [{"type": "command", "command": "agentbus identity"}]}
+        self.hooks.write_text(json.dumps({"hooks": {"SessionStart": [other], "Stop": [other]}}))
+        result = self.run_installer("codex-hook")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(self.hooks.read_text())
+        self.assertEqual(data["hooks"]["Stop"], [other])
+        commands = [h["command"] for e in data["hooks"]["SessionStart"] for h in e["hooks"]]
+        self.assertEqual(commands[0], "agentbus identity")
+        self.assertEqual(len(commands), 2)
+
+    def test_second_run_writes_nothing(self):
+        self.run_installer("codex-hook")
+        first = self.hooks.read_text()
+        result = self.run_installer("codex-hook")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.hooks.read_text(), first)
+        self.assertIn("leaving as-is", result.stdout)
+
+    def test_rejects_a_second_target(self):
+        result = self.run_installer("codex-hook", "codex")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.hooks.exists())

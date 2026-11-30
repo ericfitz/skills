@@ -13,7 +13,14 @@ One step, idempotent, installs into whichever CLIs are on your PATH:
 scripts/install.sh            # both Claude Code and Codex (default: all)
 scripts/install.sh claude     # Claude Code only
 scripts/install.sh codex      # Codex CLI only
+scripts/install.sh codex-hook # only the Codex session-start gh-projects refresh hook
 ```
+
+Codex does not run plugin-shipped hooks, so the `.local/gh-projects.json`
+refresh at session start needs a `~/.codex/hooks.json` entry. Add
+`--codex-session-hook` to a `codex` or `all` install, or use `codex-hook` alone
+when you install Codex plugins selectively; it merges into an existing
+`hooks.json` and installs no plugins.
 
 Or manually, in either CLI:
 

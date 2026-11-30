@@ -3,10 +3,12 @@
 # Codex CLI. Idempotent: adds the marketplace only if missing, installs only
 # the plugins not already installed.
 #
-# Usage: install.sh [claude|codex|all] [--codex-session-hook]
+# Usage: install.sh [claude|codex|all|codex-hook] [--codex-session-hook]
 #
 #   claude|codex|all       Which harness(es) to install into. Default: all
 #                           (whichever of the two CLIs are found on PATH).
+#   codex-hook             Only merge the Codex SessionStart hook below;
+#                           installs no plugins and never runs the codex CLI.
 #   --codex-session-hook   Opt-in: merge a SessionStart entry into
 #                           ~/.codex/hooks.json that refreshes
 #                           .local/gh-projects.json at the start of each
@@ -17,7 +19,7 @@
 #                           Never applied without this flag.
 #
 # Never touches .local/ in this repo, and never modifies
-# ~/.codex/hooks.json unless --codex-session-hook is passed.
+# ~/.codex/hooks.json unless --codex-session-hook or codex-hook is passed.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,10 +29,12 @@ MARKETPLACE_SOURCE="ericfitz/skills"
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0") [claude|codex|all] [--codex-session-hook]
+Usage: $(basename "$0") [claude|codex|all|codex-hook] [--codex-session-hook]
 
 Installs the $MARKETPLACE_NAME marketplace and all its plugins into Claude
 Code and/or Codex CLI. Default target is "all" (whichever CLIs are on PATH).
+The "codex-hook" target only merges the Codex SessionStart hook below, for
+when you install Codex plugins selectively; it installs no plugins.
 
   --codex-session-hook   Also merge a SessionStart entry into
                           ~/.codex/hooks.json that refreshes
@@ -44,9 +48,9 @@ CODEX_SESSION_HOOK=0
 
 for arg in "$@"; do
   case "$arg" in
-    claude|codex|all)
+    claude|codex|all|codex-hook)
       if [ -n "$TARGET" ]; then
-        echo "Only one of claude|codex|all may be given (got '$TARGET' and '$arg')" >&2
+        echo "Only one of claude|codex|all|codex-hook may be given (got '$TARGET' and '$arg')" >&2
         exit 1
       fi
       TARGET="$arg"
@@ -350,5 +354,8 @@ case "$TARGET" in
   all)
     install_claude
     install_codex
+    ;;
+  codex-hook)
+    install_codex_session_hook
     ;;
 esac
