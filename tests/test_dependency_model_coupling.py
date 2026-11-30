@@ -386,6 +386,15 @@ class TestScanConfidenceIsCarriedAndStated(unittest.TestCase):
         assert_phrase_in(self, "never raise a confidence", text)
         assert_phrase_in(self, "invalid scan provenance", text)
 
+    def test_architecture_and_readme_mention_scan_confidence(self):
+        arch = (REPO / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
+        row = next(ln for ln in arch.splitlines() if ln.startswith("| `dependency-report` | Renders"))
+        self.assertIn("scan confidence", row)
+        self.assertIn("--out", row)
+        readme = (REPO / "README.md").read_text(encoding="utf-8")
+        bullet = next(ln for ln in readme.splitlines() if ln.startswith("- **dependency-report**"))
+        self.assertIn("scan confidence", bullet)
+
     def test_report_states_non_high_confidence(self):
         text = body(skill_path("dependency-report")).lower()
         assert_phrase_in(self, "`inventory.provenance`", text)

@@ -139,10 +139,16 @@ Each skill emits a full envelope — `contract_version`, `target`, `seeded_by`,
 and a `categories` object — with exactly one key populated under `categories`
 (per D6 in the design spec). Merging six such envelopes into one complete
 picture is a **key union under `categories`**: take the single populated key
-from each envelope and union them into one `categories` object. No conflict
-resolution is needed because no two skills ever populate the same key, and no
-transform is needed because every skill's single-category output is already
-valid against the shared envelope schema on its own. `scripts/depgraph.py`
+from each envelope and union them into one `categories` object. Conflicts are
+rare because no two skills normally populate the same key, and no transform is
+needed because every skill's single-category output is already valid against
+the shared envelope schema on its own. When two envelopes do populate one key,
+two precedence rules apply: a `status` of `failed` is never downgraded, and
+the least confident scan confidence wins (`low`, `partial`, not stated,
+`high`, weakest first), so `high` survives only when every envelope stated it.
+The result is `inventory.provenance`, one `confidence` per category beside
+`inventory.categories`; an envelope whose `scan` is present but malformed is
+refused with `invalid scan provenance`. `scripts/depgraph.py`
 implements exactly this union, plus the typed-edge graph and cycle detection
 built on top of it; `synthesize` invokes it rather than re-deriving the merge
 in prose.

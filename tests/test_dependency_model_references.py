@@ -134,6 +134,12 @@ class TestRunningDiscovery(unittest.TestCase):
                 self.assertIn(f"/discover:{category}", text)
         self.assertIn("no orchestrator", text.lower())
 
+    def test_documents_the_merge_precedence_rules(self):
+        text = " ".join((REFERENCES / "running-discovery.md").read_text(encoding="utf-8").split()).lower()
+        self.assertIn("least confident", text)
+        self.assertIn("`failed`", text)
+        self.assertNotIn("no conflict resolution is needed", text)
+
     def test_documents_the_python3_fallback(self):
         text = (REFERENCES / "running-discovery.md").read_text(encoding="utf-8")
         self.assertIn("python3", text)
