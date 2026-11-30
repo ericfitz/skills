@@ -149,7 +149,7 @@ Pruning: `arm` removes state directories untouched for 7 days.
 ### Wake prompt
 
 > Idle watchdog (session plugin): this session has been idle about 48 minutes and its prompt
-> cache expires in about 12. The user is away. Invoke the `session:handoff` skill now (Skill
+> cache expires in about 12 minutes. The user is away. Invoke the `session:handoff` skill now (Skill
 > tool) as an end-of-session handoff, including its go-quiet step. Do not start other work.
 
 The prompt names the Skill tool explicitly: given only "wake P", a woken model did nothing

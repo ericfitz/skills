@@ -25,7 +25,7 @@
 - The 5m bucket, or an unknown one, means do not arm.
 - Harness guard for `arm --harness claude` (all must hold, otherwise exit 0 before any sleep): no `GROK_*` env var is set; `CLAUDE_CODE_ENTRYPOINT` is exactly `cli`; `$PPID` equals `$CLAUDE_PID`.
 - Wake prompt, written to stderr on fire, followed by exit 2. `<idle>` and `<left>` are whole minutes, computed:
-  `Idle watchdog (session plugin): this session has been idle about <idle> minutes and its prompt cache expires in about <left>. The user is away. Invoke the session:handoff skill now (Skill tool) as an end-of-session handoff, including its go-quiet step. Do not start other work.`
+  `Idle watchdog (session plugin): this session has been idle about <idle> minutes and its prompt cache expires in about <left> minutes. The user is away. Invoke the session:handoff skill now (Skill tool) as an end-of-session handoff, including its go-quiet step. Do not start other work.`
 - No plugin version bump (project rule). Plugin files must not match `tests/test_session_scripts.py` `PRIVATE` (no `/Users`, no personal names).
 - Exit criteria (every task that claims done): `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest -q`, `uv run scripts/gen_codex_manifests.py --check`, `bash scripts/verify-marketplace.sh`.
 
