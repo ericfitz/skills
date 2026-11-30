@@ -306,3 +306,34 @@ UserPromptSubmit with `prompt` equal to the stored text, and its hook input has 
 as a typed prompt (`session_id`, `prompt_id`, `permission_mode`, `hook_event_name`, `prompt`).
 A message sent from another Claude session fires UserPromptSubmit with a `prompt` that starts
 `<cross-session-message from="..." from-name="..." from-mode="...">`.
+
+## Amendment 2026-11-30: spike verdicts (issues #118, #119, #120)
+
+Spikes against live interactive sessions, run in throwaway repos in the session scratchpad.
+
+**Codex (phase 2), codex-cli 0.172.0: the delivery path works; the adapter waits on a user
+decision about timing (#118).**
+- `codex queue --thread <session_id> --message <text>`, without `--resume`, makes a live idle
+  TUI run the queued turn in its own process about 1 s later, with one rollout writer.
+- An `"async": true` Stop hook (`timeout: 3000`) runs in the background, and a 700 s sleeper in
+  it completed and queued the next turn.
+- The queued turn fires UserPromptSubmit with `prompt` equal to the queued text, so only the
+  `delivered` marker (hardening item 1) keeps `fired` across it.
+- When the TUI dies, async hook children keep running and no SessionEnd runs. `codex queue` to
+  an exited thread still returns 0 and the message waits for the next resume. An adapter must
+  check that the TUI (the hook's parent) is alive before queueing.
+- Codex 0.172 loads plugin-shipped hooks, so an adapter ships in `session/hooks/hooks.json`.
+  Each hook runs only after the user trusts it in the TUI. Codex sets no `CODEX_*` variable for
+  hooks; the hook input carries `turn_id`.
+- Open: Codex rollouts record cached tokens but no cache TTL, so the idle time cannot come
+  from a cache bucket. The options are on #118.
+
+**grok (phase 3), grok 1.0.89: unsupported (#119).** Hooks are synchronous. No documented
+channel lets an outside process start a turn in a live TUI; every documented wake (monitor,
+background command, `/loop`) is started by the agent itself, which is approach B. A running TUI
+had no leader socket and no listening port.
+
+**agy (phase 4), agy 1.5.13: unsupported (#120).** Hooks are synchronous, and there is no
+UserPromptSubmit or SessionEnd. A Stop hook's detached child survives, but the hook env holds
+only `ANTIGRAVITY_CONVERSATION_ID`. The TUI's local language-server RPC is undocumented and
+needs a CSRF token that hooks are not given, so it is not used.
