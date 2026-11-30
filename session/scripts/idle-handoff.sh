@@ -27,7 +27,7 @@
 # stamped later than start + slack: the session is working (for example a Stop another hook
 # blocked), not idle. If python3 fails there, the transcript mtime is compared instead.
 # Env overrides (tests): SESSION_IDLE_ACTIVITY_SLACK, SESSION_IDLE_TTL_1H,
-# SESSION_IDLE_FACTOR (clamped to at most 0.9: idle compaction lands near 0.91 x TTL),
+# SESSION_IDLE_FACTOR (clamped to at most 0.85: idle compaction lands near 0.91 x TTL, with margin),
 # SESSION_IDLE_SLICE, SESSION_IDLE_TRANSCRIPT_WAIT.
 # Fails open: every path exits 0 and prints nothing except a claude fire (exit 2). Run
 # with --self-test to check.
@@ -213,8 +213,13 @@ do_arm() {
   local dir=$base/$sid
   [[ -e $dir/fired ]] && return 0
   # Prune state of other sessions untouched for 7 days; this session's own directory is
-  # never pruned (a resumed session or a crash leftover can be that old)
-  find "$base" -mindepth 1 -maxdepth 1 -type d ! -name "$sid" -mmin +10080 -exec rm -rf {} + 2>/dev/null
+  # never pruned (a resumed session or a crash leftover can be that old). A directory's
+  # mtime freezes while files inside it change, so a candidate must also hold no file
+  # newer than 7 days.
+  local stale
+  while IFS= read -r stale; do
+    [[ -z $(find "$stale" -type f -mmin -10080 -print -quit 2>/dev/null) ]] && rm -rf "$stale" 2>/dev/null
+  done < <(find "$base" -mindepth 1 -maxdepth 1 -type d ! -name "$sid" -mmin +10080 2>/dev/null)
   mkdir -p "$dir" 2>/dev/null || return 0
 
   # The hook's start time, sub-second when perl is there (whole seconds otherwise: then a
@@ -228,8 +233,8 @@ do_arm() {
   local slack=${SESSION_IDLE_ACTIVITY_SLACK:-10}
   [[ $ttl =~ ^[0-9]+$ ]] || ttl=3600
   [[ $factor =~ ^[0-9]*\.?[0-9]+$ ]] || factor=0.8
-  # Idle compaction lands near 0.91 x TTL: stay ahead of it
-  factor=$(awk -v f="$factor" 'BEGIN { if (f + 0 > 0.9) f = 0.9; print f }' 2>/dev/null) || factor=0.8
+  # Idle compaction lands near 0.91 x TTL (unverified): the 0.85 cap wakes about 180 s ahead
+  factor=$(awk -v f="$factor" 'BEGIN { if (f + 0 > 0.85) f = 0.85; print f }' 2>/dev/null) || factor=0.8
   [[ $factor =~ ^[0-9]*\.?[0-9]+$ ]] || factor=0.8
   [[ $slice =~ ^[0-9]+(\.[0-9]+)?$ && ! $slice =~ ^0+(\.0+)?$ ]] || slice=30
   [[ $slack =~ ^[0-9]+(\.[0-9]+)?$ ]] || slack=10

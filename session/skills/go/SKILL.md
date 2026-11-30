@@ -70,6 +70,7 @@ root, and use that absolute path.
      `-X`/`--method` (any value), `-H`/`--header`, `--output`, `--ext-diff`, `--textconv`,
      `--web`/`-w`. A flag counts in every spelling: `=`-attached (`--method=POST`) and
      short-attached (`-XPOST`, `-fk=v`) forms are banned like the bare flag.
+     The `-H` ban also refuses `gh pr list -H`/`--head`; that is intentional (it errs safe).
    - At most one such query runs per item: an item that quotes more than one query is open
      and none of its queries runs.
 
