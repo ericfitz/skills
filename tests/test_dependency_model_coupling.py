@@ -406,3 +406,20 @@ class TestScanConfidenceIsCarriedAndStated(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPackageRecordsLoadingSites(unittest.TestCase):
+    def test_package_skill_records_loading_sites_from_the_scan(self):
+        text = body(skill_path("package")).lower()
+        for needle in (
+            "`findings.dynamic_loads`",
+            "`details.loading_sites`",
+            "`path_class: first-party`",
+            "never invent",
+            "dynamic-loading-signatures.md",
+            "`scan_version`",
+            "`coverage.confidence`",
+        ):
+            with self.subTest(needle=needle):
+                assert_phrase_in(self, needle, text)
+        assert_phrase_not_in(self, "`scan: null`", text)

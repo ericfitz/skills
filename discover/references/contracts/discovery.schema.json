@@ -30,7 +30,7 @@
     },
     "scan": {
       "type": ["object", "null"],
-      "description": "Provenance of the shared evidence index this skill read. null for the package category, which reads syft instead.",
+      "description": "Provenance of the shared evidence index this skill read. null only when the skill read no shared scan.",
       "required": ["scan_version", "confidence"],
       "properties": {
         "scan_version": { "type": "string" },

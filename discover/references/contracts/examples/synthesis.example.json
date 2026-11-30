@@ -186,7 +186,7 @@
     "provenance": {
       "service": { "confidence": "partial" },
       "network": { "confidence": "partial" },
-      "package": { "confidence": null }
+      "package": { "confidence": "partial" }
     }
   },
   "graph": {

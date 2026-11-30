@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scrip
 from discover_origins import DEPENDENCY_SCHEMAS, schema_paths
 from schema_check import resolve_refs, validate
 from depgraphlib.graph import build_graph
+from depscanlib.source import DYNAMIC_LOAD_PATTERNS
 
 REPO = Path(__file__).resolve().parents[1]
 CONTRACTS = REPO / "discover" / "references" / "contracts"
@@ -314,6 +315,72 @@ class TestLifecycle(unittest.TestCase):
         self.assertEqual(pkg["categories"]["package"]["dependencies"][0]["lifecycle"], "build")
         svc = load(EXAMPLES / "service.example.json")
         self.assertEqual(svc["categories"]["service"]["dependencies"][0]["lifecycle"], "run")
+
+
+def package_example():
+    return load(EXAMPLES / "package.example.json")
+
+
+def package_schema():
+    return load(CONTRACTS / "package.schema.json")
+
+
+class TestPackageLoadingSites(unittest.TestCase):
+    def sites_schema(self):
+        details = package_schema()["properties"]["dependencies"]["items"]["properties"]["details"]
+        return details, details["properties"]["loading_sites"]
+
+    def test_schema_is_pinned(self):
+        details, sites = self.sites_schema()
+        self.assertNotIn("loading_sites", details["required"])
+        self.assertEqual(sites["type"], "array")
+        item = sites["items"]
+        self.assertIs(item["additionalProperties"], False)
+        self.assertEqual(item["required"], ["kind", "evidence"])
+        self.assertEqual(
+            item["properties"]["kind"]["enum"], ["dynamic-import", "native-library", "reflective-class", "jdbc-driver"]
+        )
+        self.assertEqual(item["properties"]["evidence"]["minItems"], 1)
+
+    def test_kinds_match_the_scanner(self):
+        _, sites = self.sites_schema()
+        scanner = {kind for patterns in DYNAMIC_LOAD_PATTERNS.values() for _, kind in patterns}
+        self.assertEqual(set(sites["items"]["properties"]["kind"]["enum"]), scanner)
+
+    def test_malformed_sites_fail_validation(self):
+        schema = package_schema()
+        good = package_example()["categories"]["package"]
+        self.assertEqual(validate(good, schema, base_dir=CONTRACTS), [])
+        bad_sites = [
+            [{"kind": "telepathy", "evidence": ["a.py:1"]}],
+            [{"kind": "dynamic-import"}],
+            [{"kind": "dynamic-import", "evidence": []}],
+            [{"kind": "dynamic-import", "evidence": ["a.py:1"], "extra": 1}],
+        ]
+        for sites in bad_sites:
+            with self.subTest(sites=sites):
+                broken = json.loads(json.dumps(good))
+                broken["dependencies"][-1]["details"]["loading_sites"] = sites
+                self.assertNotEqual(validate(broken, schema, base_dir=CONTRACTS), [])
+
+    def test_example_shows_a_loading_site(self):
+        example = package_example()
+        deps = [d for d in example["categories"]["package"]["dependencies"] if d["details"].get("loading_sites")]
+        self.assertTrue(deps)
+        for dep in deps:
+            for site in dep["details"]["loading_sites"]:
+                for item in site["evidence"]:
+                    self.assertRegex(item, r".+:\d+$")
+            for item in dep["evidence"]:
+                self.assertNotRegex(item, r":\d+$")
+            self.assertTrue(any(r.startswith("component:") for r in dep["related_ids"]))
+        self.assertIsInstance(example["scan"], dict)
+        self.assertIn("scan_version", example["scan"])
+        self.assertIn("confidence", example["scan"])
+
+    def test_scan_is_no_longer_documented_as_null_for_package(self):
+        text = (CONTRACTS / "discovery.schema.json").read_text(encoding="utf-8")
+        self.assertNotIn("null for the package category", text)
 
 
 class TestSynthesisContract(unittest.TestCase):
