@@ -67,8 +67,11 @@ root, and use that absolute path.
    - It contains none of these characters: `; & | < > ( ) $`, a backtick, a backslash or a
      newline.
    - It uses none of these flags: `-f`, `-F`, `--field`, `--raw-field`, `--input`,
-     `-X`/`--method` (any value), `--output`, `--ext-diff`, `--textconv`, `--web`/`-w`.
-   - At most one such query runs per item.
+     `-X`/`--method` (any value), `-H`/`--header`, `--output`, `--ext-diff`, `--textconv`,
+     `--web`/`-w`. A flag counts in every spelling: `=`-attached (`--method=POST`) and
+     short-attached (`-XPOST`, `-fk=v`) forms are banned like the bare flag.
+   - At most one such query runs per item: an item that quotes more than one query is open
+     and none of its queries runs.
 
 4. **Check for messages** on each an inter-agent communication mechanism (such as agentbus or agentmesh) this session is connected to: follow that mechanism's
    usage skill (using-agentbus or using-agentmesh) to register and read pending messages,
@@ -82,6 +85,7 @@ root, and use that absolute path.
      exact `Approve: <action and target>` line to send. Read the handoff's `WAITING ON USER:`
      section; also accept the legacy heading `WAITING ON ERIC:` in existing handoff files.
    - **Proposed next action:** one item, the first open NEXT item (never a pick-from-backlog item) unless drift changes it.
+     When NEXT has no open item but IN FLIGHT is not empty, it is the first IN FLIGHT item.
      When step 6 applies, it is "run `/issues:backlog`".
 
 6. **No queued work: run the backlog.** No queued work means all of these hold:

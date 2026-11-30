@@ -106,16 +106,23 @@ Status: approved (small change, short design)
    - the line starts with the literal `git` or `gh` plus the subcommand: no `VAR=value` prefix
      and no option before the subcommand (`-c`, `-C`, `--git-dir`, `--exec-path`);
    - none of `; & | < > ( ) $`, backtick, backslash or newline;
-   - none of `-f`, `-F`, `--field`, `--raw-field`, `--input`, `-X`/`--method`, `--output`,
-     `--ext-diff`, `--textconv`, `--web`/`-w`;
-   - at most one such query per item.
+   - none of `-f`, `-F`, `--field`, `--raw-field`, `--input`, `-X`/`--method`, `-H`/`--header`,
+     `--output`, `--ext-diff`, `--textconv`, `--web`/`-w`, in any spelling (`--method=POST`,
+     `-XPOST`, `-fk=v`);
+   - at most one such query per item; an item that quotes more than one is open and nothing
+     runs.
+
+   Amendment 2026-11-29 (issue #112, deferred review minors): the `-H`/`--header` ban, the
+   attached-flag spellings and the multi-query rule were added; each only narrows what runs.
 
    Every other item is **open**. "Then pick from the backlog" items are ignored for this purpose.
    Done items are listed on the State line ("NEXT done: 1, 2"). A done item is not drift.
 4. **Step 6 condition.** "NEXT is empty, none, or only says to pick from the backlog" becomes "NEXT
    has no open items after step 3". IN FLIGHT empty and Drift none still apply.
 5. **Step 5.** When step 6 will run, Proposed next action keeps "run `/github:backlog`" and step 6
-   then actually runs it (unchanged). Otherwise it proposes the first open NEXT item.
+   then actually runs it (unchanged). Otherwise it proposes the first open NEXT item, or, when
+   NEXT has no open item but IN FLIGHT is not empty, the first IN FLIGHT item (amendment
+   2026-11-29, issue #112).
 
 ### Docs and metadata
 
