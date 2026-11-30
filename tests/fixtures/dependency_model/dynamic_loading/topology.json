@@ -1,0 +1,11 @@
+{
+  "components": [
+    {
+      "name": "worker",
+      "role": "background worker",
+      "evidence": [
+        "worker/app.py:1"
+      ]
+    }
+  ]
+}

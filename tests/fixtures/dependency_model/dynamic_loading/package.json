@@ -1,0 +1,90 @@
+{
+  "contract_version": "1.0.0",
+  "target": "/abs/path/to/repo",
+  "seeded_by": {
+    "contract": "discover:topology",
+    "contract_version": "1.0.0"
+  },
+  "scan": {
+    "scan_version": "1.3.0",
+    "confidence": "high"
+  },
+  "categories": {
+    "package": {
+      "status": "discovered",
+      "dependencies": [
+        {
+          "id": "package:acme-plugins-1.2.0",
+          "name": "acme-plugins",
+          "lifecycle": "run",
+          "evidence": [
+            "worker/uv.lock"
+          ],
+          "related_ids": [
+            "component:worker"
+          ],
+          "resilience": {
+            "timeout": null,
+            "retry": null,
+            "fallback": null,
+            "health_check": null,
+            "on_path": [
+              "build"
+            ]
+          },
+          "details": {
+            "ecosystem": "python",
+            "package_manager": "uv",
+            "purl": "pkg:pypi/acme-plugins",
+            "version": "1.2.0",
+            "version_constraint": null,
+            "pinned": true,
+            "resolution": "locked",
+            "direct": true,
+            "depends_on": [],
+            "loading_sites": [
+              {
+                "kind": "dynamic-import",
+                "evidence": [
+                  "worker/plugins.py:5"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "package:requests-2.32.3",
+          "name": "requests",
+          "lifecycle": "run",
+          "evidence": [
+            "worker/uv.lock"
+          ],
+          "related_ids": [
+            "component:worker"
+          ],
+          "resilience": {
+            "timeout": null,
+            "retry": null,
+            "fallback": null,
+            "health_check": null,
+            "on_path": [
+              "build"
+            ]
+          },
+          "details": {
+            "ecosystem": "python",
+            "package_manager": "uv",
+            "purl": "pkg:pypi/requests",
+            "version": "2.32.3",
+            "version_constraint": null,
+            "pinned": true,
+            "resolution": "locked",
+            "direct": true,
+            "depends_on": []
+          }
+        }
+      ],
+      "assumptions": []
+    }
+  }
+}
