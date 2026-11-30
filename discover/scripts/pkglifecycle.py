@@ -28,6 +28,8 @@ import tomllib
 from collections import deque
 from pathlib import Path
 
+from repowalk import walk_repo
+
 from jsonargs import JsonErrorParser
 
 BUILD, RUN = "build", "run"
@@ -154,27 +156,14 @@ UNPARSEABLE = {
     "build.gradle.kts": "java",
 }
 
-SKIP_DIRS = {
-    ".git",
-    "node_modules",
-    ".venv",
-    "venv",
-    "vendor",
-    "dist",
-    "build",
-    "target",
-    "site-packages",
-    "__pycache__",
-}
-
 
 def _walk(root):
+    """Yield every file repowalk lists: git-aware (.gitignore honored), minus EXCLUDE_DIRS."""
     root = Path(root)
-    for path in root.rglob("*"):
-        # Test against the path *relative to root*: an ancestor directory
-        # named e.g. "build" (a CI checkout under /build/, a repo under
-        # /target/) must not silently prune the whole walk.
-        if path.is_file() and not any(p in SKIP_DIRS for p in path.relative_to(root).parts):
+    rels, _method = walk_repo(root)
+    for rel in rels:
+        path = root / rel
+        if path.is_file():
             yield path
 
 

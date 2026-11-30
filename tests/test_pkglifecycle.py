@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scrip
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import pkglifecycle
-from repobuilder import build_repo
+from repobuilder import build_repo, git_init
 
 PYPROJECT = """\
 [project]
@@ -351,6 +351,41 @@ class TestPropagate(unittest.TestCase):
         ]
         out = pkglifecycle.propagate({"pytest": "build"}, self.ARTIFACTS, rels)
         self.assertEqual(out["a1"], "build")
+
+
+class TestWalkUsesRepowalk(unittest.TestCase):
+    """_walk shares repowalk's exclusions and .gitignore handling (#116)."""
+
+    PKG = '{"name": "x", "dependencies": {"%s": "1"}}'
+    EXCLUDED = (".terraform", "Pods", ".tox", "env")
+
+    def _files(self):
+        files = {"package.json": self.PKG % "real"}
+        for d in self.EXCLUDED:
+            files[f"{d}/package.json"] = self.PKG % f"junk-{d.strip('.').lower()}"
+        files["ignored/package.json"] = self.PKG % "junk-ignored"
+        files[".gitignore"] = "ignored/\n"
+        return files
+
+    def _assert_only_real(self, root):
+        self.assertEqual(pkglifecycle.classify_roots(root), {"real": "run"})
+
+    def test_excluded_and_ignored_dirs_not_classified_in_git_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = build_repo(tmp, self._files())
+            git_init(root)
+            self._assert_only_real(root)
+
+    def test_excluded_dirs_not_classified_without_git(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = self._files()
+            del files["ignored/package.json"]
+            self._assert_only_real(build_repo(tmp, files))
+
+    def test_unresolved_ecosystems_skip_excluded_dirs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = build_repo(tmp, {"Pods/Gemfile": "", ".tox/pom.xml": "", "Gemfile": ""})
+            self.assertEqual(pkglifecycle.unresolved_ecosystems(root), ["ruby"])
 
 
 class TestCli(unittest.TestCase):

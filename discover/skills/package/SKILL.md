@@ -94,6 +94,10 @@ use the ids it lists for the components and services the topology names (rule:
 
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/pkglifecycle.py <scan_root> --syft-json <run_dir>/syft.json
 
+   It finds manifests through the same `repowalk.py` walk as `depscan.py`
+   (`.gitignore` honored, same fixed exclusions), so it never classifies an
+   installed or vendored tree.
+
    Use `python3` in place of `uv run --script` if `uv` is unavailable. Set
    each dependency's `lifecycle` from the returned map, keyed by syft
    artifact id.
