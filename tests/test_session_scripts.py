@@ -595,7 +595,7 @@ class TestIdleHandoff(unittest.TestCase):
 
     def test_codex_deadline_clamped_below_hook_timeout(self):
         before = int(time.time())
-        env = self.codex_env(SESSION_IDLE_TTL_1H="10000", SESSION_IDLE_FACTOR="0.9")
+        env = self.codex_env(SESSION_IDLE_TTL_1H="10000", SESSION_IDLE_FACTOR="0.85")
         self.fake_codex_start("arm", self.codex_payload(), env=env)
         deadline = self.armed_deadline()
         self.assertLessEqual(deadline, int(time.time()) + 2900)
@@ -907,6 +907,28 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertTrue(recent.exists())
 
+    def test_prune_keeps_own_stale_dir_contents(self):
+        # regression (#123): removing the `! -name "$sid"` exclusion deletes this marker
+        self.sdir().mkdir(parents=True)
+        marker = self.sdir() / "canceled-at"
+        marker.write_text("1")
+        old = time.time() - 8 * 86400
+        os.utime(marker, (old, old))
+        os.utime(self.sdir(), (old, old))
+        self.tx.write_text(_usage_line(m5=1))
+        self.assertEqual(self.arm(), (0, "", ""))
+        self.assertTrue(marker.exists())
+
+    def test_prune_keeps_dir_with_recent_file(self):
+        # regression (#123): the directory mtime is old but a file inside is fresh
+        live = self.sdir("live")
+        live.mkdir(parents=True)
+        (live / "fired").write_text("")
+        os.utime(live, (time.time() - 8 * 86400,) * 2)
+        self.tx.write_text(_usage_line(m5=1))
+        self.assertEqual(self.arm(), (0, "", ""))
+        self.assertTrue((live / "fired").exists())
+
     # ---- hardening (issue #121) ----
 
     def _cancel(self, prompt, sid="s1"):
@@ -1084,8 +1106,8 @@ class TestIdleHandoff(unittest.TestCase):
         rc, _, err = self.arm(env=env)
         self.assertEqual(rc, 2, err)
 
-    def test_factor_is_clamped_to_point_nine(self):
-        for factor, expect in (("0.99", 900), ("5", 900), ("0.5", 500), ("abc", 800)):
+    def test_factor_is_clamped_to_point_eight_five(self):
+        for factor, expect in (("0.99", 850), ("0.9", 850), ("5", 850), ("0.85", 850), ("0.5", 500), ("abc", 800)):
             with self.subTest(factor=factor):
                 sid = "f" + factor.replace(".", "_")
                 env = self.env(SESSION_IDLE_TTL_1H="1000", SESSION_IDLE_FACTOR=factor, SESSION_IDLE_SLICE="30")
@@ -1096,9 +1118,9 @@ class TestIdleHandoff(unittest.TestCase):
                 self.assertGreater(left, expect - 5)
 
     def test_claude_deadline_not_clamped_to_codex_limit(self):
-        # the 2900 s clamp is Codex-only: Claude with factor 0.9 and TTL 10000 arms about 9000 s out
+        # the 2900 s clamp is Codex-only: Claude with factor 0.85 and TTL 10000 arms about 8500 s out
         before = int(time.time())
-        env = self.env(SESSION_IDLE_TTL_1H="10000", SESSION_IDLE_FACTOR="0.9", SESSION_IDLE_SLICE="30")
+        env = self.env(SESSION_IDLE_TTL_1H="10000", SESSION_IDLE_FACTOR="0.85", SESSION_IDLE_SLICE="30")
         p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
         deadline = self.armed_deadline()
         self.kill(p)
@@ -1124,7 +1146,10 @@ class TestIdleHandoff(unittest.TestCase):
         env = self.env(SESSION_IDLE_TRANSCRIPT_WAIT="abc")
         p = self.start("arm", {"session_id": "s1", "transcript_path": str(late)}, env=env)
         self.wait_dir()
-        _poll(lambda: False, 1.5)  # past the 1 s stand-in wait; the default of 10 s is still open
+        # a bad wait falls back to the 10 s default: the sleeper must still be waiting for the
+        # transcript after the 1 s stand-in wait would have expired (a negative can only be
+        # observed over a bounded window)
+        self.assertFalse(_poll(lambda: p.poll() is not None, 1.5))
         late.write_text(_usage_line(h1=100))
         rc, _, err = self.finish(p)
         self.assertEqual(rc, 2, err)

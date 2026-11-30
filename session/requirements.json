@@ -51,7 +51,7 @@
     {
       "name": "agentmesh",
       "required": false,
-      "why": "inter-agent communication mechanism (such as agentbus or agentmesh): handoff routes memories to it and parks the session at session end so only direct messages wake it; without one, memories route to CLAUDE.md and the step is skipped",
+      "why": "inter-agent communication mechanism (such as agentbus or agentmesh): handoff routes memories to it and parks the session at session end, after which nothing wakes it; without one, memories route to CLAUDE.md and the step is skipped",
       "probe": ["agentmesh", "version"]
     }
   ],
