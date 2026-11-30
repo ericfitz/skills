@@ -38,6 +38,12 @@ Each was made under H2. "Alternatives" lists what was rejected and why.
   Alternatives: (a) stay inside D9 and record JDBC and C `dlopen` as uncovered — smaller,
   but leaves two of the four mechanisms the issue names unmet; (b) promote Java and C to
   full source languages — far larger, and reopens D9's reasoning for no gain here.
+  *Later agent decisions during implementation (not part of the approved design):*
+  the Python patterns also match a bare `import_module(` and `windll.LoadLibrary(`;
+  every pattern tolerates whitespace before `(`; and a block comment before a
+  string literal still counts as literal. `.kts`, `.cxx` and `.hh` were tried and
+  reverted, because adding them to `OTHER_LANGUAGES` changed `coverage.confidence`;
+  they are listed as known misses in `dynamic-loading-signatures.md`.
 - **A2. A scan record carries no argument text.** Each `dynamic_loads` record is
   `{kind, call, file, line, language}` (plus the `path_class` every finding gets,
   `discover/scripts/depscanlib/report.py:57-58`). `call` is the fixed callee name the

@@ -33,7 +33,6 @@ OTHER_LANGUAGES = {
     ".rs": "rust",
     ".java": "java",
     ".kt": "kotlin",
-    ".kts": "kotlin",
     ".rb": "ruby",
     ".php": "php",
     ".cs": "csharp",
@@ -43,8 +42,6 @@ OTHER_LANGUAGES = {
     ".h": "c",
     ".cc": "cpp",
     ".cpp": "cpp",
-    ".cxx": "cpp",
-    ".hh": "cpp",
     ".hpp": "cpp",
     ".ex": "elixir",
     ".exs": "elixir",
@@ -148,7 +145,7 @@ _PLAIN_LITERAL = r"""(?:"[^"\n]*"|'[^'\n]*'|`[^`$\n]*`)"""
 
 # A block comment before the literal (`import(/* webpackChunkName: "x" */ "./a")`)
 # does not make the argument computed.
-_LEADING_COMMENT = r"(?:/\*.*?\*/\s*)*"
+_LEADING_COMMENT = r"(?:/\*(?:(?!\*/).)*\*/\s*)*"
 
 
 def _computed_call(name):

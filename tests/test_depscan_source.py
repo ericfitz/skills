@@ -2,6 +2,7 @@
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -305,12 +306,20 @@ class TestDynamicLoads(unittest.TestCase):
             sites({"d.py": "l = ctypes.windll.LoadLibrary(p)\n"}), [("windll.LoadLibrary", "native-library", 1)]
         )
 
-    def test_more_jvm_and_c_suffixes(self):
+    def test_suffixes_outside_the_language_map_are_not_scanned(self):
+        """`.kts`, `.cxx` and `.hh` stay unknown, so coverage.confidence is computed exactly as before (A1)."""
         records, skipped = loads(
             {"build.gradle.kts": "Class.forName(n)\n", "a.cxx": "dlopen(p, 0);\n", "a.hh": "dlopen(p, 0);\n"}
         )
-        self.assertEqual(sorted(r["file"] for r in records), ["a.cxx", "a.hh", "build.gradle.kts"])
-        self.assertEqual({s["language"]: s["count"] for s in skipped}, {"cpp": 2, "kotlin": 1})
+        self.assertEqual((records, skipped), ([], []))
+
+    def test_many_block_comments_do_not_backtrack_exponentially(self):
+        line = "const m = require(" + "/**/" * 24 + "x)\n"
+        start = time.monotonic()
+        got = sites({"a.js": line})
+        self.assertLess(time.monotonic() - start, 1.0)
+        self.assertEqual(got, [("require", "dynamic-import", 1)])
+        self.assertEqual(sites({"b.js": "require(" + "/**/" * 24 + '"x")\n'}), [])
 
     def test_typescript_is_scanned_like_javascript(self):
         self.assertEqual(sites({"a.ts": "const m = await import(p);\n"}), [("import", "dynamic-import", 1)])

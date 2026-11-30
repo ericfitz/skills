@@ -36,10 +36,12 @@ def _loading_evidence(dep):
     """Sorted, unique file:line strings across the entry's loading sites;
     empty when none are recorded."""
     sites = (dep.get("details") or {}).get("loading_sites")
-    if not sites:
+    if sites is None:
         return []
     if not isinstance(sites, list):
         raise InvalidLoadingSiteError(f"{dep['id']}: loading_sites is not a list: {sites!r}")
+    if not sites:
+        return []
     found = set()
     for site in sites:
         evidence = site.get("evidence") if isinstance(site, dict) else None

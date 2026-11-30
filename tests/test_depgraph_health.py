@@ -346,6 +346,28 @@ class TestDynamicallyLoadedPackages(unittest.TestCase):
                     )
                 self.assertIn("package:plugin", str(ctx.exception))
 
+    def test_loading_kinds_are_pinned_to_the_schema_and_the_scanner(self):
+        from depgraphlib.health import LOADING_KINDS
+        from depscanlib.source import DYNAMIC_LOAD_PATTERNS
+
+        schema = json.loads((REPO / "discover/references/contracts/package.schema.json").read_text())
+        details = schema["properties"]["dependencies"]["items"]["properties"]["details"]
+        enum = details["properties"]["loading_sites"]["items"]["properties"]["kind"]["enum"]
+        scanner = {kind for patterns in DYNAMIC_LOAD_PATTERNS.values() for _, kind in patterns}
+        self.assertEqual(set(LOADING_KINDS), set(enum))
+        self.assertEqual(set(LOADING_KINDS), scanner)
+
+    def test_a_non_list_loading_sites_is_rejected_even_when_falsy(self):
+        for value in ({}, "", 0, False, "x", {"kind": "dynamic-import"}):
+            with self.subTest(value=value), self.assertRaises(InvalidLoadingSiteError):
+                derive_health(
+                    document(dep("package:plugin", related=["component:api"], loading_sites=value), components=["api"])
+                )
+        for value in (None, []):
+            with self.subTest(value=value):
+                r = derive_health(document(dep("package:plugin", loading_sites=value)))
+                self.assertEqual(r, {"health": [], "unattached": []})
+
     def test_cli_rejects_a_site_without_a_line_number(self):
         bad = [{"kind": "dynamic-import", "evidence": ["app/plugins.py"]}]
         doc = document(dep("package:plugin", related=["component:api"], loading_sites=bad), components=["api"])

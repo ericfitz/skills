@@ -27,8 +27,9 @@ Exit codes:
        or a category value that isn't a dict), or a topology component id
        cannot be built (the topology is not an object, a component lacks a
        string `name`, a name slugs to empty, or two names collide), or an
-       envelope's `scan` is present but malformed (not an object, or its
-       `confidence` is not high, partial or low): "invalid scan provenance"
+       envelope's `scan` is present but malformed (not an object, its
+       `scan_version` is not a string, or its `confidence` is not high,
+       partial or low): "invalid scan provenance"
 """
 
 import json
