@@ -31,7 +31,9 @@ because the load happens at run time whatever the argument is, and the literal
 is often the only link to a package; the JavaScript rows drop a literal-only
 argument because that is an ordinary static import, which the manifest shows.
 
-Known misses and false matches: files with the suffixes `.kts`, `.cxx` and `.hh`, which the language map does not know, so they are neither scanned nor counted; a call split across lines; a space-separated
+Known misses and false matches: files with the suffixes `.kts`, `.cxx` and
+`.hh`, which depscan's `OTHER_LANGUAGES` map does not know, so they are neither
+scanned nor counted; a call split across lines; a space-separated
 or aliased callee other than the ones listed (`from x import import_module as
 im`); a C header can match a declaration such as
 `void *dlopen(const char *, int);`, and a Python `def import_module(` matches

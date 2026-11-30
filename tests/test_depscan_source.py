@@ -314,12 +314,12 @@ class TestDynamicLoads(unittest.TestCase):
         self.assertEqual((records, skipped), ([], []))
 
     def test_many_block_comments_do_not_backtrack_exponentially(self):
-        line = "const m = require(" + "/**/" * 24 + "x)\n"
+        line = "const m = require(" + "/**/" * 26 + "x)\n"
         start = time.monotonic()
         got = sites({"a.js": line})
         self.assertLess(time.monotonic() - start, 1.0)
         self.assertEqual(got, [("require", "dynamic-import", 1)])
-        self.assertEqual(sites({"b.js": "require(" + "/**/" * 24 + '"x")\n'}), [])
+        self.assertEqual(sites({"b.js": "require(" + "/**/" * 26 + '"x")\n'}), [])
 
     def test_typescript_is_scanned_like_javascript(self):
         self.assertEqual(sites({"a.ts": "const m = await import(p);\n"}), [("import", "dynamic-import", 1)])
