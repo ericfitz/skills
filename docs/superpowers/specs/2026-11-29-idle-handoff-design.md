@@ -293,8 +293,9 @@ that no turn follows no longer suppress the wake, which is the fix the review as
    entries are timestamped before Stop, so a transcript that only appears on the last retry no
    longer counts as activity. Unparseable timestamps are ignored; if python3 fails at the
    deadline, the check falls back to the mtime test.
-8. **Factor clamp.** `SESSION_IDLE_FACTOR` is clamped to at most 0.9: Claude Code's idle
-   compaction lands at about 3270 s, and 0.9 × 3600 = 3240 s stays ahead of it.
+8. **Factor clamp.** `SESSION_IDLE_FACTOR` is clamped to at most 0.85 (amended
+   2026-11-30, #123; originally 0.9): Claude Code's idle compaction lands at about 3270 s, a
+   figure that is unverified, and 0.85 × 3600 = 3060 s stays about 210 s ahead of it.
 9. **Docs and tests.** The README lists `SESSION_IDLE_ACTIVITY_SLACK`. Tests poll instead of
    sleeping fixed times, and cover the invalid-`SESSION_IDLE_*` fallbacks and `arm` without
    perl.

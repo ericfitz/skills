@@ -38,7 +38,7 @@ lands in a dead or different process; re-firing every cycle; slowing every promp
   are not used: Codex sets no `CODEX_*` variable for hooks, and a Codex started from a Claude
   terminal inherits `CLAUDE_*`. Applies to arm, cancel and end.
 - **Timing.** No cache-bucket probe: arm always uses `SESSION_IDLE_TTL_1H` (3600) ×
-  `SESSION_IDLE_FACTOR` (0.8, capped at 0.9) = 48 minutes, with the same env overrides.
+  `SESSION_IDLE_FACTOR` (0.8, capped at 0.9; since #123, 0.85) = 48 minutes, with the same env overrides.
 - **Activity check.** At the deadline, the session counts as working when the rollout
   (`transcript_path`) was modified later than hook start + slack (the existing mtime test).
   Claude's entry-parsing check does not apply to the rollout format.

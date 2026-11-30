@@ -233,7 +233,7 @@ do_arm() {
   local slack=${SESSION_IDLE_ACTIVITY_SLACK:-10}
   [[ $ttl =~ ^[0-9]+$ ]] || ttl=3600
   [[ $factor =~ ^[0-9]*\.?[0-9]+$ ]] || factor=0.8
-  # Idle compaction lands near 0.91 x TTL (unverified): the 0.85 cap wakes about 180 s ahead
+  # Idle compaction lands near 0.91 x TTL (unverified): the 0.85 cap wakes 180-210 s ahead
   factor=$(awk -v f="$factor" 'BEGIN { if (f + 0 > 0.85) f = 0.85; print f }' 2>/dev/null) || factor=0.8
   [[ $factor =~ ^[0-9]*\.?[0-9]+$ ]] || factor=0.8
   [[ $slice =~ ^[0-9]+(\.[0-9]+)?$ && ! $slice =~ ^0+(\.0+)?$ ]] || slice=30

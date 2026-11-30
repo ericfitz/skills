@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Idle time: `SESSION_IDLE_TTL_1H` (default 3600) × `SESSION_IDLE_FACTOR` (default 0.8, capped at 0.9), so 48 minutes by default.
+- Idle time: `SESSION_IDLE_TTL_1H` (default 3600) × `SESSION_IDLE_FACTOR` (default 0.8, capped at 0.9; since #123, 0.85), so 48 minutes by default.
 - Delivery command: `codex queue --thread <session_id> --message <wake text>`, never `--resume`.
 - Codex Stop hook entry: `"async": true`, `"timeout": 3000`, `"shell": "bash"`.
 - Fails open: every path exits 0 and prints nothing. The Codex mode never exits 2 (that is Claude's `asyncRewake` signal).
