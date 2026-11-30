@@ -203,7 +203,7 @@ inventory entries —
 reconciles any `related_ids` that `depgraph.py` reports as `unresolved`, and
 derives the health view with `health.py` — a deterministic pass over the
 merged graph and its resilience facts, in which a dynamically loaded package
-(one with a recorded loading site) contributes a condition — in which the script fills `required_for`
+(one with a recorded loading site) contributes a condition — with the script filling `required_for`
 from each service's `details.used_by` and `synthesize` may only add ids, while it
 also records the gaps the envelopes cannot — emitting the `synthesis` contract. `dependency-report` renders that contract into
 `docs/dependencies.md`, stating any scan confidence that is not `high` and adding no facts of its own; a `--ref` run writes it to

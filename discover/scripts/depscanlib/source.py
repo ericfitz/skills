@@ -33,6 +33,7 @@ OTHER_LANGUAGES = {
     ".rs": "rust",
     ".java": "java",
     ".kt": "kotlin",
+    ".kts": "kotlin",
     ".rb": "ruby",
     ".php": "php",
     ".cs": "csharp",
@@ -42,6 +43,8 @@ OTHER_LANGUAGES = {
     ".h": "c",
     ".cc": "cpp",
     ".cpp": "cpp",
+    ".cxx": "cpp",
+    ".hh": "cpp",
     ".hpp": "cpp",
     ".ex": "elixir",
     ".exs": "elixir",
@@ -143,9 +146,14 @@ RESILIENCE_PATTERNS["ts"] = RESILIENCE_PATTERNS["js"]
 _PLAIN_LITERAL = r"""(?:"[^"\n]*"|'[^'\n]*'|`[^`$\n]*`)"""
 
 
+# A block comment before the literal (`import(/* webpackChunkName: "x" */ "./a")`)
+# does not make the argument computed.
+_LEADING_COMMENT = r"(?:/\*.*?\*/\s*)*"
+
+
 def _computed_call(name):
     """`name(` whose argument is not one plain string literal on the same line."""
-    return re.compile(r"(?<![.\w$])(" + name + r")\((?!\s*" + _PLAIN_LITERAL + r"\s*\))\s*[^\s)]")
+    return re.compile(r"(?<![.\w$])(" + name + r")\s*\((?!\s*" + _LEADING_COMMENT + _PLAIN_LITERAL + r"\s*\))\s*[^\s)]")
 
 
 # (compiled pattern with one capture group for the callee, kind). Only the
@@ -153,20 +161,20 @@ def _computed_call(name):
 # references/dynamic-loading-signatures.md — keep the two in step.
 DYNAMIC_LOAD_PATTERNS = {
     "python": [
-        (re.compile(r"\b(importlib\.import_module|__import__)\("), "dynamic-import"),
-        (re.compile(r"\b(CDLL|cdll\.LoadLibrary)\("), "native-library"),
+        (re.compile(r"(?<![.\w])(importlib\.import_module|__import__|import_module)\s*\("), "dynamic-import"),
+        (re.compile(r"\b(CDLL|cdll\.LoadLibrary|windll\.LoadLibrary)\s*\("), "native-library"),
     ],
-    "go": [(re.compile(r"\b(plugin\.Open)\("), "native-library")],
+    "go": [(re.compile(r"\b(plugin\.Open)\s*\("), "native-library")],
     "js": [
         (_computed_call("require"), "dynamic-import"),
         (_computed_call("import"), "dynamic-import"),
-        (re.compile(r"\b(process\.dlopen)\("), "native-library"),
+        (re.compile(r"\b(process\.dlopen)\s*\("), "native-library"),
     ],
     "java": [
-        (re.compile(r"\b(Class\.forName)\("), "reflective-class"),
-        (re.compile(r"\b(DriverManager\.(?:getConnection|registerDriver))\("), "jdbc-driver"),
+        (re.compile(r"\b(Class\.forName)\s*\("), "reflective-class"),
+        (re.compile(r"\b(DriverManager\.(?:getConnection|registerDriver))\s*\("), "jdbc-driver"),
     ],
-    "c": [(re.compile(r"\b(dlopen)\("), "native-library")],
+    "c": [(re.compile(r"\b(dlopen)\s*\("), "native-library")],
 }
 DYNAMIC_LOAD_PATTERNS["ts"] = DYNAMIC_LOAD_PATTERNS["js"]
 DYNAMIC_LOAD_PATTERNS["kotlin"] = DYNAMIC_LOAD_PATTERNS["java"]

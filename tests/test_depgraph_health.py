@@ -331,6 +331,21 @@ class TestDynamicallyLoadedPackages(unittest.TestCase):
             )
         self.assertIn("package:plugin", str(ctx.exception))
 
+    def test_empty_evidence_and_unknown_kind_are_rejected(self):
+        for site in (
+            {"kind": "dynamic-import", "evidence": []},
+            {"kind": "telepathy", "evidence": ["a.py:1"]},
+            {"evidence": ["a.py:1"]},
+        ):
+            with self.subTest(site=site):
+                with self.assertRaises(InvalidLoadingSiteError) as ctx:
+                    derive_health(
+                        document(
+                            dep("package:plugin", related=["component:api"], loading_sites=[site]), components=["api"]
+                        )
+                    )
+                self.assertIn("package:plugin", str(ctx.exception))
+
     def test_cli_rejects_a_site_without_a_line_number(self):
         bad = [{"kind": "dynamic-import", "evidence": ["app/plugins.py"]}]
         doc = document(dep("package:plugin", related=["component:api"], loading_sites=bad), components=["api"])

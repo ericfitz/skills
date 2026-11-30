@@ -28,6 +28,7 @@ class InvalidLoadingSiteError(ValueError):
     """A package's `details.loading_sites` is malformed."""
 
 
+LOADING_KINDS = frozenset({"dynamic-import", "native-library", "reflective-class", "jdbc-driver"})
 _FILE_LINE = re.compile(r".+:\d+")
 
 
@@ -42,8 +43,10 @@ def _loading_evidence(dep):
     found = set()
     for site in sites:
         evidence = site.get("evidence") if isinstance(site, dict) else None
-        if not isinstance(evidence, list):
+        if not isinstance(evidence, list) or not evidence:
             raise InvalidLoadingSiteError(f"{dep['id']}: loading site has no evidence list: {site!r}")
+        if site.get("kind") not in LOADING_KINDS:
+            raise InvalidLoadingSiteError(f"{dep['id']}: unknown loading site kind: {site.get('kind')!r}")
         for item in evidence:
             if not isinstance(item, str) or not _FILE_LINE.fullmatch(item):
                 raise InvalidLoadingSiteError(f"{dep['id']}: evidence is not file:line: {item!r}")

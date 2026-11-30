@@ -25,6 +25,18 @@ the same line (`require("express")`, `import("./static.js")`) is not, because a
 literal names its target and the manifest already shows it. `x.require(n)` and
 `require.resolve(n)` are not sites.
 
+Python and Java rows record a call even when its argument is a string literal
+(`importlib.import_module("x")`, `Class.forName("org.postgresql.Driver")`),
+because the load happens at run time whatever the argument is, and the literal
+is often the only link to a package; the JavaScript rows drop a literal-only
+argument because that is an ordinary static import, which the manifest shows.
+
+Known misses and false matches: a call split across lines; a space-separated
+or aliased callee other than the ones listed (`from x import import_module as
+im`); a C header can match a declaration such as
+`void *dlopen(const char *, int);`, and a Python `def import_module(` matches
+as a site. Opening each `file:line` before attributing it removes these.
+
 Java, Kotlin, C and C++ are matched for this finding only. Their files stay
 counted in `coverage.skipped`, because `env_refs` and `resilience_calls` still
 do not cover them.
@@ -39,7 +51,9 @@ bundled: it means no site matched these patterns.
 |---|---|---|
 | `importlib.import_module(...)` | `importlib.import_module` | `dynamic-import` |
 | `__import__(...)` | `__import__` | `dynamic-import` |
+| `import_module(...)` (bare, e.g. after `from importlib import import_module`) | `import_module` | `dynamic-import` |
 | `CDLL(...)` (e.g. `ctypes.CDLL`) | `CDLL` | `native-library` |
+| `windll.LoadLibrary(...)` | `windll.LoadLibrary` | `native-library` |
 | `cdll.LoadLibrary(...)` | `cdll.LoadLibrary` | `native-library` |
 
 ## Go

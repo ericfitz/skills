@@ -207,10 +207,6 @@ class TestSkippedLanguages(unittest.TestCase):
         self.assertEqual(sorted(set(SOURCE_LANGUAGES.values())), ["go", "js", "python", "ts"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def loads(files):
     findings, skipped = scan(files)
     return findings["dynamic_loads"], skipped
@@ -287,6 +283,35 @@ class TestDynamicLoads(unittest.TestCase):
         ]
         self.assertEqual(sites({"a.js": "\n".join(lines) + "\n"}), [])
 
+    def test_block_comment_before_a_literal_is_still_a_literal(self):
+        self.assertEqual(sites({"a.js": 'const A = lazy(() => import(/* webpackChunkName: "x" */ "./a"));\n'}), [])
+        self.assertEqual(len(sites({"b.js": "const A = import(/* note */ name);\n"})), 1)
+
+    def test_space_before_the_paren_is_still_a_site(self):
+        self.assertEqual(
+            sites({"a.py": "m = importlib.import_module (x)\n"}), [("importlib.import_module", "dynamic-import", 1)]
+        )
+        self.assertEqual(sites({"A.java": 'Class.forName ("x");\n'}), [("Class.forName", "reflective-class", 1)])
+        self.assertEqual(sites({"a.c": "h = dlopen (p, 0);\n"}), [("dlopen", "native-library", 1)])
+        self.assertEqual(sites({"a.js": "const m = require (name);\n"}), [("require", "dynamic-import", 1)])
+
+    def test_bare_import_module_and_windll(self):
+        self.assertEqual(sites({"a.py": "m = import_module(name)\n"}), [("import_module", "dynamic-import", 1)])
+        self.assertEqual(
+            sites({"b.py": "m = importlib.import_module(name)\n"}), [("importlib.import_module", "dynamic-import", 1)]
+        )
+        self.assertEqual(sites({"c.py": "my_import_module(name)\nobj.import_module(name)\n"}), [])
+        self.assertEqual(
+            sites({"d.py": "l = ctypes.windll.LoadLibrary(p)\n"}), [("windll.LoadLibrary", "native-library", 1)]
+        )
+
+    def test_more_jvm_and_c_suffixes(self):
+        records, skipped = loads(
+            {"build.gradle.kts": "Class.forName(n)\n", "a.cxx": "dlopen(p, 0);\n", "a.hh": "dlopen(p, 0);\n"}
+        )
+        self.assertEqual(sorted(r["file"] for r in records), ["a.cxx", "a.hh", "build.gradle.kts"])
+        self.assertEqual({s["language"]: s["count"] for s in skipped}, {"cpp": 2, "kotlin": 1})
+
     def test_typescript_is_scanned_like_javascript(self):
         self.assertEqual(sites({"a.ts": "const m = await import(p);\n"}), [("import", "dynamic-import", 1)])
 
@@ -326,3 +351,7 @@ class TestDynamicLoads(unittest.TestCase):
             root = build_repo(tmp, {"b.py": "__import__(n)\n", "a.py": "x = 1\n__import__(n)\n"})
             findings, _ = scan_source(root, ["b.py", "a.py"])
         self.assertEqual([(r["file"], r["line"]) for r in findings["dynamic_loads"]], [("a.py", 2), ("b.py", 1)])
+
+
+if __name__ == "__main__":
+    unittest.main()

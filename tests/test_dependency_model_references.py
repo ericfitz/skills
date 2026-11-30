@@ -133,7 +133,9 @@ DYNAMIC_SAMPLES = {
     "python": {
         "`importlib.import_module(...)`": "m = importlib.import_module(name)",
         "`__import__(...)`": "m = __import__(name)",
+        "`import_module(...)` (bare, e.g. after `from importlib import import_module`)": "m = import_module(name)",
         "`CDLL(...)` (e.g. `ctypes.CDLL`)": 'lib = ctypes.CDLL("libfoo.so")',
+        "`windll.LoadLibrary(...)`": "lib = ctypes.windll.LoadLibrary(path)",
         "`cdll.LoadLibrary(...)`": "lib = ctypes.cdll.LoadLibrary(path)",
     },
     "go": {"`plugin.Open(...)`": 'p, err := plugin.Open("auth.so")'},
