@@ -510,16 +510,18 @@ class TestIdleHandoff(unittest.TestCase):
                     self.fail("blocked reading stdin")
                 self.assertEqual(proc.returncode, 0)
 
-    def fake_codex(self, sub, payload, args=("--harness", "codex"), extra="x", wrap=False, env=None):
-        """Run the script as a child of a fake Codex TUI: a symlink named codex to bash.
+    def fake_codex_start(self, sub, payload, args=("--harness", "codex"), extra="x", wrap=False, env=None, inner=None):
+        """Start the script as a child of a fake Codex TUI: a symlink named codex to bash.
 
         The two-command -c string keeps bash from exec-ing, so the script's parent stays the
-        fake TUI. extra becomes $0 (and so a word in the TUI's args). wrap inserts an sh."""
+        fake TUI. extra becomes $0 (and so a word in the TUI's args). wrap inserts an sh;
+        inner replaces the whole -c string."""
         fake = self.tmp / "fakebin"
         fake.mkdir(exist_ok=True)
         if not (fake / "codex").exists():
             (fake / "codex").symlink_to("/bin/bash")
-        inner = """sh -c 'bash "$@"; exit $?' sh "$@"; exit $?""" if wrap else 'bash "$@"; exit $?'
+        if inner is None:
+            inner = """sh -c 'bash "$@"; exit $?' sh "$@"; exit $?""" if wrap else 'bash "$@"; exit $?'
         n = len(self.procs)
         stdin = self.tmp / f"in{n}"
         stdin.write_text(json.dumps(payload))
@@ -532,7 +534,10 @@ class TestIdleHandoff(unittest.TestCase):
             start_new_session=True,
         )
         self.procs.append((proc, None))
-        return self.finish(proc)
+        return proc
+
+    def fake_codex(self, sub, payload, **kw):
+        return self.finish(self.fake_codex_start(sub, payload, **kw))
 
     def test_codex_guard_accepts_codex_parent(self):
         rc, out, err = self.fake_codex("cancel", {"session_id": "s1"})
@@ -584,6 +589,152 @@ class TestIdleHandoff(unittest.TestCase):
         rc, out, err = self.fake_codex("end", {"session_id": "s1"})
         self.assertEqual((rc, out, err), (0, "", ""))
         self.assertFalse(self.sdir().exists())
+
+    def test_codex_guard_rejects_non_codex_under_shell(self):
+        # The one-level rule: codex -> sh -> notcodex -> script is not the TUI's own hook
+        (self.tmp / "notcodex").symlink_to("/bin/bash")
+        (self.tmp / "mid.sh").write_text('bash "$@"; exit $?\n')
+        inner = f"""sh -c '{self.tmp}/notcodex {self.tmp}/mid.sh "$@"; exit $?' sh "$@"; exit $?"""
+        rc, out, err = self.fake_codex("cancel", {"session_id": "s1"}, inner=inner)
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertFalse(self.sdir().exists())
+
+    def test_claude_cancel_and_end_leave_state_when_pid_mismatch(self):
+        for sub in ("cancel", "end"):
+            with self.subTest(sub=sub):
+                self.sdir().mkdir(parents=True, exist_ok=True)
+                (self.sdir() / "armed").write_text("tok 9999999999\n")
+                env = self.env(CLAUDE_PID=str(os.getpid() + 1))
+                self.assertEqual(self.run_hook(sub, env=env), (0, "", ""))
+                self.assertEqual((self.sdir() / "armed").read_text(), "tok 9999999999\n")
+                self.assertFalse((self.sdir() / "canceled-at").exists())
+
+    # --- Codex arm: timing, activity and delivery ---
+
+    def codex_env(self, with_codex=True, ps_marker=None, **over):
+        """Env for a codex arm: a fake codex on PATH that records its arguments (separate from
+        the fake TUI), optionally a fake ps that reports vim for comm once ps_marker exists."""
+        dirs = []
+        if with_codex:
+            q = self.tmp / "qbin"
+            q.mkdir(exist_ok=True)
+            (q / "codex").write_text(
+                f"#!/bin/bash\nprintf '%s\\n' \"$@\" >> {self.tmp}/queued\nexit ${{FAKE_CODEX_RC:-0}}\n"
+            )
+            (q / "codex").chmod(0o755)
+            dirs.append(str(q))
+        if ps_marker is not None:
+            pb = self.tmp / "psbin"
+            pb.mkdir(exist_ok=True)
+            (pb / "ps").write_text(
+                f'#!/bin/bash\nif [ -e {ps_marker} ] && [[ "$*" == *comm=* ]]; then echo vim; exit 0; fi\nexec /bin/ps "$@"\n'
+            )
+            (pb / "ps").chmod(0o755)
+            dirs.insert(0, str(pb))
+        rest = [d for d in os.environ["PATH"].split(os.pathsep) if not os.access(os.path.join(d, "codex"), os.X_OK)]
+        return self.env(PATH=os.pathsep.join(dirs + rest), **over)
+
+    @staticmethod
+    def wake_text(n=0):
+        return (
+            f"Idle watchdog (session plugin): this session has been idle about {n} minutes. "
+            "The user is away. Run the session:handoff skill now as an end-of-session handoff, "
+            "including its go-quiet step. Do not start other work."
+        )
+
+    def codex_payload(self, sid="s1"):
+        return {"session_id": sid, "transcript_path": str(self.tx)}
+
+    def queued(self):
+        f = self.tmp / "queued"
+        return f.read_text().split("\n")[:-1] if f.exists() else None
+
+    def test_codex_arm_queues_wake(self):
+        rc, out, err = self.fake_codex("arm", self.codex_payload(), env=self.codex_env())
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertEqual(self.queued(), ["queue", "--thread", "s1", "--message", self.wake_text()])
+        self.assertTrue((self.sdir() / "fired").exists())
+        self.assertTrue((self.sdir() / "delivered").exists())
+        self.assertFalse((self.sdir() / "armed").exists())
+
+    def test_codex_wake_text(self):
+        self.fake_codex("arm", self.codex_payload(), env=self.codex_env())
+        text = self.queued()[-1]
+        self.assertEqual(text, self.wake_text(0))
+        self.assertNotIn("Skill tool", text)
+        self.assertNotIn("cache", text)
+
+    def test_codex_arm_needs_no_cache_bucket(self):
+        self.tx.write_text(json.dumps({"timestamp": _iso(0), "type": "event_msg"}) + "\n")
+        rc, out, err = self.fake_codex("arm", self.codex_payload(), env=self.codex_env())
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertIsNotNone(self.queued())
+
+    def test_codex_no_queue_when_tui_dead(self):
+        p = self.fake_codex_start("arm", self.codex_payload(), env=self.codex_env())
+        self.wait_armed()
+        p.kill()
+        p.wait()
+        out, err = p.communicate(timeout=15)
+        self.assertEqual((out, err), (b"", b""))
+        self.assertIsNone(self.queued())
+        self.assertFalse((self.sdir() / "fired").exists())
+        self.assertFalse((self.sdir() / "delivered").exists())
+
+    def test_codex_no_queue_when_pid_not_codex(self):
+        marker = self.tmp / "ps-marker"
+        env = self.codex_env(ps_marker=marker)
+        p = self.fake_codex_start("arm", self.codex_payload(), env=env)
+        self.wait_armed()
+        marker.touch()
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertIsNone(self.queued())
+        self.assertFalse((self.sdir() / "fired").exists())
+
+    def test_codex_queue_failure_backs_out(self):
+        rc, out, err = self.fake_codex("arm", self.codex_payload(), env=self.codex_env(FAKE_CODEX_RC="1"))
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertIsNotNone(self.queued())
+        self.assertFalse((self.sdir() / "fired").exists())
+        self.assertFalse((self.sdir() / "delivered").exists())
+
+    def test_codex_missing_binary_backs_out(self):
+        p = self.fake_codex_start("arm", self.codex_payload(), env=self.codex_env(with_codex=False))
+        self.wait_armed()
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertIsNone(self.queued())
+        self.assertFalse((self.sdir() / "fired").exists())
+        self.assertFalse((self.sdir() / "delivered").exists())
+
+    def test_codex_no_queue_when_rollout_active(self):
+        p = self.fake_codex_start("arm", self.codex_payload(), env=self.codex_env())
+        self.wait_armed()
+        later = time.time() + 60
+        os.utime(self.tx, (later, later))
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertIsNone(self.queued())
+        self.assertFalse((self.sdir() / "fired").exists())
+
+    def test_codex_cancel_after_delivery_keeps_fired(self):
+        env = self.codex_env()
+        self.fake_codex("arm", self.codex_payload(), env=env)
+        self.assertEqual(len(self.queued()), 5)
+        rc, out, err = self.fake_codex("cancel", {"session_id": "s1", "prompt": self.wake_text()}, env=env)
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertTrue((self.sdir() / "fired").exists())
+        t0 = time.monotonic()
+        self.assertEqual(self.fake_codex("arm", self.codex_payload(), env=env), (0, "", ""))
+        self.assertLess(time.monotonic() - t0, 1.5)
+        self.assertEqual(len(self.queued()), 5)
+
+    def test_codex_cancel_stops_sleeper(self):
+        env = self.codex_env()
+        p = self.fake_codex_start("arm", self.codex_payload(), env=env)
+        self.wait_armed()
+        self.assertEqual(self.fake_codex("cancel", {"session_id": "s1"}, env=env), (0, "", ""))
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertIsNone(self.queued())
+        self.assertFalse((self.sdir() / "fired").exists())
 
     def test_open_stdin_does_not_block_cancel_and_end_rejections(self):
         for sub in ("cancel", "end"):

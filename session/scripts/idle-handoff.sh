@@ -1,8 +1,13 @@
 #!/bin/bash
-# Idle-handoff hook: wake an idle Claude Code session so it can run the session:handoff
-# skill before its 1-hour prompt cache expires. Usage: idle-handoff.sh <arm|cancel|end>
-# --harness claude|codex, hook JSON on stdin. The claude guard needs a real interactive CLI
-# parent (CLAUDE_PID); the codex guard needs the Codex TUI as parent (codex_tui_pid).
+# Idle-handoff hook: wake an idle Claude Code or Codex session so it can run the
+# session:handoff skill. Usage: idle-handoff.sh <arm|cancel|end> --harness claude|codex,
+# hook JSON on stdin. The claude guard needs a real interactive CLI parent (CLAUDE_PID); the
+# codex guard needs the Codex TUI as parent (codex_tui_pid).
+# claude: wakes the session before its 1-hour prompt cache expires (exit 2 with the prompt
+# on stderr). codex: no cache probe; it waits SESSION_IDLE_TTL_1H x SESSION_IDLE_FACTOR
+# (48 minutes by default), then runs `codex queue --thread <session_id> --message <wake>`
+# (never --resume) if the recorded TUI PID is still a codex process; it never exits 2 and
+# prints nothing. The idle check there is the rollout (transcript) mtime only.
 #   arm     Stop hook (asyncRewake): when the transcript shows the 1h cache bucket, sleep
 #           until 0.8 x TTL after the hook started, then print the wake prompt on stderr
 #           and exit 2. Any newer arm, cancel or end silences an older sleeper.
@@ -24,8 +29,8 @@
 # Env overrides (tests): SESSION_IDLE_ACTIVITY_SLACK, SESSION_IDLE_TTL_1H,
 # SESSION_IDLE_FACTOR (clamped to at most 0.9: idle compaction lands near 0.91 x TTL),
 # SESSION_IDLE_SLICE, SESSION_IDLE_TRANSCRIPT_WAIT.
-# Fails open: every path exits 0 and prints nothing except
-# a fire (exit 2). Run with --self-test to check.
+# Fails open: every path exits 0 and prints nothing except a claude fire (exit 2). Run
+# with --self-test to check.
 
 # parse_session <json>: set sid from top-level "session_id" using builtins only
 parse_session() {
@@ -37,11 +42,13 @@ parse_session() {
   sid=${BASH_REMATCH[1]}
 }
 
-# probe <json> <start> <canceled-at path>: validate the hook input (a JSON object with a
-# safe session_id), then print "canceled" when canceled-at was written at or after start,
-# else the cache bucket (1h or 5m) of the newest assistant transcript entry with nonzero
-# cache_creation tokens, followed by the transcript path on a second line. Prints nothing
-# when there is no bucket or on any failure.
+# probe <json> <start> <canceled-at path> <harness>: validate the hook input (a JSON object
+# with a safe session_id), then print "canceled" when canceled-at was written at or after
+# start, else the cache bucket (1h or 5m) of the newest assistant transcript entry with
+# nonzero cache_creation tokens, followed by the transcript path on a second line. With
+# harness codex there is no cache bucket and the transcript is not opened: it prints 1h (or
+# canceled) once session_id and transcript_path are valid. Prints nothing when there is no
+# bucket or on any failure.
 probe() {
   python3 -c '
 import json, os, re, sys
@@ -56,14 +63,17 @@ try:
     tp = d.get("transcript_path")
     if not isinstance(tp, str):
         sys.exit(0)
-    with open(tp, "rb") as f:
-        size = f.seek(0, 2)
-        off = max(0, size - 4 * 1024 * 1024)
-        f.seek(off)
-        lines = f.read().split(b"\n")
-    if off > 0:
-        lines = lines[1:]
-    bucket = ""
+    codex = sys.argv[4] == "codex"
+    lines = []
+    if not codex:
+        with open(tp, "rb") as f:
+            size = f.seek(0, 2)
+            off = max(0, size - 4 * 1024 * 1024)
+            f.seek(off)
+            lines = f.read().split(b"\n")
+        if off > 0:
+            lines = lines[1:]
+    bucket = "1h" if codex else ""
     for raw in reversed(lines):
         try:
             e = json.loads(raw)
@@ -95,7 +105,7 @@ try:
     print(bucket)
     print(tp)
 except BaseException:
-    pass' "$1" "$2" "$3" 2>/dev/null
+    pass' "$1" "$2" "$3" "$4" 2>/dev/null
 }
 
 # canceled_since <file> <start>: true when the file exists with mtime >= start (perl only)
@@ -115,7 +125,7 @@ arm_guard() {
 # one sh/bash/zsh/dash. Accept a process whose comm basename is exactly codex and whose args
 # have no word equal to exec (codex exec is non-interactive).
 codex_tui_pid() {
-  local p=$PPID c a w
+  local p=$PPID c a w ws
   c=$(ps -o comm= -p "$p" 2>/dev/null) || return 1
   case ${c##*/} in
     sh | bash | zsh | dash)
@@ -127,7 +137,8 @@ codex_tui_pid() {
   esac
   [[ ${c##*/} == codex ]] || return 1
   a=$(ps -o args= -p "$p" 2>/dev/null) || return 1
-  for w in $a; do
+  read -ra ws <<<"$a"
+  for w in "${ws[@]}"; do
     [[ $w == exec ]] && return 1
   done
   printf '%s\n' "$p"
@@ -193,7 +204,7 @@ transcript_active() {
 }
 
 do_arm() {
-  local sid
+  local sid tui=""
   parse_session "$1" || return 0
   local base=${XDG_STATE_HOME:-$HOME/.local/state}/session-plugin/idle
   local dir=$base/$sid
@@ -221,10 +232,15 @@ do_arm() {
   [[ $slack =~ ^[0-9]+(\.[0-9]+)?$ ]] || slack=10
   [[ $wait =~ ^[0-9]+$ ]] || wait=10
 
+  # Codex: the TUI that must still be alive, and still codex, at the deadline
+  if [[ $harness == codex ]]; then
+    tui=$(codex_tui_pid) || return 0
+  fi
+
   # The transcript is written asynchronously: retry once per second for up to $wait
   local bucket="" tpath="" out i
   for ((i = 0; i <= wait; i++)); do
-    out=$(probe "$1" "$start" "$dir/canceled-at")
+    out=$(probe "$1" "$start" "$dir/canceled-at" "$harness")
     if [[ -n $out ]]; then
       bucket=${out%%$'\n'*}
       tpath=${out#*$'\n'}
@@ -246,7 +262,7 @@ do_arm() {
     return 0
   }
 
-  local now idle left cur _
+  local now idle left cur text _
   # A cancel that landed between the probe and the write must still win: re-check by
   # mtime against the hook start (sub-second with perl), then fall back to -nt
   if canceled_since "$dir/canceled-at" "$start" || [[ $dir/canceled-at -nt $dir/armed ]]; then
@@ -264,7 +280,11 @@ do_arm() {
     now=$(date +%s)
     ((now >= deadline)) || continue
     # The session is working, not idle: its own Stop arms a fresh timer
-    transcript_active "$tpath" "$start" "$slack" && return 0
+    if [[ $harness == codex ]]; then
+      active_since "$tpath" "$start" "$slack" && return 0
+    else
+      transcript_active "$tpath" "$start" "$slack" && return 0
+    fi
     { : >"$dir/fired"; } 2>/dev/null || return 0
     # A cancel between the token check and the fired write: back out without delivering
     cur=
@@ -274,8 +294,23 @@ do_arm() {
       return 0
     fi
     rm -f "$dir/armed" 2>/dev/null
-    { printf '%s\n' "$now" >"$dir/delivered"; } 2>/dev/null
     idle=$(((now - start_s) / 60))
+    if [[ $harness == codex ]]; then
+      # The wake must reach this very TUI: still alive and still codex, else back out
+      local comm
+      comm=$(ps -o comm= -p "$tui" 2>/dev/null) || comm=
+      if ! kill -0 "$tui" 2>/dev/null || [[ ${comm##*/} != codex ]]; then
+        rm -f "$dir/fired" 2>/dev/null
+        return 0
+      fi
+      { printf '%s\n' "$now" >"$dir/delivered"; } 2>/dev/null
+      printf -v text 'Idle watchdog (session plugin): this session has been idle about %s minutes. The user is away. Run the session:handoff skill now as an end-of-session handoff, including its go-quiet step. Do not start other work.' "$idle"
+      if ! codex queue --thread "$sid" --message "$text" </dev/null >/dev/null 2>&1; then
+        rm -f "$dir/fired" "$dir/delivered" 2>/dev/null
+      fi
+      return 0
+    fi
+    { printf '%s\n' "$now" >"$dir/delivered"; } 2>/dev/null
     left=$(((start_s + ttl - now) / 60))
     ((left >= 0)) || left=0
     printf 'Idle watchdog (session plugin): this session has been idle about %s minutes and its prompt cache expires in about %s minutes. The user is away. Invoke the session:handoff skill now (Skill tool) as an end-of-session handoff, including its go-quiet step. Do not start other work.\n' "$idle" "$left" >&2
@@ -468,6 +503,40 @@ selftest() {
   "$tmp/fakebin/codex" -c 'bash "$@"; exit $?' exec "$self" cancel --harness codex <"$tmp/in.g6" >"$tmp/out.g6" 2>&1
   [[ ! -e $idle/g6 ]] || fail "(g2) codex exec accepted"
 
+  # (g3) codex arm under the fake TUI, with a fake codex on PATH that records its arguments:
+  # one delivery, then a dead-TUI back-out
+  mkdir -p "$tmp/qbin"
+  printf '#!/bin/bash\nprintf "%%s\\n" "$@" >>"%s/queued"\nexit 0\n' "$tmp" >"$tmp/qbin/codex"
+  chmod +x "$tmp/qbin/codex"
+  printf '{"session_id":"k1","transcript_path":"%s"}' "$tmp/tx1h" >"$tmp/in.k1"
+  PATH="$tmp/qbin:$PATH" "$tmp/fakebin/codex" -c 'bash "$@"; exit $?' x "$self" arm --harness codex \
+    <"$tmp/in.k1" >"$tmp/out.k1" 2>&1
+  rc=$?
+  local want="Idle watchdog (session plugin): this session has been idle about 0 minutes. The user is away. Run the session:handoff skill now as an end-of-session handoff, including its go-quiet step. Do not start other work."
+  [[ $rc == 0 && ! -s $tmp/out.k1 ]] || fail "(g3) codex arm rc=$rc"
+  [[ $(<"$tmp/queued") == "queue
+--thread
+k1
+--message
+$want" ]] || fail "(g3) queued args: $(<"$tmp/queued")"
+  [[ -e $idle/k1/fired && -e $idle/k1/delivered && ! -e $idle/k1/armed ]] || fail "(g3) state after delivery"
+  rm -f "$tmp/queued"
+  printf '{"session_id":"k2","transcript_path":"%s"}' "$tmp/tx1h" >"$tmp/in.k2"
+  PATH="$tmp/qbin:$PATH" "$tmp/fakebin/codex" -c 'bash "$@"; exit $?' x "$self" arm --harness codex \
+    <"$tmp/in.k2" >"$tmp/out.k2" 2>&1 &
+  local tpid=$!
+  wait_armed k2
+  kill "$tpid" 2>/dev/null
+  wait "$tpid" 2>/dev/null
+  # the orphaned sleeper removes armed at the deadline, then backs out: give it a moment
+  local n
+  for ((n = 0; n < 80; n++)); do
+    [[ -e $idle/k2/armed ]] || break
+    sleep 0.1
+  done
+  sleep 1
+  [[ ! -s $tmp/out.k2 && ! -e $tmp/queued && ! -e $idle/k2/fired && ! -e $idle/k2/delivered ]] || fail "(g3) dead TUI back-out"
+
   # (h) bad input and bad arguments do nothing, quietly
   local in sub
   for in in '{"session_id":"../x"}' '{"session_id":5}' '[]' 'not json' ''; do
@@ -477,7 +546,7 @@ selftest() {
       [[ $rc == 0 && -z $out ]] || fail "(h) $sub input '$in' rc=$rc out=$out"
     done
   done
-  for sub in "frob --harness claude" "arm --harness codex" "arm" "arm --harness"; do
+  for sub in "frob --harness claude" "arm" "arm --harness"; do
     # shellcheck disable=SC2086
     out=$(printf '{"session_id":"h-ok","transcript_path":"%s"}' "$tmp/tx1h" | bash "$self" $sub 2>&1)
     rc=$?
