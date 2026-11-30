@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -235,9 +236,17 @@ class TestIdleHandoff(unittest.TestCase):
 
     def _reap(self):
         for p, _ in self.procs:
-            if p.poll() is None:
+            self.kill(p)
+
+    @staticmethod
+    def kill(p):
+        """Kill the script and its sleep child (each start runs in its own session)."""
+        if p.poll() is None:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
                 p.kill()
-                p.wait()
+        p.wait()
 
     def env(self, **over):
         env = {k: v for k, v in os.environ.items() if not k.startswith("GROK_")}
@@ -268,6 +277,7 @@ class TestIdleHandoff(unittest.TestCase):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=env or self.env(),
+            start_new_session=True,
         )
         self.procs.append((proc, None))
         return proc
@@ -418,6 +428,8 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertEqual(self.arm()[0], 2)
         for payload in (notif, spaced):
             with self.subTest(payload=payload):
+                # test the prefix, not the delivered marker
+                (self.sdir() / "delivered").unlink(missing_ok=True)
                 self.assertEqual(self.run_hook("cancel", payload=payload), (0, "", ""))
                 self.assertTrue((self.sdir() / "fired").exists())
                 t0 = time.monotonic()
@@ -440,7 +452,7 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertFalse((self.sdir() / "fired").exists())
 
     def test_no_fire_when_transcript_active(self):
-        env = self.env(SESSION_IDLE_ACTIVITY_SLACK="0.3")
+        env = self.env(SESSION_IDLE_ACTIVITY_SLACK="0.3", SESSION_IDLE_TTL_1H="5")
         p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
         self.wait_armed()
         with self.tx.open("a") as f:
@@ -460,8 +472,7 @@ class TestIdleHandoff(unittest.TestCase):
         p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
         # TTL 3 gives a 2 s deadline: a spinning or exited sleeper shows within 3.5 s
         still_running = not _poll(lambda: p.poll() is not None, 3.5)
-        p.kill()
-        p.wait()
+        self.kill(p)
         self.assertTrue(still_running, "SLICE=0 must fall back to the default, not spin")
 
     def test_open_stdin_does_not_block_rejections(self):
@@ -527,6 +538,13 @@ class TestIdleHandoff(unittest.TestCase):
         rc, out, err = self.finish(self.start("cancel", {"session_id": "s1"}, env=env, bash=str(bindir / "bash")))
         self.assertEqual((rc, out, err), (0, "", ""))
         self.assertTrue((self.sdir() / "canceled-at").is_file())
+        # the delivered branch (read, date, arithmetic) is also python3 and perl free
+        self._fire_state(delivered_age=5)
+        payload = {"session_id": "s1", "prompt": "typed"}
+        rc, out, err = self.finish(self.start("cancel", payload, env=env, bash=str(bindir / "bash")))
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertTrue((self.sdir() / "fired").exists())
+        self.assertFalse((self.sdir() / "delivered").exists())
 
     def test_prunes_old_state(self):
         old, recent = self.sdir("old"), self.sdir("recent")
@@ -645,7 +663,7 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertEqual(self.arm(sid="small", tx=small)[0], 2)
 
     def test_non_turn_entry_does_not_suppress_fire(self):
-        env = self.env(SESSION_IDLE_ACTIVITY_SLACK="0.3")
+        env = self.env(SESSION_IDLE_ACTIVITY_SLACK="0.3", SESSION_IDLE_TTL_1H="5")
         p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
         self.wait_armed()
         with self.tx.open("a") as f:
@@ -655,7 +673,7 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertEqual(rc, 2, err)
 
     def test_user_entry_after_slack_suppresses_fire(self):
-        env = self.env(SESSION_IDLE_ACTIVITY_SLACK="0.3")
+        env = self.env(SESSION_IDLE_ACTIVITY_SLACK="0.3", SESSION_IDLE_TTL_1H="5")
         p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
         self.wait_armed()
         with self.tx.open("a") as f:
@@ -664,7 +682,7 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertFalse((self.sdir() / "fired").exists())
 
     def test_old_and_unparseable_timestamps_are_not_activity(self):
-        env = self.env(SESSION_IDLE_ACTIVITY_SLACK="0.3")
+        env = self.env(SESSION_IDLE_ACTIVITY_SLACK="0.3", SESSION_IDLE_TTL_1H="5")
         p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
         self.wait_armed()
         with self.tx.open("a") as f:
@@ -677,7 +695,7 @@ class TestIdleHandoff(unittest.TestCase):
 
     def test_activity_slack_covers_late_entries(self):
         # Entries stamped within the slack of the hook start are the finished turn's own
-        env = self.env(SESSION_IDLE_ACTIVITY_SLACK="30")
+        env = self.env(SESSION_IDLE_ACTIVITY_SLACK="30", SESSION_IDLE_TTL_1H="5")
         p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
         self.wait_armed()
         with self.tx.open("a") as f:
@@ -694,7 +712,9 @@ class TestIdleHandoff(unittest.TestCase):
             f'#!/bin/bash\nif [[ -e {counter} ]]; then exit 127; fi\n: >{counter}\nexec {sys.executable} "$@"\n'
         )
         (shim / "python3").chmod(0o755)
-        env = self.env(PATH=f"{shim}{os.pathsep}{os.environ['PATH']}", SESSION_IDLE_ACTIVITY_SLACK="0")
+        env = self.env(
+            PATH=f"{shim}{os.pathsep}{os.environ['PATH']}", SESSION_IDLE_ACTIVITY_SLACK="0", SESSION_IDLE_TTL_1H="5"
+        )
         p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
         self.wait_armed()
         # a non-turn write: only the mtime fallback counts it as activity
@@ -722,8 +742,7 @@ class TestIdleHandoff(unittest.TestCase):
                 env = self.env(SESSION_IDLE_TTL_1H="1000", SESSION_IDLE_FACTOR=factor, SESSION_IDLE_SLICE="30")
                 p = self.start("arm", {"session_id": sid, "transcript_path": str(self.tx)}, env=env)
                 left = self.armed_deadline(sid) - time.time()
-                p.kill()
-                p.wait()
+                self.kill(p)
                 self.assertLessEqual(left, expect + 0.5)
                 self.assertGreater(left, expect - 5)
 
@@ -731,8 +750,7 @@ class TestIdleHandoff(unittest.TestCase):
         env = self.env(SESSION_IDLE_TTL_1H="abc", SESSION_IDLE_SLICE="30")
         p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
         left = self.armed_deadline() - time.time()
-        p.kill()
-        p.wait()
+        self.kill(p)
         self.assertGreater(left, 2870)
         self.assertLessEqual(left, 2880.5)
 
@@ -741,8 +759,7 @@ class TestIdleHandoff(unittest.TestCase):
         p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
         # a 30 s slice sleeps well past the 2 s deadline
         self.assertFalse(_poll(lambda: p.poll() is not None, 3.5))
-        p.kill()
-        p.wait()
+        self.kill(p)
 
     def test_invalid_transcript_wait_falls_back_to_default(self):
         late = self.tmp / "late.jsonl"
@@ -776,6 +793,39 @@ class TestIdleHandoff(unittest.TestCase):
             self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env, bash=str(bindir / "bash"))
         )
         self.assertEqual(rc, 2, err)
+
+    # ---- review fixes (issue #121) ----
+
+    def test_arm_survives_own_stale_state_dir(self):
+        # a crash leftover or resumed session: its own dir is older than the 7-day prune
+        self.sdir().mkdir(parents=True)
+        old = time.time() - 8 * 86400
+        os.utime(self.sdir(), (old, old))
+        rc, _, err = self.arm()
+        self.assertEqual(rc, 2, err)
+
+    def test_leading_zero_delivered_marker_is_quiet(self):
+        for marker in ("08", "09\n", "0000000000"):
+            with self.subTest(marker=marker):
+                self._fire_state()
+                (self.sdir() / "delivered").write_text(marker)
+                self.assertEqual(self._cancel("typed"), (0, "", ""))
+                self.assertFalse((self.sdir() / "fired").exists())
+
+    def test_activity_window_skips_entries_before_the_last_4_mib(self):
+        junk = "x" * (5 * 1024 * 1024) + "\n"
+        user = json.dumps({"type": "user", "timestamp": _iso(3600)}) + "\n"
+        tx = self.tmp / "big.jsonl"
+        tx.write_text(user + junk + _usage_line(h1=100))
+        rc, _, err = self.arm(tx=tx)
+        self.assertEqual(rc, 2, err)  # the fresh entry is outside the window
+
+    def test_activity_check_counts_first_line_of_small_file(self):
+        user = json.dumps({"type": "user", "timestamp": _iso(3600)}) + "\n"
+        tx = self.tmp / "small-first.jsonl"
+        tx.write_text(user + _usage_line(h1=100))
+        self.assertEqual(self.arm(tx=tx), (0, "", ""))  # offset 0: line 1 is not skipped
+        self.assertFalse((self.sdir() / "fired").exists())
 
 
 if __name__ == "__main__":

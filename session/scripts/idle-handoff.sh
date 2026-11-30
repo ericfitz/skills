@@ -174,9 +174,10 @@ do_arm() {
   local base=${XDG_STATE_HOME:-$HOME/.local/state}/session-plugin/idle
   local dir=$base/$sid
   [[ -e $dir/fired ]] && return 0
+  # Prune state of other sessions untouched for 7 days; this session's own directory is
+  # never pruned (a resumed session or a crash leftover can be that old)
+  find "$base" -mindepth 1 -maxdepth 1 -type d ! -name "$sid" -mmin +10080 -exec rm -rf {} + 2>/dev/null
   mkdir -p "$dir" 2>/dev/null || return 0
-  # Prune state of sessions untouched for 7 days
-  find "$base" -mindepth 1 -maxdepth 1 -type d -mmin +10080 -exec rm -rf {} + 2>/dev/null
 
   # The hook's start time, sub-second when perl is there (whole seconds otherwise: then a
   # cancel in the same second wins, which only ever skips an arm)
@@ -273,7 +274,7 @@ do_cancel() {
   if [[ -f $dir/delivered ]]; then
     read -r dtime _ 2>/dev/null <"$dir/delivered"
     now=$(date +%s)
-    [[ $dtime =~ ^[0-9]+$ ]] && ((now - dtime <= 120)) && keep_fired=1
+    [[ $dtime =~ ^[0-9]+$ ]] && ((now - 10#$dtime <= 120)) && keep_fired=1
   fi
   rm -f "$dir/delivered" 2>/dev/null
   { printf '%s\n' "$(date +%s)" >"$dir/canceled-at"; } 2>/dev/null
