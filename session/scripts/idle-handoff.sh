@@ -6,16 +6,23 @@
 #           until 0.8 x TTL after the hook started, then print the wake prompt on stderr
 #           and exit 2. Any newer arm, cancel or end silences an older sleeper.
 #   cancel  UserPromptSubmit hook: remove armed, record the time in canceled-at, and
-#           remove fired unless the prompt starts <task-notification> (harness-injected).
-#           Builtins only (no python3), so every prompt stays fast.
+#           remove fired unless the prompt is harness-injected: it starts
+#           <task-notification> or <cross-session-message, or a delivered marker at most
+#           120 s old exists (the wake turn). Always removes delivered. Builtins only (no
+#           python3, no perl), so every prompt stays fast.
 #   end     SessionEnd hook: delete the session's state directory.
 # State: ${XDG_STATE_HOME:-~/.local/state}/session-plugin/idle/<session_id>/ with files
-# armed ("<token> <deadline-epoch>"), fired, canceled-at. A cancel newer than the arm's
-# start (compared by file mtime, sub-second) wins over the arm.
-# At the deadline arm does not fire when the transcript changed after start + slack: the
-# session is working (for example a Stop another hook blocked), not idle.
+# armed ("<token> <deadline-epoch>"), fired, delivered (epoch of the last fire), canceled-at.
+# A cancel newer than the arm's start (compared by file mtime, sub-second) wins over the arm.
+# arm creates the directory before the transcript wait and never recreates it, so an end
+# during the wait wins. After writing fired it re-reads armed and backs out if a cancel
+# removed it. The transcript probe and activity check read only its last 4 MiB.
+# At the deadline arm does not fire when the transcript holds a user or assistant entry
+# stamped later than start + slack: the session is working (for example a Stop another hook
+# blocked), not idle. If python3 fails there, the transcript mtime is compared instead.
 # Env overrides (tests): SESSION_IDLE_ACTIVITY_SLACK, SESSION_IDLE_TTL_1H,
-# SESSION_IDLE_FACTOR, SESSION_IDLE_SLICE, SESSION_IDLE_TRANSCRIPT_WAIT.
+# SESSION_IDLE_FACTOR (clamped to at most 0.9: idle compaction lands near 0.91 x TTL),
+# SESSION_IDLE_SLICE, SESSION_IDLE_TRANSCRIPT_WAIT.
 # Fails open: every path exits 0 and prints nothing except
 # a fire (exit 2). Run with --self-test to check.
 
@@ -49,7 +56,12 @@ try:
     if not isinstance(tp, str):
         sys.exit(0)
     with open(tp, "rb") as f:
+        size = f.seek(0, 2)
+        off = max(0, size - 4 * 1024 * 1024)
+        f.seek(off)
         lines = f.read().split(b"\n")
+    if off > 0:
+        lines = lines[1:]
     bucket = ""
     for raw in reversed(lines):
         try:
@@ -103,14 +115,69 @@ active_since() {
   perl -MTime::HiRes=stat -e '@s = stat($ARGV[0]); exit(@s && $s[9] > $ARGV[1] + $ARGV[2] ? 0 : 1)' "$1" "$2" "$3" 2>/dev/null
 }
 
+# activity_check <transcript> <start> <slack>: exit 0 when the last 4 MiB of the transcript
+# hold a user or assistant entry with an ISO-8601 timestamp later than start + slack, 1 when
+# not (a missing file counts as no activity), anything else when python3 itself failed
+activity_check() {
+  python3 -c '
+import json, sys
+from datetime import datetime, timezone
+
+try:
+    path, start, slack = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
+    limit = start + slack
+    try:
+        with open(path, "rb") as f:
+            size = f.seek(0, 2)
+            off = max(0, size - 4 * 1024 * 1024)
+            f.seek(off)
+            lines = f.read().split(b"\n")
+    except FileNotFoundError:
+        sys.exit(1)
+    if off > 0:
+        lines = lines[1:]
+    for raw in lines:
+        try:
+            e = json.loads(raw)
+            if e.get("type") not in ("user", "assistant"):
+                continue
+            ts = e.get("timestamp")
+            if not isinstance(ts, str):
+                continue
+            t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            if t.tzinfo is None:
+                t = t.replace(tzinfo=timezone.utc)
+            if t.timestamp() > limit:
+                sys.exit(0)
+        except Exception:
+            continue
+    sys.exit(1)
+except SystemExit:
+    raise
+except BaseException:
+    sys.exit(3)' "$1" "$2" "$3" 2>/dev/null
+}
+
+# transcript_active <transcript> <start> <slack>: activity_check, or the mtime test when
+# python3 fails
+transcript_active() {
+  local rc=0
+  activity_check "$1" "$2" "$3" || rc=$?
+  ((rc == 0)) && return 0
+  ((rc == 1)) && return 1
+  active_since "$1" "$2" "$3"
+}
+
 do_arm() {
   local sid
   parse_session "$1" || return 0
   local base=${XDG_STATE_HOME:-$HOME/.local/state}/session-plugin/idle
   local dir=$base/$sid
   [[ -e $dir/fired ]] && return 0
-  # Prune state of sessions untouched for 7 days
-  find "$base" -mindepth 1 -maxdepth 1 -type d -mmin +10080 -exec rm -rf {} + 2>/dev/null
+  # Prune state of other sessions untouched for 7 days; this session's own directory is
+  # never pruned (a resumed session or a crash leftover can be that old)
+  find "$base" -mindepth 1 -maxdepth 1 -type d ! -name "$sid" -mmin +10080 -exec rm -rf {} + 2>/dev/null
+  mkdir -p "$dir" 2>/dev/null || return 0
 
   # The hook's start time, sub-second when perl is there (whole seconds otherwise: then a
   # cancel in the same second wins, which only ever skips an arm)
@@ -122,6 +189,9 @@ do_arm() {
   local slice=${SESSION_IDLE_SLICE:-30} wait=${SESSION_IDLE_TRANSCRIPT_WAIT:-10}
   local slack=${SESSION_IDLE_ACTIVITY_SLACK:-10}
   [[ $ttl =~ ^[0-9]+$ ]] || ttl=3600
+  [[ $factor =~ ^[0-9]*\.?[0-9]+$ ]] || factor=0.8
+  # Idle compaction lands near 0.91 x TTL: stay ahead of it
+  factor=$(awk -v f="$factor" 'BEGIN { if (f + 0 > 0.9) f = 0.9; print f }' 2>/dev/null) || factor=0.8
   [[ $factor =~ ^[0-9]*\.?[0-9]+$ ]] || factor=0.8
   [[ $slice =~ ^[0-9]+(\.[0-9]+)?$ && ! $slice =~ ^0+(\.0+)?$ ]] || slice=30
   [[ $slack =~ ^[0-9]+(\.[0-9]+)?$ ]] || slack=10
@@ -145,7 +215,8 @@ do_arm() {
   [[ $offset =~ ^[0-9]+$ ]] || return 0
   deadline=$((start_s + offset))
   token=$$-$RANDOM$RANDOM-$start_s
-  mkdir -p "$dir" 2>/dev/null || return 0
+  # end during the transcript wait removed the directory: do not bring it back
+  [[ -d $dir ]] || return 0
   { printf '%s %s\n' "$token" "$deadline" >"$dir/armed.$token" && mv -f "$dir/armed.$token" "$dir/armed"; } 2>/dev/null || {
     rm -f "$dir/armed.$token" 2>/dev/null
     return 0
@@ -169,9 +240,17 @@ do_arm() {
     now=$(date +%s)
     ((now >= deadline)) || continue
     # The session is working, not idle: its own Stop arms a fresh timer
-    active_since "$tpath" "$start" "$slack" && return 0
+    transcript_active "$tpath" "$start" "$slack" && return 0
     { : >"$dir/fired"; } 2>/dev/null || return 0
+    # A cancel between the token check and the fired write: back out without delivering
+    cur=
+    read -r cur _ 2>/dev/null <"$dir/armed"
+    if [[ $cur != "$token" ]]; then
+      rm -f "$dir/fired" 2>/dev/null
+      return 0
+    fi
     rm -f "$dir/armed" 2>/dev/null
+    { printf '%s\n' "$now" >"$dir/delivered"; } 2>/dev/null
     idle=$(((now - start_s) / 60))
     left=$(((start_s + ttl - now) / 60))
     ((left >= 0)) || left=0
@@ -185,11 +264,19 @@ do_cancel() {
   parse_session "$1" || return 0
   # Harness-injected prompts (asyncRewake wake turn, background-task notifications) also
   # fire UserPromptSubmit and start work, so they disarm, but they must not clear fired
-  local re_notif='"prompt"[[:space:]]*:[[:space:]]*"<task-notification>' keep_fired=0
+  local re_notif='"prompt"[[:space:]]*:[[:space:]]*"<(task-notification>|cross-session-message)' keep_fired=0
   [[ $1 =~ $re_notif ]] && keep_fired=1
   base=${XDG_STATE_HOME:-$HOME/.local/state}/session-plugin/idle
   dir=$base/$sid
   mkdir -p "$dir" 2>/dev/null || return 0
+  # A fresh delivered marker means this prompt is the wake turn, whatever its prefix
+  local dtime="" now
+  if [[ -f $dir/delivered ]]; then
+    read -r dtime _ 2>/dev/null <"$dir/delivered"
+    now=$(date +%s)
+    [[ $dtime =~ ^[0-9]+$ ]] && ((now - 10#$dtime <= 120)) && keep_fired=1
+  fi
+  rm -f "$dir/delivered" 2>/dev/null
   { printf '%s\n' "$(date +%s)" >"$dir/canceled-at"; } 2>/dev/null
   rm -f "$dir/armed" 2>/dev/null
   ((keep_fired)) || rm -f "$dir/fired" 2>/dev/null
@@ -254,11 +341,27 @@ selftest() {
   run arm fire-1
   [[ $rc == 0 && ! -s $tmp/err.run && $SECONDS -lt 2 ]] || fail "(a) second arm rc=$rc"
 
-  # (b) cancel clears fired, then arm fires again
+  # (b) cancel clears fired (once the wake turn's delivered marker is stale), then arm
+  # fires again
+  [[ -s $idle/fire-1/delivered ]] || fail "(b) no delivered marker after fire"
+  printf '0\n' >"$idle/fire-1/delivered"
   run cancel fire-1
   [[ $rc == 0 && -e $idle/fire-1/canceled-at && ! -e $idle/fire-1/fired ]] || fail "(b) cancel rc=$rc"
   run arm fire-1
   [[ $rc == 2 ]] || fail "(b) re-arm after cancel rc=$rc"
+
+  # (b3) a fresh delivered marker (the wake turn) keeps fired for an ordinary prompt and is
+  # removed; a cross-session message keeps fired too
+  [[ -s $idle/fire-1/delivered ]] || fail "(b3) no delivered marker"
+  printf '{"session_id":"fire-1","prompt":"anything"}' | bash "$self" cancel --harness claude
+  [[ -e $idle/fire-1/fired && ! -e $idle/fire-1/delivered ]] || fail "(b3) fresh delivered marker"
+  printf '{"session_id":"fire-1","prompt":"<cross-session-message from=\\"a\\">x"}' |
+    bash "$self" cancel --harness claude
+  [[ -e $idle/fire-1/fired ]] || fail "(b3) cross-session cleared fired"
+  printf '{"session_id":"fire-1","prompt":"typed"}' | bash "$self" cancel --harness claude
+  [[ ! -e $idle/fire-1/fired ]] || fail "(b3) typed prompt kept fired"
+  run arm fire-1
+  [[ $rc == 2 ]] || fail "(b3) re-arm rc=$rc"
 
   # (b2) a harness-injected task-notification prompt keeps fired
   printf '{"session_id":"fire-1","prompt":"<task-notification>\\nx"}' |

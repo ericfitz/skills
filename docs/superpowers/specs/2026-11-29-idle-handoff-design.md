@@ -255,3 +255,85 @@ delivery path. Then either an adapter (`--harness codex|grok|agy`) or a document
 The self-test layout (it sets `XDG_STATE_HOME` to a temp dir; there is no other state
 location), the exact retry and backoff for the transcript, how the random token is
 made, and the README wording.
+
+## Amendment 2026-11-30: hardening (issue #121)
+
+Builder decisions, taken autonomously under the user's instruction to work #121 without
+stopping; each narrows when the trigger fires, none widens it.
+
+1. **Delivery marker (prefix-independent re-fire guard).** Just before delivering, the
+   sleeper writes `delivered` (the epoch second) beside `fired`. `cancel` keeps `fired` when the
+   prompt starts with `<task-notification>` *or* a `delivered` marker at most 120 s old exists,
+   and always removes `delivered`. So the wake turn keeps `fired` even if the harness changes
+   the notification prefix; the cost is that a prompt the user types within 120 s of a wake
+   also keeps `fired`, which only skips re-arming until their next prompt.
+2. **Harness-injected prompts (fact 12).** `cancel` also keeps `fired` for a prompt that starts
+   with `<cross-session-message` (a message from another Claude session). A session cron's
+   prompt is indistinguishable from typed text, so it counts as the user's and clears `fired`;
+   a session with crons wakes itself on schedule anyway, and its turns end in Stop, which
+   re-arms a fresh timer.
+3. **Minimum version.** Claude Code 2.1.332, the version verified live. The changelog has no
+   entry introducing `asyncRewake` or `CLAUDE_PID`; its earliest mention is a 2.1.287 fix, so
+   older versions may work but are unverified. The README states this.
+4. **`end` during the transcript wait.** `arm` creates the state directory before the
+   transcript wait and never recreates it afterwards: when `end` removes it during the wait,
+   `arm` exits without arming.
+5. **Cancel between the final token check and the `fired` write.** After writing `fired`,
+   the sleeper re-reads `armed`; if it no longer holds its token, it removes `fired` and exits
+   0 without delivering. What remains is the gap between that re-read and the exit, a few
+   builtin instructions.
+6. **Transcript reads.** The probe and the activity check read only the last 4 MiB of the
+   transcript (the first, partial line is skipped).
+7. **Activity check by entry, not mtime (replaces step 6's mtime test).** At the deadline the
+   session counts as working when the transcript holds a `user` or `assistant` entry whose
+   `timestamp` is later than `hook start + slack`. Writes no turn follows (`queue-operation`,
+   mode toggles, `ai-title`) no longer suppress the wake. The finished turn's own assistant
+   entries are timestamped before Stop, so a transcript that only appears on the last retry no
+   longer counts as activity. Unparseable timestamps are ignored; if python3 fails at the
+   deadline, the check falls back to the mtime test.
+8. **Factor clamp.** `SESSION_IDLE_FACTOR` is clamped to at most 0.9: Claude Code's idle
+   compaction lands at about 3270 s, and 0.9 × 3600 = 3240 s stays ahead of it.
+9. **Docs and tests.** The README lists `SESSION_IDLE_ACTIVITY_SLACK`. Tests poll instead of
+   sleeping fixed times, and cover the invalid-`SESSION_IDLE_*` fallbacks and `arm` without
+   perl.
+10. **Not changed:** `parse_session` still takes the first `"session_id"` match; only
+    `[A-Za-z0-9_-]+` ids are acted on, and the hook input is the harness's own JSON, so the
+    first match is the top-level field in practice.
+
+Fact 12 (verified 2026-11-30, Claude Code 2.1.332, interactive under `expect`, a
+UserPromptSubmit logging hook from `--settings`): a one-shot `CronCreate` prompt fires
+UserPromptSubmit with `prompt` equal to the stored text, and its hook input has the same fields
+as a typed prompt (`session_id`, `prompt_id`, `permission_mode`, `hook_event_name`, `prompt`).
+A message sent from another Claude session fires UserPromptSubmit with a `prompt` that starts
+`<cross-session-message from="..." from-name="..." from-mode="...">`.
+
+## Amendment 2026-11-30: spike verdicts (issues #118, #119, #120)
+
+Spikes against live interactive sessions, run in throwaway repos in the session scratchpad.
+
+**Codex (phase 2), codex-cli 0.172.0: the delivery path works; the adapter waits on a user
+decision about timing (#118).**
+- `codex queue --thread <session_id> --message <text>`, without `--resume`, makes a live idle
+  TUI run the queued turn in its own process about 1 s later, with one rollout writer.
+- An `"async": true` Stop hook (`timeout: 3000`) runs in the background, and a 700 s sleeper in
+  it completed and queued the next turn.
+- The queued turn fires UserPromptSubmit with `prompt` equal to the queued text, so only the
+  `delivered` marker (hardening item 1) keeps `fired` across it.
+- When the TUI dies, async hook children keep running and no SessionEnd runs. `codex queue` to
+  an exited thread still returns 0 and the message waits for the next resume. An adapter must
+  check that the TUI (the hook's parent) is alive before queueing.
+- Codex 0.172 loads plugin-shipped hooks, so an adapter ships in `session/hooks/hooks.json`.
+  Each hook runs only after the user trusts it in the TUI. Codex sets no `CODEX_*` variable for
+  hooks; the hook input carries `turn_id`.
+- Open: Codex rollouts record cached tokens but no cache TTL, so the idle time cannot come
+  from a cache bucket. The options are on #118.
+
+**grok (phase 3), grok 1.0.89: unsupported (#119).** Hooks are synchronous. No documented
+channel lets an outside process start a turn in a live TUI; every documented wake (monitor,
+background command, `/loop`) is started by the agent itself, which is approach B. A running TUI
+had no leader socket and no listening port.
+
+**agy (phase 4), agy 1.5.13: unsupported (#120).** Hooks are synchronous, and there is no
+UserPromptSubmit or SessionEnd. A Stop hook's detached child survives, but the hook env holds
+only `ANTIGRAVITY_CONVERSATION_ID`. The TUI's local language-server RPC is undocumented and
+needs a CSRF token that hooks are not given, so it is not used.
