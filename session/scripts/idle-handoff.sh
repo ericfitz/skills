@@ -407,6 +407,26 @@ selftest() {
   [[ $rc == 0 && ! -e $idle/g2 ]] || fail "(g) entrypoint rc=$rc"
   CLAUDE_PID=1 run arm g3
   [[ $rc == 0 && ! -e $idle/g3 && $SECONDS -lt 2 ]] || fail "(g) pid rc=$rc"
+  # cancel and end are cli-only too: under another entrypoint (or none) an existing
+  # state dir must not be removed or modified
+  local gcase
+  for gcase in sdk-cli unset; do
+    mkdir -p "$idle/g4"
+    echo "tok 9999999999" >"$idle/g4/armed"
+    if [[ $gcase == unset ]]; then
+      (unset CLAUDE_CODE_ENTRYPOINT; run cancel g4)
+    else
+      CLAUDE_CODE_ENTRYPOINT=$gcase run cancel g4
+    fi
+    [[ -e $idle/g4/armed && ! -e $idle/g4/canceled-at ]] || fail "(g) cancel under $gcase modified state"
+    if [[ $gcase == unset ]]; then
+      (unset CLAUDE_CODE_ENTRYPOINT; run end g4)
+    else
+      CLAUDE_CODE_ENTRYPOINT=$gcase run end g4
+    fi
+    [[ -e $idle/g4/armed ]] || fail "(g) end under $gcase removed state"
+    rm -rf "$idle/g4"
+  done
 
   # (h) bad input and bad arguments do nothing, quietly
   local in sub
@@ -442,7 +462,7 @@ main() {
   [[ $harness == claude ]] || return 0
   case $sub in
     arm) arm_guard || return 0 ;;
-    cancel | end) ;;
+    cancel | end) [[ ${CLAUDE_CODE_ENTRYPOINT:-} == cli ]] || return 0 ;;
     *) return 0 ;;
   esac
   IFS= read -r -d '' input 2>/dev/null || true
