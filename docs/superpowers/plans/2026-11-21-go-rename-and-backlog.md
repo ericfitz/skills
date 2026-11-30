@@ -128,7 +128,7 @@
 - [ ] **Step 3: Edit `session/skills/go/SKILL.md` per spec §Design**
   - **Step 3 (Compare):** add NEXT classification.
     - An item is **done** when facts already collected confirm it, or a read-only `git`/`gh` query quoted in the item confirms it.
-    - Allowed queries: `gh ... list|view|status`, `gh api` GET with no `-X`/`--method` other than GET and no `-f`/`-F`/`--field`/`--input`, and `git log|show|status`.
+    - Allowed queries: as amended in the approved spec and in `session/skills/go/SKILL.md` step 3 (`gh <noun> list`, `gh api` GET, `git log`; no `view`, `status` or `show`). This line originally listed an older, wider allowlist.
     - Every other item is **open**. "Pick from the backlog" items don't count.
     - A done item is not drift.
   - **Step 5 State line:** append `NEXT done: <item numbers>` when any items are done.

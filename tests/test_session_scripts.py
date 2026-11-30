@@ -151,6 +151,17 @@ class TestSessionSkills(unittest.TestCase):
         self.assertIn("It contains none of these characters", cont)
         self.assertIn("no `VAR=value` prefix", cont)
         self.assertIn("At most one such query runs per item", cont)
+        # Issue 112: attached flag forms, multi-query items, header ban, IN FLIGHT proposal
+        for text in ("`--method=POST`", "`-XPOST`", "`-H`/`--header`", "quotes more than one query is open"):
+            self.assertIn(text, cont)
+        step5 = re.search(r"(?ms)^5\. \*\*Print.*?(?=^6\. )", cont)
+        self.assertIsNotNone(step5, "go step 5 missing")
+        self.assertIn("first IN FLIGHT item", step5.group(0))
+        plan = (REPO / "docs" / "superpowers" / "plans" / "2026-11-21-go-rename-and-backlog.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("list|view|status", plan)
+        self.assertNotIn("git log|show|status", plan)
         self.assertNotIn("exactly one simple command", cont)
         self.assertNotRegex(cont, r"`gh \.\.\. list\|view\|status`")
         self.assertIn("never a pick-from-backlog item", cont)
