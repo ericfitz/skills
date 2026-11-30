@@ -56,15 +56,16 @@ path.
      `inventory.categories`. For a category whose `status` is `discovered`,
      list its dependencies — name, lifecycle, evidence — or state plainly
      that the list is empty. A category whose confidence is not `high` opens
-     with it and with the statement that the list may be incomplete; an
-     empty list from such a scan is "none found", never "none". `package` is
-     the exception: in place of the incomplete-list sentence, say that a scan
-     confidence that is not `high` qualifies only its loading sites; the
-     inventory itself is syft's and is not called incomplete on that account.
-     Still state the confidence value. For a category whose `status` is
-     `not-applicable`, say the category does not apply to this project. For
-     a category whose `status` is `failed`, state that the scan for that
-     category failed and why, if the contract's assumptions say why — never
+     with the confidence and with the statement that the list may be
+     incomplete; an empty list from such a scan is "none found", never
+     "none". `package` is the exception: in place of the incomplete-list
+     sentence, say that a scan confidence that is not `high` qualifies only
+     its loading sites; the inventory itself is syft's and is not called
+     incomplete on that account. Still state the confidence value. For a
+     category whose `status` is `not-applicable`, say the category does not
+     apply to this project. For a category whose `status` is `failed`, state
+     that the scan for that category failed and why, if the contract's
+     assumptions say why — never
      describe a failed category's empty list as "no dependencies"; a failed
      scan and an empty result are different findings, and this document is
      the last place a reader can still tell them apart. For any of the six

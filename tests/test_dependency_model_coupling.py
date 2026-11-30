@@ -423,10 +423,8 @@ class TestScanConfidenceIsCarriedAndStated(unittest.TestCase):
         assert_phrase_in(self, "not recorded", text)
         assert_phrase_in(self, "never present a low-confidence result as settled", text)
         assert_phrase_in(self, "none found", text)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert_phrase_in(self, "a missing condition is not evidence that none exists", text)
+        assert_phrase_in(self, "the categories whose scan confidence is not `high`", text)
 
 
 class TestPackageRecordsLoadingSites(unittest.TestCase):
@@ -444,3 +442,7 @@ class TestPackageRecordsLoadingSites(unittest.TestCase):
             with self.subTest(needle=needle):
                 assert_phrase_in(self, needle, text)
         assert_phrase_not_in(self, "`scan: null`", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

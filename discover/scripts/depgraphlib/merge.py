@@ -30,7 +30,11 @@ def _stated_confidence(envelope):
     scan = envelope.get("scan")
     if scan is None:
         return None
-    if not isinstance(scan, dict) or scan.get("confidence") not in ("high", "partial", "low"):
+    if (
+        not isinstance(scan, dict)
+        or not isinstance(scan.get("scan_version"), str)
+        or scan.get("confidence") not in ("high", "partial", "low")
+    ):
         raise InvalidProvenanceError(
             f"envelope for categories {sorted(envelope.get('categories') or {})} has scan {scan!r}; "
             'expected {"scan_version": ..., "confidence": "high" | "partial" | "low"}'

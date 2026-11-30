@@ -132,6 +132,8 @@ class TestProvenance(unittest.TestCase):
             "high",
             {},
             {"scan_version": "1.3.0"},
+            {"confidence": "high"},
+            {"scan_version": 3, "confidence": "high"},
             [],
         ]
         for value in bad:
