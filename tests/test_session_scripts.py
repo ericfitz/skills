@@ -590,11 +590,12 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertEqual((rc, out, err), (0, "", ""))
         self.assertFalse(self.sdir().exists())
 
-    def test_codex_guard_rejects_non_codex_under_shell(self):
-        # The one-level rule: codex -> sh -> notcodex -> script is not the TUI's own hook
-        (self.tmp / "notcodex").symlink_to("/bin/bash")
+    def test_codex_guard_rejects_two_shells_deep(self):
+        # The one-level rule: codex -> sh -> sh -> script. The script's parent is the inner sh,
+        # one step reaches the outer sh (not codex), so the guard must reject; a multi-step
+        # walk would reach codex and wrongly accept. Neither sh execs its last command.
         (self.tmp / "mid.sh").write_text('bash "$@"; exit $?\n')
-        inner = f"""sh -c '{self.tmp}/notcodex {self.tmp}/mid.sh "$@"; exit $?' sh "$@"; exit $?"""
+        inner = f"""sh -c 'sh {self.tmp}/mid.sh "$@"; exit $?' sh "$@"; exit $?"""
         rc, out, err = self.fake_codex("cancel", {"session_id": "s1"}, inner=inner)
         self.assertEqual((rc, out, err), (0, "", ""))
         self.assertFalse(self.sdir().exists())
