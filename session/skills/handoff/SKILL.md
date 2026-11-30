@@ -87,9 +87,12 @@ sessions share one handoff. Say which path you wrote.
    session is connected to (such as agentbus or agentmesh), set your status to idle with a short note
    such as "handoff written", so other agents stop seeing your last working status. Then
    switch to that mechanism's lowest-attention mode, in which only messages addressed directly
-   to you wake the session (both call this parking), following that mechanism's usage
-   skill (using-agentbus or using-agentmesh). Do this last on each mechanism, after every message, memory write and status
-   update there. A mechanism reporting that this session has nothing to park is not an error.
+   to you wake the session, or nothing does on a mechanism without direct messages (both call
+   this parking), following that mechanism's usage skill (using-agentbus or using-agentmesh).
+   Decide which mechanisms to park from what this session is registered on, not from which
+   binaries are installed. Do this last on each mechanism, after every message, memory write
+   and status update there. A mechanism reporting that this session has nothing to park is not
+   an error; any other park failure goes in the step 7 report.
    Skip this step for a mid-session handoff.
 
 7. **End with a report** of what was routed and what is not landed:
@@ -98,6 +101,8 @@ sessions share one handoff. Say which path you wrote.
    - **Not landed:** everything uncommitted, unpushed, unmerged or undeployed, each with the
      command that would land it (absolute paths), for example
      `git -C /path/to/repo push origin feat/x`, `gh pr merge 123 --squash`.
+   - **Park failures:** each step 6 park failure other than "nothing to park", with the
+     mechanism and its error. Omit it if there were none.
 
 ## Rules
 
