@@ -63,6 +63,10 @@ hooks from a `--settings` file; scripts and logs in the session scratchpad, not 
    fields. A grok started from a Claude Code terminal inherits that terminal's `CLAUDE*`
    variables (including `CLAUDE_CODE_ENTRYPOINT=cli` and a foreign `CLAUDE_PID`), so the
    `CLAUDE*` variables alone do not prove the harness.
+11. A wake turn (the `asyncRewake` exit 2, and any other background-task notification)
+    fires `UserPromptSubmit` as well, with a `prompt` that starts with `<task-notification>`.
+    The live check showed this: a `cancel` on that prompt cleared `fired` and the session
+    re-fired every 24 s.
 10. Subagents end with `SubagentStop`, not `Stop` (docs), so the `Stop` hook sees only the
     main conversation.
 7. A 660 s sleeper under `timeout: 3000` fired and woke the session, so the timeout holds
@@ -136,7 +140,9 @@ State lives in `${XDG_STATE_HOME:-~/.local/state}/session-plugin/idle/<session_i
 The 0.8 factor and the slice length are script constants, and the self-test overrides them
 through environment variables (for example a 30 s TTL stand-in).
 
-**cancel** (user prompt submitted): remove `armed` and `fired`, and write the current time to
+**cancel** (user prompt submitted): a prompt whose text starts with `<task-notification>` is
+harness-injected, not typed by the user (fact 11), so `cancel` ignores it. The wake turn's own
+Stop then supersedes the timer, or finds `fired`. For any other prompt, remove `armed` and `fired`, and write the current time to
 `cancelled-at`. This closes the race where an `arm` still reading the transcript would arm
 after the user has already typed. Builtins only, no python3, so it stays fast on every
 prompt.
