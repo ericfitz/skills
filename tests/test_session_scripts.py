@@ -6,6 +6,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -17,6 +18,7 @@ SCRIPTS = [
     PLUGIN / "scripts" / "repo-state.sh",
     PLUGIN / "scripts" / "handoff-hint.sh",
     PLUGIN / "scripts" / "apply-title.sh",
+    PLUGIN / "scripts" / "idle-handoff.sh",
 ]
 PRIVATE = re.compile(r"efitz|eric|tmi|/Users|_lib|\.claude/skills", re.IGNORECASE)
 
@@ -177,3 +179,226 @@ class TestSessionSkills(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+IDLE_SCRIPT = PLUGIN / "scripts" / "idle-handoff.sh"
+
+
+def _usage_line(h1=0, m5=0):
+    cc = {"ephemeral_1h_input_tokens": h1, "ephemeral_5m_input_tokens": m5}
+    return json.dumps({"type": "assistant", "message": {"usage": {"cache_creation": cc}}}) + "\n"
+
+
+class TestIdleHandoff(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.idle = self.tmp / "state" / "session-plugin" / "idle"
+        self.tx = self.tmp / "tx1h.jsonl"
+        self.tx.write_text(_usage_line(h1=100))
+        self.procs = []
+        self.addCleanup(self._reap)
+
+    def _reap(self):
+        for p, _ in self.procs:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+
+    def env(self, **over):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GROK_")}
+        env.update(
+            XDG_STATE_HOME=str(self.tmp / "state"),
+            SESSION_IDLE_SLICE="1",
+            SESSION_IDLE_TTL_1H="3",
+            SESSION_IDLE_TRANSCRIPT_WAIT="1",
+            CLAUDE_PID=str(os.getpid()),
+            CLAUDE_CODE_ENTRYPOINT="cli",
+        )
+        env.update(over)
+        return env
+
+    def start(self, sub, payload=None, args=None, env=None, bash="bash"):
+        """Spawn the script as a direct child of pytest; payload is a dict or raw string."""
+        if payload is None:
+            payload = {}
+        if isinstance(payload, dict):
+            payload = json.dumps(payload)
+        n = len(self.procs)
+        stdin = self.tmp / f"in{n}"
+        stdin.write_text(payload)
+        argv = [bash, str(IDLE_SCRIPT), sub, *(["--harness", "claude"] if args is None else args)]
+        proc = subprocess.Popen(
+            argv,
+            stdin=stdin.open("rb"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env or self.env(),
+        )
+        self.procs.append((proc, None))
+        return proc
+
+    def finish(self, proc, timeout=15):
+        out, err = proc.communicate(timeout=timeout)
+        return proc.returncode, out.decode(), err.decode()
+
+    def run_hook(self, sub, sid="s1", tx=None, **kw):
+        payload = kw.pop("payload", None)
+        if payload is None:
+            payload = {"session_id": sid, "transcript_path": str(tx or self.tx)}
+        return self.finish(self.start(sub, payload, **kw))
+
+    def arm(self, sid="s1", tx=None, **kw):
+        return self.run_hook("arm", sid, tx, **kw)
+
+    def sdir(self, sid="s1"):
+        return self.idle / sid
+
+    def test_fires_once_on_1h(self):
+        rc, out, err = self.arm()
+        self.assertEqual(rc, 2, err)
+        self.assertEqual(out, "")
+        self.assertIn("Invoke the session:handoff skill now (Skill tool)", err)
+        self.assertIn("about 0 minutes", err)
+        self.assertTrue((self.sdir() / "fired").exists())
+        self.assertFalse((self.sdir() / "armed").exists())
+        t0 = time.monotonic()
+        rc, out, err = self.arm()
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertLess(time.monotonic() - t0, 1)
+
+    def test_no_arm_on_5m(self):
+        self.tx.write_text(_usage_line(m5=100))
+        self.assertEqual(self.arm(), (0, "", ""))
+        self.assertFalse((self.sdir() / "armed").exists())
+
+    def test_no_arm_unknown_bucket(self):
+        self.tx.write_text(_usage_line() + json.dumps({"type": "user"}) + "\n")
+        self.assertEqual(self.arm(), (0, "", ""))
+        self.assertFalse((self.sdir() / "armed").exists())
+
+    def test_transcript_garbage(self):
+        cases = {
+            "garbage": "not json\n{\n",
+            "huge": "x" * 1_000_000 + "\n",
+            "huge_json": json.dumps({"type": "user", "text": "y" * 1_000_000}) + "\n",
+            "missing": None,
+        }
+        for name, content in cases.items():
+            with self.subTest(case=name):
+                tx = self.tmp / f"{name}.jsonl"
+                if content is not None:
+                    tx.write_text(content)
+                self.assertEqual(self.arm(sid=name, tx=tx), (0, "", ""))
+                self.assertFalse((self.sdir(name) / "armed").exists())
+
+    def test_bucket_from_newest_nonzero(self):
+        self.tx.write_text(_usage_line(h1=100) + _usage_line(0, 0))
+        rc, _, err = self.arm()
+        self.assertEqual(rc, 2, err)
+
+    def test_cancel_stops_sleeper(self):
+        p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)})
+        time.sleep(0.5)
+        self.assertEqual(self.run_hook("cancel")[0], 0)
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertFalse((self.sdir() / "fired").exists())
+        self.assertTrue((self.sdir() / "cancelled-at").exists())
+
+    def test_race_cancel_during_transcript_wait(self):
+        late = self.tmp / "late.jsonl"
+        env = self.env(SESSION_IDLE_TRANSCRIPT_WAIT="3")
+        p = self.start("arm", {"session_id": "s1", "transcript_path": str(late)}, env=env)
+        time.sleep(0.5)
+        self.assertEqual(self.run_hook("cancel")[0], 0)
+        time.sleep(1.0)
+        late.write_text(_usage_line(h1=100))
+        rc, out, err = self.finish(p)
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertFalse((self.sdir() / "armed").exists())
+        self.assertFalse((self.sdir() / "fired").exists())
+
+    def test_supersede(self):
+        a = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)})
+        time.sleep(0.5)
+        b = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)})
+        self.assertEqual(self.finish(a), (0, "", ""))
+        rc, _, err = self.finish(b)
+        self.assertEqual(rc, 2, err)
+
+    def test_end_mid_sleep(self):
+        p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)})
+        time.sleep(0.5)
+        self.assertEqual(self.run_hook("end")[0], 0)
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertFalse(self.sdir().exists())
+
+    def test_wallclock_jump(self):
+        t0 = time.monotonic()
+        rc, _, err = self.arm(env=self.env(SESSION_IDLE_TTL_1H="0"))
+        self.assertEqual(rc, 2, err)
+        self.assertLess(time.monotonic() - t0, 2.5)
+
+    def test_cancel_clears_fired(self):
+        self.assertEqual(self.arm()[0], 2)
+        self.assertEqual(self.run_hook("cancel")[0], 0)
+        self.assertFalse((self.sdir() / "fired").exists())
+        self.assertEqual(self.arm()[0], 2)
+
+    def test_guard_rejects(self):
+        envs = {
+            "grok": self.env(GROK_HOOK_EVENT="stop"),
+            "entrypoint": self.env(CLAUDE_CODE_ENTRYPOINT="sdk-cli"),
+            "pid": self.env(CLAUDE_PID=str(os.getpid() + 1)),
+        }
+        for name, env in envs.items():
+            with self.subTest(case=name):
+                t0 = time.monotonic()
+                self.assertEqual(self.arm(env=env), (0, "", ""))
+                self.assertLess(time.monotonic() - t0, 1)
+                self.assertFalse((self.tmp / "state").exists())
+
+    def test_rejects_bad_input(self):
+        good = {"session_id": "ok", "transcript_path": str(self.tx)}
+        cases = []
+        for payload in (
+            {"session_id": "../x", "transcript_path": str(self.tx)},
+            {"session_id": 5, "transcript_path": str(self.tx)},
+            "[]",
+            "not json",
+            "",
+        ):
+            for sub in ("arm", "cancel", "end"):
+                cases.append((sub, payload, None))
+        for args in (["--harness", "codex"], [], ["--harness"]):
+            cases.append(("arm", good, args))
+        cases.append(("frob", good, None))
+        for sub, payload, args in cases:
+            with self.subTest(sub=sub, payload=payload, args=args):
+                self.assertEqual(self.finish(self.start(sub, payload, args=args)), (0, "", ""))
+                self.assertFalse((self.tmp / "state").exists())
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir() if p.name.startswith("tx")), ["tx1h.jsonl"])
+
+    def test_cancel_without_python(self):
+        bindir = self.tmp / "bin"
+        bindir.mkdir()
+        for tool in ("bash", "mkdir", "date", "rm", "cat"):
+            found = subprocess.run(["bash", "-c", f"command -v {tool}"], capture_output=True, text=True).stdout.strip()
+            (bindir / tool).symlink_to(found)
+        env = self.env(PATH=str(bindir))
+        rc, out, err = self.finish(self.start("cancel", {"session_id": "s1"}, env=env, bash=str(bindir / "bash")))
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertTrue((self.sdir() / "cancelled-at").is_file())
+
+    def test_prunes_old_state(self):
+        old, recent = self.sdir("old"), self.sdir("recent")
+        old.mkdir(parents=True)
+        recent.mkdir(parents=True)
+        now = time.time()
+        os.utime(old, (now - 8 * 86400,) * 2)
+        os.utime(recent, (now - 86400,) * 2)
+        self.tx.write_text(_usage_line(m5=1))
+        self.assertEqual(self.arm(), (0, "", ""))
+        self.assertFalse(old.exists())
+        self.assertTrue(recent.exists())
