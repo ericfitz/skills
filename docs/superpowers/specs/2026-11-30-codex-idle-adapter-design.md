@@ -34,9 +34,7 @@ lands in a dead or different process; re-firing every cycle; slowing every promp
   every entry runs under both; each mode's guard must reject the other harness fast, before
   reading stdin. The Claude guard already rejects Codex (`CLAUDE_PID` is not the parent).
 - **Codex guard.** The hook's parent process is the interactive Codex TUI: its command is the
-  `codex` program and no word in its arguments is one of `exec`, `e`, `review`, `app-server`, `exec-server`,
-  `remote-control`, `cloud`, `sandbox`, `debug` or `mcp`. Under `--harness codex` the deadline offset
-  is clamped to 2900 s, below the 3000 s Codex hook timeout. Environment variables
+  `codex` program and its arguments do not run the `exec` subcommand. Environment variables
   are not used: Codex sets no `CODEX_*` variable for hooks, and a Codex started from a Claude
   terminal inherits `CLAUDE_*`. Applies to arm, cancel and end.
 - **Timing.** No cache-bucket probe: arm always uses `SESSION_IDLE_TTL_1H` (3600) ×
@@ -65,3 +63,29 @@ lands in a dead or different process; re-firing every cycle; slowing every promp
   arm after fired doing nothing.
 - Second run, overlap and leftovers follow the Claude adapter: a newer arm, cancel or end
   silences an older sleeper; state directories older than 7 days are pruned.
+
+## Amendments (2026-11-30, during implementation; not yet reviewed by Eric)
+
+These changed the approved design above after review findings and orchestrator rulings. The
+approved text is left as written; where it differs, this section governs.
+
+1. **Denylist.** The Codex guard rejects a `codex` parent whose arguments contain any word equal
+   to one of `exec`, `e`, `review`, `app-server`, `exec-server`, `remote-control`, `cloud`,
+   `sandbox`, `debug`, `mcp` or `mcp-server` (replaces "do not run the `exec` subcommand"). Known
+   false negative: `ps` loses argument boundaries, so a TUI started with a prompt that contains a
+   denied word as a separate argument (`codex "review this diff"`) gets no trigger.
+2. **2900 s clamp.** Under `--harness codex` the deadline offset is clamped to 2900 s, below the
+   3000 s Codex hook timeout. Claude Code is not clamped.
+3. **Wrapper shells.** The one-level wrapper the guard steps over is `sh`, `bash`, `zsh`, `dash`,
+   `fish`, `ksh`, `tcsh` or `csh` (Codex runs hooks as `$SHELL -lc`). Still one level only.
+4. **Claude cancel/end guard.** The Claude guard for `cancel` and `end` requires
+   `CLAUDE_PID == PPID`, not only `CLAUDE_CODE_ENTRYPOINT == cli`; this makes "the Claude guard
+   already rejects Codex" true for those subcommands. It also amends Decision 4 of
+   `2026-11-30-codex-plugin-hooks-design.md`.
+5. **Version floor.** The Docs bullet's "Codex 0.131+" is wrong for delivery: plugin hooks need
+   0.131 but `codex queue` first shipped in `rust-v0.149.0`, so the trigger needs Codex 0.149+.
+   Delivery is verified on 0.172.0.
+6. **SessionEnd timeout.** The Codex `end` handler (and the Claude one) use `"timeout": 3`:
+   Codex caps SessionEnd hook timeouts at 3 s and warns on any higher value.
+7. **Delivery race.** If the `delivered` write fails (the state directory was removed by `end`),
+   delivery backs out without calling `codex queue`.

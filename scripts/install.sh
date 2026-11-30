@@ -330,7 +330,7 @@ sys.exit(0 if '$name@$MARKETPLACE_NAME' in ids else 1)
 
   remove_legacy_codex_session_hook
 
-  echo "Note: Codex plugin hooks stay inert until trusted. In an interactive Codex session choose \"Review hooks\" and trust the issues plugin's SessionStart refresh_gh_projects.py hook. (The session plugin's hooks are written for Claude Code and are optional under Codex.)"
+  echo "Note: Codex plugin hooks stay inert until trusted. In an interactive Codex session choose \"Review hooks\" and trust the issues plugin's SessionStart refresh_gh_projects.py hook. To get the idle-handoff trigger in Codex, also trust the session plugin's three idle-handoff.sh ... --harness codex hooks. Its other hooks (the handoff hint, the title) remain optional."
 }
 
 case "$TARGET" in

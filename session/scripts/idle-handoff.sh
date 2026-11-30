@@ -122,14 +122,14 @@ arm_guard() {
 
 # codex_tui_pid: print the PID of the interactive Codex TUI and return 0, else return 1 and
 # print nothing. Codex runs hooks through at most one shell, so start at $PPID and step over
-# one sh/bash/zsh/dash. Accept a process whose comm basename is exactly codex and whose args
+# one sh/bash/zsh/dash/fish/ksh/tcsh/csh. Accept a process whose comm basename is exactly codex and whose args
 # have no word equal to a non-TUI subcommand (exec, e, review, app-server, exec-server,
-# remote-control, cloud, sandbox, debug, mcp).
+# remote-control, cloud, sandbox, debug, mcp, mcp-server).
 codex_tui_pid() {
   local p=$PPID c a w ws
   c=$(ps -o comm= -p "$p" 2>/dev/null) || return 1
   case ${c##*/} in
-    sh | bash | zsh | dash)
+    sh | bash | zsh | dash | fish | ksh | tcsh | csh)
       p=$(ps -o ppid= -p "$p" 2>/dev/null) || return 1
       p=${p//[[:space:]]/}
       [[ $p =~ ^[0-9]+$ ]] || return 1
@@ -141,7 +141,7 @@ codex_tui_pid() {
   read -ra ws <<<"$a"
   for w in "${ws[@]}"; do
     case $w in
-      exec | e | review | app-server | exec-server | remote-control | cloud | sandbox | debug | mcp) return 1 ;;
+      exec | e | review | app-server | exec-server | remote-control | cloud | sandbox | debug | mcp | mcp-server) return 1 ;;
     esac
   done
   printf '%s\n' "$p"
@@ -308,7 +308,11 @@ do_arm() {
         rm -f "$dir/fired" 2>/dev/null
         return 0
       fi
-      { printf '%s\n' "$now" >"$dir/delivered"; } 2>/dev/null
+      # A failed write means `end` removed the directory: back out without queueing
+      if ! { printf '%s\n' "$now" >"$dir/delivered"; } 2>/dev/null; then
+        rm -f "$dir/fired" 2>/dev/null
+        return 0
+      fi
       printf -v text 'Idle watchdog (session plugin): this session has been idle about %s minutes. The user is away. Run the session:handoff skill now as an end-of-session handoff, including its go-quiet step. Do not start other work.' "$idle"
       if ! codex queue --thread "$sid" --message "$text" </dev/null >/dev/null 2>&1; then
         rm -f "$dir/fired" "$dir/delivered" 2>/dev/null
@@ -505,10 +509,13 @@ selftest() {
   rc=$?
   [[ $rc == 0 && ! -s $tmp/out.g6 && -e $idle/g6/canceled-at ]] || fail "(g2) codex parent rc=$rc"
   rm -rf "$idle/g6"
-  "$tmp/fakebin/codex" -c 'bash "$@"; exit $?' exec "$self" cancel --harness codex <"$tmp/in.g6" >"$tmp/out.g6" 2>&1
-  [[ ! -e $idle/g6 ]] || fail "(g2) codex exec accepted"
-  "$tmp/fakebin/codex" -c 'bash "$@"; exit $?' app-server "$self" cancel --harness codex <"$tmp/in.g6" >"$tmp/out.g6" 2>&1
-  [[ ! -e $idle/g6 ]] || fail "(g2) codex app-server accepted"
+  local rw
+  for rw in exec app-server mcp-server; do
+    rm -rf "$idle/g6"
+    "$tmp/fakebin/codex" -c 'bash "$@"; exit $?' "$rw" "$self" cancel --harness codex <"$tmp/in.g6" >"$tmp/out.g6" 2>&1
+    rc=$?
+    [[ $rc == 0 && ! -s $tmp/out.g6 && ! -e $idle/g6 ]] || fail "(g2) codex $rw accepted or noisy rc=$rc"
+  done
 
   # (g3) codex arm under the fake TUI, with a fake codex on PATH that records its arguments:
   # one delivery, then a dead-TUI back-out

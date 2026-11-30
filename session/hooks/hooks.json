@@ -63,13 +63,13 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/idle-handoff.sh\" end --harness claude",
             "shell": "bash",
-            "timeout": 5
+            "timeout": 3
           },
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/idle-handoff.sh\" end --harness codex",
             "shell": "bash",
-            "timeout": 5
+            "timeout": 3
           }
         ]
       }

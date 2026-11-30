@@ -49,3 +49,12 @@ remove the same entry. Codex keys hook trust by file and group index (`session_s
 removing a handler or group that is followed by a kept one shifts the later keys
 (`source:event:group_index:handler_index`), which can leave those hooks needing review again; the
 installer prints a notice only in that case (not when the removed entries are last).
+
+## Amendments (2026-11-30, during the idle-adapter implementation; not yet reviewed by Eric)
+
+- **Decision 3.** The note after a Codex install now also says: to get the idle-handoff trigger
+  in Codex, trust the session plugin's three `idle-handoff.sh ... --harness codex` hooks. Its other
+  hooks (the handoff hint, the title) remain optional. See `2026-11-30-codex-idle-adapter-design.md`.
+- **Decision 4.** `cancel` and `end` require `CLAUDE_PID == PPID` in addition to the CLI
+  entrypoint check, so they do nothing under Codex even when Codex inherits `CLAUDE_*` variables.
+

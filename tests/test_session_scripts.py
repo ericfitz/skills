@@ -119,7 +119,7 @@ class TestSessionHooks(unittest.TestCase):
         self.assertEqual(codex_stop["timeout"], 3000)
         self.assertNotIn("asyncRewake", codex_stop)
         for hook in data["hooks"]["SessionEnd"][0]["hooks"]:
-            self.assertEqual(hook["timeout"], 5)
+            self.assertEqual(hook["timeout"], 3)
 
 
 class TestSessionSkills(unittest.TestCase):
@@ -560,13 +560,34 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertEqual((rc, out, err), (0, "", ""))
         self.assertTrue((self.sdir() / "canceled-at").exists())
 
+    def test_codex_guard_accepts_other_login_shell_wrapper(self):
+        # fish is not exec-ing its last command here, so the guard must step over it
+        fake = self.tmp / "fakebin"
+        fake.mkdir(exist_ok=True)
+        (fake / "fish").symlink_to("/bin/bash")
+        inner = f"""{fake}/fish -c 'bash "$@"; exit $?' fish "$@"; exit $?"""
+        rc, out, err = self.fake_codex("cancel", {"session_id": "s1"}, inner=inner)
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertTrue((self.sdir() / "canceled-at").exists())
+
     def test_codex_guard_rejects_exec(self):
         rc, out, err = self.fake_codex("cancel", {"session_id": "s1"}, extra="exec")
         self.assertEqual((rc, out, err), (0, "", ""))
         self.assertFalse(self.sdir().exists())
 
     def test_codex_guard_rejects_non_tui_subcommands(self):
-        for word in ("app-server", "e", "review", "exec-server", "remote-control", "cloud", "sandbox", "debug", "mcp"):
+        for word in (
+            "app-server",
+            "e",
+            "review",
+            "exec-server",
+            "remote-control",
+            "cloud",
+            "sandbox",
+            "debug",
+            "mcp",
+            "mcp-server",
+        ):
             with self.subTest(word=word):
                 rc, out, err = self.fake_codex("cancel", {"session_id": "s1"}, extra=word)
                 self.assertEqual((rc, out, err), (0, "", ""))
@@ -724,6 +745,26 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertIsNotNone(self.queued())
         self.assertFalse((self.sdir() / "fired").exists())
         self.assertFalse((self.sdir() / "delivered").exists())
+
+    def test_codex_delivered_write_failure_backs_out(self):
+        # Model `end` running between the token re-check and the delivered write: a ps shim
+        # removes the state directory on the delivery liveness check (the last ps call before
+        # the write), once the marker exists.
+        marker = self.tmp / "rm-marker"
+        pb = self.tmp / "psbin"
+        pb.mkdir(exist_ok=True)
+        (pb / "ps").write_text(
+            f'#!/bin/bash\nif [ -e {marker} ] && [[ "$*" == *comm=* ]]; then rm -rf {self.sdir()}; fi\nexec /bin/ps "$@"\n'
+        )
+        (pb / "ps").chmod(0o755)
+        base = self.codex_env()
+        env = dict(base, PATH=f"{pb}{os.pathsep}{base['PATH']}")
+        p = self.fake_codex_start("arm", self.codex_payload(), env=env)
+        self.wait_armed()
+        marker.touch()
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertIsNone(self.queued())
+        self.assertFalse(self.sdir().exists())
 
     def test_codex_missing_binary_backs_out(self):
         p = self.fake_codex_start("arm", self.codex_payload(), env=self.codex_env(with_codex=False))
@@ -1053,6 +1094,15 @@ class TestIdleHandoff(unittest.TestCase):
                 self.kill(p)
                 self.assertLessEqual(left, expect + 0.5)
                 self.assertGreater(left, expect - 5)
+
+    def test_claude_deadline_not_clamped_to_codex_limit(self):
+        # the 2900 s clamp is Codex-only: Claude with factor 0.9 and TTL 10000 arms about 9000 s out
+        before = int(time.time())
+        env = self.env(SESSION_IDLE_TTL_1H="10000", SESSION_IDLE_FACTOR="0.9", SESSION_IDLE_SLICE="30")
+        p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
+        deadline = self.armed_deadline()
+        self.kill(p)
+        self.assertGreater(deadline, before + 2900)
 
     def test_invalid_ttl_falls_back_to_default(self):
         env = self.env(SESSION_IDLE_TTL_1H="abc", SESSION_IDLE_SLICE="30")
