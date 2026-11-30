@@ -152,6 +152,70 @@ class TestLegacyHookCleanup(InstallerCase):
         self.assertIn("could not update", result.stderr)
         self.assertIn("Review hooks", result.stdout)
 
+    def leftovers(self):
+        return sorted(p.name for p in self.codex_dir.iterdir() if ".tmp" in p.name)
+
+    def test_symlinked_hooks_json_keeps_the_link_and_cleans_the_target(self):
+        real = self.home / "dotfiles" / "hooks.json"
+        real.parent.mkdir()
+        real.write_text(json.dumps(hooks_doc(group(CURRENT))))
+        original = real.read_text()
+        self.hooks.symlink_to(real)
+        self.run_installer()
+        self.assertTrue(self.hooks.is_symlink())
+        self.assertEqual(json.loads(real.read_text())["hooks"]["SessionStart"], [])
+        self.assertEqual(self.backup.read_text(), original)
+        self.assertFalse(self.backup.is_symlink())
+
+    def test_failed_write_with_existing_backup_warns_and_leaves_no_temp_file(self):
+        self.write_hooks(hooks_doc(group(CURRENT)))
+        self.backup.write_text("original")
+        before = self.hooks.read_bytes()
+        self.codex_dir.chmod(0o555)
+        try:
+            if os.access(self.codex_dir, os.W_OK):
+                self.skipTest("directory permissions are not enforced")
+            result = self.run_installer()
+        finally:
+            self.codex_dir.chmod(0o755)
+        self.assertEqual(self.hooks.read_bytes(), before)
+        self.assertEqual(self.backup.read_text(), "original")
+        self.assertIn("could not update", result.stderr)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_failed_backup_leaves_no_bak_or_temp_file(self):
+        self.write_hooks(hooks_doc(group(CURRENT)))
+        self.codex_dir.chmod(0o555)
+        try:
+            if os.access(self.codex_dir, os.W_OK):
+                self.skipTest("directory permissions are not enforced")
+            self.run_installer()
+        finally:
+            self.codex_dir.chmod(0o755)
+        self.assertFalse(self.backup.exists())
+        self.assertEqual(self.leftovers(), [])
+
+    def test_rewritten_file_keeps_the_original_mode(self):
+        self.write_hooks(hooks_doc(group(CURRENT)))
+        self.hooks.chmod(0o640)
+        self.run_installer()
+        self.assertEqual(self.hooks.stat().st_mode & 0o777, 0o640)
+
+    def test_no_notice_when_a_removed_handler_is_last_in_its_group(self):
+        self.write_hooks(hooks_doc(group("a", CURRENT), group("b")))
+        result = self.run_installer()
+        self.assertNotIn("notice:", result.stdout)
+
+    def test_odd_shapes_are_kept_and_do_not_crash(self):
+        odd = [
+            "not-a-group",
+            {"matcher": "x", "hooks": "nope"},
+            {"matcher": "y", "hooks": ["a-string-handler", {"type": "command", "command": 5}, {"type": "command"}]},
+        ]
+        self.write_hooks(hooks_doc(group(CURRENT), *odd))
+        self.run_installer()
+        self.assertEqual(self.session_start(), odd)
+
     def test_no_notice_when_only_trailing_entries_are_removed(self):
         for doc in (
             hooks_doc(group(CURRENT, STALE)),

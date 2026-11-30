@@ -199,45 +199,65 @@ def is_other_refresh(handler) -> bool:
 
 
 removed = 0
-shifted = False  # something kept follows a removal, so Codex trust keys (group/handler index) move
+shifted = False  # a kept entry follows a removed one, so Codex trust keys (group/handler index) move
+dropped_group = False
 kept_groups = []
 for group in session_start:
     handlers = group.get("hooks") if isinstance(group, dict) else None
     if not isinstance(handlers, list):
-        shifted = shifted or removed > 0
+        shifted = shifted or dropped_group
         kept_groups.append(group)
         continue
     if not handlers:
-        shifted = shifted or removed > 0
+        shifted = shifted or dropped_group
     remaining = []
+    removed_here = False
     for handler in handlers:
         if is_legacy(handler):
             removed += 1
+            removed_here = True
             continue
         if is_other_refresh(handler):
             warn(f"leaving a non-estack refresh_gh_projects.py handler in place: {command_of(handler)!r}")
-        shifted = shifted or removed > 0
+        shifted = shifted or removed_here
         remaining.append(handler)
     if remaining or not handlers:
+        shifted = shifted or dropped_group
         group["hooks"] = remaining
         kept_groups.append(group)
+    else:
+        dropped_group = True
 
 if removed == 0:
     sys.exit(0)
 
 hooks["SessionStart"] = kept_groups
-tmp_path = hooks_path.parent / (hooks_path.name + f".tmp{os.getpid()}")
+target = hooks_path.resolve()  # replace the file a symlink points at, never the link itself
+tmp_path = target.parent / (target.name + f".tmp{os.getpid()}")
+backup_tmp = backup_path.parent / (backup_path.name + f".tmp{os.getpid()}")
+
+
+def write_private(path: Path, content: bytes) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(content)
+    shutil.copymode(target, path)
+
+
 try:
     try:
-        with open(backup_path, "xb") as backup_file:
-            backup_file.write(hooks_path.read_bytes())
-        shutil.copymode(hooks_path, backup_path)
+        write_private(backup_tmp, target.read_bytes())
+        os.link(backup_tmp, backup_path)  # exclusive: fails if a .bak exists, never truncates one
         print(f"backed up {hooks_path} to {backup_path}")
     except FileExistsError:
         print(f"note: {backup_path} already exists; leaving it as the original backup")
-    tmp_path.write_text(json.dumps(data, indent=2) + "\n")
-    shutil.copymode(hooks_path, tmp_path)
-    os.replace(tmp_path, hooks_path)
+    finally:
+        try:
+            backup_tmp.unlink()
+        except OSError:
+            pass
+    write_private(tmp_path, (json.dumps(data, indent=2) + "\n").encode())
+    os.replace(tmp_path, target)
 except OSError as e:
     warn(f"could not update ({e}); leaving the legacy refresh entry in place")
     try:
