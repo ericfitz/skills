@@ -523,6 +523,22 @@ class TestIdleHandoff(unittest.TestCase):
                 self.assertLess(time.monotonic() - t0, 1)
                 self.assertFalse((self.tmp / "state").exists())
 
+    def test_cancel_and_end_reject_non_cli_entrypoints(self):
+        sid_dir = self.idle / "s1"
+        for entry in ("sdk-cli", None):
+            for sub in ("cancel", "end"):
+                with self.subTest(entrypoint=entry, sub=sub):
+                    sid_dir.mkdir(parents=True, exist_ok=True)
+                    (sid_dir / "armed").write_text("tok 9999999999\n")
+                    env = self.env()
+                    if entry is None:
+                        del env["CLAUDE_CODE_ENTRYPOINT"]
+                    else:
+                        env["CLAUDE_CODE_ENTRYPOINT"] = entry
+                    self.assertEqual(self.run_hook(sub, env=env), (0, "", ""))
+                    self.assertTrue((sid_dir / "armed").exists())
+                    self.assertFalse((sid_dir / "canceled-at").exists())
+
     def test_rejects_bad_input(self):
         good = {"session_id": "ok", "transcript_path": str(self.tx)}
         cases = []

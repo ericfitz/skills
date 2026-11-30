@@ -10,8 +10,8 @@
 #
 # A codex install also removes the user-level SessionStart entry that earlier
 # versions of this installer (the codex-hook target and --codex-session-hook
-# flag, both retired) wrote into ~/.codex/hooks.json. Codex 0.126+ runs the
-# issues plugin's own SessionStart hook once you trust it in Codex ("Review
+# flag, both retired) wrote into ~/.codex/hooks.json. Codex 0.131+ (verified on
+# 0.172.0) runs the issues plugin's own SessionStart hook once you trust it in Codex ("Review
 # hooks"); see #122. No other part of ~/.codex/hooks.json is modified.
 #
 # Never touches .local/ in this repo.
@@ -128,10 +128,10 @@ sys.exit(0 if '$name@$MARKETPLACE_NAME' in ids else 1)
 }
 
 # Remove the user-level SessionStart entry earlier installer versions wrote
-# into ~/.codex/hooks.json. Codex 0.126+ runs the issues plugin's own
-# SessionStart hook once trusted (#122), so the entry is redundant. Removes
+# into ~/.codex/hooks.json. Codex 0.131+ (verified on 0.172.0) runs the issues
+# plugin's own SessionStart hook once trusted (#122), so the entry is redundant. Removes
 # every SessionStart handler whose command contains both refresh_gh_projects.py
-# and /.codex/plugins/cache/estack/ (every form the installer ever wrote,
+# and /.codex/plugins/cache/estack/ or /.codex/plugins/cache/efitz-skills/ (every form the installer ever wrote,
 # including the pre-rename cache/estack/github/ path); a matcher group left
 # with no handlers is dropped. Anything else is untouched; any other
 # refresh_gh_projects.py handler stays, with a warning. A backup is written to
@@ -146,6 +146,7 @@ remove_legacy_codex_session_hook() {
 
   python3 - "$hooks_file" <<'PYEOF'
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -168,9 +169,19 @@ if not isinstance(data, dict):
     sys.exit(0)
 
 hooks = data.get("hooks")
-session_start = hooks.get("SessionStart") if isinstance(hooks, dict) else None
-if not isinstance(session_start, list):
+if hooks is None:
     sys.exit(0)
+if not isinstance(hooks, dict):
+    warn('the "hooks" key is not an object; leaving it untouched')
+    sys.exit(0)
+session_start = hooks.get("SessionStart")
+if session_start is None:
+    sys.exit(0)
+if not isinstance(session_start, list):
+    warn('"hooks.SessionStart" is not an array; leaving it untouched')
+    sys.exit(0)
+
+LEGACY_DIRS = ("/.codex/plugins/cache/estack/", "/.codex/plugins/cache/efitz-skills/")
 
 
 def command_of(handler):
@@ -180,7 +191,7 @@ def command_of(handler):
 
 def is_legacy(handler) -> bool:
     command = command_of(handler)
-    return "refresh_gh_projects.py" in command and "/.codex/plugins/cache/estack/" in command
+    return "refresh_gh_projects.py" in command and any(d in command for d in LEGACY_DIRS)
 
 
 def is_other_refresh(handler) -> bool:
@@ -188,47 +199,60 @@ def is_other_refresh(handler) -> bool:
 
 
 removed = 0
-dropped_not_last = False
+shifted = False  # something kept follows a removal, so Codex trust keys (group/handler index) move
 kept_groups = []
-last_index = len(session_start) - 1
-for index, group in enumerate(session_start):
+for group in session_start:
     handlers = group.get("hooks") if isinstance(group, dict) else None
     if not isinstance(handlers, list):
+        shifted = shifted or removed > 0
         kept_groups.append(group)
         continue
+    if not handlers:
+        shifted = shifted or removed > 0
+    remaining = []
     for handler in handlers:
+        if is_legacy(handler):
+            removed += 1
+            continue
         if is_other_refresh(handler):
             warn(f"leaving a non-estack refresh_gh_projects.py handler in place: {command_of(handler)!r}")
-    remaining = [h for h in handlers if not is_legacy(h)]
-    removed += len(handlers) - len(remaining)
-    if len(remaining) == len(handlers):
-        kept_groups.append(group)
-    elif remaining:
+        shifted = shifted or removed > 0
+        remaining.append(handler)
+    if remaining or not handlers:
         group["hooks"] = remaining
         kept_groups.append(group)
-    elif index != last_index:
-        dropped_not_last = True
 
 if removed == 0:
     sys.exit(0)
 
 hooks["SessionStart"] = kept_groups
-
-if backup_path.exists():
-    print(f"note: {backup_path} already exists; leaving it as the original backup")
-else:
-    shutil.copy2(hooks_path, backup_path)
-    print(f"backed up {hooks_path} to {backup_path}")
-
-hooks_path.write_text(json.dumps(data, indent=2) + "\n")
+tmp_path = hooks_path.parent / (hooks_path.name + f".tmp{os.getpid()}")
+try:
+    try:
+        with open(backup_path, "xb") as backup_file:
+            backup_file.write(hooks_path.read_bytes())
+        shutil.copymode(hooks_path, backup_path)
+        print(f"backed up {hooks_path} to {backup_path}")
+    except FileExistsError:
+        print(f"note: {backup_path} already exists; leaving it as the original backup")
+    tmp_path.write_text(json.dumps(data, indent=2) + "\n")
+    shutil.copymode(hooks_path, tmp_path)
+    os.replace(tmp_path, hooks_path)
+except OSError as e:
+    warn(f"could not update ({e}); leaving the legacy refresh entry in place")
+    try:
+        tmp_path.unlink()
+    except OSError:
+        pass
+    sys.exit(0)
 print(
     f"removed {removed} legacy estack refresh_gh_projects.py SessionStart handler(s) from {hooks_path}; "
     "the issues plugin's own hook replaces them"
 )
-if dropped_not_last:
+if shifted:
     print(
-        "notice: a SessionStart matcher group that was not the last was dropped; Codex keys hook trust by "
-        "group index, so later SessionStart groups may need to be reviewed again in Codex (Review hooks)"
+        "notice: a removed SessionStart handler was followed by others; Codex keys hook trust by "
+        "group and handler index, so those later SessionStart hooks may need to be reviewed again in Codex (Review hooks)"
     )
 PYEOF
 }
@@ -286,7 +310,7 @@ sys.exit(0 if '$name@$MARKETPLACE_NAME' in ids else 1)
 
   remove_legacy_codex_session_hook
 
-  echo "Note: Codex plugin hooks stay inert until trusted. In an interactive Codex session choose \"Review hooks\" and trust the issues plugin's SessionStart refresh_gh_projects.py hook. (The session plugin's hooks are Claude Code-specific; trusting them is harmless but gains nothing.)"
+  echo "Note: Codex plugin hooks stay inert until trusted. In an interactive Codex session choose \"Review hooks\" and trust the issues plugin's SessionStart refresh_gh_projects.py hook. (The session plugin's hooks are written for Claude Code and are optional under Codex.)"
 }
 
 case "$TARGET" in

@@ -5,7 +5,7 @@ session-refresh row of `2026-07-31-installer-session-refresh-design.md`.
 
 ## Facts
 
-- Codex runs plugin-shipped `hooks/hooks.json` from 0.126.0 on. Its hook discovery sets
+- Codex runs plugin-shipped `hooks/hooks.json` from 0.126.0 on, but the `plugin_hooks` flag gating it was UnderDevelopment and off by default in 0.126-0.130, Stable and on by default in 0.131-0.133, and Removed from 0.134 (the flag is kept only for backward compatibility; plugin hooks always load). So 0.131+ is the supported floor (verified on 0.172.0). Its hook discovery sets
   `PLUGIN_ROOT`, `CLAUDE_PLUGIN_ROOT`, `PLUGIN_DATA` and `CLAUDE_PLUGIN_DATA` in each plugin
   hook's environment (`codex-rs/hooks/src/engine/discovery.rs`, present at `rust-v0.126.0`
   and `rust-v0.172.0`, absent at `rust-v0.125.0`), and runs the command through the shell
@@ -14,9 +14,10 @@ session-refresh row of `2026-07-31-installer-session-refresh-design.md`.
 - Codex honors `async` (except on SessionEnd) and the SessionStart matcher values
   `startup|resume|clear|compact`.
 - Each plugin hook stays inert until the user trusts it in the Codex TUI ("Review hooks").
-- The 2026-07-31 finding (plugin hooks do not fire) was true on Codex 0.146.0 behind the
-  `plugin_hooks` feature; it no longer holds on 0.172.0 (observed: the TUI counts the estack
-  plugin hooks among hooks needing review).
+- The 2026-07-31 finding (plugin hooks do not fire) was observed on Codex 0.146.0, where the
+  `plugin_hooks` flag was already Removed, so the flag was not the cause. The cause was not
+  confirmed; untrusted hooks being inert is the likely one. On 0.172.0 the TUI counts the estack
+  plugin hooks among hooks needing review.
 
 ## Decision
 
@@ -25,17 +26,17 @@ session-refresh row of `2026-07-31-installer-session-refresh-design.md`.
    the issues plugin's own SessionStart hook does the refresh (see #122).
 2. A `codex` or `all` install removes the installer's legacy user-level entry from
    `~/.codex/hooks.json`: every SessionStart handler whose command contains both
-   `refresh_gh_projects.py` and `/.codex/plugins/cache/estack/` (every form the installer
-   ever wrote, including the pre-rename `cache/estack/github/` path). A matcher group left with
+   `refresh_gh_projects.py` and `/.codex/plugins/cache/estack/` or `/.codex/plugins/cache/efitz-skills/` (every form the installer
+   ever wrote, including the pre-rename `cache/estack/github/` path and the `cache/efitz-skills/github/` path written 2026-10-08 to 2026-11-21). A matcher group left with
    no handlers is dropped. Anything else in the file is untouched; any other
    `refresh_gh_projects.py` handler is left in place with a warning. Backup rules are as before
    (`hooks.json.bak` written only when the file is about to change; an existing `.bak` is never
    overwritten). A missing file is a no-op. A malformed file is left untouched with a warning;
-   it does not fail the install.
+   it does not fail the install. A non-object `hooks` or non-array `SessionStart` is treated the same way. A write or backup failure (`OSError`) warns and leaves the file as it was. The backup is created exclusively and the file is replaced through a temp file plus `os.replace`.
 3. After a Codex install, print that plugin hooks stay inert until trusted: in an interactive
    Codex session choose "Review hooks" and trust the issues plugin's SessionStart
-   `refresh_gh_projects.py` hook. The session plugin's hooks are Claude Code-specific; trusting
-   them under Codex is harmless (point 4) but gains nothing.
+   `refresh_gh_projects.py` hook. The session plugin's hooks are written for Claude Code and are optional
+   under Codex (its handoff hint has no harness check, so it may print there).
 4. `session/scripts/idle-handoff.sh`: `cancel` and `end` get the same Claude Code CLI check as
    `arm` (`CLAUDE_CODE_ENTRYPOINT == cli`), so under Codex every subcommand does nothing, as
    README.md already says.
@@ -43,7 +44,8 @@ session-refresh row of `2026-07-31-installer-session-refresh-design.md`.
 ## Second run, overlap, leftovers
 
 The cleanup is idempotent: a second run finds no estack refresh entry and writes nothing.
-It writes the file once with a single `write_text`; two overlapping installers can at worst both
+It writes the file once via temp file and `os.replace`, with an exclusive backup; two overlapping installers can at worst both
 remove the same entry. Codex keys hook trust by file and group index (`session_start:1:0`), so
-dropping a group that is not the last shifts later groups' keys, which can leave those groups
-needing review again; the installer prints this when it drops a group that was not the last.
+removing a handler or group that is followed by a kept one shifts the later keys
+(`source:event:group_index:handler_index`), which can leave those hooks needing review again; the
+installer prints a notice only in that case (not when the removed entries are last).

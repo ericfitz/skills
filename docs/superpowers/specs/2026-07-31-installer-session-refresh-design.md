@@ -79,6 +79,7 @@ refreshed/skipped; the hook invocation does not pass it.
   Claude Code: plugin SessionStart hook, `startup` matcher, automatic on
   install. Codex: plugin hooks are platform-disabled (0.146.0), so the refresh
   requires the installer's opt-in `--codex-session-hook` user-level hook.
+  (SUPERSEDED by `2026-11-30-codex-plugin-hooks-design.md`, #122.)
   Subagents fire no SessionStart in either harness.
 - [x] Nothing creates or requires `.local/repos.json` → refresher never touches
   it; installer never touches `.local/` at all.

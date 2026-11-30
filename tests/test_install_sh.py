@@ -45,6 +45,7 @@ STALE = (
     '2>/dev/null | sort -V | tail -1); [ -n "$p" ] && exec python3 "$p"; exit 0\''
 )
 CURRENT = STALE.replace("estack/github/", "estack/issues/")
+OLDEST = STALE.replace("cache/estack/", "cache/efitz-skills/")
 
 CODEX_STUB = """#!/usr/bin/env bash
 case "$*" in
@@ -115,6 +116,59 @@ class TestLegacyHookCleanup(InstallerCase):
         self.run_installer()
         self.assertEqual(self.session_start(), [])
 
+    def test_removes_the_efitz_skills_form(self):
+        self.write_hooks(hooks_doc(group(OLDEST)))
+        result = self.run_installer()
+        self.assertEqual(self.session_start(), [])
+        self.assertNotIn("non-estack", result.stderr)
+
+    def test_removes_more_than_one_entry(self):
+        self.write_hooks(hooks_doc(group(STALE, CURRENT), group(OLDEST)))
+        result = self.run_installer()
+        self.assertEqual(self.session_start(), [])
+        self.assertIn("removed 3 legacy", result.stdout)
+
+    def test_wrong_shapes_are_left_untouched_with_a_warning(self):
+        for doc in ({"hooks": []}, {"hooks": {"SessionStart": {}}}):
+            with self.subTest(doc=doc):
+                self.write_hooks(doc)
+                before = self.hooks.read_bytes()
+                result = self.run_installer()
+                self.assertEqual(self.hooks.read_bytes(), before)
+                self.assertFalse(self.backup.exists())
+                self.assertIn("warning", result.stderr)
+
+    def test_unwritable_directory_warns_and_still_succeeds(self):
+        self.write_hooks(hooks_doc(group(CURRENT)))
+        before = self.hooks.read_bytes()
+        self.codex_dir.chmod(0o555)
+        try:
+            if os.access(self.codex_dir, os.W_OK):
+                self.skipTest("directory permissions are not enforced")
+            result = self.run_installer()
+        finally:
+            self.codex_dir.chmod(0o755)
+        self.assertEqual(self.hooks.read_bytes(), before)
+        self.assertIn("could not update", result.stderr)
+        self.assertIn("Review hooks", result.stdout)
+
+    def test_no_notice_when_only_trailing_entries_are_removed(self):
+        for doc in (
+            hooks_doc(group(CURRENT, STALE)),
+            hooks_doc(group("agentbus identity"), group(CURRENT, STALE)),
+            hooks_doc(group("agentbus identity", CURRENT, STALE)),
+        ):
+            with self.subTest(doc=doc):
+                self.backup.unlink(missing_ok=True)
+                self.write_hooks(doc)
+                result = self.run_installer()
+                self.assertNotIn("notice:", result.stdout)
+
+    def test_notice_when_a_legacy_handler_precedes_another_in_a_group(self):
+        self.write_hooks(hooks_doc(group(CURRENT, "agentbus identity")))
+        result = self.run_installer()
+        self.assertIn("notice:", result.stdout)
+
     def test_shared_group_keeps_other_handlers(self):
         self.write_hooks(hooks_doc(group("agentbus identity", CURRENT)))
         self.run_installer()
@@ -184,16 +238,40 @@ class TestLegacyHookCleanup(InstallerCase):
     def test_dropping_a_group_that_is_not_last_prints_a_notice(self):
         self.write_hooks(hooks_doc(group(CURRENT), group("agentbus identity")))
         result = self.run_installer()
-        self.assertIn("was not the last", result.stdout)
+        self.assertIn("notice:", result.stdout)
 
     def test_dropping_the_last_group_prints_no_notice(self):
         self.write_hooks(hooks_doc(group("agentbus identity"), group(CURRENT)))
         result = self.run_installer()
-        self.assertNotIn("was not the last", result.stdout)
+        self.assertNotIn("notice:", result.stdout)
 
     def test_prints_the_trust_note(self):
         result = self.run_installer()
         self.assertIn("Review hooks", result.stdout)
+
+
+class TestTargets(InstallerCase):
+    def test_claude_target_leaves_hooks_json_untouched(self):
+        self.write_hooks(hooks_doc(group(CURRENT)))
+        before = self.hooks.read_bytes()
+        self.run_installer("claude")
+        self.assertEqual(self.hooks.read_bytes(), before)
+
+    def test_all_target_runs_the_cleanup(self):
+        self.write_hooks(hooks_doc(group(CURRENT)))
+        self.run_installer("all")
+        self.assertEqual(self.session_start(), [])
+
+    def test_rejects_a_second_target(self):
+        self.write_hooks(hooks_doc(group(CURRENT)))
+        before = self.hooks.read_bytes()
+        result = self.run_installer("codex", "claude", expect=1)
+        self.assertIn("Only one of", result.stderr)
+        self.assertEqual(self.hooks.read_bytes(), before)
+
+    def test_rejects_an_unknown_argument(self):
+        result = self.run_installer("--frob", expect=1)
+        self.assertIn("Unknown argument", result.stderr)
 
 
 class TestRetiredArguments(InstallerCase):
