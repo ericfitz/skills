@@ -181,6 +181,11 @@ class TestSessionSkills(unittest.TestCase):
         # Services are named as examples only; the skill must not hardcode their CLI commands.
         self.assertNotRegex(handoff, r"`(agentbus2?|agentmesh) park`")
         self.assertNotIn("agentbus2", handoff)
+        # Issue 103: a park failure other than "nothing to park" is reported in step 7
+        self.assertIn("any other park failure", text)
+        step7 = re.search(r"(?ms)^7\. \*\*End with a report.*?(?=^## )", handoff)
+        self.assertIsNotNone(step7, "handoff step 7 missing")
+        self.assertIn("park failure", step7.group(0))
 
     def test_scripts_resolved_via_plugin_root(self):
         for skill in ("go", "handoff"):
