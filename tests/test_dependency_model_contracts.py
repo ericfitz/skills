@@ -337,6 +337,39 @@ class TestSynthesisContract(unittest.TestCase):
         cond = schema["properties"]["health"]["items"]["properties"]["conditions"]["items"]
         self.assertEqual(cond["properties"]["kind"]["enum"], ["presence", "bound", "upstream_health"])
 
+    def test_inventory_provenance_is_optional_and_pinned(self):
+        schema = load(CONTRACTS / "synthesis.schema.json")
+        inventory = schema["properties"]["inventory"]
+        self.assertNotIn("provenance", inventory["required"])
+        provenance = inventory["properties"]["provenance"]
+        self.assertEqual(sorted(provenance["properties"]), CATEGORIES)
+        self.assertIs(provenance["additionalProperties"], False)
+        for category, entry in provenance["properties"].items():
+            with self.subTest(category=category):
+                self.assertIs(entry["additionalProperties"], False)
+                self.assertEqual(entry["required"], ["confidence"])
+                self.assertEqual(entry["properties"]["confidence"]["enum"], ["high", "partial", "low", None])
+
+    def test_provenance_rejects_unknown_category_and_unknown_confidence(self):
+        schema = load(CONTRACTS / "synthesis.schema.json")
+        for mutate in (
+            lambda p: p.update({"servcie": {"confidence": "high"}}),
+            lambda p: p["service"].update({"confidence": "medium"}),
+            lambda p: p.update({"service": {}}),
+        ):
+            instance = load(EXAMPLES / "synthesis.example.json")
+            mutate(instance["inventory"]["provenance"])
+            self.assertTrue(validate(instance, schema, base_dir=CONTRACTS))
+        instance = load(EXAMPLES / "synthesis.example.json")
+        del instance["inventory"]["provenance"]
+        self.assertEqual(validate(instance, schema, base_dir=CONTRACTS), [])
+
+    def test_example_demonstrates_a_non_high_confidence(self):
+        inventory = load(EXAMPLES / "synthesis.example.json")["inventory"]
+        provenance = inventory["provenance"]
+        self.assertEqual(set(provenance), set(inventory["categories"]))
+        self.assertTrue(any(entry["confidence"] != "high" for entry in provenance.values()))
+
     def test_expectation_accepts_null(self):
         """null means no declaration was found -- never 'no bound needed'."""
         schema = load(CONTRACTS / "synthesis.schema.json")
