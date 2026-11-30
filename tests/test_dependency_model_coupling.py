@@ -275,6 +275,27 @@ class TestFailabilityRuleIsStated(unittest.TestCase):
         assert_phrase_in(self, "loading site", text)
 
 
+class TestSynthesizeTakesTheDynamicCondition(unittest.TestCase):
+    def test_synthesize_takes_the_dynamic_condition_from_the_script(self):
+        text = body(skill_path("synthesize")).lower()
+        assert_phrase_in(self, "`details.loading_sites`", text)
+        assert_phrase_in(self, "never add one by hand", text)
+        assert_phrase_not_in(self, "nothing in layer 1 today records one", text)
+
+    def test_report_scopes_package_confidence_to_loading_sites(self):
+        text = body(skill_path("dependency-report")).lower()
+        assert_phrase_in(self, "qualifies only its loading sites", text)
+        assert_phrase_in(self, "in place of the incomplete-list sentence", text)
+
+    def test_architecture_and_readme_mention_loading_sites(self):
+        arch = (REPO / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
+        row = next(line for line in arch.splitlines() if line.startswith("| `package` |"))
+        self.assertIn("`depscan.py` index", row)
+        readme = (REPO / "README.md").read_text(encoding="utf-8")
+        bullet = next(line for line in readme.splitlines() if line.startswith("- **package**"))
+        self.assertIn("dynamically", bullet)
+
+
 class TestRegistration(unittest.TestCase):
     def test_plugin_manifest_is_semver_and_named_for_its_directory(self):
         data = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))

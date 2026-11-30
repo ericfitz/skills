@@ -117,7 +117,9 @@ each skill by name and take its envelope.
    from an anchor through other network paths only (an ingress fronting a
    listener) count as linked:
    - `kind`: `presence` when the subject must exist or resolve (a network
-     path, a credential, a config key being set, a managed cloud service);
+     path, a credential, a config key being set, a managed cloud service, a
+     dynamically loaded package, one whose `details.loading_sites` is
+     non-empty, citing each loading site's `file:line`);
      `bound` when a declared metric limit applies (the service's timeout —
      always emitted — and retry when declared, a platform cpu/memory/disk/gpu
      limit); `upstream_health` when the subject is another service whose own
@@ -128,9 +130,9 @@ each skill by name and take its envelope.
      declaration was found — it never means no bound is needed.** Whether an
      unbounded request-path dependency is a real gap is a judgment for a
      later layer, not this contract.
-   - Never a condition: packages — a bundled library self-excludes, and
-     layer 1 records no loading site for a dynamically loaded one —
-     `build` dependencies, and platform runtime versions, OS, and arch.
+   - Never a condition: a package with no loading site (a bundled library
+     self-excludes), `build` dependencies, and platform runtime versions, OS,
+     and arch.
    - `unattached` lists failable dependencies no anchor links to (remote
      config, unlinked network paths, credentials, resource limits). The
      contract keys health on an anchor id, so they have no entry.
@@ -144,11 +146,12 @@ each skill by name and take its envelope.
      condition — a `component:<slug>` id from `components[]`, an entry point,
      a consuming file — and never remove one. It records which callers need
      the condition met, never how important any of them are.
-   - Add a `presence` condition for a dynamically loaded package — a
-     reflectively resolved JDBC driver, an `importlib` plugin, a `dlopen`ed
-     `.so` — citing the `file:line` of its loading site, **only when one
-     appears in the evidence this skill can read**. Nothing in layer 1 today
-     records one; when none appears, record an assumption naming the gap.
+   - The script emits the `presence` condition for a dynamically loaded
+     package (one whose `details.loading_sites` is non-empty); never add one
+     by hand. When no package in the inventory carries a loading site, record
+     one assumption naming the gap: every package was treated as bundled
+     because no loading site was found or none could be tied to a package,
+     and a site the line-based patterns do not match is not ruled out.
    - Record one assumption naming the `unattached` ids (or their count by
      category) and that they carry no health entry because no discovery
      skill linked them to a service or a component.

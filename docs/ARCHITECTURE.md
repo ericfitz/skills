@@ -182,7 +182,7 @@ it needs handed to it, blank when it needs nothing from another skill.
 | `topology` | How the system deploys — components, real dependencies, third parties, config mechanism, startup order, standup difficulty | `topology` contract | `stack` |
 | `journeys` | The workflows users actually perform, ranked, with dependency edges — **candidates for a human to confirm** | `journeys` contract | `stack`, `docs` |
 | `project-report` | A human summary with expandable evidence, tables and offline diagrams | One self-contained HTML file | Saved `stack`, `docs`, `journeys`, `topology`; optional explicit support files |
-| `package` | The libraries the system ships with, with declared/locked/installed resolution and the dependency edges between them | `discovery` contract, `package` category | `topology`, `ids.json`; `syft` |
+| `package` | The libraries the system ships with, with declared/locked/installed resolution and the dependency edges between them | `discovery` contract, `package` category | `topology`, `ids.json`, `depscan.py` index (dynamic-loading sites); `syft` |
 | `service` | Out-of-project services — databases, caches, queues, object stores, search, APIs — with how each is brought up and how it is declared to fail | `discovery` contract, `service` category | `topology`, `ids.json`, `depscan.py` index |
 | `config` | The configuration the system must be supplied with, with what reads each key and what it declares as required or defaulted | `discovery` contract, `config` category | `topology`, `ids.json`, `depscan.py` index |
 | `security` | The credential and permission surface — what each secret is named and where it is read, never its value | `discovery` contract, `security` category | `topology`, `ids.json`, `depscan.py` index |
@@ -202,7 +202,8 @@ contract, so the system's own parts are health anchors without ever being
 inventory entries —
 reconciles any `related_ids` that `depgraph.py` reports as `unresolved`, and
 derives the health view with `health.py` — a deterministic pass over the
-merged graph and its resilience facts — in which the script fills `required_for`
+merged graph and its resilience facts, in which a dynamically loaded package
+(one with a recorded loading site) contributes a condition — in which the script fills `required_for`
 from each service's `details.used_by` and `synthesize` may only add ids, while it
 also records the gaps the envelopes cannot — emitting the `synthesis` contract. `dependency-report` renders that contract into
 `docs/dependencies.md`, stating any scan confidence that is not `high` and adding no facts of its own; a `--ref` run writes it to

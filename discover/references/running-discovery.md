@@ -72,6 +72,9 @@ Look by hand (`rg` the snapshot) for these; do not assume absence:
 - Config keys built from a prefix at runtime (`os.Getenv(envPrefix + "ENABLED")`)
   and `SettingDef.EnvVar`-style tables. Only literal `os.Getenv`/`environ`/
   `process.env` names and Go `env:`/`envconfig:` struct tags are in `env_refs`.
+- Dynamic loads (`findings.dynamic_loads`) split across lines, in a language
+  `dynamic-loading-signatures.md` does not list, or through an API it does
+  not list.
 - Pod specs embedded in Terraform (`kubernetes_*` resources) and Terraform
   security-group rules; `files.iac` lists the files.
 - Kubernetes RBAC and cloud IAM, and `envFrom` secret refs (only

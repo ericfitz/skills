@@ -229,6 +229,7 @@ class TestRunningDiscovery(unittest.TestCase):
             with self.subTest(category=category):
                 self.assertIn(f"/discover:{category}", text)
         self.assertIn("no orchestrator", text.lower())
+        self.assertIn("dynamic_loads", text)
 
     def test_documents_the_merge_precedence_rules(self):
         text = " ".join((REFERENCES / "running-discovery.md").read_text(encoding="utf-8").split()).lower()
@@ -251,6 +252,11 @@ class TestDefinitions(unittest.TestCase):
         self.assertIn("run", text)
         self.assertIn("superset", text)
         self.assertIn("devdependencies", text)
+
+    def test_dynamic_loading_rule_names_where_the_site_is_recorded(self):
+        text = " ".join((REFERENCES / "definitions.md").read_text(encoding="utf-8").split()).lower()
+        self.assertIn("details.loading_sites", text)
+        self.assertNotIn("nothing in layer 1 records dynamic-loading sites today", text)
 
     def test_states_the_failability_test_for_health(self):
         text = (REFERENCES / "definitions.md").read_text(encoding="utf-8").lower()
