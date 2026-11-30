@@ -81,9 +81,16 @@ class TestSessionHooks(unittest.TestCase):
         # event -> (matcher, [(script, args)])
         expected = {
             "SessionStart": ("startup|resume", [("scripts/handoff-hint.sh", "")]),
-            "UserPromptSubmit": (None, [("scripts/apply-title.sh", ""), (idle, "cancel --harness claude")]),
-            "Stop": (None, [(idle, "arm --harness claude")]),
-            "SessionEnd": (None, [(idle, "end --harness claude")]),
+            "UserPromptSubmit": (
+                None,
+                [
+                    ("scripts/apply-title.sh", ""),
+                    (idle, "cancel --harness claude"),
+                    (idle, "cancel --harness codex"),
+                ],
+            ),
+            "Stop": (None, [(idle, "arm --harness claude"), (idle, "arm --harness codex")]),
+            "SessionEnd": (None, [(idle, "end --harness claude"), (idle, "end --harness codex")]),
         }
         self.assertEqual(set(data["hooks"]), set(expected))
         for event, (matcher, scripts) in expected.items():
@@ -105,10 +112,14 @@ class TestSessionHooks(unittest.TestCase):
                 self.assertTrue((PLUGIN / match.group(1)).is_file(), f"hook script {match.group(1)} missing")
                 if event == "UserPromptSubmit":
                     self.assertLessEqual(hook["timeout"], 10)
-        stop = data["hooks"]["Stop"][0]["hooks"][0]
-        self.assertIs(stop["asyncRewake"], True)
-        self.assertEqual(stop["timeout"], 3300)
-        self.assertEqual(data["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"], 5)
+        claude_stop, codex_stop = data["hooks"]["Stop"][0]["hooks"]
+        self.assertIs(claude_stop["asyncRewake"], True)
+        self.assertEqual(claude_stop["timeout"], 3300)
+        self.assertIs(codex_stop["async"], True)
+        self.assertEqual(codex_stop["timeout"], 3000)
+        self.assertNotIn("asyncRewake", codex_stop)
+        for hook in data["hooks"]["SessionEnd"][0]["hooks"]:
+            self.assertEqual(hook["timeout"], 3)
 
 
 class TestSessionSkills(unittest.TestCase):
@@ -510,6 +521,289 @@ class TestIdleHandoff(unittest.TestCase):
                     self.fail("blocked reading stdin")
                 self.assertEqual(proc.returncode, 0)
 
+    def fake_codex_start(self, sub, payload, args=("--harness", "codex"), extra="x", wrap=False, env=None, inner=None):
+        """Start the script as a child of a fake Codex TUI: a symlink named codex to bash.
+
+        The two-command -c string keeps bash from exec-ing, so the script's parent stays the
+        fake TUI. extra becomes $0 (and so a word in the TUI's args). wrap inserts an sh;
+        inner replaces the whole -c string."""
+        fake = self.tmp / "fakebin"
+        fake.mkdir(exist_ok=True)
+        if not (fake / "codex").exists():
+            (fake / "codex").symlink_to("/bin/bash")
+        if inner is None:
+            inner = """sh -c 'bash "$@"; exit $?' sh "$@"; exit $?""" if wrap else 'bash "$@"; exit $?'
+        n = len(self.procs)
+        stdin = self.tmp / f"in{n}"
+        stdin.write_text(json.dumps(payload))
+        proc = subprocess.Popen(
+            [str(fake / "codex"), "-c", inner, extra, str(IDLE_SCRIPT), sub, *args],
+            stdin=stdin.open("rb"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env or self.env(),
+            start_new_session=True,
+        )
+        self.procs.append((proc, None))
+        return proc
+
+    def fake_codex(self, sub, payload, **kw):
+        return self.finish(self.fake_codex_start(sub, payload, **kw))
+
+    def test_codex_guard_accepts_codex_parent(self):
+        rc, out, err = self.fake_codex("cancel", {"session_id": "s1"})
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertTrue((self.sdir() / "canceled-at").exists())
+
+    def test_codex_guard_accepts_shell_wrapped_parent(self):
+        rc, out, err = self.fake_codex("cancel", {"session_id": "s1"}, wrap=True)
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertTrue((self.sdir() / "canceled-at").exists())
+
+    def test_codex_guard_accepts_other_login_shell_wrapper(self):
+        # fish is not exec-ing its last command here, so the guard must step over it
+        fake = self.tmp / "fakebin"
+        fake.mkdir(exist_ok=True)
+        (fake / "fish").symlink_to("/bin/bash")
+        inner = f"""{fake}/fish -c 'bash "$@"; exit $?' fish "$@"; exit $?"""
+        rc, out, err = self.fake_codex("cancel", {"session_id": "s1"}, inner=inner)
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertTrue((self.sdir() / "canceled-at").exists())
+
+    def test_codex_guard_rejects_exec(self):
+        rc, out, err = self.fake_codex("cancel", {"session_id": "s1"}, extra="exec")
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertFalse(self.sdir().exists())
+
+    def test_codex_guard_rejects_non_tui_subcommands(self):
+        for word in (
+            "app-server",
+            "e",
+            "review",
+            "exec-server",
+            "remote-control",
+            "cloud",
+            "sandbox",
+            "debug",
+            "mcp",
+            "mcp-server",
+        ):
+            with self.subTest(word=word):
+                rc, out, err = self.fake_codex("cancel", {"session_id": "s1"}, extra=word)
+                self.assertEqual((rc, out, err), (0, "", ""))
+                self.assertFalse(self.sdir().exists())
+
+    def test_codex_deadline_clamped_below_hook_timeout(self):
+        before = int(time.time())
+        env = self.codex_env(SESSION_IDLE_TTL_1H="10000", SESSION_IDLE_FACTOR="0.9")
+        self.fake_codex_start("arm", self.codex_payload(), env=env)
+        deadline = self.armed_deadline()
+        self.assertLessEqual(deadline, int(time.time()) + 2900)
+        self.assertGreaterEqual(deadline, before + 2900 - 1)
+
+    def test_codex_guard_rejects_non_codex_parent(self):
+        for sub in ("arm", "cancel", "end"):
+            with self.subTest(sub=sub):
+                rc, out, err = self.run_hook(sub, args=["--harness", "codex"])
+                self.assertEqual((rc, out, err), (0, "", ""))
+                self.assertFalse(self.sdir().exists())
+
+    def test_claude_guard_rejects_codex_parent(self):
+        rc, out, err = self.fake_codex("cancel", {"session_id": "s1"}, args=("--harness", "claude"))
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertFalse(self.sdir().exists())
+
+    def test_codex_open_stdin_does_not_block_rejections(self):
+        for sub in ("arm", "cancel", "end"):
+            with self.subTest(sub=sub):
+                proc = subprocess.Popen(
+                    ["bash", str(IDLE_SCRIPT), sub, "--harness", "codex"],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    env=self.env(),
+                )
+                self.procs.append((proc, None))
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    self.fail("blocked reading stdin")
+                self.assertEqual(proc.returncode, 0)
+
+    def test_codex_end_removes_state(self):
+        self.sdir().mkdir(parents=True)
+        (self.sdir() / "armed").write_text("tok 9999999999")
+        rc, out, err = self.fake_codex("end", {"session_id": "s1"})
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertFalse(self.sdir().exists())
+
+    def test_codex_guard_rejects_two_shells_deep(self):
+        # The one-level rule: codex -> sh -> sh -> script. The script's parent is the inner sh,
+        # one step reaches the outer sh (not codex), so the guard must reject; a multi-step
+        # walk would reach codex and wrongly accept. Neither sh execs its last command.
+        (self.tmp / "mid.sh").write_text('bash "$@"; exit $?\n')
+        inner = f"""sh -c 'sh {self.tmp}/mid.sh "$@"; exit $?' sh "$@"; exit $?"""
+        rc, out, err = self.fake_codex("cancel", {"session_id": "s1"}, inner=inner)
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertFalse(self.sdir().exists())
+
+    def test_claude_cancel_and_end_leave_state_when_pid_mismatch(self):
+        for sub in ("cancel", "end"):
+            with self.subTest(sub=sub):
+                self.sdir().mkdir(parents=True, exist_ok=True)
+                (self.sdir() / "armed").write_text("tok 9999999999\n")
+                env = self.env(CLAUDE_PID=str(os.getpid() + 1))
+                self.assertEqual(self.run_hook(sub, env=env), (0, "", ""))
+                self.assertEqual((self.sdir() / "armed").read_text(), "tok 9999999999\n")
+                self.assertFalse((self.sdir() / "canceled-at").exists())
+
+    # --- Codex arm: timing, activity and delivery ---
+
+    def codex_env(self, with_codex=True, ps_marker=None, **over):
+        """Env for a codex arm: a fake codex on PATH that records its arguments (separate from
+        the fake TUI), optionally a fake ps that reports vim for comm once ps_marker exists."""
+        dirs = []
+        if with_codex:
+            q = self.tmp / "qbin"
+            q.mkdir(exist_ok=True)
+            (q / "codex").write_text(
+                f"#!/bin/bash\nprintf '%s\\n' \"$@\" >> {self.tmp}/queued\nexit ${{FAKE_CODEX_RC:-0}}\n"
+            )
+            (q / "codex").chmod(0o755)
+            dirs.append(str(q))
+        if ps_marker is not None:
+            pb = self.tmp / "psbin"
+            pb.mkdir(exist_ok=True)
+            (pb / "ps").write_text(
+                f'#!/bin/bash\nif [ -e {ps_marker} ] && [[ "$*" == *comm=* ]]; then echo vim; exit 0; fi\nexec /bin/ps "$@"\n'
+            )
+            (pb / "ps").chmod(0o755)
+            dirs.insert(0, str(pb))
+        rest = [d for d in os.environ["PATH"].split(os.pathsep) if not os.access(os.path.join(d, "codex"), os.X_OK)]
+        return self.env(PATH=os.pathsep.join(dirs + rest), **over)
+
+    @staticmethod
+    def wake_text(n=0):
+        return (
+            f"Idle watchdog (session plugin): this session has been idle about {n} minutes. "
+            "The user is away. Run the session:handoff skill now as an end-of-session handoff, "
+            "including its go-quiet step. Do not start other work."
+        )
+
+    def codex_payload(self, sid="s1"):
+        return {"session_id": sid, "transcript_path": str(self.tx)}
+
+    def queued(self):
+        f = self.tmp / "queued"
+        return f.read_text().split("\n")[:-1] if f.exists() else None
+
+    def test_codex_arm_queues_wake(self):
+        rc, out, err = self.fake_codex("arm", self.codex_payload(), env=self.codex_env())
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertEqual(self.queued(), ["queue", "--thread", "s1", "--message", self.wake_text()])
+        self.assertTrue((self.sdir() / "fired").exists())
+        self.assertTrue((self.sdir() / "delivered").exists())
+        self.assertFalse((self.sdir() / "armed").exists())
+
+    def test_codex_wake_text(self):
+        self.fake_codex("arm", self.codex_payload(), env=self.codex_env())
+        text = self.queued()[-1]
+        self.assertEqual(text, self.wake_text(0))
+        self.assertNotIn("Skill tool", text)
+        self.assertNotIn("cache", text)
+
+    def test_codex_arm_needs_no_cache_bucket(self):
+        self.tx.write_text(json.dumps({"timestamp": _iso(0), "type": "event_msg"}) + "\n")
+        rc, out, err = self.fake_codex("arm", self.codex_payload(), env=self.codex_env())
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertIsNotNone(self.queued())
+
+    def test_codex_no_queue_when_tui_dead(self):
+        p = self.fake_codex_start("arm", self.codex_payload(), env=self.codex_env())
+        self.wait_armed()
+        p.kill()
+        p.wait()
+        out, err = p.communicate(timeout=15)
+        self.assertEqual((out, err), (b"", b""))
+        self.assertIsNone(self.queued())
+        self.assertFalse((self.sdir() / "fired").exists())
+        self.assertFalse((self.sdir() / "delivered").exists())
+
+    def test_codex_no_queue_when_pid_not_codex(self):
+        marker = self.tmp / "ps-marker"
+        env = self.codex_env(ps_marker=marker)
+        p = self.fake_codex_start("arm", self.codex_payload(), env=env)
+        self.wait_armed()
+        marker.touch()
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertIsNone(self.queued())
+        self.assertFalse((self.sdir() / "fired").exists())
+
+    def test_codex_queue_failure_backs_out(self):
+        rc, out, err = self.fake_codex("arm", self.codex_payload(), env=self.codex_env(FAKE_CODEX_RC="1"))
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertIsNotNone(self.queued())
+        self.assertFalse((self.sdir() / "fired").exists())
+        self.assertFalse((self.sdir() / "delivered").exists())
+
+    def test_codex_delivered_write_failure_backs_out(self):
+        # Model `end` running between the token re-check and the delivered write: a ps shim
+        # removes the state directory on the delivery liveness check (the last ps call before
+        # the write), once the marker exists.
+        marker = self.tmp / "rm-marker"
+        pb = self.tmp / "psbin"
+        pb.mkdir(exist_ok=True)
+        (pb / "ps").write_text(
+            f'#!/bin/bash\nif [ -e {marker} ] && [[ "$*" == *comm=* ]]; then rm -rf {self.sdir()}; fi\nexec /bin/ps "$@"\n'
+        )
+        (pb / "ps").chmod(0o755)
+        base = self.codex_env()
+        env = dict(base, PATH=f"{pb}{os.pathsep}{base['PATH']}")
+        p = self.fake_codex_start("arm", self.codex_payload(), env=env)
+        self.wait_armed()
+        marker.touch()
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertIsNone(self.queued())
+        self.assertFalse(self.sdir().exists())
+
+    def test_codex_missing_binary_backs_out(self):
+        p = self.fake_codex_start("arm", self.codex_payload(), env=self.codex_env(with_codex=False))
+        self.wait_armed()
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertIsNone(self.queued())
+        self.assertFalse((self.sdir() / "fired").exists())
+        self.assertFalse((self.sdir() / "delivered").exists())
+
+    def test_codex_no_queue_when_rollout_active(self):
+        p = self.fake_codex_start("arm", self.codex_payload(), env=self.codex_env())
+        self.wait_armed()
+        later = time.time() + 60
+        os.utime(self.tx, (later, later))
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertIsNone(self.queued())
+        self.assertFalse((self.sdir() / "fired").exists())
+
+    def test_codex_cancel_after_delivery_keeps_fired(self):
+        env = self.codex_env()
+        self.fake_codex("arm", self.codex_payload(), env=env)
+        self.assertEqual(len(self.queued()), 5)
+        rc, out, err = self.fake_codex("cancel", {"session_id": "s1", "prompt": self.wake_text()}, env=env)
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertTrue((self.sdir() / "fired").exists())
+        t0 = time.monotonic()
+        self.assertEqual(self.fake_codex("arm", self.codex_payload(), env=env), (0, "", ""))
+        self.assertLess(time.monotonic() - t0, 1.5)
+        self.assertEqual(len(self.queued()), 5)
+
+    def test_codex_cancel_stops_sleeper(self):
+        env = self.codex_env()
+        p = self.fake_codex_start("arm", self.codex_payload(), env=env)
+        self.wait_armed()
+        self.assertEqual(self.fake_codex("cancel", {"session_id": "s1"}, env=env), (0, "", ""))
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertIsNone(self.queued())
+        self.assertFalse((self.sdir() / "fired").exists())
+
     def test_open_stdin_does_not_block_cancel_and_end_rejections(self):
         for sub in ("cancel", "end"):
             for entry in ("sdk-cli", None):
@@ -800,6 +1094,15 @@ class TestIdleHandoff(unittest.TestCase):
                 self.kill(p)
                 self.assertLessEqual(left, expect + 0.5)
                 self.assertGreater(left, expect - 5)
+
+    def test_claude_deadline_not_clamped_to_codex_limit(self):
+        # the 2900 s clamp is Codex-only: Claude with factor 0.9 and TTL 10000 arms about 9000 s out
+        before = int(time.time())
+        env = self.env(SESSION_IDLE_TTL_1H="10000", SESSION_IDLE_FACTOR="0.9", SESSION_IDLE_SLICE="30")
+        p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
+        deadline = self.armed_deadline()
+        self.kill(p)
+        self.assertGreater(deadline, before + 2900)
 
     def test_invalid_ttl_falls_back_to_default(self):
         env = self.env(SESSION_IDLE_TTL_1H="abc", SESSION_IDLE_SLICE="30")

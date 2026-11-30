@@ -315,6 +315,7 @@ Spikes against live interactive sessions, run in throwaway repos in the session 
 
 **Codex (phase 2), codex-cli 0.172.0: the delivery path works; the adapter waits on a user
 decision about timing (#118).**
+The adapter built from this is specified in `2026-11-30-codex-idle-adapter-design.md`.
 - `codex queue --thread <session_id> --message <text>`, without `--resume`, makes a live idle
   TUI run the queued turn in its own process about 1 s later, with one rollout writer.
 - An `"async": true` Stop hook (`timeout: 3000`) runs in the background, and a 700 s sleeper in

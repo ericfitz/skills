@@ -312,6 +312,8 @@ class TestLegacyHookCleanup(InstallerCase):
     def test_prints_the_trust_note(self):
         result = self.run_installer()
         self.assertIn("Review hooks", result.stdout)
+        self.assertIn("--harness codex hooks", result.stdout)
+        self.assertNotIn("optional under Codex", result.stdout)
 
 
 class TestTargets(InstallerCase):

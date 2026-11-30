@@ -26,6 +26,12 @@
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/idle-handoff.sh\" cancel --harness claude",
             "shell": "bash",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/idle-handoff.sh\" cancel --harness codex",
+            "shell": "bash",
+            "timeout": 5
           }
         ]
       }
@@ -39,6 +45,13 @@
             "shell": "bash",
             "asyncRewake": true,
             "timeout": 3300
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/idle-handoff.sh\" arm --harness codex",
+            "shell": "bash",
+            "async": true,
+            "timeout": 3000
           }
         ]
       }
@@ -50,7 +63,13 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/idle-handoff.sh\" end --harness claude",
             "shell": "bash",
-            "timeout": 5
+            "timeout": 3
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/idle-handoff.sh\" end --harness codex",
+            "shell": "bash",
+            "timeout": 3
           }
         ]
       }
