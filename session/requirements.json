@@ -15,7 +15,7 @@
     {
       "name": "perl",
       "required": true,
-      "why": "repo-state.sh bounds gh calls and .local/state-checks.sh with a perl alarm timeout (no GNU timeout on macOS)",
+      "why": "repo-state.sh bounds gh calls and .local/state-checks.sh with a perl alarm timeout (no GNU timeout on macOS); the idle-handoff hook uses perl for sub-second timing of its start and cancel checks",
       "probe": ["perl", "-e", "exit 0"],
       "install": {
         "macos": "brew install perl",

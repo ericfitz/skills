@@ -5,14 +5,18 @@
 #   arm     Stop hook (asyncRewake): when the transcript shows the 1h cache bucket, sleep
 #           until 0.8 x TTL after the hook started, then print the wake prompt on stderr
 #           and exit 2. Any newer arm, cancel or end silences an older sleeper.
-#   cancel  UserPromptSubmit hook: remove armed and fired, record the time in
-#           cancelled-at (ignores prompts starting <task-notification>: harness-injected). Builtins only (no python3), so every prompt stays fast.
+#   cancel  UserPromptSubmit hook: remove armed, record the time in canceled-at, and
+#           remove fired unless the prompt starts <task-notification> (harness-injected).
+#           Builtins only (no python3), so every prompt stays fast.
 #   end     SessionEnd hook: delete the session's state directory.
 # State: ${XDG_STATE_HOME:-~/.local/state}/session-plugin/idle/<session_id>/ with files
-# armed ("<token> <deadline-epoch>"), fired, cancelled-at. A cancel newer than the arm's
+# armed ("<token> <deadline-epoch>"), fired, canceled-at. A cancel newer than the arm's
 # start (compared by file mtime, sub-second) wins over the arm.
-# Env overrides (tests): SESSION_IDLE_TTL_1H, SESSION_IDLE_FACTOR, SESSION_IDLE_SLICE,
-# SESSION_IDLE_TRANSCRIPT_WAIT. Fails open: every path exits 0 and prints nothing except
+# At the deadline arm does not fire when the transcript changed after start + slack: the
+# session is working (for example a Stop another hook blocked), not idle.
+# Env overrides (tests): SESSION_IDLE_ACTIVITY_SLACK, SESSION_IDLE_TTL_1H,
+# SESSION_IDLE_FACTOR, SESSION_IDLE_SLICE, SESSION_IDLE_TRANSCRIPT_WAIT.
+# Fails open: every path exits 0 and prints nothing except
 # a fire (exit 2). Run with --self-test to check.
 
 # parse_session <json>: set sid from top-level "session_id" using builtins only
@@ -25,10 +29,11 @@ parse_session() {
   sid=${BASH_REMATCH[1]}
 }
 
-# probe <json> <start> <cancelled-at path>: validate the hook input (a JSON object with a
-# safe session_id), then print "cancelled" when cancelled-at was written at or after start,
+# probe <json> <start> <canceled-at path>: validate the hook input (a JSON object with a
+# safe session_id), then print "canceled" when canceled-at was written at or after start,
 # else the cache bucket (1h or 5m) of the newest assistant transcript entry with nonzero
-# cache_creation tokens, else nothing. Any failure prints nothing.
+# cache_creation tokens, followed by the transcript path on a second line. Prints nothing
+# when there is no bucket or on any failure.
 probe() {
   python3 -c '
 import json, os, re, sys
@@ -69,25 +74,36 @@ try:
         sys.exit(0)
     try:
         if os.stat(sys.argv[3]).st_mtime >= float(sys.argv[2]):
-            bucket = "cancelled"
+            bucket = "canceled"
     except OSError:
         pass
+    if "\n" in tp:
+        sys.exit(0)
     print(bucket)
+    print(tp)
 except BaseException:
     pass' "$1" "$2" "$3" 2>/dev/null
 }
 
-# cancelled_since <file> <start>: true when the file exists with mtime >= start (perl only)
-cancelled_since() {
+# canceled_since <file> <start>: true when the file exists with mtime >= start (perl only)
+canceled_since() {
   perl -MTime::HiRes=stat -e '@s = stat($ARGV[0]); exit(@s && $s[9] >= $ARGV[1] ? 0 : 1)' "$1" "$2" 2>/dev/null
 }
 
-do_arm() {
-  # Harness guard: a real interactive Claude Code CLI, and we are its direct child
-  [[ -z $(compgen -v GROK_) ]] || return 0
-  [[ ${CLAUDE_CODE_ENTRYPOINT:-} == cli ]] || return 0
-  [[ -n ${CLAUDE_PID:-} && $PPID == "$CLAUDE_PID" ]] || return 0
+# arm_guard: a real interactive Claude Code CLI, and we are its direct child
+arm_guard() {
+  [[ -z $(compgen -v GROK_) ]] || return 1
+  [[ ${CLAUDE_CODE_ENTRYPOINT:-} == cli ]] || return 1
+  [[ -n ${CLAUDE_PID:-} && $PPID == "$CLAUDE_PID" ]] || return 1
+}
 
+# active_since <transcript> <start> <slack>: true when the transcript's mtime is later than
+# start + slack (perl only; a missing file or missing perl counts as no activity)
+active_since() {
+  perl -MTime::HiRes=stat -e '@s = stat($ARGV[0]); exit(@s && $s[9] > $ARGV[1] + $ARGV[2] ? 0 : 1)' "$1" "$2" "$3" 2>/dev/null
+}
+
+do_arm() {
   local sid
   parse_session "$1" || return 0
   local base=${XDG_STATE_HOME:-$HOME/.local/state}/session-plugin/idle
@@ -104,16 +120,22 @@ do_arm() {
 
   local ttl=${SESSION_IDLE_TTL_1H:-3600} factor=${SESSION_IDLE_FACTOR:-0.8}
   local slice=${SESSION_IDLE_SLICE:-30} wait=${SESSION_IDLE_TRANSCRIPT_WAIT:-10}
+  local slack=${SESSION_IDLE_ACTIVITY_SLACK:-10}
   [[ $ttl =~ ^[0-9]+$ ]] || ttl=3600
   [[ $factor =~ ^[0-9]*\.?[0-9]+$ ]] || factor=0.8
-  [[ $slice =~ ^[0-9]+(\.[0-9]+)?$ ]] || slice=30
+  [[ $slice =~ ^[0-9]+(\.[0-9]+)?$ && ! $slice =~ ^0+(\.0+)?$ ]] || slice=30
+  [[ $slack =~ ^[0-9]+(\.[0-9]+)?$ ]] || slack=10
   [[ $wait =~ ^[0-9]+$ ]] || wait=10
 
   # The transcript is written asynchronously: retry once per second for up to $wait
-  local bucket="" i
+  local bucket="" tpath="" out i
   for ((i = 0; i <= wait; i++)); do
-    bucket=$(probe "$1" "$start" "$dir/cancelled-at")
-    [[ -n $bucket ]] && break
+    out=$(probe "$1" "$start" "$dir/canceled-at")
+    if [[ -n $out ]]; then
+      bucket=${out%%$'\n'*}
+      tpath=${out#*$'\n'}
+      break
+    fi
     ((i < wait)) && sleep 1
   done
   [[ $bucket == 1h ]] || return 0
@@ -132,7 +154,7 @@ do_arm() {
   local now idle left cur _
   # A cancel that landed between the probe and the write must still win: re-check by
   # mtime against the hook start (sub-second with perl), then fall back to -nt
-  if cancelled_since "$dir/cancelled-at" "$start" || [[ $dir/cancelled-at -nt $dir/armed ]]; then
+  if canceled_since "$dir/canceled-at" "$start" || [[ $dir/canceled-at -nt $dir/armed ]]; then
     read -r cur _ 2>/dev/null <"$dir/armed"
     [[ $cur == "$token" ]] && rm -f "$dir/armed" 2>/dev/null
     return 0
@@ -146,6 +168,8 @@ do_arm() {
     [[ $cur == "$token" ]] || return 0
     now=$(date +%s)
     ((now >= deadline)) || continue
+    # The session is working, not idle: its own Stop arms a fresh timer
+    active_since "$tpath" "$start" "$slack" && return 0
     { : >"$dir/fired"; } 2>/dev/null || return 0
     rm -f "$dir/armed" 2>/dev/null
     idle=$(((now - start_s) / 60))
@@ -160,14 +184,15 @@ do_cancel() {
   local sid base dir
   parse_session "$1" || return 0
   # Harness-injected prompts (asyncRewake wake turn, background-task notifications) also
-  # fire UserPromptSubmit but are not the user: ignore them entirely
-  local re_notif='"prompt"[[:space:]]*:[[:space:]]*"<task-notification>'
-  [[ $1 =~ $re_notif ]] && return 0
+  # fire UserPromptSubmit and start work, so they disarm, but they must not clear fired
+  local re_notif='"prompt"[[:space:]]*:[[:space:]]*"<task-notification>' keep_fired=0
+  [[ $1 =~ $re_notif ]] && keep_fired=1
   base=${XDG_STATE_HOME:-$HOME/.local/state}/session-plugin/idle
   dir=$base/$sid
   mkdir -p "$dir" 2>/dev/null || return 0
-  { printf '%s\n' "$(date +%s)" >"$dir/cancelled-at"; } 2>/dev/null
-  rm -f "$dir/armed" "$dir/fired" 2>/dev/null
+  { printf '%s\n' "$(date +%s)" >"$dir/canceled-at"; } 2>/dev/null
+  rm -f "$dir/armed" 2>/dev/null
+  ((keep_fired)) || rm -f "$dir/fired" 2>/dev/null
 }
 
 do_end() {
@@ -231,15 +256,14 @@ selftest() {
 
   # (b) cancel clears fired, then arm fires again
   run cancel fire-1
-  [[ $rc == 0 && -e $idle/fire-1/cancelled-at && ! -e $idle/fire-1/fired ]] || fail "(b) cancel rc=$rc"
+  [[ $rc == 0 && -e $idle/fire-1/canceled-at && ! -e $idle/fire-1/fired ]] || fail "(b) cancel rc=$rc"
   run arm fire-1
   [[ $rc == 2 ]] || fail "(b) re-arm after cancel rc=$rc"
 
-  # (b2) a harness-injected task-notification prompt does not cancel anything
-  rm -f "$idle/fire-1/cancelled-at"
+  # (b2) a harness-injected task-notification prompt keeps fired
   printf '{"session_id":"fire-1","prompt":"<task-notification>\\nx"}' |
     bash "$self" cancel --harness claude
-  [[ -e $idle/fire-1/fired && ! -e $idle/fire-1/cancelled-at ]] || fail "(b2) notification cancelled"
+  [[ -e $idle/fire-1/fired ]] || fail "(b2) notification cleared fired"
   run arm fire-1
   [[ $rc == 0 && ! -s $tmp/err.run ]] || fail "(b2) arm after notification rc=$rc"
 
@@ -254,7 +278,7 @@ selftest() {
   wait_armed cancel-me
   run cancel cancel-me
   finish d
-  [[ $rc == 0 && ! -s $tmp/err.d && ! -e $idle/cancel-me/fired && -e $idle/cancel-me/cancelled-at ]] || fail "(d) cancel stops sleeper rc=$rc"
+  [[ $rc == 0 && ! -s $tmp/err.d && ! -e $idle/cancel-me/fired && -e $idle/cancel-me/canceled-at ]] || fail "(d) cancel stops sleeper rc=$rc"
 
   # (e) only the newest sleeper fires
   bg e1 arm super
@@ -311,8 +335,14 @@ main() {
     esac
     shift
   done
-  IFS= read -r -d '' input || true
+  # Reject before reading stdin, so a harness that leaves stdin open cannot block us
   [[ $harness == claude ]] || return 0
+  case $sub in
+    arm) arm_guard || return 0 ;;
+    cancel | end) ;;
+    *) return 0 ;;
+  esac
+  IFS= read -r -d '' input 2>/dev/null || true
   case $sub in
     arm) do_arm "$input" ;;
     cancel) do_cancel "$input" ;;

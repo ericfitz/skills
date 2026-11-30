@@ -98,6 +98,7 @@ class TestSessionHooks(unittest.TestCase):
                 self.assertIsNotNone(match, f"no ${{CLAUDE_PLUGIN_ROOT}} script in {command!r}")
                 self.assertEqual(match.group(1), script, event)
                 self.assertEqual(match.group(2) or "", args, event)
+                self.assertEqual(hook.get("shell"), "bash", event)
                 self.assertTrue((PLUGIN / match.group(1)).is_file(), f"hook script {match.group(1)} missing")
                 if event == "UserPromptSubmit":
                     self.assertLessEqual(hook["timeout"], 10)
@@ -186,10 +187,6 @@ class TestSessionSkills(unittest.TestCase):
                     continue
                 with self.subTest(path=str(path.relative_to(REPO)), line=lineno):
                     self.assertIsNone(PRIVATE.search(line), f"{path}:{lineno}: {line}")
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 IDLE_SCRIPT = PLUGIN / "scripts" / "idle-handoff.sh"
@@ -325,7 +322,7 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertEqual(self.run_hook("cancel")[0], 0)
         self.assertEqual(self.finish(p), (0, "", ""))
         self.assertFalse((self.sdir() / "fired").exists())
-        self.assertTrue((self.sdir() / "cancelled-at").exists())
+        self.assertTrue((self.sdir() / "canceled-at").exists())
 
     def test_race_cancel_during_transcript_wait(self):
         late = self.tmp / "late.jsonl"
@@ -346,14 +343,14 @@ class TestIdleHandoff(unittest.TestCase):
         shim = self.tmp / "shim"
         shim.mkdir()
         real_mv = subprocess.run(["bash", "-c", "command -v mv"], capture_output=True, text=True).stdout.strip()
-        cancelled = self.sdir() / "cancelled-at"
+        canceled = self.sdir() / "canceled-at"
         (shim / "mv").write_text(
-            f'#!/bin/bash\ncase "$3" in */armed) echo 1 > {cancelled}; sleep 1.1; touch "$2" ;; esac\nexec {real_mv} "$@"\n'
+            f'#!/bin/bash\ncase "$3" in */armed) echo 1 > {canceled}; sleep 1.1; touch "$2" ;; esac\nexec {real_mv} "$@"\n'
         )
         (shim / "mv").chmod(0o755)
         env = self.env(PATH=f"{shim}{os.pathsep}{os.environ['PATH']}")
         self.assertEqual(self.arm(env=env), (0, "", ""))
-        self.assertTrue(cancelled.exists())
+        self.assertTrue(canceled.exists())
         self.assertFalse((self.sdir() / "armed").exists())
         self.assertFalse((self.sdir() / "fired").exists())
 
@@ -384,7 +381,7 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertFalse((self.sdir() / "fired").exists())
         self.assertEqual(self.arm()[0], 2)
 
-    def test_cancel_ignores_task_notification(self):
+    def test_task_notification_keeps_fired(self):
         notif = '{"session_id":"s1","prompt":"<task-notification>\\n<summary>Stop hook feedback</summary>"}'
         spaced = '{"session_id":"s1", "prompt" : "<task-notification>x"}'
         self.assertEqual(self.arm()[0], 2)
@@ -392,7 +389,6 @@ class TestIdleHandoff(unittest.TestCase):
             with self.subTest(payload=payload):
                 self.assertEqual(self.run_hook("cancel", payload=payload), (0, "", ""))
                 self.assertTrue((self.sdir() / "fired").exists())
-                self.assertFalse((self.sdir() / "cancelled-at").exists())
                 t0 = time.monotonic()
                 self.assertEqual(self.arm(), (0, "", ""))
                 self.assertLess(time.monotonic() - t0, 1)
@@ -400,17 +396,61 @@ class TestIdleHandoff(unittest.TestCase):
         mention = '{"session_id":"s1","prompt":"see <task-notification> above"}'
         self.assertEqual(self.run_hook("cancel", payload=mention)[0], 0)
         self.assertFalse((self.sdir() / "fired").exists())
-        self.assertTrue((self.sdir() / "cancelled-at").exists())
+        self.assertTrue((self.sdir() / "canceled-at").exists())
 
-    def test_task_notification_does_not_cancel_sleeper(self):
+    def test_task_notification_cancels_sleeper(self):
         p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)})
         self.wait_armed()
         notif = '{"session_id":"s1","prompt":"<task-notification>\\nbg task done"}'
         self.assertEqual(self.run_hook("cancel", payload=notif)[0], 0)
-        self.assertTrue((self.sdir() / "armed").exists())
+        self.assertFalse((self.sdir() / "armed").exists())
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertTrue((self.sdir() / "canceled-at").exists())
+        self.assertFalse((self.sdir() / "fired").exists())
+
+    def test_no_fire_when_transcript_active(self):
+        env = self.env(SESSION_IDLE_ACTIVITY_SLACK="0.3")
+        p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
+        self.wait_armed()
+        time.sleep(0.6)
+        self.tx.write_text(_usage_line(h1=100) + _usage_line(h1=100))
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertFalse((self.sdir() / "fired").exists())
+
+    def test_fires_when_transcript_vanishes(self):
+        p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)})
+        self.wait_armed()
+        self.tx.unlink()
         rc, _, err = self.finish(p)
         self.assertEqual(rc, 2, err)
-        self.assertFalse((self.sdir() / "cancelled-at").exists())
+
+    def test_zero_slice_is_rejected(self):
+        env = self.env(SESSION_IDLE_SLICE="0")
+        p = self.start("arm", {"session_id": "s1", "transcript_path": str(self.tx)}, env=env)
+        time.sleep(4)
+        still_running = p.poll() is None
+        p.kill()
+        p.wait()
+        self.assertTrue(still_running, "SLICE=0 must fall back to the default, not spin")
+
+    def test_open_stdin_does_not_block_rejections(self):
+        envs = [("arm", ["--harness", "codex"], self.env()), ("frob", ["--harness", "claude"], self.env())]
+        envs.append(("arm", ["--harness", "claude"], self.env(CLAUDE_CODE_ENTRYPOINT="sdk-cli")))
+        for sub, args, env in envs:
+            with self.subTest(sub=sub, args=args):
+                proc = subprocess.Popen(
+                    ["bash", str(IDLE_SCRIPT), sub, *args],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    env=env,
+                )
+                self.procs.append((proc, None))
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    self.fail("blocked reading stdin")
+                self.assertEqual(proc.returncode, 0)
 
     def test_guard_rejects(self):
         envs = {
@@ -455,7 +495,7 @@ class TestIdleHandoff(unittest.TestCase):
         env = self.env(PATH=str(bindir))
         rc, out, err = self.finish(self.start("cancel", {"session_id": "s1"}, env=env, bash=str(bindir / "bash")))
         self.assertEqual((rc, out, err), (0, "", ""))
-        self.assertTrue((self.sdir() / "cancelled-at").is_file())
+        self.assertTrue((self.sdir() / "canceled-at").is_file())
 
     def test_prunes_old_state(self):
         old, recent = self.sdir("old"), self.sdir("recent")
@@ -468,3 +508,7 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertEqual(self.arm(), (0, "", ""))
         self.assertFalse(old.exists())
         self.assertTrue(recent.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
