@@ -81,9 +81,16 @@ class TestSessionHooks(unittest.TestCase):
         # event -> (matcher, [(script, args)])
         expected = {
             "SessionStart": ("startup|resume", [("scripts/handoff-hint.sh", "")]),
-            "UserPromptSubmit": (None, [("scripts/apply-title.sh", ""), (idle, "cancel --harness claude")]),
-            "Stop": (None, [(idle, "arm --harness claude")]),
-            "SessionEnd": (None, [(idle, "end --harness claude")]),
+            "UserPromptSubmit": (
+                None,
+                [
+                    ("scripts/apply-title.sh", ""),
+                    (idle, "cancel --harness claude"),
+                    (idle, "cancel --harness codex"),
+                ],
+            ),
+            "Stop": (None, [(idle, "arm --harness claude"), (idle, "arm --harness codex")]),
+            "SessionEnd": (None, [(idle, "end --harness claude"), (idle, "end --harness codex")]),
         }
         self.assertEqual(set(data["hooks"]), set(expected))
         for event, (matcher, scripts) in expected.items():
@@ -105,10 +112,14 @@ class TestSessionHooks(unittest.TestCase):
                 self.assertTrue((PLUGIN / match.group(1)).is_file(), f"hook script {match.group(1)} missing")
                 if event == "UserPromptSubmit":
                     self.assertLessEqual(hook["timeout"], 10)
-        stop = data["hooks"]["Stop"][0]["hooks"][0]
-        self.assertIs(stop["asyncRewake"], True)
-        self.assertEqual(stop["timeout"], 3300)
-        self.assertEqual(data["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"], 5)
+        claude_stop, codex_stop = data["hooks"]["Stop"][0]["hooks"]
+        self.assertIs(claude_stop["asyncRewake"], True)
+        self.assertEqual(claude_stop["timeout"], 3300)
+        self.assertIs(codex_stop["async"], True)
+        self.assertEqual(codex_stop["timeout"], 3000)
+        self.assertNotIn("asyncRewake", codex_stop)
+        for hook in data["hooks"]["SessionEnd"][0]["hooks"]:
+            self.assertEqual(hook["timeout"], 5)
 
 
 class TestSessionSkills(unittest.TestCase):
