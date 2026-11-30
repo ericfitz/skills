@@ -63,9 +63,15 @@ each skill by name and take its envelope.
    others on stderr, which goes in `assumptions[]`), the
    typed-edge graph with `depends_on` and `relates_to` edges and any cycles
    found, and a Mermaid
-   rendering. If it exits 2 because the envelopes disagree on `target` or
+   rendering. The `inventory` includes `provenance`: each category's scan
+   confidence, merged so the least confident envelope wins. It is taken
+   unchanged with the rest of `inventory` — never raise a confidence. If it
+   exits 2 because the envelopes disagree on `target` or
    `ref`, they came from different repos or branches: re-run discovery for
-   one of them instead of merging. Take `inventory`, `components` and `graph` unchanged into the contract.
+   one of them instead of merging. If it exits 2 with `invalid scan
+   provenance`, the named envelope's `scan` is malformed: correct it in the
+   saved envelope from `<run_dir>/depscan.json` (`scan_version`,
+   `coverage.confidence`) and re-run. Take `inventory`, `components` and `graph` unchanged into the contract.
    `mermaid` is a working-document extra the dependency-report skill consumes — it is
    deliberately not in the contract, so do not carry it forward.
 
@@ -147,8 +153,8 @@ each skill by name and take its envelope.
      category) and that they carry no health entry because no discovery
      skill linked them to a service or a component.
 
-5. Carry every category's `status` through unchanged from the merged
-   inventory. A `failed` category stays `failed` — never flattened to an
+5. Carry every category's `status` and `inventory.provenance` through
+   unchanged from the merged inventory. A `failed` category stays `failed` — never flattened to an
    empty list, because that would assert absence where a scan merely broke.
 
 6. Emit the contract: `contract_version`, `target`, `ref` (from the
@@ -160,8 +166,8 @@ each skill by name and take its envelope.
    `inventory.categories.<cat>.assumptions` (most of them do); they stay
    there, unchanged and not copied up, and `dependency-report` reads both locations.
    Follow with a short prose summary: service and component
-   count, condition count by `kind`, and any category whose status is
-   `failed`.
+   count, condition count by `kind`, any category whose status is
+   `failed`, and every category whose scan confidence is not `high`.
 
 ## Rules
 

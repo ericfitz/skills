@@ -45,6 +45,11 @@ concurrently and would overwrite it.
 Read evidence files from the scan's `scan_root`, not from `<path>`: with
 `--ref` they differ, and `scan_root` is the snapshot of that branch. Copy the
 scan's `target` and `ref` into the envelope unchanged.
+Set the envelope's `scan` to the index's `scan_version` and its
+`coverage.confidence`, both copied unchanged:
+`{"scan_version": ..., "confidence": ...}`. Read them from
+`<run_dir>/depscan.json`, never from the example, and never raise or lower the
+confidence yourself.
 
 Follow a symlink only if it is relative and stays inside the repo. The scan
 lists every other link in `unsafe_links[]` and never reads through them; do

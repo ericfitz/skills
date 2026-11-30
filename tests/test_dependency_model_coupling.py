@@ -371,5 +371,29 @@ class TestSharedIdList(unittest.TestCase):
         self.assertIn("ids.json", arch)
 
 
+class TestScanConfidenceIsCarriedAndStated(unittest.TestCase):
+    def test_scan_reading_skills_copy_scan_from_the_index(self):
+        for name in ("service", "config", "security", "platform", "network"):
+            with self.subTest(skill=name):
+                text = body(skill_path(name)).lower()
+                assert_phrase_in(self, "`scan_version`", text)
+                assert_phrase_in(self, "`coverage.confidence`", text)
+                assert_phrase_in(self, "copied unchanged", text)
+
+    def test_synthesize_carries_provenance_unchanged(self):
+        text = body(skill_path("synthesize")).lower()
+        assert_phrase_in(self, "`inventory.provenance`", text)
+        assert_phrase_in(self, "never raise a confidence", text)
+        assert_phrase_in(self, "invalid scan provenance", text)
+
+    def test_report_states_non_high_confidence(self):
+        text = body(skill_path("dependency-report")).lower()
+        assert_phrase_in(self, "`inventory.provenance`", text)
+        assert_phrase_in(self, "not `high`", text)
+        assert_phrase_in(self, "not recorded", text)
+        assert_phrase_in(self, "never present a low-confidence result as settled", text)
+        assert_phrase_in(self, "none found", text)
+
+
 if __name__ == "__main__":
     unittest.main()
