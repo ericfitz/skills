@@ -13,7 +13,7 @@ SCRIPTS = REPO / "discover" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 from depgraphlib.graph import link_graph
-from depgraphlib.health import derive_health
+from depgraphlib.health import InvalidLoadingSiteError, derive_health
 from depgraphlib.merge import merge_envelopes
 
 EXAMPLES = REPO / "discover" / "references" / "contracts" / "examples"
@@ -269,6 +269,77 @@ class TestRequiredFor(unittest.TestCase):
         self.assertTrue(conds)
         for c in conds:
             self.assertEqual(c["required_for"], [])
+
+
+SITE = [{"kind": "dynamic-import", "evidence": ["app/plugins.py:14"]}]
+
+
+class TestDynamicallyLoadedPackages(unittest.TestCase):
+    def test_dynamic_package_yields_presence_and_bundled_yields_none(self):
+        r = derive_health(
+            document(
+                dep("package:plugin", related=["component:api"], evidence=["pyproject.toml"], loading_sites=SITE),
+                dep("package:lib", related=["component:api"], evidence=["pyproject.toml"]),
+                components=["api"],
+            )
+        )
+        self.assertEqual(conditions(r, "component:api"), [("presence", "package:plugin")])
+        [c] = r["health"][0]["conditions"]
+        self.assertEqual(c["evidence"], ["app/plugins.py:14"])
+        self.assertIsNone(c["expectation"])
+        self.assertEqual(c["required_for"], ["component:api"])
+        self.assertEqual(r["unattached"], [])
+
+    def test_dynamic_package_linked_to_a_service_attaches_there(self):
+        r = derive_health(
+            document(dep("service:pg"), dep("package:driver", related=["service:pg"], loading_sites=SITE))
+        )
+        self.assertIn(("presence", "package:driver"), conditions(r, "service:pg"))
+
+    def test_build_package_with_a_site_yields_nothing(self):
+        r = derive_health(
+            document(
+                dep("package:plugin", lifecycle="build", related=["component:api"], loading_sites=SITE),
+                components=["api"],
+            )
+        )
+        self.assertEqual(r, {"health": [], "unattached": []})
+
+    def test_unlinked_dynamic_package_is_unattached(self):
+        r = derive_health(document(dep("package:plugin", loading_sites=SITE)))
+        self.assertEqual(r, {"health": [], "unattached": ["package:plugin"]})
+
+    def test_empty_loading_sites_is_bundled(self):
+        r = derive_health(document(dep("package:plugin", loading_sites=[])))
+        self.assertEqual(r, {"health": [], "unattached": []})
+
+    def test_site_evidence_is_sorted_and_deduplicated(self):
+        sites = [
+            {"kind": "dynamic-import", "evidence": ["b.py:2", "a.py:10", "a.py:9"]},
+            {"kind": "native-library", "evidence": ["a.py:9", "a.py:10"]},
+        ]
+        r = derive_health(
+            document(dep("package:plugin", related=["component:api"], loading_sites=sites), components=["api"])
+        )
+        self.assertEqual(r["health"][0]["conditions"][0]["evidence"], ["a.py:10", "a.py:9", "b.py:2"])
+
+    def test_site_evidence_without_a_line_number_is_rejected(self):
+        bad = [{"kind": "dynamic-import", "evidence": ["app/plugins.py"]}]
+        with self.assertRaises(InvalidLoadingSiteError) as ctx:
+            derive_health(
+                document(dep("package:plugin", related=["component:api"], loading_sites=bad), components=["api"])
+            )
+        self.assertIn("package:plugin", str(ctx.exception))
+
+    def test_cli_rejects_a_site_without_a_line_number(self):
+        bad = [{"kind": "dynamic-import", "evidence": ["app/plugins.py"]}]
+        doc = document(dep("package:plugin", related=["component:api"], loading_sites=bad), components=["api"])
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "in.json"
+            src.write_text(json.dumps(doc))
+            out = subprocess.run([sys.executable, str(SCRIPTS / "health.py"), str(src)], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("invalid loading site", json.loads(out.stderr)["error"])
 
 
 class TestCli(unittest.TestCase):

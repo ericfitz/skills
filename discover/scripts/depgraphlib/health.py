@@ -3,11 +3,13 @@
 Implements the failability test in references/definitions.md as far as the
 layer-1 envelopes record it. The test itself is "can this fail independently
 while the process is up"; the envelopes answer it only through category,
-`details.kind`, `details.mechanism`, and lifecycle, so those fields are the
-approximation used here -- not the rule. It diverges from the real test
-exactly where layer 1 records nothing: a dynamically loaded package has no
-loading-site field, so every package is treated as bundled and the skill
-records that gap.
+`details.kind`, `details.mechanism`, `details.loading_sites`, and lifecycle,
+so those fields are the approximation used here -- not the rule. A `run`
+package with a recorded loading site is dynamically loaded and contributes a
+`presence` condition citing each site's file:line. A package with no recorded
+site is still treated as bundled, which diverges from the real test exactly
+where the `package` skill could tie no site to a package; the skill records
+that gap.
 
 `required_for` is filled from the graph: a service anchor's conditions name the
 components with a depends_on edge to it (the service skill's `used_by`); a
@@ -15,9 +17,38 @@ component's own conditions name that component. Judgment stays in the skill,
 which may add ids static evidence supports.
 """
 
+import re
+
 KIND_RANK = {"presence": 0, "bound": 1, "upstream_health": 2}
 RESOURCE_LIMITS = frozenset({"cpu", "memory", "disk", "gpu"})
 FIXED_PLATFORM = frozenset({"runtime-version", "os", "arch"})
+
+
+class InvalidLoadingSiteError(ValueError):
+    """A package's `details.loading_sites` is malformed."""
+
+
+_FILE_LINE = re.compile(r".+:\d+")
+
+
+def _loading_evidence(dep):
+    """Sorted, unique file:line strings across the entry's loading sites;
+    empty when none are recorded."""
+    sites = (dep.get("details") or {}).get("loading_sites")
+    if not sites:
+        return []
+    if not isinstance(sites, list):
+        raise InvalidLoadingSiteError(f"{dep['id']}: loading_sites is not a list: {sites!r}")
+    found = set()
+    for site in sites:
+        evidence = site.get("evidence") if isinstance(site, dict) else None
+        if not isinstance(evidence, list):
+            raise InvalidLoadingSiteError(f"{dep['id']}: loading site has no evidence list: {site!r}")
+        for item in evidence:
+            if not isinstance(item, str) or not _FILE_LINE.fullmatch(item):
+                raise InvalidLoadingSiteError(f"{dep['id']}: evidence is not file:line: {item!r}")
+            found.add(item)
+    return sorted(found)
 
 
 def is_anchor(node):
@@ -32,8 +63,10 @@ def _kind_for(dep, category):
     """The condition kind a dependency contributes to an anchor, or None when
     it cannot fail while the process is up (a bundled package, a build-only
     dependency, a runtime version baked into the image)."""
-    if category == "package" or dep.get("lifecycle") == "build":
+    if dep.get("lifecycle") == "build":
         return None
+    if category == "package":
+        return "presence" if _loading_evidence(dep) else None
     if category == "service":
         return "upstream_health"
     if category == "platform":
@@ -63,7 +96,7 @@ def _neighbor_condition(dep, category):
     kind = _kind_for(dep, category)
     if kind is None:
         return None
-    evidence = list(dep.get("evidence") or [])
+    evidence = _loading_evidence(dep) if category == "package" else list(dep.get("evidence") or [])
     expectation = None
     if kind == "bound":
         declared = (dep.get("details") or {}).get("declared_value")

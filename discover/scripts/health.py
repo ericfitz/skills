@@ -16,13 +16,14 @@ Usage:
 Exit codes:
     0  {"health": [...], "unattached": [...]} emitted
     2  the input was unreadable, or is not a depgraph.py document
-       (missing `inventory` or `graph`, or a malformed entry)
+       (missing `inventory` or `graph`, or a malformed entry), or a
+       package's `details.loading_sites` evidence is not `file:line`
 """
 
 import json
 import sys
 
-from depgraphlib.health import derive_health
+from depgraphlib.health import InvalidLoadingSiteError, derive_health
 from jsonargs import JsonErrorParser
 
 
@@ -37,6 +38,10 @@ def main(argv=None):
             result = derive_health(json.load(f))
     except (OSError, json.JSONDecodeError) as exc:
         json.dump({"error": f"unreadable document: {args.document}: {exc}"}, sys.stderr)
+        sys.stderr.write("\n")
+        return 2
+    except InvalidLoadingSiteError as exc:
+        json.dump({"error": f"invalid loading site: {exc}"}, sys.stderr)
         sys.stderr.write("\n")
         return 2
     except (KeyError, TypeError, AttributeError) as exc:
