@@ -56,7 +56,7 @@ class TestChaosPlanSchema(unittest.TestCase):
     def test_every_object_is_closed_and_fully_required(self):
         count = 0
         for node in _walk(SCHEMA):
-            if "properties" in node and "result" not in node:
+            if "properties" in node:
                 count += 1
                 self.assertIs(node["additionalProperties"], False)
                 self.assertEqual(sorted(node["required"]), sorted(node["properties"]))
@@ -130,6 +130,32 @@ class TestChaosPlanSchema(unittest.TestCase):
         for phrase in ("every expected signal observed", "at least one was not seen", "contradicted"):
             self.assertIn(phrase, outcome)
         self.assertIn("file:line", SCENARIO["targets"]["items"]["properties"]["unresolved"]["description"])
+
+    def test_exposure_basis_not_analyzed_means_outside_the_analyzed_universe(self):
+        desc = SCENARIO["exposure_basis"]["description"]
+        self.assertIn("not in the analyzed universe", desc)
+        self.assertNotIn("was analyzed for exposure", desc)
+        self.assertIn("possibly exposed to every journey", desc)
+        self.assertIn("no exposure contract", desc)
+
+    def test_link_status_unresolved_is_possibly_exposed(self):
+        desc = SCENARIO["exposed_journeys"]["items"]["properties"]["link_status"]["description"]
+        self.assertIn("unresolved: the path could not be determined", desc)
+
+    def test_priority_fields_are_documented(self):
+        priority = SCENARIO["priority"]["properties"]
+        self.assertIn("1-based", priority["rank"]["description"])
+        self.assertIn("null when no exposure contract was supplied", priority["criticality"]["description"])
+
+    def test_scenario_flags_are_documented(self):
+        self.assertIn("not_assessable", SCENARIO["limited"]["description"])
+        self.assertIn("no injection method", SCENARIO["no_injection_method"]["description"])
+        self.assertIn("none is reversible", SCENARIO["all_methods_irreversible"]["description"])
+        self.assertIn("confirm_irreversible", SCENARIO["all_methods_irreversible"]["description"])
+
+    def test_observed_signal_index_is_zero_based(self):
+        signal = SCENARIO["result"]["properties"]["observed_signals"]["items"]["properties"]["signal"]
+        self.assertIn("zero-based index into expected_signals", signal["description"])
 
     def test_unknown_values_and_extra_keys_are_rejected(self):
         for mutate in (

@@ -402,16 +402,20 @@
             ]
           },
           "proposed": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "true when the failure mode is a proposed mode the user accepted rather than one in the pinned vocabulary."
           },
           "limited": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "true exactly when status is not_assessable: the handling could not be assessed, so the scenario is limited."
           },
           "no_injection_method": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "true when there is no injection method for the failure mode (injection_methods is empty); the agent asks the user how to produce the failure."
           },
           "all_methods_irreversible": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "true when there are injection methods and none is reversible; the confirm_irreversible protocol step applies before any is used."
           },
           "findings": {
             "type": "array",
@@ -576,7 +580,7 @@
               "not_analyzed",
               "no_exposure_input"
             ],
-            "description": "links: the exposure analysis produced links for this dependency; not_analyzed: it was analyzed for exposure but has no link, which is not evidence of non-exposure, so it is treated as possibly exposed to every journey; no_exposure_input: no exposure contract was supplied."
+            "description": "links: the exposure analysis produced at least one link for this dependency; not_analyzed: an exposure contract was supplied but this dependency was not in the analyzed universe (it has no link), which is not evidence of non-exposure, so it is treated as possibly exposed to every journey; no_exposure_input: no exposure contract was supplied, so journey ordering is unavailable."
           },
           "exposed_journeys": {
             "type": "array",
@@ -607,7 +611,7 @@
                     "not_reached",
                     "unresolved"
                   ],
-                  "description": "reachable: a path from the journey to the dependency was found; not_reached and unresolved count as possibly exposed."
+                  "description": "reachable: a path from the journey to the dependency was found; not_reached: no path was found; unresolved: the path could not be determined. not_reached and unresolved count as possibly exposed."
                 }
               },
               "additionalProperties": false
@@ -719,7 +723,8 @@
             ],
             "properties": {
               "rank": {
-                "type": "integer"
+                "type": "integer",
+                "description": "1-based position of the scenario in the ordered scenarios array."
               },
               "criticality": {
                 "type": [
@@ -732,7 +737,8 @@
                   "medium",
                   "low",
                   null
-                ]
+                ],
+                "description": "null when no exposure contract was supplied (journey ordering unavailable), so scenarios are ordered by status alone; otherwise the highest business_criticality among the scenario's exposed journeys."
               },
               "rationale": {
                 "type": "string"
