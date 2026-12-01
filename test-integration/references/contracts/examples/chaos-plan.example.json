@@ -1,0 +1,120 @@
+{
+  "contract_version": "1.0.0",
+  "target": "/abs/path/to/repo",
+  "ref": null,
+  "inputs": {
+    "resilience_contract_version": "1.0.0",
+    "synthesis_contract_version": "1.0.0",
+    "exposure_contract_version": "1.0.0",
+    "journey_source": "confirmed",
+    "accepted_proposed": []
+  },
+  "journey_ordering": {"available": true, "reason": null},
+  "environment_profile": {
+    "supplied": false,
+    "name": null,
+    "cloud": null,
+    "addressing": [],
+    "do_not_touch": []
+  },
+  "run_protocol": [
+    {"step": 1, "id": "identify_environment", "title": "Identify the environment", "instruction": "Confirm with the user which environment the faults will be injected into and that it is not production."},
+    {"step": 2, "id": "baseline", "title": "Record a baseline", "instruction": "Before any fault, record the healthy state of the signals and journeys the scenario names."},
+    {"step": 3, "id": "one_fault_at_a_time", "title": "Inject one fault at a time", "instruction": "Apply one injection method to one target, and never start a second fault until the first is restored."},
+    {"step": 4, "id": "observe_and_judge", "title": "Observe and judge", "instruction": "Check each expected signal and record the outcome on the scenario."},
+    {"step": 5, "id": "restore_and_verify", "title": "Restore and verify", "instruction": "Undo the fault with the method's restore action and run the verify steps."},
+    {"step": 6, "id": "confirm_irreversible", "title": "Confirm irreversible faults", "instruction": "Before using an irreversible method, ask the user for explicit confirmation."}
+  ],
+  "coverage": {
+    "categories": {
+      "config": {"status": "discovered"},
+      "network": {"status": "discovered"},
+      "platform": {"status": "not-applicable"},
+      "security": {"status": "discovered"},
+      "service": {"status": "discovered"}
+    }
+  },
+  "journeys": [
+    {"id": "J1", "name": "Place an order", "business_criticality": "critical"}
+  ],
+  "scenarios": [
+    {
+      "id": "service:postgres-primary/unavailable",
+      "dependency_id": "service:postgres-primary",
+      "dependency_name": "postgres-primary",
+      "failure_mode": "unavailable",
+      "category": "service",
+      "proposed": false,
+      "limited": false,
+      "no_injection_method": false,
+      "all_methods_irreversible": false,
+      "findings": [
+        {"id": "service:postgres-primary/unavailable", "status": "covered", "confidence": "high"}
+      ],
+      "status": "covered",
+      "targets": [
+        {
+          "id": "service:postgres-primary",
+          "role": "primary",
+          "category": "service",
+          "name": "postgres-primary",
+          "descriptor": [{"name": "kind", "value": "database"}],
+          "evidence": ["docker-compose.yml:12"],
+          "unresolved": false,
+          "reason": null
+        },
+        {
+          "id": "network:postgres-5432",
+          "role": "related",
+          "category": "network",
+          "name": "postgres:5432",
+          "descriptor": [
+            {"name": "host", "value": "postgres"},
+            {"name": "port", "value": "5432"}
+          ],
+          "evidence": ["docker-compose.yml:14"],
+          "unresolved": false,
+          "reason": null
+        }
+      ],
+      "injection_methods": [
+        {
+          "class": "stop-service",
+          "description": "Stop the database container or process so connections are refused.",
+          "reversible": true,
+          "restore": "Start the database again and wait for it to accept connections."
+        }
+      ],
+      "exposure_basis": "links",
+      "exposed_journeys": [
+        {"journey_id": "J1", "business_criticality": "critical", "link_status": "reachable"}
+      ],
+      "expected_signals": [
+        {
+          "kind": "behavior",
+          "description": "The api returns 503 while the database is down instead of hanging.",
+          "check": "Request the order endpoint during the outage and confirm a 503 within the declared timeout.",
+          "conventions": [],
+          "source": "handling",
+          "evidence": "src/db.py:40",
+          "finding_id": "service:postgres-primary/unavailable"
+        }
+      ],
+      "pass_criterion": {
+        "basis": "target",
+        "description": "The handling exists today, so every expected signal must be observed during the outage."
+      },
+      "verify_steps": [
+        "Confirm the api health endpoint reports healthy again after the database restarts."
+      ],
+      "priority": {
+        "rank": 1,
+        "criticality": "critical",
+        "rationale": "Exposed to a critical journey, proven reachable."
+      },
+      "result": null
+    }
+  ],
+  "skipped_proposed": [],
+  "assumptions": []
+}

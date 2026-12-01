@@ -1,0 +1,854 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "test-integration chaos plan: an ordered failure-injection test plan derived from the resilience, synthesis and exposure contracts",
+  "type": "object",
+  "required": [
+    "contract_version",
+    "target",
+    "ref",
+    "inputs",
+    "journey_ordering",
+    "environment_profile",
+    "run_protocol",
+    "coverage",
+    "journeys",
+    "scenarios",
+    "skipped_proposed",
+    "assumptions"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "contract_version": {
+      "type": "string"
+    },
+    "target": {
+      "type": "string",
+      "description": "Absolute path of the analyzed repository."
+    },
+    "ref": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "name",
+        "commit"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        }
+      }
+    },
+    "inputs": {
+      "type": "object",
+      "required": [
+        "resilience_contract_version",
+        "synthesis_contract_version",
+        "exposure_contract_version",
+        "journey_source",
+        "accepted_proposed"
+      ],
+      "properties": {
+        "resilience_contract_version": {
+          "type": "string"
+        },
+        "synthesis_contract_version": {
+          "type": "string"
+        },
+        "exposure_contract_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "journey_source": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "confirmed",
+            "candidate",
+            null
+          ]
+        },
+        "accepted_proposed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "journey_ordering": {
+      "type": "object",
+      "required": [
+        "available",
+        "reason"
+      ],
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "environment_profile": {
+      "type": "object",
+      "required": [
+        "supplied",
+        "name",
+        "cloud",
+        "addressing",
+        "do_not_touch"
+      ],
+      "properties": {
+        "supplied": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cloud": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "addressing": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "do_not_touch": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "resource",
+              "reason"
+            ],
+            "properties": {
+              "resource": {
+                "type": "string"
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "run_protocol": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "step",
+          "id",
+          "title",
+          "instruction"
+        ],
+        "properties": {
+          "step": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string",
+            "enum": [
+              "identify_environment",
+              "baseline",
+              "one_fault_at_a_time",
+              "observe_and_judge",
+              "restore_and_verify",
+              "confirm_irreversible"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "instruction": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "minItems": 6,
+      "maxItems": 6
+    },
+    "coverage": {
+      "type": "object",
+      "required": [
+        "categories"
+      ],
+      "properties": {
+        "categories": {
+          "type": "object",
+          "required": [
+            "config",
+            "network",
+            "platform",
+            "security",
+            "service"
+          ],
+          "properties": {
+            "config": {
+              "type": "object",
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "discovered",
+                    "not-applicable",
+                    "failed",
+                    "not-run"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "network": {
+              "type": "object",
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "discovered",
+                    "not-applicable",
+                    "failed",
+                    "not-run"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "platform": {
+              "type": "object",
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "discovered",
+                    "not-applicable",
+                    "failed",
+                    "not-run"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "security": {
+              "type": "object",
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "discovered",
+                    "not-applicable",
+                    "failed",
+                    "not-run"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "service": {
+              "type": "object",
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "discovered",
+                    "not-applicable",
+                    "failed",
+                    "not-run"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "journeys": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "business_criticality"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "business_criticality": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "scenarios": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "dependency_id",
+          "dependency_name",
+          "failure_mode",
+          "category",
+          "proposed",
+          "limited",
+          "no_injection_method",
+          "all_methods_irreversible",
+          "findings",
+          "status",
+          "targets",
+          "injection_methods",
+          "exposure_basis",
+          "exposed_journeys",
+          "expected_signals",
+          "pass_criterion",
+          "verify_steps",
+          "priority",
+          "result"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "dependency_id": {
+            "type": "string"
+          },
+          "dependency_name": {
+            "type": "string"
+          },
+          "failure_mode": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "config",
+              "network",
+              "platform",
+              "security",
+              "service"
+            ]
+          },
+          "proposed": {
+            "type": "boolean"
+          },
+          "limited": {
+            "type": "boolean"
+          },
+          "no_injection_method": {
+            "type": "boolean"
+          },
+          "all_methods_irreversible": {
+            "type": "boolean"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "status",
+                "confidence"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "covered",
+                    "partial",
+                    "gap",
+                    "not_assessable"
+                  ]
+                },
+                "confidence": {
+                  "type": "string",
+                  "enum": [
+                    "high",
+                    "low"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "minItems": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "covered",
+              "partial",
+              "gap",
+              "not_assessable"
+            ]
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "role",
+                "category",
+                "name",
+                "descriptor",
+                "evidence",
+                "unresolved",
+                "reason"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "primary",
+                    "related"
+                  ]
+                },
+                "category": {
+                  "type": "string",
+                  "enum": [
+                    "config",
+                    "network",
+                    "platform",
+                    "security",
+                    "service"
+                  ]
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "descriptor": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "name",
+                      "value"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "evidence": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "file:line citations copied from the discovery contract; null when the contract gave none."
+                },
+                "unresolved": {
+                  "type": "boolean",
+                  "description": "true when the dependency or related id is absent from the synthesis inventory or its evidence has no file:line entry; the reason field says which. The agent must locate the target with the user before injecting."
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "minItems": 1
+          },
+          "injection_methods": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "class",
+                "description",
+                "reversible",
+                "restore"
+              ],
+              "properties": {
+                "class": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "reversible": {
+                  "type": "boolean",
+                  "description": "true when the injection can be undone by the restore step without data loss; an irreversible method requires the confirm_irreversible protocol step before it is used."
+                },
+                "restore": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "exposure_basis": {
+            "type": "string",
+            "enum": [
+              "links",
+              "not_analyzed",
+              "no_exposure_input"
+            ],
+            "description": "links: the exposure analysis produced links for this dependency; not_analyzed: it was analyzed for exposure but has no link, which is not evidence of non-exposure, so it is treated as possibly exposed to every journey; no_exposure_input: no exposure contract was supplied."
+          },
+          "exposed_journeys": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "journey_id",
+                "business_criticality",
+                "link_status"
+              ],
+              "properties": {
+                "journey_id": {
+                  "type": "string"
+                },
+                "business_criticality": {
+                  "type": "string",
+                  "enum": [
+                    "critical",
+                    "high",
+                    "medium",
+                    "low"
+                  ]
+                },
+                "link_status": {
+                  "type": "string",
+                  "enum": [
+                    "reachable",
+                    "not_reached",
+                    "unresolved"
+                  ],
+                  "description": "reachable: a path from the journey to the dependency was found; not_reached and unresolved count as possibly exposed."
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "expected_signals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "description",
+                "check",
+                "conventions",
+                "source",
+                "evidence",
+                "finding_id"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "metric",
+                    "alarm",
+                    "log",
+                    "behavior"
+                  ]
+                },
+                "description": {
+                  "type": "string"
+                },
+                "check": {
+                  "type": "string"
+                },
+                "conventions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "description",
+                      "evidence"
+                    ],
+                    "properties": {
+                      "description": {
+                        "type": "string"
+                      },
+                      "evidence": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "handling",
+                    "remediation"
+                  ],
+                  "description": "handling: existing code that already provides the behavior; remediation: target state the project does not have yet."
+                },
+                "evidence": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "finding_id": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "pass_criterion": {
+            "type": "object",
+            "required": [
+              "basis",
+              "description"
+            ],
+            "properties": {
+              "basis": {
+                "type": "string",
+                "enum": [
+                  "target",
+                  "current"
+                ],
+                "description": "target: the handling exists today and every expected signal must be observed; current: record what is observed, signals with source remediation are target state, run again after remediation."
+              },
+              "description": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "verify_steps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          },
+          "priority": {
+            "type": "object",
+            "required": [
+              "rank",
+              "criticality",
+              "rationale"
+            ],
+            "properties": {
+              "rank": {
+                "type": "integer"
+              },
+              "criticality": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "critical",
+                  "high",
+                  "medium",
+                  "low",
+                  null
+                ]
+              },
+              "rationale": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "result": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "outcome",
+              "observed_signals"
+            ],
+            "additionalProperties": false,
+            "description": "null when generated; filled in place by the executing agent.",
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "pass",
+                  "fail",
+                  "not_observed"
+                ],
+                "description": "pass: every expected signal observed; not_observed: at least one was not seen; fail: behavior contradicted an expected signal."
+              },
+              "observed_signals": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "signal",
+                    "observed",
+                    "note"
+                  ],
+                  "properties": {
+                    "signal": {
+                      "type": "integer",
+                      "description": "zero-based index into expected_signals."
+                    },
+                    "observed": {
+                      "type": "boolean"
+                    },
+                    "note": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "skipped_proposed": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "finding_id",
+          "dependency_id",
+          "failure_mode",
+          "reason"
+        ],
+        "properties": {
+          "finding_id": {
+            "type": "string"
+          },
+          "dependency_id": {
+            "type": "string"
+          },
+          "failure_mode": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "claim",
+          "why_unconfirmed",
+          "scenario_ids"
+        ],
+        "properties": {
+          "claim": {
+            "type": "string"
+          },
+          "why_unconfirmed": {
+            "type": "string"
+          },
+          "scenario_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

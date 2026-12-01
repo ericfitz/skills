@@ -31,6 +31,7 @@ class TestItestContracts(unittest.TestCase):
         self.assertEqual(
             names,
             [
+                "chaos-plan.schema.json",
                 "conventions.schema.json",
                 "critique.schema.json",
                 "scenario.schema.json",
