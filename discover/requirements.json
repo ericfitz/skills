@@ -18,7 +18,7 @@
     {
       "name": "uv",
       "required": false,
-      "why": "stack and project-report run dependency-free bundled scripts via uv run --script, and the five file-scanning dependency skills run the bundled depscan.py the same way; each skill documents a python3 fallback when uv is unavailable",
+      "why": "stack and project-report run dependency-free bundled scripts via uv run --script, and the five file-scanning dependency skills run the bundled depscan.py the same way, and the resilience scripts run the same way with the same python3 fallback; each skill documents a python3 fallback when uv is unavailable",
       "probe": [
         "uv",
         "--version"

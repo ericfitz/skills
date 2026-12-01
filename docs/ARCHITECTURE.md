@@ -47,6 +47,7 @@ flowchart LR
     x_net["network"]
     x_synth["synthesize"]
     x_report["dependency-report"]
+    x_res["resilience"]
   end
 
   subgraph itest["test-integration — integration test design"]
@@ -128,6 +129,7 @@ flowchart LR
   x_plat -- "discovery" --> x_synth
   x_net -- "discovery" --> x_synth
   x_synth -- "synthesis" --> x_report
+  x_synth -- "synthesis" --> x_res
 
   envchk -. "requirements.json" .-> discover
   envchk -. "requirements.json" .-> itest
@@ -190,6 +192,7 @@ it needs handed to it, blank when it needs nothing from another skill.
 | `network` | The names, hosts, and ports that must resolve and connect, inbound and outbound | `discovery` contract, `network` category | `topology`, `ids.json`, `depscan.py` index |
 | `synthesize` | Merges the six discovery contracts into one inventory (carrying each category's scan confidence into `inventory.provenance`) and graph, adds the system's own components as nodes, and derives which dependencies carry a failure-relevant health condition | `synthesis` contract | all six `discovery` contracts, `topology` (components), `idmap.py`, `depgraph.py`, `health.py` |
 | `dependency-report` | Renders the `synthesis` contract into a human-readable document — inventory by category, health definitions, dependency graph, cycles, and assumptions, and states any scan confidence that is not `high` | `docs/dependencies.md` (`<run_dir>/dependencies.md` for a `--ref` run, or the file named by `--out`) | `synthesis` contract |
+| `resilience` | What the system does, and what an operator would see, when each run-time dependency degrades or fails: per dependency and failure mode, the handling found (cited to `file:line`), the requirement, a status, and a remediation item with an expected signal | `resilience` contract at `<run_dir>/resilience.json`, and an HTML report | `synthesis` contract, `depscan.py` index, optional `synthesis.exposure.json` |
 | `project-profile` | Shortcut: one offline HTML profile of a project, chaining `stack`, `docs`, `journeys`, `topology`, then `project-report` (user-invoked only) | The four saved project contracts in a temp artifact directory, plus the HTML report | — (runs the skills it chains) |
 | `dependency-model` | Shortcut: the whole dependency model in one command, chaining `synthesize` then `dependency-report` (user-invoked only) | `synthesis` contract and the `dependency-report` document (`docs/dependencies.md` unless `--ref` or `--out`) | — (runs the skills it chains) |
 
@@ -208,6 +211,8 @@ from each service's `details.used_by` and `synthesize` may only add ids, while i
 also records the gaps the envelopes cannot — emitting the `synthesis` contract. `dependency-report` renders that contract into
 `docs/dependencies.md`, stating any scan confidence that is not `high` and adding no facts of its own; a `--ref` run writes it to
 the scan's run dir instead, so the checked-out tree is never touched, and `--out <file.md>` names the file explicitly.
+
+`resilience` is the judging layer built on `synthesize`: a deterministic script turns the `synthesis` contract, the `depscan.py` index and any exposure file into a worklist of dependency and failure-mode items, and the skill writes one finding per item. A checker enforces a status floor (a finding cannot be `gap` where the scan found handling) and holds every finding to the single failure-mode table in `failure-modes.json`, which defines both the vocabulary and the baseline requirement.
 
 ### test-integration
 
@@ -259,6 +264,7 @@ These have no cross-plugin edges. Internal orchestration is noted where it exist
 | Generate an Arazzo workflow spec | `/test-integration:integration-test-plan` | `/api-workflows`, or `/test-api-workflows:init` then `/test-api-workflows:arazzo` — arazzo needs the confirmed `docs/journeys.md` |
 | Fuzz an API | `/api-fuzz` | Runs `/test-api-fuzzing:init` when needed, then `run`, `report`, `analyze`; or `/test-api-fuzzing:init`, `/test-api-fuzzing:run`, then `/test-api-fuzzing:analyze`; `/test-api-fuzzing:fp` to suppress confirmed false positives |
 | Audit a system's deployment shape and dependencies | `/dependency-model` | Runs `/discover:synthesize` then `/discover:dependency-report`; or `/discover:stack`, `/discover:topology`, then `/discover:synthesize` and `/discover:dependency-report` |
+| Find monitoring and resilience gaps | `/discover:resilience` | Runs `/discover:synthesize` when handed no `synthesis` contract; writes `resilience.json` and an HTML report |
 | Update dependencies | `/dependencies:bump` | — |
 | Confirm the tooling is installed | `/environment:check` | `--fix` for declared remedies |
 

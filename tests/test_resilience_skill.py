@@ -158,5 +158,29 @@ class TestRegistration(unittest.TestCase):
         self.assertIn("Ten plugins", readme)
 
 
+class TestArchitectureAndRequirements(unittest.TestCase):
+    def setUp(self):
+        self.arch = (REPO / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
+
+    def test_graph_node_and_edge(self):
+        self.assertIn('x_res["resilience"]', self.arch)
+        self.assertIn('x_synth -- "synthesis" --> x_res', self.arch)
+
+    def test_catalog_row(self):
+        row = next(line for line in self.arch.splitlines() if line.startswith("| `resilience` |"))
+        for token in ("`resilience` contract", "`synthesis`", "`depscan.py` index", "synthesis.exposure.json"):
+            self.assertIn(token, row)
+
+    def test_entry_point_row(self):
+        rows = [line for line in self.arch.splitlines() if "/discover:resilience" in line]
+        self.assertTrue(any(line.startswith("| Find monitoring and resilience gaps |") for line in rows))
+
+    def test_requirements_uv_why_names_resilience(self):
+        reqs = json.loads((REPO / "discover" / "requirements.json").read_text(encoding="utf-8"))
+        tools = [t for t in reqs["tools"] if t["name"] == "uv"]
+        self.assertEqual(len(tools), 1)
+        self.assertIn("resilience", tools[0]["why"])
+
+
 if __name__ == "__main__":
     unittest.main()
