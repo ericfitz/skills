@@ -1,0 +1,77 @@
+# tests/test_exposure_entrypoints.py
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
+
+from exposure_fixture import FIXTURE_FILES, RECORDED_GRAPH, line_of
+from exposurelib.codegraph import load_graph
+from exposurelib.entrypoints import resolve_entry
+from repobuilder import build_repo
+
+G = load_graph(RECORDED_GRAPH)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    return build_repo(tmp_path, FIXTURE_FILES)
+
+
+@pytest.mark.parametrize(
+    ("entry", "evidence", "label"),
+    [
+        ("POST /orders", [], "create_order()"),  # decorator line -> next def; must not match "/orders/{id}/cancel"
+        ("POST /orders/{id}/cancel", [], "cancel_order()"),
+        ("GET /admin/report", [], "export_report()"),  # handler named on the registration line
+        ("orders-cli export", ["README.md:3", f"cli.py:{line_of('cli.py', 'set_defaults')}"], "export()"),
+        ("cli.py", [], "main()"),
+        ("cli.py::export", [], "export()"),
+    ],
+)
+def test_resolves(entry, evidence, label, repo):
+    r = resolve_entry(G, repo, entry, evidence)
+    assert r.node_id is not None and G.nodes[r.node_id].label == label
+    assert (r.resolved_by, r.reason) == ("heuristic", None)
+
+
+def test_node_id_entry_point_resolves_to_itself(repo):
+    r = resolve_entry(G, repo, "cli_export", [])
+    assert r.node_id == "cli_export"
+
+
+def test_bare_path_without_main_resolves_to_the_file_node(repo):
+    r = resolve_entry(G, repo, "app/db.py", [])
+    assert G.nodes[r.node_id].label == "db.py"
+
+
+def test_ui_entry_without_evidence_is_no_match(repo):
+    r = resolve_entry(G, repo, "Settings page > Export button", [])
+    assert (r.node_id, r.reason) == (None, "no_match")
+
+
+def test_two_anchors_naming_different_handlers_are_ambiguous(repo):
+    create = line_of("app/routes.py", 'route("POST", "/orders")')
+    ev = [f"app/routes.py:{create}", f"app/routes.py:{line_of('app/routes.py', '/healthz')}"]
+    r = resolve_entry(G, repo, "whatever", ev)
+    assert r.node_id is None and r.reason == "ambiguous"
+    assert {G.nodes[c].label for c in r.candidates} == {"create_order()", "healthz()"}
+
+
+def test_registration_function_is_never_the_answer(repo):
+    r = resolve_entry(G, repo, "x", [f"app/admin.py:{line_of('app/admin.py', 'router.add')}"])
+    assert G.nodes[r.node_id].label == "export_report()"
+
+
+def test_evidence_is_tried_before_the_text_search(repo):
+    ev = [f"app/routes.py:{line_of('app/routes.py', '/healthz')}"]
+    r = resolve_entry(G, repo, "POST /orders", ev)
+    assert G.nodes[r.node_id].label == "healthz()"
+
+
+def test_evidence_in_a_file_without_code_nodes_or_beyond_the_file_is_ignored(repo):
+    r = resolve_entry(G, repo, "nothing here", ["docker-compose.yml:3", "app/db.py:999", "gone.py:1"])
+    assert (r.node_id, r.reason) == (None, "no_match")

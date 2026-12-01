@@ -1,0 +1,861 @@
+{
+ "directed": false,
+ "graph": {
+  "graphify_version": "0.9.123",
+  "schema_version": 1
+ },
+ "hyperedges": [],
+ "links": [
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "app_admin",
+   "source_file": "app/admin.py",
+   "source_location": "L4",
+   "target": "app_admin_export_report"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "app_admin",
+   "source_file": "app/admin.py",
+   "source_location": "L8",
+   "target": "app_admin_register"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports_from",
+   "source": "app_admin",
+   "source_file": "app/admin.py",
+   "source_location": "L1",
+   "target": "app_db"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports_from",
+   "source": "app_admin",
+   "source_file": "app/admin.py",
+   "source_location": "L1",
+   "target": "app_init"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports_from",
+   "source": "app_admin",
+   "source_file": "app/admin.py",
+   "source_location": "L1",
+   "target": "app_router"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "app_admin_export_report",
+   "source_file": "app/admin.py",
+   "source_location": "L5",
+   "target": "app_db_connect"
+  },
+  {
+   "confidence": "INFERRED",
+   "relation": "indirect_call",
+   "source": "app_admin_register",
+   "source_file": "app/admin.py",
+   "source_location": "L9",
+   "target": "app_admin_export_report"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "app_admin_register",
+   "source_file": "app/admin.py",
+   "source_location": "L9",
+   "target": "app_router_add"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "app_cache",
+   "source_file": "app/cache.py",
+   "source_location": "L4",
+   "target": "app_cache_client"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports",
+   "source": "app_cache",
+   "source_file": "app/cache.py",
+   "source_location": "L1",
+   "target": "redis"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "app_cache_client",
+   "source_file": "app/cache.py",
+   "source_location": "L5",
+   "target": "redis"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "app_db",
+   "source_file": "app/db.py",
+   "source_location": "L6",
+   "target": "app_db_connect"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports",
+   "source": "app_db",
+   "source_file": "app/db.py",
+   "source_location": "L1",
+   "target": "psycopg"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "app_db_connect",
+   "source_file": "app/db.py",
+   "source_location": "L7",
+   "target": "psycopg"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "app_metrics",
+   "source_file": "app/metrics.py",
+   "source_location": "L6",
+   "target": "app_metrics_incr"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports",
+   "source": "app_metrics",
+   "source_file": "app/metrics.py",
+   "source_location": "L1",
+   "target": "statsd"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports_from",
+   "source": "app_orders",
+   "source_file": "app/orders.py",
+   "source_location": "L1",
+   "target": "app_cache"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports_from",
+   "source": "app_orders",
+   "source_file": "app/orders.py",
+   "source_location": "L1",
+   "target": "app_db"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports_from",
+   "source": "app_orders",
+   "source_file": "app/orders.py",
+   "source_location": "L1",
+   "target": "app_init"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports_from",
+   "source": "app_orders",
+   "source_file": "app/orders.py",
+   "source_location": "L1",
+   "target": "app_metrics"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "app_orders",
+   "source_file": "app/orders.py",
+   "source_location": "L13",
+   "target": "app_orders_cancel"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "app_orders",
+   "source_file": "app/orders.py",
+   "source_location": "L4",
+   "target": "app_orders_place"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports_from",
+   "source": "app_orders",
+   "source_file": "app/orders.py",
+   "source_location": "L1",
+   "target": "app_payments"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "app_orders_cancel",
+   "source_file": "app/orders.py",
+   "source_location": "L14",
+   "target": "app_db_connect"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "app_orders_place",
+   "source_file": "app/orders.py",
+   "source_location": "L6",
+   "target": "app_cache_client"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "app_orders_place",
+   "source_file": "app/orders.py",
+   "source_location": "L5",
+   "target": "app_db_connect"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "app_orders_place",
+   "source_file": "app/orders.py",
+   "source_location": "L8",
+   "target": "app_metrics_incr"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "app_orders_place",
+   "source_file": "app/orders.py",
+   "source_location": "L7",
+   "target": "app_payments_charge"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "app_payments",
+   "source_file": "app/payments.py",
+   "source_location": "L4",
+   "target": "app_payments_charge"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports",
+   "source": "app_payments",
+   "source_file": "app/payments.py",
+   "source_location": "L1",
+   "target": "importlib"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "app_payments_charge",
+   "source_file": "app/payments.py",
+   "source_location": "L5",
+   "target": "importlib"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "app_providers_stripe",
+   "source_file": "app/providers/stripe.py",
+   "source_location": "L4",
+   "target": "app_providers_stripe_submit"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports",
+   "source": "app_providers_stripe",
+   "source_file": "app/providers/stripe.py",
+   "source_location": "L1",
+   "target": "requests"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "app_providers_stripe_submit",
+   "source_file": "app/providers/stripe.py",
+   "source_location": "L5",
+   "target": "requests"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "app_router",
+   "source_file": "app/router.py",
+   "source_location": "L12",
+   "target": "app_router_add"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "app_router",
+   "source_file": "app/router.py",
+   "source_location": "L4",
+   "target": "app_router_route"
+  },
+  {
+   "confidence": "INFERRED",
+   "relation": "indirect_call",
+   "source": "app_router_route",
+   "source_file": "app/router.py",
+   "source_location": "L9",
+   "target": "app_router_route_register"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports_from",
+   "source": "app_routes",
+   "source_file": "app/routes.py",
+   "source_location": "L1",
+   "target": "app_init"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports_from",
+   "source": "app_routes",
+   "source_file": "app/routes.py",
+   "source_location": "L1",
+   "target": "app_orders"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports_from",
+   "source": "app_routes",
+   "source_file": "app/routes.py",
+   "source_location": "L2",
+   "target": "app_router"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports",
+   "source": "app_routes",
+   "source_file": "app/routes.py",
+   "source_location": "L2",
+   "target": "app_router_route"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "app_routes",
+   "source_file": "app/routes.py",
+   "source_location": "L11",
+   "target": "app_routes_cancel_order"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "app_routes",
+   "source_file": "app/routes.py",
+   "source_location": "L6",
+   "target": "app_routes_create_order"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "app_routes",
+   "source_file": "app/routes.py",
+   "source_location": "L16",
+   "target": "app_routes_healthz"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "app_routes_cancel_order",
+   "source_file": "app/routes.py",
+   "source_location": "L12",
+   "target": "app_orders_cancel"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "references",
+   "source": "app_routes_cancel_order",
+   "source_file": "app/routes.py",
+   "source_location": "L10",
+   "target": "app_router_route"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "app_routes_create_order",
+   "source_file": "app/routes.py",
+   "source_location": "L7",
+   "target": "app_orders_place"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "references",
+   "source": "app_routes_create_order",
+   "source_file": "app/routes.py",
+   "source_location": "L5",
+   "target": "app_router_route"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "references",
+   "source": "app_routes_healthz",
+   "source_file": "app/routes.py",
+   "source_location": "L15",
+   "target": "app_router_route"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports_from",
+   "source": "cli",
+   "source_file": "cli.py",
+   "source_location": "L3",
+   "target": "app_db"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports_from",
+   "source": "cli",
+   "source_file": "cli.py",
+   "source_location": "L3",
+   "target": "app_init"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports",
+   "source": "cli",
+   "source_file": "cli.py",
+   "source_location": "L1",
+   "target": "argparse"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "cli",
+   "source_file": "cli.py",
+   "source_location": "L10",
+   "target": "cli_build_parser"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "cli",
+   "source_file": "cli.py",
+   "source_location": "L6",
+   "target": "cli_export"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "cli",
+   "source_file": "cli.py",
+   "source_location": "L18",
+   "target": "cli_main"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "cli_build_parser",
+   "source_file": "cli.py",
+   "source_location": "L11",
+   "target": "argparse"
+  },
+  {
+   "confidence": "INFERRED",
+   "relation": "indirect_call",
+   "source": "cli_build_parser",
+   "source_file": "cli.py",
+   "source_location": "L14",
+   "target": "cli_export"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "cli_export",
+   "source_file": "cli.py",
+   "source_location": "L7",
+   "target": "app_db_connect"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "cli_main",
+   "source_file": "cli.py",
+   "source_location": "L19",
+   "target": "cli_build_parser"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "docker_compose",
+   "source_file": "docker-compose.yml",
+   "source_location": "L1",
+   "target": "docker_compose_services"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "docker_compose_services",
+   "source_file": "docker-compose.yml",
+   "source_location": "L2",
+   "target": "docker_compose_services_db"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "docker_compose_services",
+   "source_file": "docker-compose.yml",
+   "source_location": "L4",
+   "target": "docker_compose_services_smtp"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "docker_compose_services_db",
+   "source_file": "docker-compose.yml",
+   "source_location": "L3",
+   "target": "docker_compose_db_image"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "docker_compose_services_smtp",
+   "source_file": "docker-compose.yml",
+   "source_location": "L5",
+   "target": "docker_compose_smtp_image"
+  }
+ ],
+ "multigraph": false,
+ "nodes": [
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "app_admin",
+   "label": "admin.py",
+   "source_file": "app/admin.py",
+   "source_location": "L1"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "app_admin_export_report",
+   "label": "export_report()",
+   "source_file": "app/admin.py",
+   "source_location": "L4"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "app_admin_register",
+   "label": "register()",
+   "source_file": "app/admin.py",
+   "source_location": "L8"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "app_cache",
+   "label": "cache.py",
+   "source_file": "app/cache.py",
+   "source_location": "L1"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "app_cache_client",
+   "label": "client()",
+   "source_file": "app/cache.py",
+   "source_location": "L4"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "app_db",
+   "label": "db.py",
+   "source_file": "app/db.py",
+   "source_location": "L1"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "app_db_connect",
+   "label": "connect()",
+   "source_file": "app/db.py",
+   "source_location": "L6"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "app_init",
+   "label": "app/__init__.py",
+   "source_file": "app/__init__.py",
+   "source_location": null
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "app_metrics",
+   "label": "metrics.py",
+   "source_file": "app/metrics.py",
+   "source_location": "L1"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "app_metrics_incr",
+   "label": "incr()",
+   "source_file": "app/metrics.py",
+   "source_location": "L6"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "app_orders",
+   "label": "orders.py",
+   "source_file": "app/orders.py",
+   "source_location": "L1"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "app_orders_cancel",
+   "label": "cancel()",
+   "source_file": "app/orders.py",
+   "source_location": "L13"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "app_orders_place",
+   "label": "place()",
+   "source_file": "app/orders.py",
+   "source_location": "L4"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "app_payments",
+   "label": "payments.py",
+   "source_file": "app/payments.py",
+   "source_location": "L1"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "app_payments_charge",
+   "label": "charge()",
+   "source_file": "app/payments.py",
+   "source_location": "L4"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "app_providers_init",
+   "label": "providers/__init__.py",
+   "source_file": "app/providers/__init__.py",
+   "source_location": null
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "app_providers_stripe",
+   "label": "stripe.py",
+   "source_file": "app/providers/stripe.py",
+   "source_location": "L1"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "app_providers_stripe_submit",
+   "label": "submit()",
+   "source_file": "app/providers/stripe.py",
+   "source_location": "L4"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "app_router",
+   "label": "router.py",
+   "source_file": "app/router.py",
+   "source_location": "L1"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "app_router_add",
+   "label": "add()",
+   "source_file": "app/router.py",
+   "source_location": "L12"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "app_router_route",
+   "label": "route()",
+   "source_file": "app/router.py",
+   "source_location": "L4"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "app_router_route_register",
+   "label": "register()",
+   "source_file": "app/router.py",
+   "source_location": "L5"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "app_routes",
+   "label": "routes.py",
+   "source_file": "app/routes.py",
+   "source_location": "L1"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "app_routes_cancel_order",
+   "label": "cancel_order()",
+   "source_file": "app/routes.py",
+   "source_location": "L11"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "app_routes_create_order",
+   "label": "create_order()",
+   "source_file": "app/routes.py",
+   "source_location": "L6"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "app_routes_healthz",
+   "label": "healthz()",
+   "source_file": "app/routes.py",
+   "source_location": "L16"
+  },
+  {
+   "_callable": null,
+   "file_type": "concept",
+   "id": "argparse",
+   "label": "argparse",
+   "source_file": "",
+   "source_location": null
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "cli",
+   "label": "cli.py",
+   "source_file": "cli.py",
+   "source_location": "L1"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "cli_build_parser",
+   "label": "build_parser()",
+   "source_file": "cli.py",
+   "source_location": "L10"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "cli_export",
+   "label": "export()",
+   "source_file": "cli.py",
+   "source_location": "L6"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "cli_main",
+   "label": "main()",
+   "source_file": "cli.py",
+   "source_location": "L18"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "docker_compose",
+   "label": "docker-compose.yml",
+   "source_file": "docker-compose.yml",
+   "source_location": "L1"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "docker_compose_db_image",
+   "label": "image",
+   "source_file": "docker-compose.yml",
+   "source_location": "L3"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "docker_compose_services",
+   "label": "services",
+   "source_file": "docker-compose.yml",
+   "source_location": "L1"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "docker_compose_services_db",
+   "label": "db",
+   "source_file": "docker-compose.yml",
+   "source_location": "L2"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "docker_compose_services_smtp",
+   "label": "smtp",
+   "source_file": "docker-compose.yml",
+   "source_location": "L4"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "docker_compose_smtp_image",
+   "label": "image",
+   "source_file": "docker-compose.yml",
+   "source_location": "L5"
+  },
+  {
+   "_callable": null,
+   "file_type": "concept",
+   "id": "importlib",
+   "label": "importlib",
+   "source_file": "",
+   "source_location": null
+  },
+  {
+   "_callable": null,
+   "file_type": "concept",
+   "id": "psycopg",
+   "label": "psycopg",
+   "source_file": "",
+   "source_location": null
+  },
+  {
+   "_callable": null,
+   "file_type": "concept",
+   "id": "redis",
+   "label": "redis",
+   "source_file": "",
+   "source_location": null
+  },
+  {
+   "_callable": null,
+   "file_type": "concept",
+   "id": "requests",
+   "label": "requests",
+   "source_file": "",
+   "source_location": null
+  },
+  {
+   "_callable": null,
+   "file_type": "concept",
+   "id": "statsd",
+   "label": "statsd",
+   "source_file": "",
+   "source_location": null
+  }
+ ]
+}
