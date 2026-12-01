@@ -1,0 +1,104 @@
+---
+name: resilience
+description: Assess what a system does and what an operator would see when each run-time dependency degrades or fails: per dependency and failure mode, the handling found (cited), what is required, a status, and a remediation item with an expected signal. Read-only. Use when a dependency model needs a monitoring and resilience gap analysis, or before planning failure testing. Emits the discover:resilience contract and an HTML report.
+---
+
+# resilience
+
+For every run-lifecycle, non-package dependency in the `synthesis` contract and
+each failure mode that applies to it, state what handling the code has (cited),
+what is required, a status, and, for each `partial` and `gap`, a remediation
+item with an expected signal. This is the judging layer (layer 3): scripts
+gather and check evidence, you read the code and decide.
+
+**This skill executes nothing against the target.** It reads files and the
+contracts below; the only files written are the contract and the HTML report.
+
+Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/resilience.schema.json`
+Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/resilience.example.json`
+Failure modes, applicability and baseline: `${CLAUDE_PLUGIN_ROOT}/references/failure-modes.json`
+Handling signatures: `${CLAUDE_PLUGIN_ROOT}/references/handling-signatures.md`
+Validate the synthesis you were handed with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis <file.json>` (exit 0 = valid).
+Scripts: `${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py`, `${CLAUDE_PLUGIN_ROOT}/scripts/resilience_evidence.py`,
+`${CLAUDE_PLUGIN_ROOT}/scripts/resilience_check.py`, `${CLAUDE_PLUGIN_ROOT}/scripts/resilience_report.py`
+
+Run each script as `uv run --script <path> ...`; where `uv` is unavailable, `python3 <path> ...` runs the same file.
+A script failure prints one `{"error": ...}` JSON object on stderr and exits 2; the checker prints one error per line on stdout and exits 1.
+
+## Usage
+
+    /discover:resilience [path] [--ref <branch>] [--synthesis <file.json>] [--exposure <synthesis.exposure.json>] [--out <file.html>]
+
+`--out` overrides the report location below. `--exposure` is read as a
+`synthesis` document whose `required_for[]` entries name `journey:<id>`; it
+only fills each finding's `journeys[]`.
+
+## Procedure
+
+1. Obtain the `synthesis` contract: the `--synthesis` file, the one you were
+   handed, or invoke `synthesize` by name with the same `--ref` and take what
+   it emits. Never invoke the discovery skills yourself and never run another
+   plugin's scripts by path. Validate it with `validate.py synthesis`.
+
+2. Scripted scan: `depscan.py <path> [--ref <ref>] --write`; it prints the run
+   dir. A saved index without `findings.alarm_defs` predates this skill: run
+   the scan again, never read the gap as "none".
+
+3. `resilience_evidence.py <synthesis> <run_dir>/depscan.json [--exposure <file>]`,
+   saved to `<run_dir>/work/resilience/worklist.json`. It has one item per
+   dependency and applicable failure mode, with the call-site `sites`, the
+   correlated `scanned` records and a `floor_evidence` flag.
+
+4. Judgment, one finding per worklist item. Read `failure-modes.json`: the
+   applying conditions define the requirement, else the baseline. Cite
+   `scanned` records as `source: scan`. A scan record in another file may be
+   cited when an import or wrapper links it, with an assumption saying so.
+   Assign `covered`, `partial` or `gap`. A compose health check alone is
+   `partial`: it is an orchestrator-local check, not a signal an operator
+   sees. When a correlated record plainly does not concern this dependency,
+   the checker still rejects `gap`; use this form: `partial`, the record
+   cited with a `description` saying why it is doubtful, `confidence: low`, an
+   assumption naming the finding id, and the remediation a gap would get.
+
+5. Bounded sweep for every item with `needs_sweep`: read only the item's
+   `sites` and their direct callers, within `sweep_limits`, and record the
+   files read in `coverage.sweep.swept`. Anything found is `source: llm`,
+   makes the finding `confidence: low`, and gets an assumption naming the
+   finding id. Nothing found: `not_assessable` when `unscanned_language` is
+   true, else `gap`. A dependency cut off by the run limit is recorded
+   `truncated: true`.
+
+6. Remediation for each `partial` and `gap`: `where` (`path`, `line`,
+   `new_file`), the `action`, and an expected signal (`metric`, `alarm`, `log`
+   or `behavior`, checkable in a test environment), with `conventions[]` cited
+   to `file:line`. Follow the cited conventions for names and style.
+
+7. Proposed modes: failure modes the baseline does not list for a dependency
+   are optional, `proposed: true` with `proposed_reason`, never counted as a
+   gap.
+
+8. Copy `inputs` and `coverage` from the worklist, write
+   `<run_dir>/resilience.json`, and run
+   `resilience_check.py <resilience.json> <synthesis> <run_dir>/depscan.json [--exposure <file>]`.
+   Fix the document until it exits 0. Never change a status only to satisfy
+   the checker without re-reading the evidence.
+
+9. `resilience_report.py <resilience.json> --out <path>`. Default path: a
+   working-tree run writes `docs/resilience.html` in the target when `docs/`
+   exists, otherwise `<run_dir>/resilience.html`; a `--ref` run always writes
+   `<run_dir>/resilience.html`; `--out` overrides both. Then emit the contract
+   and a short summary: counts by status, excluded counts, coverage limits,
+   and both paths.
+
+## Rules
+
+- Read-only. Nothing is built, started, resolved or queried at runtime.
+- Record names and locations, never a secret value: cite a callee or a
+  declared name and `file:line`, and never copy argument text, command text or
+  a value into the contract.
+- `not_assessable` is never a gap. A `gap` means nothing was found, not that
+  nothing exists.
+- A category whose `coverage.categories` status is `failed` or `not-run` is
+  stated as such in the summary, never read as nothing to fix.
+- Consume other skills' output by contract or by name: obtain the synthesis
+  from `synthesize` by name and never reach into another plugin's directory.

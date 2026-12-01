@@ -312,13 +312,15 @@ class TestRegistration(unittest.TestCase):
         text = (REPO / "scripts" / "verify-marketplace.sh").read_text(encoding="utf-8")
         self.assertIn(
             '"discover:development:config,dependency-model,dependency-report,docs,journeys,network,package,platform,'
-            'project-profile,project-report,security,service,stack,synthesize,topology"',
+            'project-profile,project-report,resilience,security,service,stack,synthesize,topology"',
             text,
         )
         self.assertIn("discover/scripts/depscan.py", text)
         self.assertIn("discover/scripts/depgraph.py", text)
         self.assertIn("discover/scripts/health.py", text)
         self.assertIn("discover/scripts/pkglifecycle.py", text)
+        for name in ("resilience_evidence", "resilience_check", "resilience_report"):
+            self.assertIn(f"discover/scripts/{name}.py", text)
 
     def test_requirements_declare_syft_as_required(self):
         data = json.loads((PLUGIN / "requirements.json").read_text(encoding="utf-8"))

@@ -148,6 +148,7 @@ failures are reported separately after the report is saved.
 - **synthesize** — Gather the six discovery skills' output into one merged inventory and dependency graph (carrying each category's scan confidence into `inventory.provenance`), and derive which dependencies carry a failure-relevant health condition, including a condition for a dynamically loaded package. Emits the `synthesis` contract.
 - **dependency-model** — Shortcut: `/dependency-model` (Claude Code, when no other command has that name) or `/discover:dependency-model`; Codex: namespaced form only. Runs `synthesize`, then `dependency-report`, to build and render a system's whole dependency model in one command.
 - **dependency-report** — Render the `synthesis` contract into `docs/dependencies.md` (`<run_dir>/dependencies.md` for a `--ref` run, or the file named by `--out`): a human-readable inventory summary, health definitions, Mermaid dependency graph, cycles, and assumptions, stating any scan confidence that is not `high`.
+- **resilience** — Assess what the system does and what an operator would see when each run-time dependency degrades or fails: per dependency and failure mode, the handling found (cited to `file:line`), the requirement, a status, and a remediation item with an expected signal. Emits the `resilience` contract and an HTML report.
 
 The dependency skills (`package`, `service`, `config`, `security`, `platform`, `network`, `synthesize`, `dependency-report`) are static and read-only: nothing is executed, resolved, or probed, because these
 skills run on a developer's machine or in CI rather than inside the environment
@@ -158,6 +159,8 @@ never that the behaviour is confirmed absent. The six discovery skills emit the
 same `discovery` envelope with one category populated, so their output merges
 by key union; `synthesize` and `dependency-report` consume that merged output. Requires
 `syft`; seeded by the `discover:topology` contract.
+
+`resilience` is the judging layer (layer 3) built on `synthesize`: read-only, it assigns each finding a status of `covered`, `partial`, `gap` or `not_assessable`.
 
 ### test-integration — integration test design
 
