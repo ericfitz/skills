@@ -26,6 +26,9 @@ Any failure prints one `{"error": ...}` JSON object on stderr and exits 2: fix t
 
 `--ref` is forwarded to the discover skills when they have to be invoked; the scripts do not take it.
 `--exposure` is the exposure contract `exposure.json`, not `synthesis.exposure.json`.
+Define two names used below: `<plan_path>` is the `--out` value when given, else `<work_dir>/chaos-plan.json`;
+`<plan_dir>` is the directory of `<plan_path>`. `<profile_file>` is the `--profile` value when given, else
+`<work_dir>/profile.json` when step 4 wrote one.
 
 ## Procedure
 
@@ -52,11 +55,18 @@ Any failure prints one `{"error": ...}` JSON object on stderr and exits 2: fix t
    `--synthesis <work_dir>/synthesis.json` and take the `resilience.json` path it reports. The plan and report
    still go to `<work_dir>`.
 
-3. **Exposure.** `--exposure` is the exposure contract `exposure.json`, not `synthesis.exposure.json`. When none
-   is given, ask the user once whether to run `discover:exposure` (by name; it needs `graphify`) or to continue
-   without journey ordering. Without it, say in the summary that scenarios are ordered by status alone.
+3. **Exposure.** `--exposure` is the exposure contract `exposure.json`, not `synthesis.exposure.json`. Use the
+   file given. When none is given, ask the user once whether to run `discover:exposure` (by name; it needs
+   `graphify`) or to continue without journey ordering. If the user says to run it, first check that
+   `discover:exposure` is an available skill; if it is not, omit `--exposure` and say journey ordering is
+   unavailable. When it runs, take the `exposure.json` path it reports and pass that file as `--exposure`.
+   Without an exposure file, omit `--exposure` and say in the summary that scenarios are ordered by status alone.
 
-4. **Environment profile.** Ask the user (the dev owner) for: a name for the environment, the cloud, how it is
+4. **Environment profile.** When the user gave `--profile <file>`, use that file as `<profile_file>`, still ask
+   the questions the file leaves empty, and, if any answer is added, write a new `<work_dir>/profile.json`
+   holding the file's contents plus the answers (never change the user's file). A profile never replaces the
+   user's explicit statement that this is a test environment, which the executing agent still obtains.
+   Without `--profile`, ask the user (the dev owner) for: a name for the environment, the cloud, how it is
    addressed (for example account alias, region, cluster or context, namespace), and the resources that must
    not be touched. Write `<work_dir>/profile.json` with exactly these keys, omitting what the user did not
    state:
@@ -65,12 +75,14 @@ Any failure prints one `{"error": ...}` JSON object on stderr and exits 2: fix t
    - `addressing` (list of `{"name": ..., "value": ...}`)
    - `do_not_touch` (list of `{"resource": ..., "reason": ...}`; `reason` may be null)
 
-   Do not guess: never fill a field from the repository, and never write a secret value; write only the name of the secret
-   that holds it. With no answers, omit `--profile`; the executing agent asks at run time.
+   Do not guess: never fill a field from the repository, and never write a secret value; write only the name
+   of the secret that holds it. With no file and no answers, omit `--profile`; the executing agent asks at run
+   time.
 
-5. **Generate.** Run:
+5. **Generate.** Include `--exposure` only when step 3 produced an exposure file and `--profile` only when step 4
+   produced `<profile_file>`. Run:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py generate --resilience <resilience.json> --synthesis <synthesis.json> [--exposure <exposure.json>] [--profile <work_dir>/profile.json] --out <work_dir>/chaos-plan.json
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py generate --resilience <resilience.json> --synthesis <synthesis.json> [--exposure <exposure.json>] [--profile <profile_file>] --out <plan_path>
 
    It prints one JSON summary line (`plan`, `scenarios`, `by_status`, `journey_ordering`, `skipped_proposed`,
    `unresolved_targets`, `no_injection_method`). An existing output is refused (exit 2, naming `--force`):
@@ -78,34 +90,42 @@ Any failure prints one `{"error": ...}` JSON object on stderr and exits 2: fix t
    `--force`.
 
 6. **Proposed modes.** Show the summary's `skipped_proposed` to the user. Only for mode names the user
-   explicitly accepts, re-run step 5 with `--accept-proposed <mode>[,<mode>...] --force` added. Never accept
-   one on the user's behalf. An accepted proposed mode has no injection method in the table and its scenario
-   says so.
+   explicitly accepts, re-run step 5 with `--accept-proposed <mode>[,<mode>...] --force` added, so the plan is
+   replaced:
+
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py generate --resilience <resilience.json> --synthesis <synthesis.json> [--exposure <exposure.json>] [--profile <profile_file>] --out <plan_path> --accept-proposed <mode>[,<mode>...] --force
+
+   Never accept one on the user's behalf. An accepted proposed mode has no injection method in the table and its
+   scenario says so. With nothing accepted, skip this step.
 
 7. **Check.** Run:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py check <work_dir>/chaos-plan.json
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py check <plan_path>
 
    It must exit 0. The generator already ran these checks. Never edit the plan by hand to make it pass:
    fix the inputs and re-run step 5 with `--force`.
 
-8. **Report.** Run (add `--force` after a re-run):
+8. **Report.** Run (add `--force` after a re-run, or to refresh the report after results were filled in):
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_report.py <work_dir>/chaos-plan.json --out <work_dir>/chaos-plan.html
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_report.py <plan_path> --out <plan_dir>/chaos-plan.html
 
 9. **Emit** the contract (the contents of `chaos-plan.json`) and a short summary: scenario counts by status,
    whether journey ordering was available, skipped proposed modes, limited scenarios, scenarios with no
    injection method, unresolved targets, categories with no scenarios because discovery failed or did not run
-   (reported as such, never as nothing to test), whether a profile was supplied, and both paths.
+   (read `coverage.categories[*].status` in the plan: `failed` and `not-run` are reported as such, never as
+   nothing to test), whether a profile was supplied, and both paths. Limited scenarios are the plan's
+   `by_status.not_assessable` count.
 
 ## What the plan says
 
-The checker enforces each of these; a plan that breaks one exits 1.
+The checker enforces the structural rules among these (identity, status, basis, ordering, targets, injection
+methods and result consistency); the meaning of `fail` and of the exposure statuses is guidance for the
+executing agent, not a checked rule. A plan that breaks a checked rule exits 1.
 
 - One scenario per dependency and failure mode; its id is `<dependency-id>/<mode>` and its status is the worst of its findings: `gap`, then `partial`, then `not_assessable`, then `covered`.
 - `covered` scenarios have `basis: target`: the handling exists today, so every expected signal must be observed.
 - `partial`, `gap` and `not_assessable` scenarios have `basis: current`: record what is observed; signals whose `source` is `remediation` are target state, and the scenario is run again after remediation.
-- Scenarios are ordered by journey criticality, then status, then id. A `not_reached` or `unresolved` link counts as possibly exposed and never ranks a scenario lower; a dependency outside the exposure analysis counts as possibly exposed to every journey.
+- Scenarios are ordered by journey criticality, then by whether a `reachable` link exists at that criticality (proven first), then status, then id. A `not_reached` or `unresolved` link counts as possibly exposed and never lowers a scenario's criticality, but it does not count as proven, so at equal criticality a scenario with a `reachable` link ranks before one with only possible links; a dependency outside the exposure analysis counts as possibly exposed to every journey and is never proven.
 - A target has `file:line` evidence, or `unresolved: true` with a reason and null evidence; every unresolved target is named in `assumptions[]`.
 - Each injection method has a `reversible` flag; `false` means the action cannot be undone and needs the user's explicit confirmation.
 - `result.outcome` is `pass` when every expected signal was observed, `not_observed` when at least one was not seen, and `fail` when behavior contradicted an expected signal.
@@ -145,7 +165,8 @@ it hands them on. The executing agent does not start any fault until step 1 is c
 Filling a result: set the scenario's `result` to `{"outcome": ..., "observed_signals": [...]}` with one
 `{"signal": <zero-based index into expected_signals>, "observed": <true or false>, "note": <string or null>}`
 entry per expected signal. `pass` needs every signal observed and one entry for each; `not_observed` needs at
-least one `observed: false`. Then run `check` again; it must exit 0. Never write a secret value into a note.
+least one `observed: false`. The result is filled in place in `chaos-plan.json` (`<plan_path>`). Then run
+`check` again; it must exit 0, and the report needs `--force` to be refreshed. Never write a secret value into a note.
 
 ## Rules
 

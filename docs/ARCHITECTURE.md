@@ -163,15 +163,17 @@ reports browser-opening failures separately from successful generation.
 second gate: `journeys` and the `test-integration` discovery skills read the documentary record
 from its contract rather than re-reading the documents.
 
-`test-integration:integration-test-plan` and `test-integration:chaos-plan` both span plugins —
-`integration-test-plan` orchestrates skills in both `discover` and `test-integration`, and `chaos-plan` consumes the `resilience`, `synthesis` and
-(optionally) `exposure` contracts from `discover`, invoking `discover:synthesize`, `discover:resilience` and `discover:exposure` by name when
-a contract is missing, where `localization:backfill` and `discover:synthesize` each orchestrate only within their own plugin. It runs
+`test-integration:integration-test-plan` orchestrates skills in both `discover` and `test-integration`, where
+`localization:backfill` and `discover:synthesize` each orchestrate only within their own plugin. It runs
 the two gates in sequence, fans the remaining five phases out concurrently, holds a
 human confirmation gate, and emits the `scenario` contract. Its durable side effect is
 `docs/journeys.md` — the confirmed journey set, with the `discover:journeys` contract in
 a fenced JSON block at the end. That file is the handoff to `test-api-workflows:arazzo`, which is
 why the arazzo skill can skip discovery entirely.
+
+`test-integration:chaos-plan` also spans plugins, as a consumer rather than an orchestrator: it reads the `resilience`, `synthesis` and
+(optionally) `exposure` contracts from `discover` as saved files, and invokes `discover:synthesize`, `discover:resilience` and
+`discover:exposure` by name when a contract is missing. It executes nothing.
 
 `discover:stack` and `discover:topology` take a path only; under `synthesize --ref` they are handed the scan's `scan_root` snapshot and their contracts are saved to `<run_dir>/stack.json` and `<run_dir>/topology.json` (invoked directly, outside the dependency-model sequence, they stay in the reply, never in the target repo). `idmap.py` then reads `topology.json` and writes `<run_dir>/ids.json`, the one list of component and service ids the six discovery skills use, so a link in one skill resolves to an entry in another; without a topology contract there is no `ids.json` and the skills slug by the rule in `categories.md`.
 

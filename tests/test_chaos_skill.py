@@ -114,9 +114,11 @@ PHRASES = (
     "`covered` scenarios have `basis: target`: the handling exists today, so every expected signal must be observed.",
     "`partial`, `gap` and `not_assessable` scenarios have `basis: current`: record what is observed; signals whose "
     "`source` is `remediation` are target state, and the scenario is run again after remediation.",
-    "Scenarios are ordered by journey criticality, then status, then id. A `not_reached` or `unresolved` link counts "
-    "as possibly exposed and never ranks a scenario lower; a dependency outside the exposure analysis counts as "
-    "possibly exposed to every journey.",
+    "Scenarios are ordered by journey criticality, then by whether a `reachable` link exists at that criticality "
+    "(proven first), then status, then id. A `not_reached` or `unresolved` link counts as possibly exposed and never "
+    "lowers a scenario's criticality, but it does not count as proven, so at equal criticality a scenario with a "
+    "`reachable` link ranks before one with only possible links; a dependency outside the exposure analysis counts "
+    "as possibly exposed to every journey and is never proven.",
     "A target has `file:line` evidence, or `unresolved: true` with a reason and null evidence; every unresolved "
     "target is named in `assumptions[]`.",
     "Each injection method has a `reversible` flag; `false` means the action cannot be undone and needs the user's "
@@ -128,6 +130,19 @@ PHRASES = (
     "never write a secret value",
     "exits 2",
     "exits 1",
+    "`check` exits 1 with one error per line on stdout; exit 0 means the plan is valid.",
+    'prints one `{"error": ...}` JSON object on stderr and exits 2',
+    "Only for mode names the user explicitly accepts",
+    "Never accept one on the user's behalf",
+    "A profile never replaces the user's explicit statement that this is a test environment",
+    "take the `exposure.json` path it reports and pass that file as `--exposure`",
+    "omit `--exposure` and say journey ordering is unavailable",
+    "`coverage.categories[*].status`",
+    "`by_status.not_assessable`",
+    "The result is filled in place in `chaos-plan.json`",
+    "the report needs `--force` to be refreshed",
+    "zero-based index into expected_signals",
+    "`not_observed` needs at least one `observed: false`",
     "--force",
     "synthesis.exposure.json",
     "mktemp -d",
@@ -249,7 +264,7 @@ def test_outcome_sentence_agrees_with_the_checker():
 
 
 def test_exposure_statuses_never_read_as_safe():
-    """A not_reached or unresolved link still ranks the scenario at that journey's criticality (never lower)."""
+    """A not_reached or unresolved link keeps the scenario at that journey's criticality (it is possibly exposed, never safe)."""
     from chaoslib.generate import build_plan
     from chaoslib.inputs import read_exposure, read_resilience, read_synthesis
 
@@ -285,10 +300,14 @@ def test_exposure_statuses_never_read_as_safe():
 
 
 def _expand(command: str, work: Path) -> list[str]:
+    command = command.replace("[,<mode>...]", "").replace("<mode>", "replica_lag")
     for placeholder, value in (
         ("<resilience.json>", EXAMPLES / "resilience.example.json"),
         ("<synthesis.json>", EXAMPLES / "synthesis.example.json"),
         ("<exposure.json>", EXAMPLES / "exposure.example.json"),
+        ("<profile_file>", work / "profile.json"),
+        ("<plan_path>", work / "chaos-plan.json"),
+        ("<plan_dir>", work),
         ("<work_dir>", work),
     ):
         command = command.replace(placeholder, str(value))
@@ -313,29 +332,79 @@ def _documented_profile(work: Path) -> None:
     )
 
 
+KINDS = [
+    ("chaos_plan.py", " generate"),
+    ("chaos_plan.py", " generate"),
+    ("chaos_plan.py", " check"),
+    ("chaos_report.py", None),
+]
+
+
+def test_commands_in_the_skill_parse_with_the_real_parsers(tmp_path):
+    from chaos_plan import _parser as plan_parser
+    from chaos_report import _parser as report_parser
+
+    found = commands()
+    assert [re.search(r"scripts/(\w+\.py)( generate| check)?", c).groups() for c in found] == KINDS
+    for command in found:
+        argv = _expand(command, tmp_path)[2:]
+        if "chaos_report.py" in command:
+            args = report_parser().parse_args(argv[0:])
+            assert args.plan == str(tmp_path / "chaos-plan.json")
+            assert args.out == str(tmp_path / "chaos-plan.html")
+        else:
+            args = plan_parser().parse_args(argv)
+            if args.command == "generate":
+                assert args.out == str(tmp_path / "chaos-plan.json") and args.profile and args.exposure
+                assert (args.accept_proposed == ["replica_lag"]) == ("--accept-proposed" in command)
+                assert args.force == ("--force" in command)
+            else:
+                assert args.plan == str(tmp_path / "chaos-plan.json")
+
+
 def test_commands_in_the_skill_run_end_to_end(tmp_path):
     found = commands()
-    assert [re.search(r"scripts/(\w+\.py)( generate| check)?", c).groups() for c in found] == [
-        ("chaos_plan.py", " generate"),
-        ("chaos_plan.py", " check"),
-        ("chaos_report.py", None),
-    ]
+    assert [re.search(r"scripts/(\w+\.py)( generate| check)?", c).groups() for c in found] == KINDS
     assert "mkdir -p <work_dir>" in raw()
     for command in found:
-        if "generate" in command or "chaos_report" in command:
-            assert "--out <work_dir>/" in command, command
+        if "generate" in command:
+            assert "--out <plan_path>" in command, command
+        if "chaos_report" in command:
+            assert "--out <plan_dir>/chaos-plan.html" in command, command
+    # the proposed-modes command replaces the plan, so it carries --force; the first generate does not
+    assert ["--force" in c for c in found[:2]] == [False, True]
     _documented_profile(tmp_path)
     for command in found:
         argv = _expand(command, tmp_path)
         proc = subprocess.run(argv, capture_output=True, text=True)
         assert proc.returncode == 0, (command, proc.stdout, proc.stderr)
     assert (tmp_path / "chaos-plan.json").is_file() and (tmp_path / "chaos-plan.html").is_file()
-    again = [c for c in found if "generate" in c or "chaos_report" in c]
-    for command in again:
-        refused = subprocess.run(_expand(command, tmp_path), capture_output=True, text=True)
-        assert refused.returncode == 2 and "--force" in refused.stderr, command
-        forced = subprocess.run(_expand(command + " --force", tmp_path), capture_output=True, text=True)
-        assert forced.returncode == 0, (command, forced.stderr)
+    plan = json.loads((tmp_path / "chaos-plan.json").read_text(encoding="utf-8"))
+    assert any(s["proposed"] and s["no_injection_method"] for s in plan["scenarios"])  # the accepted mode
+    refused = subprocess.run(_expand(found[0], tmp_path), capture_output=True, text=True)
+    assert refused.returncode == 2 and "--force" in refused.stderr
+    forced = subprocess.run(_expand(found[0] + " --force", tmp_path), capture_output=True, text=True)
+    assert forced.returncode == 0, forced.stderr
+    refused = subprocess.run(_expand(found[3], tmp_path), capture_output=True, text=True)
+    assert refused.returncode == 2 and "--force" in refused.stderr
+    forced = subprocess.run(_expand(found[3] + " --force", tmp_path), capture_output=True, text=True)
+    assert forced.returncode == 0, forced.stderr
+
+
+def test_documented_omission_variant_runs(tmp_path):
+    """Step 5: without an exposure file and without a profile, drop those two optional arguments."""
+    command = commands()[0]
+    for optional in ("[--exposure <exposure.json>] ", "[--profile <profile_file>] "):
+        assert optional in command
+        command = command.replace(optional, "")
+    proc = subprocess.run(_expand(command, tmp_path), capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    summary = json.loads(proc.stdout)
+    assert summary["journey_ordering"] is False
+    plan = json.loads((tmp_path / "chaos-plan.json").read_text(encoding="utf-8"))
+    assert plan["environment_profile"]["supplied"] is False
+    assert run(PLAN_SCRIPT, "check", tmp_path / "chaos-plan.json").returncode == 0
+    assert run(REPORT_SCRIPT, tmp_path / "chaos-plan.json", "--out", tmp_path / "chaos-plan.html").returncode == 0
 
 
 class TestPipeline:
@@ -394,6 +463,115 @@ class TestPipeline:
         assert "Traceback" not in missing.stderr
 
 
+# --- meaning pins: sentences parsed, not tokens -------------------------------------------------------------------
+
+
+def _scenario(sid, status, criticality, links):
+    return {
+        "id": sid,
+        "status": status,
+        "priority": {"criticality": criticality},
+        "exposed_journeys": [{"business_criticality": c, "link_status": ls} for c, ls in links],
+    }
+
+
+def test_ordering_sentence_describes_the_real_sort_key():
+    from chaoslib.generate import sort_key
+
+    proven_covered = _scenario("a/covered", "covered", "high", [("high", "reachable")])
+    unproven_gap = _scenario("b/gap", "gap", "high", [("high", "not_reached"), ("high", "unresolved")])
+    no_link_gap = _scenario("c/gap", "gap", "high", [])
+    higher = _scenario("z/covered", "covered", "critical", [("critical", "unresolved")])
+    ranked = [s["id"] for s in sorted([no_link_gap, unproven_gap, proven_covered, higher], key=sort_key)]
+    # criticality first (an unresolved link keeps critical on top), then proven beats a worse status
+    assert ranked == ["z/covered", "a/covered", "b/gap", "c/gap"]
+    flat = text()
+    order = re.search(r"Scenarios are ordered by (.*?)\. A `not_reached`", flat).group(1)
+    positions = [order.index(x) for x in ("journey criticality", "`reachable` link exists", "status", "id")]
+    assert positions == sorted(positions)
+    assert "(proven first)" in order
+    assert "never lowers a scenario's criticality, but it does not count as proven" in flat
+    assert "ranks before one with only possible links" in flat
+
+
+def test_review_values_are_not_swapped():
+    flat = text()
+    body = re.search(r"`corroborated` means (.*?)\(the code may", flat).group(1)
+    first, second = body.split(", and `uncorroborated` means ")
+    assert "agrees there is no route" in first and "not confirmed" not in first
+    assert "that was not confirmed" in second and "no route" not in second
+
+
+def test_proposed_modes_are_never_accepted_for_the_user():
+    body = re.search(r"6\. \*\*Proposed modes\.\*\*(.*?)7\. \*\*Check", raw(), re.DOTALL).group(1)
+    flat = squash(body)
+    assert "Only for mode names the user explicitly accepts" in flat
+    assert "Never accept one on the user's behalf" in flat
+    for loophole in ("when likely", "if likely", "by default", "on the user's behalf when"):
+        assert loophole not in flat
+    assert "--force" in flat and "--accept-proposed" in flat
+
+
+def test_exposure_argument_is_never_the_synthesis_copy():
+    for match in re.finditer(r"synthesis\.exposure\.json", raw()):
+        assert raw()[: match.start()].endswith("not `"), raw()[match.start() - 60 : match.end()]
+    step3 = squash(re.search(r"3\. \*\*Exposure\.\*\*(.*?)4\. \*\*Environment", raw(), re.DOTALL).group(1))
+    assert "the exposure contract `exposure.json`, not `synthesis.exposure.json`" in step3
+
+
+def test_check_exit_codes_in_the_skill_are_the_real_ones(tmp_path):
+    flat = text()
+    assert "`check` exits 1 with one error per line on stdout; exit 0 means the plan is valid." in flat
+    assert re.search(r"on stderr and exits 2: fix the cause", flat)
+    plan = tmp_path / "plan.json"
+    doc = json.loads(PLAN_EXAMPLE.read_text(encoding="utf-8"))
+    plan.write_text(json.dumps(doc), encoding="utf-8")
+    assert run(PLAN_SCRIPT, "check", plan).returncode == 0
+    doc["scenarios"][0]["priority"]["rank"] = 7
+    plan.write_text(json.dumps(doc), encoding="utf-8")
+    broken = run(PLAN_SCRIPT, "check", plan)
+    assert broken.returncode == 1 and broken.stdout.strip() and broken.stderr == ""
+    assert run(PLAN_SCRIPT, "check", tmp_path / "missing.json").returncode == 2
+
+
+def test_result_record_rules_in_the_skill_match_the_checker():
+    table = load_methods()
+    plan = json.loads(PLAN_EXAMPLE.read_text(encoding="utf-8"))
+
+    def errors(outcome, entries):
+        doc = copy.deepcopy(plan)
+        doc["scenarios"][0]["result"] = {
+            "outcome": outcome,
+            "observed_signals": [{"signal": i, "observed": v, "note": None} for i, v in entries],
+        }
+        return check_plan(doc, table)
+
+    count = len(plan["scenarios"][0]["expected_signals"])
+    assert errors("pass", [(0, True), (1, True)]) == []  # zero-based: 0 is the first signal
+    assert errors("pass", [(1, True), (2, True)])  # a one-based reading is rejected (index 2 is out of range)
+    assert any("outside expected_signals" in e for e in errors("fail", [(count, True)]))
+    assert errors("not_observed", [(0, False), (1, False)]) == []  # not every signal needs to be unobserved
+    assert errors("not_observed", [(0, True), (1, False)]) == []
+    assert errors("not_observed", [(0, True), (1, True)])  # at least one observed false is required
+    flat = text()
+    assert "zero-based index into expected_signals" in flat
+    assert "`not_observed` needs at least one `observed: false`" in flat
+    assert "`pass` needs every signal observed and one entry for each" in flat
+
+
+def test_protocol_ids_in_the_skill_are_the_plan_ids():
+    body = section("The run protocol")
+    ids = re.findall(r"^\d\. \*\*.+?\*\* \(`(\w+)`\)", body, re.MULTILINE)
+    assert ids == [step["id"] for step in RUN_PROTOCOL]
+
+
+def test_profile_file_never_replaces_the_test_environment_statement():
+    step4 = squash(re.search(r"4\. \*\*Environment profile\.\*\*(.*?)5\. \*\*Generate", raw(), re.DOTALL).group(1))
+    assert "use that file as `<profile_file>`" in step4 and "still ask the questions the file leaves empty" in step4
+    assert "never replaces the user's explicit statement that this is a test environment" in step4
+    assert "never change the user's file" in step4
+
+
 # --- registration, requirements, docs ----------------------------------------------------------------------------
 
 
@@ -445,6 +623,10 @@ def test_docs_mention_the_skill():
     spans = squash(architecture)
     assert "`test-integration:chaos-plan`" in spans and "`test-integration:integration-test-plan`" in spans
     assert "/test-integration:chaos-plan" in entry[0]
+    # "It runs the two gates ..." describes integration-test-plan, so its paragraph must not be about chaos-plan
+    paragraph = next(p for p in architecture.split("\n\n") if "It runs" in p and "the two gates" in squash(p))
+    assert "chaos-plan" not in paragraph and "integration-test-plan" in paragraph
+    assert paragraph.lstrip().startswith("`test-integration:integration-test-plan`")
 
 
 def test_docs_claims_match_source():
