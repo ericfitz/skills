@@ -158,10 +158,7 @@ def test_failed_service_category_raises():
         dependency_sites(doc)
 
 
-def test_missing_categories_yield_no_sites_and_bad_ids_or_evidence_are_rejected():
-    doc = fixture_synthesis()
-    del doc["inventory"]["categories"]["package"]
-    assert "package:libpq-16" not in [d["id"] for d in dependency_sites(doc)]
+def test_bad_ids_evidence_and_duplicates_are_rejected():
     bad_id = fixture_synthesis()
     bad_id["inventory"]["categories"]["service"]["dependencies"][0]["id"] = "network:postgres"
     with pytest.raises(SynthesisInputError, match="network:postgres"):
@@ -175,3 +172,121 @@ def test_missing_categories_yield_no_sites_and_bad_ids_or_evidence_are_rejected(
     deps.append(copy.deepcopy(deps[0]))
     with pytest.raises(SynthesisInputError, match="duplicate"):
         dependency_sites(dup)
+
+
+# Fix round 1
+
+
+def test_deeply_nested_block_fails_with_a_named_error(tmp_path):
+    _journeys_md(tmp_path, "```json\n" + "[" * 200000 + "\n```\n")
+    with pytest.raises(JourneyInputError, match=r"docs/journeys\.md"):
+        load_journeys(tmp_path, None)
+
+
+def test_huge_integer_block_fails_with_a_named_error(tmp_path):
+    _journeys_md(tmp_path, '```json\n{"candidates": ' + "9" * 10000 + "}\n```\n")
+    with pytest.raises(JourneyInputError, match=r"docs/journeys\.md"):
+        load_journeys(tmp_path, None)
+
+
+def test_candidates_file_with_pathological_json_fails_named(tmp_path):
+    path = tmp_path / "deep.json"
+    path.write_text("[" * 200000, encoding="utf-8")
+    with pytest.raises(JourneyInputError, match=r"deep\.json"):
+        load_journeys(tmp_path, path)
+    path.write_text('{"candidates": ' + "9" * 10000 + "}", encoding="utf-8")
+    with pytest.raises(JourneyInputError, match=r"deep\.json"):
+        load_journeys(tmp_path, path)
+
+
+def test_unterminated_trailing_fence_fails_instead_of_using_the_earlier_block(tmp_path):
+    _journeys_md(tmp_path, fixture_journeys_md() + '\n```json\n{"candidates": [\n')
+    with pytest.raises(JourneyInputError, match=r"docs/journeys\.md.*unterminated"):
+        load_journeys(tmp_path, None)
+
+
+def test_empty_json_block_has_a_correct_message(tmp_path):
+    _journeys_md(tmp_path, "# J\n\n```json\n```\n\n```json\n```\n")
+    with pytest.raises(JourneyInputError, match=r"docs/journeys\.md.*empty"):
+        load_journeys(tmp_path, None)
+
+
+def test_multiple_blocks_use_the_last_and_other_fences_do_not_confuse(tmp_path):
+    doc = fixture_journeys()
+    doc["candidates"] = doc["candidates"][:1]
+    text = "```python\nx = 1\n```\n\n```json\n[1]\n```\n\n" + _md_with(doc) + "\n```text\ntrailing\n```\n"
+    _journeys_md(tmp_path, text)
+    _, journeys = load_journeys(tmp_path, None)
+    assert [j["id"] for j in journeys] == ["J1"]
+
+
+def test_journeys_md_that_is_a_directory_fails(tmp_path):
+    (tmp_path / "docs" / "journeys.md").mkdir(parents=True)
+    with pytest.raises(JourneyInputError, match=r"docs/journeys\.md"):
+        load_journeys(tmp_path, _candidates_file(tmp_path))
+
+
+@pytest.mark.parametrize("category", ["service", "package"])
+def test_absent_category_raises_naming_the_discovery_skill(category):
+    doc = fixture_synthesis()
+    del doc["inventory"]["categories"][category]
+    with pytest.raises(SynthesisInputError, match=f"discover:{category}"):
+        dependency_sites(doc)
+
+
+@pytest.mark.parametrize("category", ["service", "package"])
+def test_failed_category_raises(category):
+    doc = fixture_synthesis()
+    doc["inventory"]["categories"][category]["status"] = "failed"
+    with pytest.raises(SynthesisInputError, match=category):
+        dependency_sites(doc)
+
+
+def test_not_applicable_package_category_is_accepted():
+    doc = fixture_synthesis()
+    doc["inventory"]["categories"]["package"].update(status="not-applicable", dependencies=[])
+    assert "package:libpq-16" not in [d["id"] for d in dependency_sites(doc)]
+
+
+@pytest.mark.parametrize("status", ["discoverd", None, "ok", 3])
+def test_unknown_category_status_raises(status):
+    doc = fixture_synthesis()
+    doc["inventory"]["categories"]["service"]["status"] = status
+    with pytest.raises(SynthesisInputError, match="status"):
+        dependency_sites(doc)
+
+
+def _svc(doc):
+    return doc["inventory"]["categories"]["service"]["dependencies"][0]
+
+
+def _pkg(doc):
+    return doc["inventory"]["categories"]["package"]["dependencies"][0]
+
+
+MALFORMED = [
+    ("service category is a str", lambda d: d["inventory"]["categories"].update(service="x"), "service"),
+    ("package category is a list", lambda d: d["inventory"]["categories"].update(package=[]), "package"),
+    (
+        "dependency is a str",
+        lambda d: d["inventory"]["categories"]["service"]["dependencies"].append("x"),
+        "dependencies",
+    ),
+    ("used_by null", lambda d: _svc(d)["details"].update(used_by=None), "used_by"),
+    ("used_by is a dict", lambda d: _svc(d)["details"].update(used_by={}), "used_by"),
+    ("used_by item is a str", lambda d: _svc(d)["details"].update(used_by=["x"]), "used_by"),
+    ("details is a str", lambda d: _svc(d).update(details="x"), "details"),
+    ("loading_sites null", lambda d: _pkg(d)["details"].update(loading_sites=None), "loading_sites"),
+    ("loading_sites item is a str", lambda d: _pkg(d)["details"].update(loading_sites=["x"]), "loading_sites"),
+    ("package details is a list", lambda d: _pkg(d).update(details=[]), "details"),
+    ("service lifecycle missing", lambda d: _svc(d).pop("lifecycle"), "lifecycle"),
+    ("service lifecycle odd", lambda d: _svc(d).update(lifecycle="runtime"), "lifecycle"),
+]
+
+
+@pytest.mark.parametrize(("label", "mutate", "needle"), MALFORMED, ids=[m[0] for m in MALFORMED])
+def test_malformed_synthesis_shapes_raise_synthesis_input_error(label, mutate, needle):
+    doc = fixture_synthesis()
+    mutate(doc)
+    with pytest.raises(SynthesisInputError, match=needle):
+        dependency_sites(doc)

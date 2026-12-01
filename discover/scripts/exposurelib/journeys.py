@@ -8,21 +8,51 @@ from pathlib import Path
 
 CRITICALITIES = ("critical", "high", "medium", "low")
 CONFIRMED_DOC = "docs/journeys.md"
-_BLOCK = re.compile(r"```json[ \t]*\r?\n(.*?)\r?\n[ \t]*```", re.DOTALL)
+_FENCE = re.compile(r"^\s*```\s*([A-Za-z0-9_-]*)\s*$")
 
 
 class JourneyInputError(ValueError):
     """The journey input is missing or malformed. Never recovered by falling back to another source."""
 
 
+def _loads(text: str, label: str) -> object:
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise JourneyInputError(f"{label}: not valid JSON ({exc})") from exc
+    except (RecursionError, ValueError) as exc:
+        raise JourneyInputError(f"{label}: JSON cannot be parsed ({type(exc).__name__}: {str(exc)[:80]})") from exc
+
+
 def _last_json_block(text: str, label: str) -> object:
-    blocks = _BLOCK.findall(text)
+    """Parse the last fenced json block. An unterminated or empty last block is an error, never skipped."""
+    blocks: list[tuple[list[str], bool]] = []  # (lines, closed) of each json block
+    current: list[str] | None = None
+    is_json = False
+    for line in text.splitlines():
+        m = _FENCE.match(line)
+        if current is None:
+            if m and m.group(1):
+                current, is_json = [], m.group(1) == "json"
+        elif m and not m.group(1):
+            if is_json:
+                blocks.append((current, True))
+            current = None
+        else:
+            current.append(line)
+    if current is not None and is_json:
+        blocks.append((current, False))
     if not blocks:
         raise JourneyInputError(f"{label}: no fenced json block found; the confirmed journey set must end with one")
-    try:
-        return json.loads(blocks[-1])
-    except json.JSONDecodeError as exc:
-        raise JourneyInputError(f"{label}: the last json block is not valid JSON ({exc})") from exc
+    lines, closed = blocks[-1]
+    if not closed:
+        raise JourneyInputError(
+            f"{label}: the last json block is unterminated (no closing fence); file may be truncated"
+        )
+    body = "\n".join(lines)
+    if not body.strip():
+        raise JourneyInputError(f"{label}: the last json block is empty")
+    return _loads(body, f"{label}: the last json block")
 
 
 def _journeys(doc: object, label: str) -> list[dict]:
@@ -63,7 +93,9 @@ def _journeys(doc: object, label: str) -> list[dict]:
 def load_journeys(root: Path, candidates_path: Path | None) -> tuple[str, list[dict]]:
     """Return ("confirmed" | "candidate", journeys ordered by id)."""
     confirmed = Path(root) / CONFIRMED_DOC
-    if confirmed.is_file():
+    if confirmed.exists():
+        if not confirmed.is_file():
+            raise JourneyInputError(f"{CONFIRMED_DOC}: exists but is not a regular file")
         try:
             text = confirmed.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
@@ -76,9 +108,8 @@ def load_journeys(root: Path, candidates_path: Path | None) -> tuple[str, list[d
         )
     label = str(candidates_path)
     try:
-        doc = json.loads(Path(candidates_path).read_text(encoding="utf-8"))
+        raw = Path(candidates_path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise JourneyInputError(f"{label}: cannot be read ({exc})") from exc
-    except json.JSONDecodeError as exc:
-        raise JourneyInputError(f"{label}: not valid JSON ({exc})") from exc
+    doc = _loads(raw, label)
     return "candidate", _journeys(doc, label)
