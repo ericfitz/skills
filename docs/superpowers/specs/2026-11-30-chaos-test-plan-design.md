@@ -175,3 +175,13 @@ format; report layout; fixtures.
 
 Depends on #50 and #54 (optional) for inputs; their contracts must exist before the
 plan can be written, though design of this layer does not wait for them.
+
+## Amendments (controller-accepted during planning; awaiting Eric's approval)
+
+These deviate from the text above and were accepted by the controller under autonomous mode. See `docs/superpowers/plans/2026-12-01-chaos-test-plan.md` ("Design changes and resolved gaps").
+
+- **Signals for `covered` findings.** `discover:resilience` carries `expected_signal` only under `remediation[]`, which is empty for `covered` findings. A scenario's expected signals are therefore derived from the finding's `handling[]` (source `handling`) plus any remediation signals (source `remediation`).
+- **Ordering when criticality ties.** With the literal rule every scenario can tie at the top criticality, because unproven links count as exposed and dependencies with no links count as possibly exposed to every journey. Tie-break (option B, controller's choice): among scenarios of equal criticality, those with a `reachable` link at that criticality come first, then status order, then id. Alternatives not taken: inherit links through `related_ids`; criticality-only ordering.
+- **`not_assessable` priority.** It sits between `partial` and `covered`; its pass-criterion basis is `current` and the scenario is flagged limited.
+- **Restore text.** Restore steps live on each injection method; the scenario carries `verify_steps`.
+- **Consumption.** Scripts consume the saved resilience and exposure contract files (never another plugin's directory); `--exposure` takes the exposure contract, not `synthesis.exposure.json`.
