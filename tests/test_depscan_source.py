@@ -321,6 +321,22 @@ class TestDynamicLoads(unittest.TestCase):
         self.assertEqual(got, [("require", "dynamic-import", 1)])
         self.assertEqual(sites({"b.js": "require(" + "/**/" * 26 + '"x")\n'}), [])
 
+    def test_unterminated_comment_and_quote_on_a_huge_line_stay_linear(self):
+        """#129: each call site costs a constant, so a 200 KB line is not quadratic."""
+        for unit in ("require(/*", 'require("', "import(`"):
+            start = time.monotonic()
+            got = sites({"a.js": unit * (200_000 // len(unit)) + "\n"})
+            self.assertLess(time.monotonic() - start, 2.0, unit)
+            self.assertEqual(len(got), 200_000 // len(unit), unit)
+
+    def test_sites_after_a_long_minified_prefix_are_still_found(self):
+        line = "var a=1;" * 20_000 + "require(n);\n"
+        self.assertEqual(sites({"a.js": line}), [("require", "dynamic-import", 1)])
+
+    def test_literal_over_the_bound_reads_as_computed(self):
+        self.assertEqual(sites({"a.js": 'require("' + "a" * 600 + '")\n'}), [("require", "dynamic-import", 1)])
+        self.assertEqual(sites({"b.js": 'require("' + "a" * 100 + '")\n'}), [])
+
     def test_typescript_is_scanned_like_javascript(self):
         self.assertEqual(sites({"a.ts": "const m = await import(p);\n"}), [("import", "dynamic-import", 1)])
 

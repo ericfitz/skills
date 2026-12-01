@@ -140,12 +140,15 @@ RESILIENCE_PATTERNS = {
 RESILIENCE_PATTERNS["ts"] = RESILIENCE_PATTERNS["js"]
 
 
-_PLAIN_LITERAL = r"""(?:"[^"\n]*"|'[^'\n]*'|`[^`$\n]*`)"""
+# Bounded so a huge single line (minified code, an unterminated quote) costs a
+# constant per call site: a literal or comment over the bound reads as computed.
+_BOUND = "{0,512}"
+_PLAIN_LITERAL = r"""(?:"[^"\n]""" + _BOUND + r""""|'[^'\n]""" + _BOUND + r"""'|`[^`$\n]""" + _BOUND + r"""`)"""
 
 
 # A block comment before the literal (`import(/* webpackChunkName: "x" */ "./a")`)
 # does not make the argument computed.
-_LEADING_COMMENT = r"(?:/\*(?:(?!\*/).)*\*/\s*)*"
+_LEADING_COMMENT = r"(?:/\*(?:(?!\*/).)" + _BOUND + r"\*/\s*)*"
 
 
 def _computed_call(name):
