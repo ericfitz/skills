@@ -1,0 +1,654 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "discover:resilience contract",
+  "description": "The envelope `resilience` emits: for each dependency in a synthesis contract, the failure modes that matter to it, the handling found in the code, a status, and the remediation for what is missing. This is an analysis layer: it judges, where the discovery contracts only record. Statuses: `covered` means handling was found for the requirement; `partial` means some was found but it is weaker than the requirement or doubtful; `gap` means nothing was found, which is not a claim that nothing exists; `not_assessable` means the evidence needed to decide is out of reach (for example call sites only in an unscanned language) and is never a gap. A `proposed` finding comes from a failure mode the baseline table does not list for this dependency; it is never counted as a gap.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version",
+    "target",
+    "inputs",
+    "findings",
+    "assumptions",
+    "coverage"
+  ],
+  "properties": {
+    "contract_version": {
+      "type": "string"
+    },
+    "target": {
+      "type": "string",
+      "description": "Absolute path of the repository this was analyzed from."
+    },
+    "ref": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "The git ref this was analyzed from, as the synthesis contract recorded it. Absent or null means the working tree, uncommitted edits included.",
+      "required": [
+        "name",
+        "commit"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The ref as given, e.g. main."
+        },
+        "commit": {
+          "type": "string",
+          "description": "The commit SHA it resolved to."
+        }
+      }
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "synthesis_contract_version",
+        "scan",
+        "exposure"
+      ],
+      "description": "What the analysis was computed from.",
+      "properties": {
+        "synthesis_contract_version": {
+          "type": "string",
+          "description": "The contract_version of the synthesis document that was analyzed."
+        },
+        "scan": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "scan_version",
+            "confidence"
+          ],
+          "properties": {
+            "scan_version": {
+              "type": "string",
+              "description": "The depscan.py scan_version that produced the index."
+            },
+            "confidence": {
+              "enum": [
+                "high",
+                "partial",
+                "low"
+              ],
+              "description": "The shared scan's confidence; partial or low means a language was skipped."
+            }
+          }
+        },
+        "exposure": {
+          "type": "boolean",
+          "description": "True when an exposure synthesis supplied journey impact, so findings may carry journeys[]."
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "description": "One finding per (dependency, failure mode) the analysis assessed.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "dependency_id",
+          "dependency_name",
+          "category",
+          "failure_mode",
+          "proposed",
+          "requirement",
+          "handling",
+          "status",
+          "confidence",
+          "remediation"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "'<dependency_id>/<failure_mode>'."
+          },
+          "dependency_id": {
+            "type": "string",
+            "description": "The id of the dependency in the synthesis inventory."
+          },
+          "dependency_name": {
+            "type": "string"
+          },
+          "category": {
+            "enum": [
+              "config",
+              "network",
+              "platform",
+              "security",
+              "service"
+            ]
+          },
+          "failure_mode": {
+            "type": "string",
+            "description": "A mode name from references/failure-modes.json, or an open string for a proposed mode. The vocabulary lives in failure-modes.json only; this schema carries no enum so a proposed mode is valid, and the semantic validator checks membership."
+          },
+          "proposed": {
+            "type": "boolean",
+            "description": "True when the mode is not in the baseline or condition table for this dependency. A proposed finding is never counted as a gap."
+          },
+          "proposed_reason": {
+            "type": "string",
+            "description": "Why the mode applies to this dependency. Present on every proposed finding."
+          },
+          "requirement": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "source",
+              "description",
+              "conditions"
+            ],
+            "description": "What the dependency needs to survive this failure mode.",
+            "properties": {
+              "source": {
+                "enum": [
+                  "condition",
+                  "baseline"
+                ],
+                "description": "`condition` when a synthesis health condition names the dependency; `baseline` when the requirement comes from the baseline table."
+              },
+              "description": {
+                "type": "string"
+              },
+              "conditions": {
+                "type": "array",
+                "description": "The synthesis health conditions the requirement derives from; empty for a baseline requirement.",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "anchor_id",
+                    "kind",
+                    "subject_id"
+                  ],
+                  "properties": {
+                    "anchor_id": {
+                      "type": "string",
+                      "description": "The health entry's service_id."
+                    },
+                    "kind": {
+                      "enum": [
+                        "presence",
+                        "bound",
+                        "upstream_health"
+                      ]
+                    },
+                    "subject_id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "handling": {
+            "type": "array",
+            "description": "Handling found in the code. An empty list is what a `gap` has. Absence of handling here means none was found, not that none exists.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "evidence",
+                "source"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "timeout",
+                    "deadline",
+                    "retry",
+                    "circuit-breaker",
+                    "fallback",
+                    "metric",
+                    "log",
+                    "alarm",
+                    "health_check",
+                    "validation",
+                    "other"
+                  ]
+                },
+                "evidence": {
+                  "type": "string",
+                  "description": "file:line, relative to the target."
+                },
+                "source": {
+                  "enum": [
+                    "scan",
+                    "llm"
+                  ],
+                  "description": "`scan` for a record the deterministic scan produced; `llm` for handling the analysis read in the source that no scan pattern matches."
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "status": {
+            "enum": [
+              "covered",
+              "partial",
+              "gap",
+              "not_assessable"
+            ]
+          },
+          "confidence": {
+            "enum": [
+              "high",
+              "low"
+            ],
+            "description": "`low` when the status rests on handling the scan did not match or on a doubtful citation."
+          },
+          "journeys": {
+            "type": "array",
+            "description": "Journey ids affected when this dependency fails; present only when an exposure synthesis was supplied.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "remediation": {
+            "type": "array",
+            "description": "What to add or change. Empty for `covered` and `not_assessable`; at least one item for `partial` and `gap`.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "where",
+                "action",
+                "expected_signal"
+              ],
+              "properties": {
+                "where": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "path",
+                    "line",
+                    "new_file"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "description": "Relative to the target."
+                    },
+                    "line": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "description": "1-based line to change, or null when the change is not tied to one line."
+                    },
+                    "new_file": {
+                      "type": "boolean",
+                      "description": "True when the path must not exist yet; otherwise it must exist and line, when given, must be in range."
+                    }
+                  }
+                },
+                "action": {
+                  "type": "string"
+                },
+                "expected_signal": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "description",
+                    "conventions"
+                  ],
+                  "description": "Target state, checkable in a test environment: what a test would observe after the failure once the remediation is in place.",
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "metric",
+                        "alarm",
+                        "log",
+                        "behavior"
+                      ]
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "conventions": {
+                      "type": "array",
+                      "description": "Existing conventions in the repository the remediation should follow.",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "description",
+                          "evidence"
+                        ],
+                        "properties": {
+                          "description": {
+                            "type": "string"
+                          },
+                          "evidence": {
+                            "type": "string",
+                            "description": "file:line, relative to the target."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "description": "Claims the analysis made but could not confirm.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "claim",
+          "why_unconfirmed"
+        ],
+        "properties": {
+          "claim": {
+            "type": "string"
+          },
+          "why_unconfirmed": {
+            "type": "string"
+          },
+          "finding_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "skipped",
+        "alarm_formats",
+        "categories",
+        "excluded",
+        "sweep"
+      ],
+      "description": "What the analysis could and could not see. A failed or absent category must never be read as nothing to fix.",
+      "properties": {
+        "skipped": {
+          "type": "array",
+          "description": "Source files the scan skipped, copied from the scan's coverage.skipped.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "language",
+              "count",
+              "reason"
+            ],
+            "properties": {
+              "language": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "alarm_formats": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Alarm definition formats the scan understands and found, e.g. terraform, prometheus-rule."
+        },
+        "categories": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "config",
+            "network",
+            "package",
+            "platform",
+            "security",
+            "service"
+          ],
+          "description": "The state of each inventory category, package included.",
+          "properties": {
+            "config": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status",
+                "confidence"
+              ],
+              "properties": {
+                "status": {
+                  "enum": [
+                    "discovered",
+                    "not-applicable",
+                    "failed",
+                    "not-run"
+                  ]
+                },
+                "confidence": {
+                  "enum": [
+                    "high",
+                    "partial",
+                    "low",
+                    null
+                  ]
+                }
+              }
+            },
+            "network": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status",
+                "confidence"
+              ],
+              "properties": {
+                "status": {
+                  "enum": [
+                    "discovered",
+                    "not-applicable",
+                    "failed",
+                    "not-run"
+                  ]
+                },
+                "confidence": {
+                  "enum": [
+                    "high",
+                    "partial",
+                    "low",
+                    null
+                  ]
+                }
+              }
+            },
+            "package": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status",
+                "confidence"
+              ],
+              "properties": {
+                "status": {
+                  "enum": [
+                    "discovered",
+                    "not-applicable",
+                    "failed",
+                    "not-run"
+                  ]
+                },
+                "confidence": {
+                  "enum": [
+                    "high",
+                    "partial",
+                    "low",
+                    null
+                  ]
+                }
+              }
+            },
+            "platform": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status",
+                "confidence"
+              ],
+              "properties": {
+                "status": {
+                  "enum": [
+                    "discovered",
+                    "not-applicable",
+                    "failed",
+                    "not-run"
+                  ]
+                },
+                "confidence": {
+                  "enum": [
+                    "high",
+                    "partial",
+                    "low",
+                    null
+                  ]
+                }
+              }
+            },
+            "security": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status",
+                "confidence"
+              ],
+              "properties": {
+                "status": {
+                  "enum": [
+                    "discovered",
+                    "not-applicable",
+                    "failed",
+                    "not-run"
+                  ]
+                },
+                "confidence": {
+                  "enum": [
+                    "high",
+                    "partial",
+                    "low",
+                    null
+                  ]
+                }
+              }
+            },
+            "service": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status",
+                "confidence"
+              ],
+              "properties": {
+                "status": {
+                  "enum": [
+                    "discovered",
+                    "not-applicable",
+                    "failed",
+                    "not-run"
+                  ]
+                },
+                "confidence": {
+                  "enum": [
+                    "high",
+                    "partial",
+                    "low",
+                    null
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "excluded": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "package",
+            "build",
+            "not_applicable"
+          ],
+          "description": "Dependencies given no findings. A build-lifecycle package counts under package.",
+          "properties": {
+            "package": {
+              "type": "integer"
+            },
+            "build": {
+              "type": "integer"
+            },
+            "not_applicable": {
+              "type": "integer"
+            }
+          }
+        },
+        "sweep": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "per_dependency_limit",
+            "total_limit",
+            "swept"
+          ],
+          "properties": {
+            "per_dependency_limit": {
+              "type": "integer"
+            },
+            "total_limit": {
+              "type": "integer"
+            },
+            "swept": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "dependency_id",
+                  "files",
+                  "truncated"
+                ],
+                "properties": {
+                  "dependency_id": {
+                    "type": "string"
+                  },
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "truncated": {
+                    "type": "boolean",
+                    "description": "True when the run limit cut this dependency's sweep short."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

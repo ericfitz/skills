@@ -34,6 +34,11 @@ DEPENDENCY_SCHEMAS = (
     "synthesis",
 )
 
+# Layer 3 judges (it assigns statuses and writes remediation), so the layer-1
+# vocabulary bans on "remediation", "priority" and "reachable" do not apply to it.
+ANALYSIS_SCHEMAS = ("resilience",)
+ANALYSIS_SKILLS = ("resilience",)
+
 _SUFFIX = ".schema.json"
 
 

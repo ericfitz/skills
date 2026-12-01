@@ -7,6 +7,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from discover_origins import (
+    ANALYSIS_SCHEMAS,
     DEPENDENCY_SCHEMAS,
     DEPENDENCY_SKILLS,
     PROFILE_SCHEMAS,
@@ -38,8 +39,13 @@ class TestDiscoverOrigins(unittest.TestCase):
 
     def test_real_contract_dirs_match_the_origin_lists(self):
         self.assertTrue(set(PROFILE_SCHEMAS).isdisjoint(DEPENDENCY_SCHEMAS))
+        self.assertTrue(set(ANALYSIS_SCHEMAS).isdisjoint(PROFILE_SCHEMAS))
+        self.assertTrue(set(ANALYSIS_SCHEMAS).isdisjoint(DEPENDENCY_SCHEMAS))
         self.assertEqual(
-            schema_drift(REPO / "discover" / "references" / "contracts", PROFILE_SCHEMAS + DEPENDENCY_SCHEMAS),
+            schema_drift(
+                REPO / "discover" / "references" / "contracts",
+                PROFILE_SCHEMAS + DEPENDENCY_SCHEMAS + ANALYSIS_SCHEMAS,
+            ),
             ([], []),
         )
 

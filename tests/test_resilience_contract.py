@@ -1,0 +1,183 @@
+# tests/test_resilience_contract.py
+import copy
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
+
+from discover_origins import DEPENDENCY_SCHEMAS, PROFILE_SCHEMAS
+from resilience_fixtures import build_fixture, contract
+from resiliencelib.modes import CATEGORIES, HANDLING_KINDS
+from schema_check import validate
+
+REPO = Path(__file__).resolve().parents[1]
+CONTRACTS = REPO / "discover" / "references" / "contracts"
+EXAMPLE = CONTRACTS / "examples" / "resilience.example.json"
+VALIDATE = REPO / "discover" / "scripts" / "validate.py"
+
+SCHEMA = json.loads((CONTRACTS / "resilience.schema.json").read_text(encoding="utf-8"))
+FINDING = SCHEMA["properties"]["findings"]["items"]["properties"]
+REMEDIATION = FINDING["remediation"]["items"]["properties"]
+
+
+def _example():
+    return json.loads(EXAMPLE.read_text(encoding="utf-8"))
+
+
+def _errors(doc):
+    return validate(doc, SCHEMA, base_dir=CONTRACTS)
+
+
+class TestResilienceSchema(unittest.TestCase):
+    def test_schema_and_example_validate(self):
+        self.assertEqual(_errors(_example()), [])
+        proc = subprocess.run(
+            [sys.executable, str(VALIDATE), "resilience", str(EXAMPLE)], capture_output=True, text=True
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_enums_are_pinned(self):
+        self.assertEqual(FINDING["status"]["enum"], ["covered", "partial", "gap", "not_assessable"])
+        self.assertEqual(FINDING["confidence"]["enum"], ["high", "low"])
+        self.assertEqual(
+            REMEDIATION["expected_signal"]["properties"]["kind"]["enum"], ["metric", "alarm", "log", "behavior"]
+        )
+        handling = FINDING["handling"]["items"]["properties"]
+        self.assertEqual(handling["source"]["enum"], ["scan", "llm"])
+        self.assertEqual(FINDING["requirement"]["properties"]["source"]["enum"], ["condition", "baseline"])
+        self.assertEqual(handling["kind"]["enum"], list(HANDLING_KINDS))
+        self.assertEqual(FINDING["category"]["enum"], list(CATEGORIES))
+
+    def test_failure_mode_has_no_enum(self):
+        mode = FINDING["failure_mode"]
+        self.assertNotIn("enum", mode)
+        self.assertIn("failure-modes.json", mode["description"])
+
+    def test_malformed_documents_fail(self):
+        def mutate(fn):
+            doc = _example()
+            fn(doc)
+            return doc
+
+        cases = {
+            "unknown status": lambda d: d["findings"][0].update(status="fine"),
+            "stray finding key": lambda d: d["findings"][0].update(extra=1),
+            "remediation without expected_signal": lambda d: d["findings"][1]["remediation"][0].pop("expected_signal"),
+            "handling without source": lambda d: d["findings"][0]["handling"][0].pop("source"),
+            "missing coverage": lambda d: d.pop("coverage"),
+        }
+        for label, fn in cases.items():
+            with self.subTest(label):
+                self.assertNotEqual(_errors(mutate(fn)), [])
+
+
+class TestResilienceExample(unittest.TestCase):
+    def test_example_shows_every_required_part(self):
+        doc = _example()
+        findings = doc["findings"]
+        self.assertEqual(doc["contract_version"], "1.0.0")
+        statuses = {f["status"] for f in findings}
+        self.assertTrue({"covered", "partial", "gap"} <= statuses)
+        for f in findings:
+            if f["status"] in ("partial", "gap"):
+                self.assertTrue(f["remediation"], f["id"])
+                for item in f["remediation"]:
+                    self.assertTrue(item["expected_signal"]["kind"])
+                    self.assertTrue(item["expected_signal"]["description"])
+        proposed = [f for f in findings if f["proposed"]]
+        self.assertEqual(len(proposed), 1)
+        self.assertTrue(proposed[0]["proposed_reason"])
+        llm = [f for f in findings if any(h["source"] == "llm" for h in f["handling"])]
+        self.assertEqual(len(llm), 1)
+        self.assertEqual(llm[0]["confidence"], "low")
+        assumed = {i for a in doc["assumptions"] for i in a.get("finding_ids", [])}
+        self.assertIn(llm[0]["id"], assumed)
+        self.assertEqual(doc["coverage"]["excluded"]["package"], 4)
+
+    def test_example_statuses_match_the_task_table(self):
+        got = {f["id"]: (f["requirement"]["source"], f["status"]) for f in _example()["findings"]}
+        self.assertEqual(
+            got,
+            {
+                "service:postgres-primary/unavailable": ("condition", "covered"),
+                "service:postgres-primary/error_response": ("condition", "partial"),
+                "service:postgres-primary/high_latency": ("condition", "covered"),
+                "service:postgres-primary/low_throughput": ("condition", "partial"),
+                "network:postgres-5432/unreachable": ("condition", "gap"),
+                "network:postgres-5432/unresolvable": ("condition", "gap"),
+                "network:postgres-5432/high_latency": ("baseline", "partial"),
+                "network:postgres-5432/low_throughput": ("baseline", "gap"),
+                "service:postgres-primary/replica_lag": ("baseline", "gap"),
+            },
+        )
+
+    def test_example_citations_resolve_in_the_fixture(self):
+        doc = contract("/unused")
+        citations = []
+        for f in doc["findings"]:
+            citations += [h["evidence"] for h in f["handling"]]
+            for r in f["remediation"]:
+                citations += [c["evidence"] for c in r["expected_signal"]["conventions"]]
+                where = r["where"]
+                if not where["new_file"] and where["line"] is not None:
+                    citations.append(f"{where['path']}:{where['line']}")
+        self.assertTrue(citations)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = build_fixture(tmp)
+            for cite in citations:
+                path, _, line = cite.rpartition(":")
+                with self.subTest(cite):
+                    lines = (root / path).read_text(encoding="utf-8").splitlines()
+                    self.assertTrue(1 <= int(line) <= len(lines))
+            for f in doc["findings"]:
+                for r in f["remediation"]:
+                    where = r["where"]
+                    self.assertEqual((root / where["path"]).exists(), not where["new_file"], where["path"])
+
+    def test_fixture_lines_carry_the_documented_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = build_fixture(tmp)
+
+            def at(path, n):
+                return (root / path).read_text(encoding="utf-8").splitlines()[n - 1]
+
+            self.assertIn("postgres:", at("docker-compose.yml", 12))
+            self.assertIn("healthcheck:", at("docker-compose.yml", 19))
+            self.assertIn("redis:", at("docker-compose.yml", 23))
+            self.assertIn("healthcheck:", at("docker-compose.yml", 27))
+            self.assertIn("promauto.NewCounter(", at("internal/db/pool.go", 20))
+            self.assertIn("context.WithTimeout(", at("internal/db/pool.go", 44))
+            self.assertIn("slog.Error(", at("internal/db/pool.go", 47))
+            self.assertIn("ConnectTimeout = 3 * time.Second", at("internal/db/pool.go", 50))
+            self.assertIn("alert: PostgresDown", at("k8s/rules.yaml", 9))
+
+    def test_no_layer1_schema_refers_to_this_one(self):
+        for name in PROFILE_SCHEMAS + DEPENDENCY_SCHEMAS:
+            text = (CONTRACTS / f"{name}.schema.json").read_text(encoding="utf-8")
+            self.assertNotIn("resilience.schema.json", text, name)
+
+
+class TestFixtureHelpers(unittest.TestCase):
+    def test_service_helpers_add_the_documented_entries(self):
+        from resilience_fixtures import synthesis, with_compose_only_service, with_rust_only_service
+
+        base = synthesis("/r")
+        before = copy.deepcopy(base)
+        rust = with_rust_only_service(base)
+        compose = with_compose_only_service(base)
+        self.assertEqual(base, before)
+        by_id = lambda d: {x["id"]: x for x in d["inventory"]["categories"]["service"]["dependencies"]}  # noqa: E731
+        self.assertEqual(by_id(rust)["service:legacy-queue"]["evidence"], ["legacy/worker.rs:3"])
+        self.assertEqual(by_id(compose)["service:redis-cache"]["evidence"], ["docker-compose.yml:24"])
+        self.assertEqual(by_id(compose)["service:redis-cache"]["name"], "redis")
+        self.assertEqual(base["target"], "/r")
+
+
+if __name__ == "__main__":
+    unittest.main()
