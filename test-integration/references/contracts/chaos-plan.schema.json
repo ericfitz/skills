@@ -412,7 +412,7 @@
           },
           "no_injection_method": {
             "type": "boolean",
-            "description": "true when there is no injection method for the failure mode (injection_methods is empty); the agent asks the user how to produce the failure."
+            "description": "true when there is no injection method for the failure mode (injection_methods is empty); the executing agent proposes a method (including how it will be restored) and gets the user's explicit confirmation before injecting, or skips the scenario."
           },
           "all_methods_irreversible": {
             "type": "boolean",

@@ -161,6 +161,8 @@ def run_guarded(main: Callable[[list[str] | None], int], argv: list[str] | None 
         return main(argv)
     except ChaosError as exc:
         _emit_error(str(exc))
+    except UnicodeEncodeError as exc:  # a lone surrogate in a plan string, met outside the guarded file write
+        _emit_error(f"a value holds a character that cannot be encoded as UTF-8 ({exc.reason})")
     except Exception as exc:
         _emit_error(f"internal error: {type(exc).__name__}: {str(exc)[:200]}")
     return 2

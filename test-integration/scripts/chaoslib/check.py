@@ -5,7 +5,16 @@ Runs on the generator's output and on any hand-edited plan. Pure: no file access
 
 import os
 
-from chaoslib.generate import CONTRACT_VERSION, rollup, sort_key
+from chaoslib.generate import (
+    CONTRACT_VERSION,
+    category_limitation,
+    pass_description_for,
+    proven_rank,
+    rationale_for,
+    rollup,
+    sort_key,
+    verify_steps_for,
+)
 from chaoslib.inputs import CRITICALITIES, has_dot_segments, is_file_line
 from chaoslib.methods import methods_for
 from chaoslib.protocol import RUN_PROTOCOL
@@ -91,6 +100,18 @@ def _check_top(plan: dict, scenarios: list[dict], table: dict, out: _Errors) -> 
                     "$", "profile", f"$.environment_profile.{key}", "must be empty when the profile was not supplied"
                 )
 
+    claims = {item["claim"] for item in plan["assumptions"]}
+    for category, entry in plan["coverage"]["categories"].items():
+        state = entry["status"]
+        if state in ("failed", "not-run") and category_limitation(category, state)["claim"] not in claims:
+            out.add(
+                "$",
+                "assumptions",
+                "$.assumptions",
+                f"category {category} has coverage {state}, so an assumption must state that no scenarios exist "
+                "for it and that this does not mean nothing needs testing",
+            )
+
     ids = {sc["id"] for sc in scenarios}
     accepted = set(inputs["accepted_proposed"])
     for i, mode in enumerate(inputs["accepted_proposed"]):
@@ -170,11 +191,27 @@ def _check_identity(sc: dict, path: str, plan: dict, out: _Errors) -> None:
         )
     if basis == "target" and not sc["expected_signals"]:
         out.add(sid, "basis", f"{path}.pass_criterion.basis", "a target basis needs at least one expected signal")
-    if not _nonempty(sc["pass_criterion"]["description"]):
+    description = sc["pass_criterion"]["description"]
+    if not _nonempty(description):
         out.add(sid, "basis", f"{path}.pass_criterion.description", "must not be empty")
-    for i, step in enumerate(sc["verify_steps"]):
+    elif description != pass_description_for(basis, sc["limited"]):
+        out.add(
+            sid,
+            "basis",
+            f"{path}.pass_criterion.description",
+            "must be the standard text for this basis and limited flag (a hand edit may not change the criterion)",
+        )
+    steps = sc["verify_steps"]
+    for i, step in enumerate(steps):
         if not _nonempty(step):
             out.add(sid, "verify", f"{path}.verify_steps[{i}]", "must not be empty")
+    if all(_nonempty(step) for step in steps) and steps != verify_steps_for(bool(sc["exposed_journeys"])):
+        out.add(
+            sid,
+            "verify",
+            f"{path}.verify_steps",
+            "must be the standard steps for whether the scenario has exposed journeys",
+        )
 
 
 def _check_signals(sc: dict, path: str, out: _Errors) -> None:
@@ -382,7 +419,7 @@ def _check_result(sc: dict, path: str, out: _Errors) -> None:
         out.add(sid, "result", where, "not_observed needs at least one signal with observed false")
 
 
-def _check_priority(scenarios: list[dict], out: _Errors) -> None:
+def _check_priority(scenarios: list[dict], plan: dict, out: _Errors) -> None:
     expected = sorted(scenarios, key=sort_key)
     for i, (sc, want) in enumerate(zip(scenarios, expected, strict=True)):
         path = f"$.scenarios[{i}].priority"
@@ -393,8 +430,21 @@ def _check_priority(scenarios: list[dict], out: _Errors) -> None:
             out.add(
                 sc["id"], "priority", f"$.scenarios[{i}]", f"out of order: sort order puts {_show(want['id'])} here"
             )
-        if not _nonempty(sc["priority"]["rationale"]):
+        rationale = sc["priority"]["rationale"]
+        if not _nonempty(rationale):
             out.add(sc["id"], "priority", f"{path}.rationale", "must not be empty")
+            continue
+        unlinked = max(0, len(plan["journeys"]) - len(sc["exposed_journeys"]))
+        want_text = rationale_for(
+            sc["exposure_basis"], sc["priority"]["criticality"], proven_rank(sc), sc["status"], unlinked
+        )
+        if rationale != want_text:
+            out.add(
+                sc["id"],
+                "priority",
+                f"{path}.rationale",
+                f"must be the generated text, which states the proof level the links support: {want_text!r}",
+            )
 
 
 def _rules(plan: dict, table: dict) -> list[str]:
@@ -415,7 +465,7 @@ def _rules(plan: dict, table: dict) -> list[str]:
         _check_methods(sc, path, table, out)
         _check_exposure(sc, path, plan, out)
         _check_result(sc, path, out)
-    _check_priority(scenarios, out)
+    _check_priority(scenarios, plan, out)
     return out.lines
 
 
