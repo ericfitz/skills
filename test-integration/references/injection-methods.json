@@ -28,7 +28,7 @@
     "rate_throttle": {
       "description": "lower the request or operation rate the target will serve",
       "reversible": true,
-      "restore": "set the rate back to the setting it had before"
+      "restore": "set the rate back to the value recorded immediately before injecting; if it was not recorded, stop and ask the user"
     },
     "block_traffic": {
       "description": "drop packets between the dependent component and the target",
@@ -58,12 +58,12 @@
     "remove_permission": {
       "description": "detach the grant, role binding or policy statement that permits the operation",
       "reversible": true,
-      "restore": "reattach the recorded grant from the definition captured in the baseline step"
+      "restore": "reattach the grant from the definition recorded immediately before injecting (never a credential value); if it was not recorded, stop and ask the user"
     },
     "lower_resource_limit": {
       "description": "lower the limit or quota of the resource for the dependent component",
       "reversible": true,
-      "restore": "set the limit back to the setting it had before"
+      "restore": "set the limit back to the value recorded immediately before injecting; if it was not recorded, stop and ask the user"
     },
     "consume_resource": {
       "description": "consume the resource beside the dependent component with a scratch file or a load, bounded to the dependent component so it cannot exhaust a shared host",
@@ -73,12 +73,12 @@
     "unset_config": {
       "description": "remove the setting from its source, whether the dependent component's environment, a config file, a flag or remote config, and restart it",
       "reversible": true,
-      "restore": "put the setting back from its source and restart"
+      "restore": "put the setting back from the value recorded immediately before injecting (never printing a secret value) and restart; if it was not recorded, stop and ask the user"
     },
     "corrupt_config": {
       "description": "replace the setting with a malformed or out-of-range value and restart",
       "reversible": true,
-      "restore": "put the setting back from its source and restart"
+      "restore": "put the setting back from the value recorded immediately before injecting (never printing a secret value) and restart; if it was not recorded, stop and ask the user"
     }
   },
   "modes": {

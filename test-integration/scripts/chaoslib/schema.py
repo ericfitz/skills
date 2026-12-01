@@ -24,6 +24,15 @@ def load_schema() -> dict:
     return json.loads((CONTRACTS / "chaos-plan.schema.json").read_text(encoding="utf-8"))
 
 
+_ECHO_LIMIT = 300
+
+
+def _echo(value: object) -> str:
+    """repr of a value taken from the document under test, bounded so one hostile value cannot flood an error."""
+    text = repr(value)
+    return text if len(text) <= _ECHO_LIMIT else text[: _ECHO_LIMIT - 3] + "..."
+
+
 def validate(instance: object, schema: dict, path: str = "$") -> list[str]:
     """Return error strings; empty means valid. An unknown schema type is an error, never a silent pass."""
     errors: list[str] = []
@@ -38,7 +47,7 @@ def validate(instance: object, schema: dict, path: str = "$") -> list[str]:
             return [f"{path}: expected type {'|'.join(types)}, got {type(instance).__name__}"]
 
     if "enum" in schema and instance not in schema["enum"]:
-        errors.append(f"{path}: {instance!r} not in enum {schema['enum']!r}")
+        errors.append(f"{path}: {_echo(instance)} not in enum {schema['enum']!r}")
 
     if isinstance(instance, dict):
         for name in schema.get("required", []):
@@ -53,7 +62,7 @@ def validate(instance: object, schema: dict, path: str = "$") -> list[str]:
             if name in props or extra is True:
                 continue
             if extra is False:
-                errors.append(f"{path}: unexpected property {name!r}")
+                errors.append(f"{path}: unexpected property {_echo(name)}")
             elif isinstance(extra, dict):
                 errors.extend(validate(instance[name], extra, f"{path}.{name}"))
 

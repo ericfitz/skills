@@ -366,7 +366,7 @@ def test_check_exit_codes(tmp_path):
     good = run("check", PLAN_EXAMPLE)
     assert (good.returncode, good.stdout, good.stderr) == (0, "", "")
     plan = json.loads(PLAN_EXAMPLE.read_text(encoding="utf-8"))
-    plan["scenarios"][-1]["pass_criterion"]["basis"] = "target"
+    plan["scenarios"][0]["pass_criterion"]["basis"] = "target"  # a gap scenario with a target basis
     bad = tmp_path / "bad.json"
     bad.write_text(json.dumps(plan), encoding="utf-8")
     proc = run("check", bad)
@@ -500,3 +500,65 @@ def test_a_non_normalized_target_is_an_input_error(tmp_path):
 
 def test_the_script_is_executable():
     assert SCRIPT.stat().st_mode & 0o111 == 0o111
+
+
+@pytest.mark.parametrize("value", ["", "   "])
+def test_a_blank_dependency_name_is_a_named_input_error_not_an_internal_one(tmp_path, value):
+    paths = inputs(tmp_path)
+    doc = json.loads(paths["resilience"].read_text(encoding="utf-8"))
+    doc["findings"][0]["dependency_name"] = value
+    paths["resilience"].write_text(json.dumps(doc), encoding="utf-8")
+    out = outdir(tmp_path) / "plan.json"
+    message = assert_json_error(generate(paths, out))
+    assert message.startswith("resilience: $.findings[0].dependency_name")
+    assert "internal error" not in message and not out.exists()
+
+
+def test_a_long_id_is_named_in_full_by_the_cli(tmp_path):
+    paths = inputs(tmp_path)
+    long_id = "service:postgres-primary-with-a-long-name/authentication_failed"
+    doc = json.loads(paths["resilience"].read_text(encoding="utf-8"))
+    doc["findings"][0].update(id=long_id, category="network")  # prefix is service: a generator input error
+    paths["resilience"].write_text(json.dumps(doc), encoding="utf-8")
+    message = assert_json_error(generate(paths, outdir(tmp_path) / "plan.json"))
+    assert repr(long_id) in message and "..." not in message
+
+
+def test_the_generators_own_check_failure_is_an_internal_error_that_writes_nothing(tmp_path, monkeypatch):
+    # the self-check in chaos_plan._generate: a plan the checker rejects is never written
+    sys.path.insert(0, str(SCRIPT.parent))
+    import chaos_plan
+    from chaoslib.cli import ChaosError
+
+    monkeypatch.setattr(chaos_plan, "check_plan", lambda plan, table: ["$: made up: $.x: not valid"])
+    paths = inputs(tmp_path)
+    out = outdir(tmp_path) / "plan.json"
+    with pytest.raises(ChaosError, match=r"internal error: the generated plan failed its own check: .*not valid"):
+        chaos_plan.main(
+            [
+                "generate",
+                "--resilience",
+                str(paths["resilience"]),
+                "--synthesis",
+                str(paths["synthesis"]),
+                "--out",
+                str(out),
+            ]
+        )
+    assert not out.exists()
+    monkeypatch.undo()
+    assert (
+        chaos_plan.main(
+            [
+                "generate",
+                "--resilience",
+                str(paths["resilience"]),
+                "--synthesis",
+                str(paths["synthesis"]),
+                "--out",
+                str(out),
+            ]
+        )
+        == 0
+    )
+    assert out.exists()

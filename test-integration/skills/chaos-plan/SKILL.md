@@ -27,8 +27,9 @@ Any failure prints one `{"error": ...}` JSON object on stderr and exits 2: fix t
 `--ref` is forwarded to the discover skills when they have to be invoked; the scripts do not take it.
 `--exposure` is the exposure contract `exposure.json`, not `synthesis.exposure.json`.
 Define two names used below: `<plan_path>` is the `--out` value when given, else `<work_dir>/chaos-plan.json`;
-`<plan_dir>` is the directory of `<plan_path>`. `<profile_file>` is the `--profile` value when given, else
-`<work_dir>/profile.json` when step 4 wrote one.
+`<plan_dir>` is the directory of `<plan_path>`. `<profile_file>` is the profile that step 4 ends with:
+`<work_dir>/profile.json` when step 4 wrote one (a new profile, or the `--profile` file merged with the answers
+collected), else the `--profile` value when given.
 
 ## Procedure
 
@@ -62,9 +63,11 @@ Define two names used below: `<plan_path>` is the `--out` value when given, else
    unavailable. When it runs, take the `exposure.json` path it reports and pass that file as `--exposure`.
    Without an exposure file, omit `--exposure` and say in the summary that scenarios are ordered by status alone.
 
-4. **Environment profile.** When the user gave `--profile <file>`, use that file as `<profile_file>`, still ask
+4. **Environment profile.** When the user gave `--profile <file>`, start from that file, still ask
    the questions the file leaves empty, and, if any answer is added, write a new `<work_dir>/profile.json`
-   holding the file's contents plus the answers (never change the user's file). A profile never replaces the
+   holding the file's contents plus the answers (never change the user's file); `<profile_file>` is then that
+   new file, and the user's original is not passed to the generator. With no answer added, `<profile_file>` is
+   the user's file. A profile never replaces the
    user's explicit statement that this is a test environment, which the executing agent still obtains.
    Without `--profile`, ask the user (the dev owner) for: a name for the environment, the cloud, how it is
    addressed (for example account alias, region, cluster or context, namespace), and the resources that must
@@ -113,8 +116,8 @@ Define two names used below: `<plan_path>` is the `--out` value when given, else
    whether journey ordering was available, skipped proposed modes, limited scenarios, scenarios with no
    injection method, unresolved targets, categories with no scenarios because discovery failed or did not run
    (read `coverage.categories[*].status` in the plan: `failed` and `not-run` are reported as such, never as
-   nothing to test), whether a profile was supplied, and both paths. Limited scenarios are the plan's
-   `by_status.not_assessable` count.
+   nothing to test), whether a profile was supplied, and both paths. Limited scenarios are the
+   `by_status.not_assessable` count in the generator's summary line (step 5), not a field of the plan.
 
 ## What the plan says
 
@@ -125,14 +128,14 @@ executing agent, not a checked rule. A plan that breaks a checked rule exits 1.
 - One scenario per dependency and failure mode; its id is `<dependency-id>/<mode>` and its status is the worst of its findings: `gap`, then `partial`, then `not_assessable`, then `covered`.
 - `covered` scenarios have `basis: target`: the handling exists today, so every expected signal must be observed.
 - `partial`, `gap` and `not_assessable` scenarios have `basis: current`: record what is observed; signals whose `source` is `remediation` are target state, and the scenario is run again after remediation.
-- Scenarios are ordered by journey criticality, then by whether a `reachable` link exists at that criticality (proven first), then status, then id. A `not_reached` or `unresolved` link counts as possibly exposed and never lowers a scenario's criticality, but it does not count as proven, so at equal criticality a scenario with a `reachable` link ranks before one with only possible links; a dependency outside the exposure analysis counts as possibly exposed to every journey and is never proven.
+- Scenarios are ordered by journey criticality, then by status (`gap` first, `covered` last), then by whether a `reachable` link exists at that criticality (proven first), then id. A journey with no link for a dependency, a `not_reached` link and an `unresolved` link all count as possibly exposed and never lower a scenario's criticality, but none counts as proven, so at equal criticality and status a scenario with a `reachable` link ranks before one with only possible links; a dependency outside the exposure analysis counts as possibly exposed to every journey and is never proven.
 - A target has `file:line` evidence, or `unresolved: true` with a reason and null evidence; every unresolved target is named in `assumptions[]`.
 - Each injection method has a `reversible` flag; `false` means the action cannot be undone and needs the user's explicit confirmation.
 - `result.outcome` is `pass` when every expected signal was observed, `not_observed` when at least one was not seen, and `fail` when behavior contradicted an expected signal.
 
 Exposure statuses: `reachable` means a path from the journey to the dependency was found. `not_reached` is
-never proof of absence and `unresolved` means the graph could not be queried, so both mean possibly exposed,
-never safe. Where the exposure contract carries a `review`, `corroborated` means the reviewer read the code and
+never proof of absence and `unresolved` means an end of the pair (the journey's entry or the dependency) could
+not be found in the code graph, so both mean possibly exposed, never safe. Where the exposure contract carries a `review`, `corroborated` means the reviewer read the code and
 agrees there is no route, and `uncorroborated` means that was not confirmed (the code may show a route the graph
 missed). The plan does not demote a scenario for either value.
 
@@ -150,8 +153,9 @@ it hands them on. The executing agent does not start any fault until step 1 is c
    signals are currently quiet. If one is not, do not inject; tell the user.
 3. **One fault at a time** (`one_fault_at_a_time`). Inject the fault of one scenario only, using one of its
    `injection_methods` and preferring one whose `reversible` is true. Never touch a resource in
-   `environment_profile.do_not_touch`. A scenario with `no_injection_method` lists none: ask the user how to
-   produce the failure, or skip it.
+   `environment_profile.do_not_touch`. A scenario with `no_injection_method` lists none and has no restore procedure:
+   the executing agent proposes a method (including how it will be restored) and gets the user's explicit
+   confirmation before injecting, or skips the scenario.
 4. **Observe and judge** (`observe_and_judge`). While the fault is active, run the scenario's exposed journeys
    and compare what is observed with `expected_signals`, judging by `pass_criterion.basis` as stated above.
    Fill in the scenario's `result`.
@@ -161,6 +165,10 @@ it hands them on. The executing agent does not start any fault until step 1 is c
 6. **Irreversible actions need confirmation** (`confirm_irreversible`). Before any action that looks
    irreversible (dropping a table, deleting objects from a bucket, deleting a resource), and before using any
    method whose `reversible` is false, get the user's explicit confirmation for that action.
+
+Beyond the six steps: immediately before injecting, the executing agent records the original value, definition
+or state that the chosen method changes (never a credential value), because each method's `restore` text restores
+from that record; if it was not recorded, it stops and asks the user.
 
 Filling a result: set the scenario's `result` to `{"outcome": ..., "observed_signals": [...]}` with one
 `{"signal": <zero-based index into expected_signals>, "observed": <true or false>, "note": <string or null>}`

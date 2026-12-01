@@ -19,7 +19,7 @@ from chaos_fixtures import (
 )
 from chaoslib.check import check_plan
 from chaoslib.generate import build_plan
-from chaoslib.inputs import read_exposure, read_profile, read_resilience, read_synthesis
+from chaoslib.inputs import STATUSES, read_exposure, read_profile, read_resilience, read_synthesis
 from chaoslib.methods import load_methods
 from chaoslib.protocol import RUN_PROTOCOL
 
@@ -120,10 +120,13 @@ def _swap_first_two(plan):
 
 
 def _swap_proven_order(plan):
-    # a possibly-exposed gap placed ahead of a proven covered scenario: right status order, wrong controller sort key
+    # the superseded key (proven before status): a proven covered scenario ahead of a possibly-exposed gap
     scenarios = plan["scenarios"]
-    first_net = next(i for i, s in enumerate(scenarios) if s["category"] == "network")
-    scenarios.insert(0, scenarios.pop(first_net))
+
+    def proven(s):
+        return 0 if any(j["link_status"] == "reachable" for j in s["exposed_journeys"]) else 1
+
+    scenarios.sort(key=lambda s: (proven(s), STATUSES.index(s["status"]), s["id"]))
     for rank, scenario in enumerate(scenarios, start=1):
         scenario["priority"]["rank"] = rank
 
@@ -559,7 +562,11 @@ def m_signal_twice(plan):
 
 
 def m_order_not_proven(plan):
-    _swap_proven_order(plan)
+    # a proven covered scenario ahead of every gap: wrong under the status-before-proven key
+    scenarios = plan["scenarios"]
+    scenarios.insert(0, scenarios.pop(scenarios.index(_covered(plan))))
+    for rank, scenario in enumerate(scenarios, start=1):
+        scenario["priority"]["rank"] = rank
 
 
 def m_swap(plan):
@@ -736,9 +743,11 @@ def test_sort_order_is_the_controller_ruled_key_not_just_rank_numbers():
     # J1 reachable at critical makes the service scenarios proven; the network ones are only possible.
     plan = base()
     ids = [s["id"] for s in plan["scenarios"]]
-    assert ids[0].startswith(SVC) and plan["scenarios"][-1]["category"] == "network"
-    # same ranks, wrong order: a status-only sort would put the network gaps first
-    m_order_not_proven(plan)
+    # status first: the network gaps lead, ahead of the proven covered service scenarios
+    assert ids.index(f"{NET}/unreachable") < ids.index(f"{SVC}/unavailable")
+    assert plan["scenarios"][-1]["status"] == "covered"
+    # same ranks, wrong order: the superseded key (proven before status) puts proven service scenarios first
+    _swap_proven_order(plan)
     errors = check_plan(plan, load_methods())
     assert any("priority" in e and "out of order" in e for e in errors)
     assert not any(".rank" in e for e in errors)
@@ -796,8 +805,36 @@ def test_check_plan_survives_hostile_values_inside_a_schema_valid_plan():
     plan["scenarios"][0]["id"] = "x" * 10000 + "\n" + "\u0000"
     errors = check_plan(plan, load_methods())
     assert errors and all("\n" not in line for line in errors)
+    assert all(len(line) < 1500 for line in errors)  # bounded: one hostile value cannot flood an error
+    assert any(line.startswith("'xxx") and "..." in line for line in errors)
+    plan = base()
+    plan["scenarios"][0]["id"] = "y" * 200 + "\n" + "\u0000"  # within the limit: named in full, escaped
     hostile = plan["scenarios"][0]["id"]
-    assert all(repr(hostile) in line for line in errors if line.startswith("'x"))  # named in full, escaped
+    errors = check_plan(plan, load_methods())
+    assert all("\n" not in line for line in errors)
+    assert all(repr(hostile) in line for line in errors if line.startswith("'y"))
+
+
+def test_ids_over_sixty_characters_are_named_in_full_in_check_errors():
+    long_id = "service:postgres-primary-with-a-long-name/authentication_failed"
+    assert len(long_id) > 60
+    plan = base()
+    scenario = _covered(plan)
+    scenario["findings"][0]["id"] = long_id  # must equal the scenario id: the detail names the finding id
+    errors = check_plan(plan, load_methods())
+    assert any(repr(long_id) in line and "must equal the scenario id" in line for line in errors), errors
+    plan = base()
+    _covered(plan)["id"] = long_id
+    errors = check_plan(plan, load_methods())
+    assert any(f"out of order: sort order puts {long_id!r}" in e or repr(long_id) in e for e in errors), errors
+    assert not any("..." in e and long_id[:57] in e for e in errors)
+
+
+def test_check_errors_bound_a_hostile_enum_value():
+    plan = base()
+    plan["scenarios"][0]["status"] = "z" * 2_000_000
+    errors = check_plan(plan, load_methods())
+    assert errors and all(len(line) < 1500 for line in errors)
 
 
 def test_checker_does_not_mutate_its_input():
@@ -1003,3 +1040,27 @@ def test_remediation_signal_with_empty_string_evidence_is_rejected():
     signal = next(s for s in _gap(plan)["expected_signals"] if s["source"] == "remediation")
     signal["evidence"] = ""
     assert any("a remediation signal has no evidence" in e for e in check_plan(plan, load_methods()))
+
+
+def test_partial_links_check_the_criticality_over_all_journeys():
+    # J1 critical has no link for the dependency; its only link is to the low journey J2
+    exposure = exposure_with([("J1", "Checkout", "critical"), ("J2", "Browse", "low")], [("J2", SVC, "reachable")])
+    plan = make(exposure=exposure)
+    scenario = sc(plan, f"{SVC}/unavailable")
+    assert scenario["priority"]["criticality"] == "critical"
+    assert check_plan(plan, load_methods()) == []
+    scenario["priority"]["criticality"] = "low"  # the pre-fix value: "low, proven by a reachable link"
+    errors = check_plan(plan, load_methods())
+    assert any(
+        "exposure" in e and "must be critical, the highest among all journeys" in e and "$.scenarios[" in e
+        for e in errors
+    ), errors
+
+
+def test_schema_validator_bounds_echoed_hostile_values():
+    from chaoslib.schema import validate
+
+    schema = {"type": "object", "properties": {"a": {"enum": ["x"]}}, "additionalProperties": False}
+    errors = validate({"a": "y" * 2_000_000, "k" * 2_000_000: 1}, schema)
+    assert len(errors) == 2 and all(len(line) < 1000 for line in errors)
+    assert validate({"a": "y"}, schema) == ["$.a: 'y' not in enum ['x']"]  # short values are echoed unchanged

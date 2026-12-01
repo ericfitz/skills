@@ -114,11 +114,12 @@ PHRASES = (
     "`covered` scenarios have `basis: target`: the handling exists today, so every expected signal must be observed.",
     "`partial`, `gap` and `not_assessable` scenarios have `basis: current`: record what is observed; signals whose "
     "`source` is `remediation` are target state, and the scenario is run again after remediation.",
-    "Scenarios are ordered by journey criticality, then by whether a `reachable` link exists at that criticality "
-    "(proven first), then status, then id. A `not_reached` or `unresolved` link counts as possibly exposed and never "
-    "lowers a scenario's criticality, but it does not count as proven, so at equal criticality a scenario with a "
-    "`reachable` link ranks before one with only possible links; a dependency outside the exposure analysis counts "
-    "as possibly exposed to every journey and is never proven.",
+    "Scenarios are ordered by journey criticality, then by status (`gap` first, `covered` last), then by whether a "
+    "`reachable` link exists at that criticality (proven first), then id. A journey with no link for a dependency, a "
+    "`not_reached` link and an `unresolved` link all count as possibly exposed and never lower a scenario's "
+    "criticality, but none counts as proven, so at equal criticality and status a scenario with a `reachable` link "
+    "ranks before one with only possible links; a dependency outside the exposure analysis counts as possibly "
+    "exposed to every journey and is never proven.",
     "A target has `file:line` evidence, or `unresolved: true` with a reason and null evidence; every unresolved "
     "target is named in `assumptions[]`.",
     "Each injection method has a `reversible` flag; `false` means the action cannot be undone and needs the user's "
@@ -138,7 +139,7 @@ PHRASES = (
     "take the `exposure.json` path it reports and pass that file as `--exposure`",
     "omit `--exposure` and say journey ordering is unavailable",
     "`coverage.categories[*].status`",
-    "`by_status.not_assessable`",
+    "`by_status.not_assessable` count in the generator's summary line (step 5), not a field of the plan",
     "The result is filled in place in `chaos-plan.json`",
     "the report needs `--force` to be refreshed",
     "zero-based index into expected_signals",
@@ -240,16 +241,20 @@ def test_semantics_in_the_skill_match_the_generator():
     assert basis_for("covered") == "target" and basis_for("gap") == "current"
 
 
+def _two_signal_index(plan) -> int:
+    """Index of the first scenario with exactly two expected signals (the example's order puts one-signal first)."""
+    return next(i for i, sc in enumerate(plan["scenarios"]) if len(sc["expected_signals"]) == 2)
+
+
 def test_outcome_sentence_agrees_with_the_checker():
     table = load_methods()
     plan = json.loads(PLAN_EXAMPLE.read_text(encoding="utf-8"))
     assert check_plan(plan, table) == []
-    scenario = plan["scenarios"][0]
-    assert len(scenario["expected_signals"]) == 2
+    at = _two_signal_index(plan)
 
     def judged(outcome, observed):
         doc = copy.deepcopy(plan)
-        doc["scenarios"][0]["result"] = {
+        doc["scenarios"][at]["result"] = {
             "outcome": outcome,
             "observed_signals": [{"signal": i, "observed": v, "note": None} for i, v in enumerate(observed)],
         }
@@ -443,7 +448,7 @@ class TestPipeline:
         assert refused.returncode == 2 and "--force" in json.loads(refused.stderr)["error"]
         # a hand edit that breaks a rule is caught by check (exit 1, one error per line) and by the report
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
-        plan["scenarios"][0]["result"] = {
+        plan["scenarios"][_two_signal_index(plan)]["result"] = {
             "outcome": "pass",
             "observed_signals": [{"signal": 0, "observed": True, "note": None}],
         }
@@ -483,14 +488,16 @@ def test_ordering_sentence_describes_the_real_sort_key():
     no_link_gap = _scenario("c/gap", "gap", "high", [])
     higher = _scenario("z/covered", "covered", "critical", [("critical", "unresolved")])
     ranked = [s["id"] for s in sorted([no_link_gap, unproven_gap, proven_covered, higher], key=sort_key)]
-    # criticality first (an unresolved link keeps critical on top), then proven beats a worse status
-    assert ranked == ["z/covered", "a/covered", "b/gap", "c/gap"]
+    # criticality first (an unresolved link keeps critical on top), then status beats proof, then proof, then id
+    assert ranked == ["z/covered", "b/gap", "c/gap", "a/covered"]
     flat = text()
-    order = re.search(r"Scenarios are ordered by (.*?)\. A `not_reached`", flat).group(1)
-    positions = [order.index(x) for x in ("journey criticality", "`reachable` link exists", "status", "id")]
+    order = re.search(r"Scenarios are ordered by (.*?)\. A journey with no link", flat).group(1)
+    positions = [
+        order.index(x)
+        for x in ("journey criticality", "by status", "`reachable` link exists", "(proven first)", "then id")
+    ]
     assert positions == sorted(positions)
-    assert "(proven first)" in order
-    assert "never lowers a scenario's criticality, but it does not count as proven" in flat
+    assert "none counts as proven" in flat
     assert "ranks before one with only possible links" in flat
 
 
@@ -538,15 +545,17 @@ def test_result_record_rules_in_the_skill_match_the_checker():
     table = load_methods()
     plan = json.loads(PLAN_EXAMPLE.read_text(encoding="utf-8"))
 
+    at = _two_signal_index(plan)
+
     def errors(outcome, entries):
         doc = copy.deepcopy(plan)
-        doc["scenarios"][0]["result"] = {
+        doc["scenarios"][at]["result"] = {
             "outcome": outcome,
             "observed_signals": [{"signal": i, "observed": v, "note": None} for i, v in entries],
         }
         return check_plan(doc, table)
 
-    count = len(plan["scenarios"][0]["expected_signals"])
+    count = len(plan["scenarios"][at]["expected_signals"])
     assert errors("pass", [(0, True), (1, True)]) == []  # zero-based: 0 is the first signal
     assert errors("pass", [(1, True), (2, True)])  # a one-based reading is rejected (index 2 is out of range)
     assert any("outside expected_signals" in e for e in errors("fail", [(count, True)]))
@@ -567,7 +576,7 @@ def test_protocol_ids_in_the_skill_are_the_plan_ids():
 
 def test_profile_file_never_replaces_the_test_environment_statement():
     step4 = squash(re.search(r"4\. \*\*Environment profile\.\*\*(.*?)5\. \*\*Generate", raw(), re.DOTALL).group(1))
-    assert "use that file as `<profile_file>`" in step4 and "still ask the questions the file leaves empty" in step4
+    assert "start from that file" in step4 and "still ask the questions the file leaves empty" in step4
     assert "never replaces the user's explicit statement that this is a test environment" in step4
     assert "never change the user's file" in step4
 
@@ -652,3 +661,48 @@ def test_docs_claims_match_source():
 
     assert (plan_name, report_name) == ("chaos-plan.json", "chaos-plan.html")
     assert "beside the resilience file" in squash(architecture)
+
+
+def test_profile_file_is_the_merged_profile_when_step_four_wrote_one():
+    flat = text()
+    definition = re.search(r"`<profile_file>` is the profile that step 4 ends with: (.*?)\. ", flat).group(1)
+    # the merged <work_dir>/profile.json wins over the --profile value
+    assert definition.index("`<work_dir>/profile.json` when step 4 wrote one") < definition.index(
+        "the `--profile` value"
+    )
+    step4 = squash(re.search(r"4\. \*\*Environment profile\.\*\*(.*?)5\. \*\*Generate", raw(), re.DOTALL).group(1))
+    assert "`<profile_file>` is then that new file, and the user's original is not passed to the generator" in step4
+
+
+def test_no_injection_method_scenarios_need_a_proposed_method_and_confirmation():
+    flat = text()
+    assert "`no_injection_method` lists none and has no restore procedure" in flat
+    assert (
+        "the executing agent proposes a method (including how it will be restored) and gets the user's explicit "
+        "confirmation before injecting"
+    ) in flat
+
+
+def test_the_record_before_injecting_instruction_is_outside_the_protocol_steps():
+    flat = text()
+    assert "immediately before injecting, the executing agent records the original value, definition or state" in flat
+    assert "if it was not recorded, it stops and asks the user" in flat
+    body = section("The run protocol")
+    steps = body.split("Beyond the six steps")[0]
+    assert "recorded" not in squash(steps)  # the owner's six steps are described unchanged
+
+
+def test_unresolved_means_an_end_could_not_be_found_in_the_graph():
+    flat = text()
+    assert "an end of the pair (the journey's entry or the dependency) could not be found in the code graph" in flat
+    assert "could not be queried" not in flat
+
+
+def test_architecture_does_not_claim_the_output_is_always_beside_the_resilience_file():
+    row = next(
+        line for line in ARCHITECTURE.read_text(encoding="utf-8").splitlines() if line.startswith("| `chaos-plan`")
+    )
+    flat = squash(row)
+    assert "written to the work directory the skill reports" in flat
+    assert "only when that directory is outside the repository" in flat and "`mktemp -d` directory" in flat
+    assert "written beside the resilience file |" not in flat

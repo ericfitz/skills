@@ -104,10 +104,32 @@ def test_unset_config_covers_every_config_source():
         assert source in desc
 
 
+STATE_DEPENDENT = (
+    "rate_throttle",
+    "remove_permission",
+    "lower_resource_limit",
+    "unset_config",
+    "corrupt_config",
+)
+
+
 def test_remove_permission_restore_names_where_the_grant_is_recorded():
     restore = load_methods()["classes"]["remove_permission"]["restore"]
-    assert "reattach the recorded grant" in restore
-    assert "baseline" in restore
+    assert "reattach the grant from the definition recorded immediately before injecting" in restore
+    assert "baseline" not in restore  # the run protocol's baseline step captures nothing
+
+
+@pytest.mark.parametrize("name", STATE_DEPENDENT)
+def test_state_dependent_restores_restore_from_a_record_made_before_injecting(name):
+    restore = load_methods()["classes"][name]["restore"]
+    assert "recorded immediately before injecting" in restore
+    assert restore.endswith("if it was not recorded, stop and ask the user")
+
+
+def test_no_restore_text_cites_state_the_run_protocol_never_captures():
+    for name, entry in load_methods()["classes"].items():
+        text = entry["restore"].lower()
+        assert "baseline" not in text and "captured" not in text, name
 
 
 def test_consume_resource_is_bounded_and_cleans_only_its_own_file():

@@ -34,8 +34,12 @@ _PASS_LIMITED = (
 )
 
 
+_QUOTE_LIMIT = 300  # ids are named in full up to this length, like the readers do
+
+
 def _quote(value: object) -> str:
-    return repr(value if isinstance(value, str) and len(value) <= 60 else str(value)[:57] + "...")
+    text = value if isinstance(value, str) else str(value)
+    return repr(text if len(text) <= _QUOTE_LIMIT else text[: _QUOTE_LIMIT - 3] + "...")
 
 
 def _status_index(status: object) -> int:
@@ -64,10 +68,10 @@ def _proven(scenario: dict) -> int:
 
 
 def sort_key(scenario: dict) -> tuple:
-    """(criticality index, null last; proven index; status index; id); proven = reachable link at top criticality."""
+    """(criticality index, null last; status index; proven index; id); proven = reachable link at top criticality."""
     top = scenario["priority"]["criticality"]
     crit = len(CRITICALITIES) if top is None else CRITICALITIES.index(top)
-    return (crit, _proven(scenario), _status_index(scenario["status"]), scenario["id"])
+    return (crit, _status_index(scenario["status"]), _proven(scenario), scenario["id"])
 
 
 def _check_findings(findings: list[dict]) -> None:
@@ -180,6 +184,7 @@ def _exposure(dep_id: str, exposure: dict | None) -> tuple[str, list[dict], str 
     links = sorted(
         (lk for lk in exposure["links"] if lk["dependency_id"] == dep_id), key=lambda lk: order[lk["journey_id"]]
     )
+    top = _top(list(crit.values()))  # a journey with no link for this dependency is possibly exposed to it
     if links:
         exposed = [
             {
@@ -189,15 +194,15 @@ def _exposure(dep_id: str, exposure: dict | None) -> tuple[str, list[dict], str 
             }
             for lk in links
         ]
-        return "links", exposed, _top([j["business_criticality"] for j in exposed])
-    return "not_analyzed", [], _top(list(crit.values()))
+        return "links", exposed, top
+    return "not_analyzed", [], top
 
 
 def _top(criticalities: list[str]) -> str | None:
     return min(criticalities, key=CRITICALITIES.index) if criticalities else None
 
 
-def _rationale(basis: str, criticality: str | None, proven: int, status: str) -> str:
+def _rationale(basis: str, criticality: str | None, proven: int, status: str, unlinked: int = 0) -> str:
     if basis == "no_exposure_input":
         where = "journey ordering unavailable"
     elif criticality is None:
@@ -209,6 +214,8 @@ def _rationale(basis: str, criticality: str | None, proven: int, status: str) ->
     text = f"{where}; status {status}"
     if basis == "not_analyzed":
         text += "; possibly exposed to every journey (no exposure link for this dependency)"
+    elif unlinked:
+        text += f"; {unlinked} journey(s) with no exposure link for this dependency are counted as possibly exposed"
     return text + "."
 
 
@@ -251,7 +258,8 @@ def _scenario(group: list[dict], dependencies: dict, exposure: dict | None, tabl
         "priority": {"rank": 0, "criticality": criticality, "rationale": ""},
         "result": None,
     }
-    scenario["priority"]["rationale"] = _rationale(exposure_basis, criticality, _proven(scenario), status)
+    unlinked = len(exposure["journeys"]) - len(exposed) if exposure is not None else 0
+    scenario["priority"]["rationale"] = _rationale(exposure_basis, criticality, _proven(scenario), status, unlinked)
     return scenario
 
 

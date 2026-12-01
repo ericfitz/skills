@@ -11,7 +11,7 @@ from chaoslib.methods import methods_for
 from chaoslib.protocol import RUN_PROTOCOL
 from chaoslib.schema import load_schema, validate
 
-_LIMIT = 60
+_LIMIT = 300  # ids, paths and values are named in full up to this length; beyond it one value cannot flood an error
 
 
 def _show(value: object) -> str:
@@ -32,7 +32,7 @@ class _Errors:
         self.lines: list[str] = []
 
     def add(self, owner: str, rule: str, path: str, detail: str) -> None:
-        who = owner if owner == "$" else repr(owner)  # named in full, on one line
+        who = owner if owner == "$" else _show(owner)  # named in full up to _LIMIT, on one line
         self.lines.append(f"{who}: {rule}: {path}: {detail}")
 
 
@@ -341,13 +341,13 @@ def _check_exposure(sc: dict, path: str, plan: dict, out: _Errors) -> None:
         if entry["journey_id"] in seen:
             out.add(sid, "exposure", f"{where}.journey_id", f"journey {_show(entry['journey_id'])} appears twice")
         seen.add(entry["journey_id"])
-    expected = _top([e["business_criticality"] for e in exposed]) if exposed else _top(list(journeys.values()))
+    expected = _top(list(journeys.values()))  # a journey without a link for this dependency is possibly exposed
     if basis != "no_exposure_input" and criticality != expected:
         out.add(
             sid,
             "exposure",
             f"{path}.priority.criticality",
-            f"must be {expected}, the highest among the {'links' if exposed else 'journeys'}",
+            f"must be {expected}, the highest among all journeys (a journey with no link is possibly exposed)",
         )
 
 

@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chaos_fixtures import (
     PLAN_SCHEMA,
     exposure_doc,
+    exposure_with,
     finding,
     irreversible_table,
     plan_example,
@@ -95,7 +96,12 @@ class Document(HTMLParser):
 
 @pytest.fixture
 def plan():
-    return plan_example()
+    """The example plan with its service scenarios first (the renderer does not depend on the priority order)."""
+    doc = plan_example()
+    doc["scenarios"].sort(key=lambda sc: sc["category"] != "service")  # stable partition
+    for rank, sc in enumerate(doc["scenarios"], start=1):
+        sc["priority"]["rank"] = rank
+    return doc
 
 
 def doc_of(plan_doc, title=None):
@@ -949,3 +955,59 @@ def test_destination_guard_uses_the_filesystem_not_strings(tmp_path):
         tmp_path / "new.json", suffixes=(".json",), target=str(tmp_path / "repo"), inputs=[tmp_path / "in.json"]
     )
     assert fresh == (tmp_path / "new.json").resolve()
+
+
+def _filled(plan_doc):
+    plan_doc["scenarios"][0]["result"] = {"outcome": "fail", "observed_signals": []}
+    return plan_doc
+
+
+def test_nothing_was_executed_is_not_shown_beside_recorded_results(plan):
+    plain = doc_of(plan)
+    assert "Nothing was executed." in plain.banner
+    assert "Nothing was executed against any environment." in plain.root.text
+    filled = doc_of(_filled(plan))
+    assert filled.root.with_class("result")  # the result block is rendered
+    assert "Nothing was executed" not in filled.root.text
+    assert "The generator executed nothing; the results shown were recorded by the executing agent" in filled.banner
+
+
+def test_zero_journeys_with_ordering_available_is_not_labelled_as_unavailable():
+    document = doc_of(generated(exposure=exposure_with([], [])))
+    label = document.section("scenarios").all("summary")[0].text
+    assert "no journeys in the exposure contract" in label and "no journey ordering" not in label
+
+
+def test_zero_scenarios_with_every_category_discovered_says_there_were_no_findings():
+    doc = generated([])
+    for entry in doc["coverage"]["categories"].values():
+        entry["status"] = "discovered"
+    text = doc_of(doc).section("scenarios").text
+    assert "limits banner" not in text
+    assert "the resilience contract has no finding in a discovered category" in text
+
+
+def test_zero_scenarios_with_a_skipped_proposed_finding_points_at_the_banner():
+    doc = generated([finding(SVC, "replica_lag", "gap", proposed=True)])
+    for entry in doc["coverage"]["categories"].values():
+        entry["status"] = "discovered"
+    assert doc["skipped_proposed"] and not doc["scenarios"]
+    assert "see the limits banner" in doc_of(doc).section("scenarios").text
+
+
+def test_cli_a_lone_surrogate_is_a_named_error_not_an_internal_one(tmp_path):
+    doc = plan_example()
+    doc["scenarios"][0]["priority"]["rationale"] = "bad \ud800 text"  # valid JSON once escaped, not encodable
+    path = write_plan(tmp_path, doc)
+    message = error_of(run(path, "--out", tmp_path / "r.html"))
+    assert "internal error" not in message and "UTF-8" in message
+    assert not (tmp_path / "r.html").exists() and not list(tmp_path.glob(".*.tmp"))
+
+
+def test_cli_bounds_a_hostile_enum_value_in_its_error(tmp_path):
+    doc = plan_example()
+    doc["scenarios"][0]["status"] = "z" * 2_000_000
+    path = write_plan(tmp_path, doc)
+    proc = run(path, "--out", tmp_path / "r.html")
+    assert len(proc.stderr) < 10_000
+    error_of(proc)

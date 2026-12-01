@@ -28,15 +28,15 @@ from chaoslib.schema import load_schema, validate
 NO_EXPOSURE_REASON = "No exposure contract was supplied; scenarios are ordered by status alone."
 SVC = "service:postgres-primary"
 NET = "network:postgres-5432"
-EXPECTED_ORDER = [
-    f"{SVC}/error_response",
-    f"{SVC}/low_throughput",
-    f"{SVC}/high_latency",
-    f"{SVC}/unavailable",
+EXPECTED_ORDER = [  # all critical: status first (gap, partial, covered), then proven, then id
     f"{NET}/low_throughput",
     f"{NET}/unreachable",
     f"{NET}/unresolvable",
+    f"{SVC}/error_response",
+    f"{SVC}/low_throughput",
     f"{NET}/high_latency",
+    f"{SVC}/high_latency",
+    f"{SVC}/unavailable",
 ]
 
 
@@ -413,31 +413,80 @@ def test_without_exposure_says_so_and_orders_by_status():
     ]
 
 
-def test_criticality_orders_before_status():
+def test_a_dependency_linked_only_to_a_low_journey_is_not_ranked_low():
+    # service:b has one link, to the low journey; J1 (critical) has no link for it, so it is possibly exposed
     doc = two_services(a_status="covered", b_status="gap", b_crit="low")
-    assert [s["id"] for s in doc["scenarios"]] == ["service:a/unavailable", "service:b/unavailable"]
-    assert [s["priority"]["criticality"] for s in doc["scenarios"]] == ["critical", "low"]
+    b = scenario(doc, "service:b/unavailable")
+    assert b["priority"]["criticality"] == "critical"
+    assert "criticality critical, only possible" in b["priority"]["rationale"]
+    assert "1 journey(s) with no exposure link" in b["priority"]["rationale"]
+    assert [(j["journey_id"], j["link_status"]) for j in b["exposed_journeys"]] == [("J2", "reachable")]
+    assert "proven" not in b["priority"]["rationale"].replace("only possible", "")
+    assert [s["priority"]["criticality"] for s in doc["scenarios"]] == ["critical", "critical"]
+
+
+def test_a_fully_linked_dependency_has_no_unlinked_note():
+    sc = scenario(plan(), f"{SVC}/unavailable")  # linked to both journeys in the published exposure example
+    assert sc["priority"]["criticality"] == "critical" and "no exposure link" not in sc["priority"]["rationale"]
+
+
+def test_partial_links_are_accepted_and_never_proven_below_the_top():
+    # the review's scenario: J1 critical, J2 low; the only link of service:a is a reachable one to J2
+    synthesis = synthesis_doc()
+    add_dependency(synthesis, "service", "service:a", "a", ["a.yml:3"])
+    exposure = exposure_with(
+        [("J1", "Checkout", "critical"), ("J2", "Browse", "low")], [("J2", "service:a", "reachable")]
+    )
+    doc = plan(res([finding("service:a", "unavailable", "gap")]), synthesis, exposure)
+    sc = doc["scenarios"][0]
+    assert sc["priority"]["criticality"] == "critical"
+    assert "criticality low" not in sc["priority"]["rationale"]
+    assert "only possible" in sc["priority"]["rationale"] and "proven by" not in sc["priority"]["rationale"]
 
 
 @pytest.mark.parametrize("link_status", ["reachable", "not_reached", "unresolved"])
 def test_unproven_links_never_rank_lower(link_status):
     doc = two_services(link_status=link_status)
-    assert [s["id"] for s in doc["scenarios"]] == ["service:a/unavailable", "service:b/unavailable"]
     sc = scenario(doc, "service:a/unavailable")
     assert sc["priority"]["criticality"] == "critical"
     assert sc["exposure_basis"] == "links"
     assert [(j["journey_id"], j["link_status"]) for j in sc["exposed_journeys"]] == [("J1", link_status)]
+    # service:b is a gap, so it leads whatever the link status of service:a
+    assert [s["id"] for s in doc["scenarios"]] == ["service:b/unavailable", "service:a/unavailable"]
 
 
-def test_proven_reachable_ranks_before_only_possible_at_the_same_criticality():
-    # both critical; a is covered and only possible, b is a gap and proven: proven wins over status
+def test_a_gap_network_scenario_ranks_above_a_covered_service_scenario_of_equal_criticality():
+    doc = plan()
+    ids = [s["id"] for s in doc["scenarios"]]
+    gap_net, covered_svc = scenario(doc, f"{NET}/unreachable"), scenario(doc, f"{SVC}/unavailable")
+    assert gap_net["priority"]["criticality"] == covered_svc["priority"]["criticality"] == "critical"
+    assert (gap_net["status"], covered_svc["status"]) == ("gap", "covered")
+    assert gap_net["priority"]["rank"] < covered_svc["priority"]["rank"]
+    assert ids.index(f"{NET}/unreachable") < ids.index(f"{SVC}/unavailable")
+    # proven (service) only breaks ties inside one status: partial service before partial network
+    assert ids.index(f"{SVC}/low_throughput") < ids.index(f"{NET}/high_latency")
+
+
+def test_status_is_ranked_before_proof_in_the_sort_key():
+    def sc(status, link, ident):
+        return {
+            "id": ident,
+            "status": status,
+            "priority": {"criticality": "critical"},
+            "exposed_journeys": [{"journey_id": "J", "business_criticality": "critical", "link_status": link}],
+        }
+
+    rows = [sc("covered", "reachable", "proven-covered"), sc("gap", "not_reached", "possible-gap")]
+    assert [r["id"] for r in sorted(rows, key=sort_key)] == ["possible-gap", "proven-covered"]
+    rows = [sc("gap", "not_reached", "a-possible"), sc("gap", "reachable", "b-proven")]
+    assert [r["id"] for r in sorted(rows, key=sort_key)] == ["b-proven", "a-possible"]
+
+
+def test_proven_reachable_ranks_before_only_possible_at_the_same_criticality_and_status():
     synthesis = synthesis_doc()
     for name in ("a", "b"):
         add_dependency(synthesis, "service", f"service:{name}", name, [f"{name}.yml:3"])
-    findings = [
-        finding("service:a", "unavailable", "gap"),
-        finding("service:b", "unavailable", "covered", handling=[("fallback", "b.go:5")]),
-    ]
+    findings = [finding("service:a", "unavailable", "gap"), finding("service:b", "unavailable", "gap")]
     exposure = exposure_with(
         [("J1", "Checkout", "critical")],
         [("J1", "service:a", "not_reached"), ("J1", "service:b", "reachable")],
@@ -446,7 +495,7 @@ def test_proven_reachable_ranks_before_only_possible_at_the_same_criticality():
     assert [s["id"] for s in doc["scenarios"]] == ["service:b/unavailable", "service:a/unavailable"]
     assert "proven" in doc["scenarios"][0]["priority"]["rationale"]
     assert "only possible" in doc["scenarios"][1]["priority"]["rationale"]
-    # equal proof: status decides, then id
+    # equal proof: id decides
     exposure = exposure_with(
         [("J1", "Checkout", "critical")],
         [("J1", "service:a", "reachable"), ("J1", "service:b", "reachable")],
@@ -473,7 +522,7 @@ def test_proof_is_judged_at_the_top_criticality_only():
     assert [s["id"] for s in doc["scenarios"]] == ["service:b/unavailable", "service:a/unavailable"]
 
 
-def test_sort_key_orders_null_criticality_last_then_proof_status_id():
+def test_sort_key_orders_null_criticality_last_then_status_proof_id():
     def sc(crit, link, status, ident):
         journeys = [] if link is None else [{"journey_id": "J", "business_criticality": crit, "link_status": link}]
         return {"id": ident, "status": status, "priority": {"criticality": crit}, "exposed_journeys": journeys}
@@ -486,6 +535,7 @@ def test_sort_key_orders_null_criticality_last_then_proof_status_id():
         sc("critical", "reachable", "gap", "d"),
         sc("critical", "reachable", "gap", "a2"),
     ]
+    # critical: gap before covered (d, a2 are proven gaps), then proven before possible; low; null last
     assert [r["id"] for r in sorted(rows, key=sort_key)] == ["a2", "d", "c", "b", "a", "z"]
 
 
@@ -645,3 +695,34 @@ def test_a_finding_in_a_not_applicable_category_is_a_named_input_error(state):
 def test_a_finding_in_a_failed_or_not_run_category_still_yields_no_scenario(state):
     built = plan(res(service=state))
     assert all(not s["id"].startswith("service:") for s in built["scenarios"])
+
+
+LONG_ID = "service:postgres-primary-with-a-long-name/authentication_failed"
+
+
+def test_generator_errors_name_ids_over_sixty_characters_in_full():
+    assert len(LONG_ID) > 60
+    resilience = read_resilience(res([finding(SVC, "unavailable", "gap")]))
+    resilience["findings"][0].update(dependency_id="network:x", category="service", id=LONG_ID)
+    with pytest.raises(ChaosError) as caught:
+        build_plan(resilience, read_synthesis(synthesis_doc()), None, None, load_methods())
+    assert repr(LONG_ID) in str(caught.value) and "..." not in str(caught.value)
+    resilience = read_resilience(res([finding(SVC, "unavailable", "gap")]))
+    resilience["findings"][0]["id"] = LONG_ID
+    resilience["findings"].append(copy.deepcopy(resilience["findings"][0]))
+    with pytest.raises(ChaosError) as caught:
+        build_plan(resilience, read_synthesis(synthesis_doc()), None, None, load_methods())
+    assert repr(LONG_ID) in str(caught.value)
+    doc = res([finding(SVC, "unavailable", "gap")], service="not-applicable")
+    doc["findings"][0]["id"] = LONG_ID
+    with pytest.raises(ChaosError) as caught:
+        plan(doc)
+    assert repr(LONG_ID) in str(caught.value) and "internal error" not in str(caught.value)
+
+
+def test_generator_errors_bound_a_hostile_id():
+    resilience = read_resilience(res([finding(SVC, "unavailable", "gap")]))
+    resilience["findings"][0].update(dependency_id="network:x", category="service", id="q" * 100000)
+    with pytest.raises(ChaosError) as caught:
+        build_plan(resilience, read_synthesis(synthesis_doc()), None, None, load_methods())
+    assert len(str(caught.value)) < 1500

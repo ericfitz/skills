@@ -147,6 +147,26 @@ class TestChaosPlanSchema(unittest.TestCase):
         self.assertIn("1-based", priority["rank"]["description"])
         self.assertIn("null when no exposure contract was supplied", priority["criticality"]["description"])
 
+    def test_criticality_description_is_true_for_partial_and_not_analyzed_links(self):
+        desc = SCENARIO["priority"]["properties"]["criticality"]["description"]
+        self.assertIn("highest business_criticality among all the journeys", desc)
+        self.assertIn("not_analyzed", desc)
+        self.assertIn("null when the exposure contract has no journeys", desc)
+        self.assertNotIn("among the scenario's exposed journeys", desc)  # false for not_analyzed
+
+    def test_scenarios_description_states_the_sort_key_in_order(self):
+        desc = SCHEMA["properties"]["scenarios"]["description"]
+        parts = (
+            "priority.criticality, critical first and null last",
+            "status, in the order gap, partial, not_assessable, covered",
+            "proven first",
+            "link_status reachable",
+            "id",
+        )
+        positions = [desc.index(part) for part in parts]
+        self.assertEqual(positions, sorted(positions))
+        self.assertLess(desc.index("(2) status"), desc.index("(3) proven"))  # status before proven
+
     def test_scenario_flags_are_documented(self):
         self.assertIn("not_assessable", SCENARIO["limited"]["description"])
         self.assertIn("no injection method", SCENARIO["no_injection_method"]["description"])
@@ -161,7 +181,9 @@ class TestChaosPlanSchema(unittest.TestCase):
         for mutate in (
             lambda d: d["scenarios"][0].__setitem__("status", "maybe"),
             lambda d: d["scenarios"][0].__setitem__("extra", 1),
-            lambda d: d["scenarios"][0]["exposed_journeys"][0].__setitem__("link_status", "maybe"),
+            lambda d: next(sc for sc in d["scenarios"] if sc["exposed_journeys"])["exposed_journeys"][0].__setitem__(
+                "link_status", "maybe"
+            ),
             lambda d: d["run_protocol"].pop(),
             lambda d: d["scenarios"][0].__setitem__("targets", []),
             lambda d: d["scenarios"][0].__setitem__("result", {"outcome": "maybe", "observed_signals": []}),

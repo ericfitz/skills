@@ -64,9 +64,19 @@ def _scenarios(plan: dict) -> list[dict]:
     return plan["scenarios"]
 
 
+def _executed_note(plan: dict, sentence: str, scope: str = "") -> str:
+    """The generator executed nothing; results, when present, were recorded by the executing agent."""
+    if any(s["result"] is not None for s in _scenarios(plan)):
+        return (
+            f"{sentence} The generator executed nothing; the results shown were recorded by the executing agent "
+            "in the plan."
+        )
+    return f"{sentence} Nothing was executed{scope}."
+
+
 def _banner(plan: dict) -> str:
     scenarios = _scenarios(plan)
-    items = ["This plan was generated from static analysis. Nothing was executed."]
+    items = [_executed_note(plan, "This plan was generated from static analysis.")]
     ordering = plan["journey_ordering"]
     if not ordering["available"]:
         reason = ordering["reason"] if ordering["reason"] is not None else "Journey ordering is unavailable."
@@ -307,9 +317,15 @@ def _result(sc: dict) -> str:
     )
 
 
-def _scenario(sc: dict, names: dict[str, str]) -> str:
+def _scenario(sc: dict, names: dict[str, str], plan: dict) -> str:
     priority = sc["priority"]
-    crit = priority["criticality"] if priority["criticality"] is not None else "no journey ordering"
+    crit = priority["criticality"]
+    if crit is None:
+        crit = (
+            "no journey ordering"
+            if not plan["journey_ordering"]["available"]
+            else "no journeys in the exposure contract"
+        )
     cls = STATUS_CLASS.get(sc["status"], NEUTRAL)
     summary = (
         f'<span class="rank">#{e(priority["rank"])}</span> <code class="sid">{e(sc["id"])}</code> '
@@ -344,8 +360,16 @@ def _scenario_section(plan: dict) -> str:
     names = {j["id"]: j["name"] for j in plan["journeys"]}
     scenarios = _scenarios(plan)
     if not scenarios:
-        return f"<p>{plural(0, 'scenario')}. {_none('No scenario was generated; see the limits banner.')}</p>"
-    return "".join(_scenario(sc, names) for sc in scenarios)
+        limited = plan["skipped_proposed"] or any(
+            entry["status"] in ("failed", "not-run") for entry in plan["coverage"]["categories"].values()
+        )
+        why = (
+            "No scenario was generated; see the limits banner."
+            if limited
+            else "No scenario was generated: the resilience contract has no finding in a discovered category."
+        )
+        return f"<p>{plural(0, 'scenario')}. {_none(why)}</p>"
+    return "".join(_scenario(sc, names, plan) for sc in scenarios)
 
 
 def _protocol(plan: dict) -> str:
@@ -406,7 +430,7 @@ def render_plan(plan: dict, title: str | None = None) -> str:
         ("assumptions", "Assumptions", _assumptions(plan)),
     ]
     intro = [
-        "Generated from static analysis. Nothing was executed against any environment.",
+        _executed_note(plan, "Generated from static analysis.", " against any environment"),
         "Scenarios appear in priority order. Open a scenario to see its evidence, methods and expected signals.",
     ]
     return page(title=title, intro=intro, sections=sections, style=STYLE)

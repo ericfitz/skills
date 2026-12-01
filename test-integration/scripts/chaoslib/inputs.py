@@ -221,7 +221,7 @@ def _read_finding(r: _Reader, raw: object, path: str) -> dict:
     return {
         "id": finding_id,
         "dependency_id": dependency_id,
-        "dependency_name": r.string(r.required(item, "dependency_name", path), f"{path}.dependency_name"),
+        "dependency_name": _dependency_name(r, r.required(item, "dependency_name", path), f"{path}.dependency_name"),
         "category": r.enum(r.required(item, "category", path), CATEGORIES, f"{path}.category"),
         "failure_mode": mode,
         "proposed": proposed,
@@ -231,6 +231,13 @@ def _read_finding(r: _Reader, raw: object, path: str) -> dict:
         "handling": handling,
         "signals": signals,
     }
+
+
+def _dependency_name(r: _Reader, value: object, path: str) -> str:
+    name = r.string(value, path, nonempty=True)
+    if not name.strip():
+        raise r.fail(path, "must not be blank")
+    return name
 
 
 @_guarded("resilience")

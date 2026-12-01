@@ -735,3 +735,30 @@ def test_readers_reject_a_non_normalized_target(reader, doc, target):
     document["target"] = target
     with pytest.raises(ChaosError, match=r"\$\.target: must be a normalized path"):
         reader(document)
+
+
+@pytest.mark.parametrize("value", ["", " ", "\t\n  "])
+def test_an_empty_or_blank_dependency_name_is_a_named_input_error(value):
+    doc = resilience_doc()
+    doc["findings"][0]["dependency_name"] = value
+    with pytest.raises(ChaosError) as caught:
+        read_resilience(doc)
+    message = str(caught.value)
+    assert message.startswith("resilience: $.findings[0].dependency_name: must not be ")
+    assert "internal error" not in message
+
+
+def test_descriptor_whitelist_names_exist_in_the_discover_schemas_as_strings():
+    from chaoslib.inputs import _DESCRIPTOR_FIELDS
+
+    assert set(_DESCRIPTOR_FIELDS) == set(CATEGORIES)
+    for category, fields in _DESCRIPTOR_FIELDS.items():
+        details = _schema(f"{category}.schema.json")["properties"]["dependencies"]["items"]["properties"]["details"]
+        for field in fields:
+            assert field in details["properties"], (category, field)
+            spec = details["properties"][field]
+            kind = spec.get("type")
+            string_list = kind == "array" and spec.get("items", {}).get("type") == "string"
+            nullable_string = kind == "string" or (isinstance(kind, list) and "string" in kind)
+            string_enum = bool(spec.get("enum")) and all(isinstance(v, str) for v in spec["enum"])
+            assert string_list or nullable_string or string_enum, (category, field, spec)

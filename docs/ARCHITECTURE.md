@@ -237,7 +237,7 @@ the scan's run dir instead, so the checked-out tree is never touched, and `--out
 | `conventions` | How tests are written and run here — frameworks, runner commands, unit/integration separation, house style | `conventions` contract | `stack`; `docs` optional |
 | `critique` | Which existing tests mislead — over-mocking, implementation-detail assertions, non-determinism; keep/repair/replace/delete per test | `critique` contract | `stack`; `docs` optional |
 | `state` | How test state can be established and torn down — writable stores, factories, seeds, test-only endpoints | `state` contract | `stack`; `docs` optional |
-| `chaos-plan` | A chaos test plan with one scenario per dependency and failure mode, ordered by the journeys that reach each dependency, and an embedded run protocol; it executes nothing | `chaos-plan` contract and `chaos-plan.html`, written beside the resilience file | `resilience` and `synthesis` contracts; `exposure` contract optional; an environment profile supplied by the dev owner |
+| `chaos-plan` | A chaos test plan with one scenario per dependency and failure mode, ordered by the journeys that reach each dependency, and an embedded run protocol; it executes nothing | `chaos-plan` contract and `chaos-plan.html`, written to the work directory the skill reports (beside the resilience file only when that directory is outside the repository; otherwise a `mktemp -d` directory) | `resilience` and `synthesis` contracts; `exposure` contract optional; an environment profile supplied by the dev owner |
 
 ### test-api-workflows
 

@@ -354,6 +354,7 @@
     },
     "scenarios": {
       "type": "array",
+      "description": "Ordered by this sort key: (1) priority.criticality, critical first and null last; (2) status, in the order gap, partial, not_assessable, covered; (3) proven first, where a scenario is proven when at least one of its exposed_journeys at its top criticality has link_status reachable; (4) id. priority.rank is the 1-based position in this order.",
       "items": {
         "type": "object",
         "required": [
@@ -716,6 +717,7 @@
           },
           "priority": {
             "type": "object",
+            "description": "Position in the plan and why. The scenarios array sort key is stated on scenarios.",
             "required": [
               "rank",
               "criticality",
@@ -738,7 +740,7 @@
                   "low",
                   null
                 ],
-                "description": "null when no exposure contract was supplied (journey ordering unavailable), so scenarios are ordered by status alone; otherwise the highest business_criticality among the scenario's exposed journeys."
+                "description": "null when no exposure contract was supplied (journey ordering unavailable), so scenarios are ordered by status alone, and null when the exposure contract has no journeys; otherwise the highest business_criticality among all the journeys, because a journey with no link for the dependency (including every journey, when exposure_basis is not_analyzed) is treated as possibly exposed to it."
               },
               "rationale": {
                 "type": "string"

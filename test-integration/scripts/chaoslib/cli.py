@@ -147,6 +147,8 @@ def write_text_exclusive(path: Path, text: str, *, force: bool) -> None:
                 if exc.errno not in _NO_HARD_LINKS:
                     raise
                 _create_exclusive(path, text)
+    except UnicodeEncodeError as exc:
+        raise ChaosError(f"{path}: the text holds a character that cannot be written as UTF-8 ({exc.reason})") from exc
     except OSError as exc:
         raise ChaosError(f"{path}: cannot write ({exc.strerror or exc})") from exc
     finally:
