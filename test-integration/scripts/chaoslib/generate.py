@@ -1,7 +1,7 @@
 """Build a chaos plan from the reader outputs. Pure: no file access, no repository access, no credential values."""
 
 import copy
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 
 from chaoslib.cli import ChaosError
 from chaoslib.inputs import CATEGORIES, CRITICALITIES, STATUSES, is_file_line
@@ -13,6 +13,7 @@ NO_EXPOSURE_REASON = "No exposure contract was supplied; scenarios are ordered b
 UNRESOLVED_MISSING = "not in the synthesis inventory; its category may not have been discovered"
 UNRESOLVED_NO_EVIDENCE = "the synthesis inventory cites no file:line for it"
 _UNAVAILABLE_STATES = ("failed", "not-run")
+_NO_NAMES: list[str] = []  # read-only default; never mutated
 _CHECKS = {
     "metric": "The metric changes as described.",
     "alarm": "The alarm fires, and clears after restore.",
@@ -69,16 +70,27 @@ def sort_key(scenario: dict) -> tuple:
     return (crit, _proven(scenario), _status_index(scenario["status"]), scenario["id"])
 
 
-def _group(findings: list[dict]) -> dict[tuple[str, str], list[dict]]:
-    groups: dict[tuple[str, str], list[dict]] = {}
-    for found in sorted(findings, key=lambda f: (f["id"], _status_index(f["status"]), f["confidence"])):
-        groups.setdefault((found["dependency_id"], found["failure_mode"]), []).append(found)
-    return groups
+def _check_findings(findings: list[dict]) -> None:
+    """Reject what the reader cannot: a duplicate finding id, or a dependency id whose prefix is not its category."""
+    seen: set[str] = set()
+    for found in findings:
+        if found["id"] in seen:
+            raise ChaosError(f"generate: duplicate finding id {_quote(found['id'])}")
+        seen.add(found["id"])
+        prefix = found["dependency_id"].split(":", 1)[0]
+        if prefix not in CATEGORIES or prefix != found["category"]:
+            raise ChaosError(
+                f"generate: finding {_quote(found['id'])}: dependency id prefix {_quote(prefix)} "
+                f"must be its category {_quote(found['category'])}, one of {', '.join(CATEGORIES)} (not package)"
+            )
 
 
-def _check_accept(accept: Sequence[str], table: dict, findings: list[dict]) -> list[str]:
-    if isinstance(accept, str) or not all(isinstance(n, str) for n in accept):
-        raise ChaosError("generate: accept_proposed must be a list of failure-mode names")
+def _check_accept(accept: object, table: dict, findings: list[dict]) -> list[str]:
+    if not isinstance(accept, list):
+        raise ChaosError(f"generate: accept_proposed must be a list of failure-mode names, got {type(accept).__name__}")
+    for name in accept:
+        if not isinstance(name, str):
+            raise ChaosError(f"generate: accept_proposed must contain only strings, got {type(name).__name__}")
     proposed_modes = {f["failure_mode"] for f in findings if f["proposed"]}
     for name in sorted(set(accept)):
         if name in table["modes"]:
@@ -291,36 +303,36 @@ def build_plan(
     exposure: dict | None,
     profile: dict | None,
     table: dict,
-    accept_proposed: Sequence[str] = (),
+    accept_proposed: list[str] = _NO_NAMES,
 ) -> dict:
     """The chaos-plan document, every result null. Raises ChaosError on vocabulary drift or bad acceptance names."""
+    _check_findings(resilience["findings"])
+    # Validated against every finding, before the category filter: a name whose only finding sits in a failed or
+    # not-run category is recorded in inputs.accepted_proposed but yields no scenario (the category limitation applies).
     accepted = _check_accept(accept_proposed, table, resilience["findings"])
     findings = [f for f in resilience["findings"] if resilience["categories"][f["category"]] not in _UNAVAILABLE_STATES]
     scenarios, skipped = [], []
-    for (dep_id, mode), group in sorted(_group(findings).items()):
-        flags = {f["proposed"] for f in group}
-        if len(flags) > 1:
-            raise ChaosError(f"generate: findings for {dep_id}/{mode} mix proposed and non-proposed")
+    for found in sorted(findings, key=lambda f: f["id"]):
+        dep_id, mode = found["dependency_id"], found["failure_mode"]
         in_table = mode in table["modes"]
-        if flags == {True}:
+        if found["proposed"]:
             if in_table:
                 raise ChaosError(f"generate: proposed finding {dep_id}/{mode} uses a vocabulary mode {mode!r}")
             if mode not in accepted:
-                skipped.extend(
+                skipped.append(
                     {
-                        "finding_id": f["id"],
+                        "finding_id": found["id"],
                         "dependency_id": dep_id,
                         "failure_mode": mode,
-                        "reason": f["proposed_reason"],
+                        "reason": found["proposed_reason"],
                     }
-                    for f in group
                 )
                 continue
         elif not in_table:
             raise ChaosError(
                 f"generate: failure mode {mode!r} (finding {dep_id}/{mode}) is not in the injection-method table"
             )
-        scenarios.append(_scenario(group, synthesis["dependencies"], exposure, table))
+        scenarios.append(_scenario([found], synthesis["dependencies"], exposure, table))
     scenarios.sort(key=sort_key)
     for rank, sc in enumerate(scenarios, start=1):
         sc["priority"]["rank"] = rank

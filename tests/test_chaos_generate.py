@@ -52,6 +52,7 @@ def res(findings=None, **states) -> dict:
 
 
 def plan(resilience=None, synthesis=None, exposure="example", profile=PROFILE, table=None, accept=()) -> dict:
+    accept = [] if accept == () else accept
     if exposure == "example":
         exposure = exposure_doc()
     return build_plan(
@@ -104,6 +105,7 @@ def test_proposed_mode_is_skipped_unless_accepted():
     assert sc["proposed"] is True
     assert sc["injection_methods"] == []
     assert sc["no_injection_method"] is True
+    assert sc["all_methods_irreversible"] is False
     assert accepted["skipped_proposed"] == []
     assert accepted["inputs"]["accepted_proposed"] == ["replica_lag"]
 
@@ -129,13 +131,91 @@ def test_proposed_finding_with_a_vocabulary_mode_is_rejected():
         plan(res([finding(SVC, "unavailable", "gap", proposed=True)]))
 
 
-def test_group_mixing_proposed_and_not_is_rejected():
+def test_duplicate_finding_ids_are_rejected():
     resilience = read_resilience(res([finding(SVC, "unavailable", "gap")]))
-    dup = copy.deepcopy(resilience["findings"][0])
-    dup["proposed"], dup["proposed_reason"] = True, "because"
-    resilience["findings"].append(dup)
-    with pytest.raises(ChaosError, match="proposed"):
+    resilience["findings"].append(copy.deepcopy(resilience["findings"][0]))
+    with pytest.raises(ChaosError, match="duplicate finding id"):
         build_plan(resilience, read_synthesis(synthesis_doc()), None, None, load_methods())
+
+
+@pytest.mark.parametrize(
+    "dependency_id, category",
+    [
+        ("package:libpq-16", "service"),
+        ("package:libpq-16", "package"),
+        ("network:x", "service"),
+        ("bogus:x", "service"),
+    ],
+)
+def test_finding_whose_dependency_prefix_is_not_its_category_is_rejected(dependency_id, category):
+    resilience = read_resilience(res([finding(SVC, "unavailable", "gap")]))
+    resilience["findings"][0].update(dependency_id=dependency_id, category=category)
+    resilience["findings"][0]["id"] = f"{dependency_id}/unavailable"
+    with pytest.raises(ChaosError, match=dependency_id.split(":")[0]):
+        build_plan(resilience, read_synthesis(synthesis_doc()), None, None, load_methods())
+
+
+@pytest.mark.parametrize(
+    "bad", [None, 3, ("replica_lag",), {"replica_lag"}, {"replica_lag": 1}, "replica_lag", b"x", [1], [None], [["x"]]]
+)
+def test_accept_proposed_must_be_a_list_of_strings(bad):
+    with pytest.raises(ChaosError, match="accept_proposed"):
+        plan(accept=bad)
+
+
+def test_accept_proposed_one_shot_generator_is_rejected_not_dropped():
+    with pytest.raises(ChaosError, match="accept_proposed"):
+        plan(accept=(n for n in ["replica_lag"]))
+
+
+def test_accepted_name_whose_only_finding_is_in_an_unavailable_category_is_recorded_without_a_scenario():
+    findings = [finding(NET, "replica_lag", "gap", category="network", proposed=True)]
+    doc = plan(res(findings, network="failed"), accept=["replica_lag"])
+    assert doc["inputs"]["accepted_proposed"] == ["replica_lag"]
+    assert doc["scenarios"] == [] and doc["skipped_proposed"] == []
+
+
+def test_not_reached_and_unresolved_links_are_kept_as_exposed_journeys():
+    synthesis = synthesis_doc()
+    add_dependency(synthesis, "service", "service:a", "a", ["a.yml:3"])
+    exposure = exposure_with(
+        [("J1", "Checkout", "critical"), ("J2", "Browse", "low")],
+        [("J1", "service:a", "not_reached"), ("J2", "service:a", "unresolved")],
+    )
+    doc = plan(res([finding("service:a", "unavailable", "gap")]), synthesis, exposure)
+    sc = doc["scenarios"][0]
+    assert sc["exposure_basis"] == "links"
+    assert [(j["journey_id"], j["link_status"]) for j in sc["exposed_journeys"]] == [
+        ("J1", "not_reached"),
+        ("J2", "unresolved"),
+    ]
+    assert sc["priority"]["criticality"] == "critical"
+    assert "only possible" in sc["priority"]["rationale"]
+    assert "possibly exposed to every journey" not in sc["priority"]["rationale"]
+    assert sc["verify_steps"][1] == "Run each exposed journey and confirm it succeeds."
+
+
+def test_conventions_and_confidence_are_copied_into_the_scenario():
+    conv = {"description": "Metrics use the app_ prefix", "evidence": "m.go:3"}
+    signal = {"kind": "metric", "description": "m", "conventions": [conv]}
+    found = finding(SVC, "unavailable", "gap", signals=[signal])
+    found["confidence"] = "low"
+    sc = scenario(plan(res([found])), f"{SVC}/unavailable")
+    assert sc["expected_signals"][0]["conventions"] == [conv]
+    assert sc["findings"] == [{"id": f"{SVC}/unavailable", "status": "gap", "confidence": "low"}]
+
+
+def test_resilience_assumption_scenario_ids_are_limited_to_generated_scenarios():
+    doc = res()
+    doc["assumptions"].append(
+        {
+            "claim": "Ghost claim",
+            "why_unconfirmed": "none",
+            "finding_ids": [f"{SVC}/replica_lag", "service:ghost/unavailable", f"{SVC}/unavailable"],
+        }
+    )
+    carried = next(a for a in plan(doc)["assumptions"] if a["claim"] == "Ghost claim")
+    assert carried["scenario_ids"] == [f"{SVC}/unavailable"]
 
 
 @pytest.mark.parametrize(
@@ -163,18 +243,6 @@ def test_basis_for_rejects_unknown_status():
     with pytest.raises(ChaosError, match="bogus"):
         basis_for("bogus")
     assert [basis_for(s) for s in STATUSES] == ["current", "current", "current", "target"]
-
-
-def test_two_findings_for_one_pair_roll_up_into_one_scenario():
-    resilience = read_resilience(res([finding(SVC, "unavailable", "covered", handling=[("fallback", "a.go:5")])]))
-    dup = copy.deepcopy(resilience["findings"][0])
-    dup["status"] = "gap"
-    resilience["findings"].append(dup)
-    doc = build_plan(resilience, read_synthesis(synthesis_doc()), None, None, load_methods())
-    assert len(doc["scenarios"]) == 1
-    sc = doc["scenarios"][0]
-    assert len(sc["findings"]) == 2
-    assert sc["status"] == "gap"
 
 
 def test_basis_meaning_is_pinned_through_generation():
@@ -355,7 +423,10 @@ def test_criticality_orders_before_status():
 def test_unproven_links_never_rank_lower(link_status):
     doc = two_services(link_status=link_status)
     assert [s["id"] for s in doc["scenarios"]] == ["service:a/unavailable", "service:b/unavailable"]
-    assert scenario(doc, "service:a/unavailable")["priority"]["criticality"] == "critical"
+    sc = scenario(doc, "service:a/unavailable")
+    assert sc["priority"]["criticality"] == "critical"
+    assert sc["exposure_basis"] == "links"
+    assert [(j["journey_id"], j["link_status"]) for j in sc["exposed_journeys"]] == [("J1", link_status)]
 
 
 def test_proven_reachable_ranks_before_only_possible_at_the_same_criticality():
@@ -535,9 +606,7 @@ def test_resilience_assumptions_are_carried_onto_scenarios():
     carried = next(a for a in doc["assumptions"] if "ConnectTimeout" in a["claim"])
     assert carried["scenario_ids"] == [f"{NET}/high_latency"]
     other = next(a for a in doc["assumptions"] if a["claim"].startswith("Nothing handles"))
-    assert other["scenario_ids"] == [f"{NET}/low_throughput", f"{NET}/unreachable", f"{NET}/unresolvable"] or sorted(
-        other["scenario_ids"]
-    ) == sorted([f"{NET}/low_throughput", f"{NET}/unreachable", f"{NET}/unresolvable"])
+    assert other["scenario_ids"] == sorted([f"{NET}/low_throughput", f"{NET}/unreachable", f"{NET}/unresolvable"])
 
 
 def test_generation_is_deterministic_and_does_not_mutate_inputs():
