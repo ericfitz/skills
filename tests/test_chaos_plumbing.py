@@ -191,16 +191,22 @@ def test_destination_rejects_relative_target(tmp_path):
 
 def test_destination_rejects_bad_suffix_missing_parent_directory_and_input_collision(tmp_path):
     repo = _repo(tmp_path)
-    with pytest.raises(ChaosError, match=r"\.json"):
-        _dest(tmp_path / "plan.txt", repo)
-    with pytest.raises(ChaosError, match="parent directory"):
-        _dest(tmp_path / "nope" / "plan.json", repo)
-    with pytest.raises(ChaosError, match="directory"):
-        _dest(_make_dir(tmp_path / "d.json"), repo)
+
+    def message(out, **kwargs) -> str:
+        with pytest.raises(ChaosError) as caught:
+            _dest(out, repo, **kwargs)
+        assert "NUL" not in str(caught.value)  # never re-wrapped as an invalid-character error
+        return str(caught.value)
+
+    bad = tmp_path / "plan.txt"
+    assert message(bad).startswith(f"{bad}: output must end in .json")
+    missing = tmp_path / "nope" / "plan.json"
+    assert message(missing).startswith(f"{missing}: parent directory does not exist")
+    folder = _make_dir(tmp_path / "d.json")
+    assert message(folder).startswith(f"{folder}: is a directory")
     source = tmp_path / "in.json"
     source.write_text("{}", encoding="utf-8")
-    with pytest.raises(ChaosError, match="input"):
-        _dest(source, repo, inputs=[source])
+    assert message(source, inputs=[source]).startswith(f"{source}: output would overwrite input {source}")
 
 
 def _make_dir(path):

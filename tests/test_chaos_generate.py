@@ -628,3 +628,20 @@ def test_generated_plan_matches_the_schema():
     assert validate(plan(), load_schema()) == []
     assert validate(plan(exposure=None, profile=None, accept=["replica_lag"]), load_schema()) == []
     assert validate(two_services(), load_schema()) == []
+
+
+@pytest.mark.parametrize("state", ["not-applicable"])
+def test_a_finding_in_a_not_applicable_category_is_a_named_input_error(state):
+    doc = res(service=state)
+    with pytest.raises(ChaosError) as caught:
+        plan(doc)
+    message = str(caught.value)
+    assert message.startswith("resilience: finding 'service:postgres-primary/")
+    assert "'service'" in message and repr(state) in message
+    assert "internal error" not in message
+
+
+@pytest.mark.parametrize("state", ["failed", "not-run"])
+def test_a_finding_in_a_failed_or_not_run_category_still_yields_no_scenario(state):
+    built = plan(res(service=state))
+    assert all(not s["id"].startswith("service:") for s in built["scenarios"])

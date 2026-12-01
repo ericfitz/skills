@@ -723,3 +723,15 @@ def test_ref_mismatch_names_both_64_char_commits_in_full():
     with pytest.raises(ChaosError) as caught:
         require_same_analysis(res, syn, None)
     assert f"commit {one!r} vs synthesis commit {two!r}" in str(caught.value)
+
+
+@pytest.mark.parametrize("target", ["/a/../b", "/a/./b", "/a/b/..", "/./a"])
+@pytest.mark.parametrize(
+    "reader, doc",
+    [(read_resilience, resilience_doc), (read_synthesis, synthesis_doc), (read_exposure, exposure_doc)],
+)
+def test_readers_reject_a_non_normalized_target(reader, doc, target):
+    document = doc()
+    document["target"] = target
+    with pytest.raises(ChaosError, match=r"\$\.target: must be a normalized path"):
+        reader(document)

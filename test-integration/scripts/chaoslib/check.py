@@ -6,7 +6,7 @@ Runs on the generator's output and on any hand-edited plan. Pure: no file access
 import os
 
 from chaoslib.generate import CONTRACT_VERSION, rollup, sort_key
-from chaoslib.inputs import CRITICALITIES, is_file_line
+from chaoslib.inputs import CRITICALITIES, has_dot_segments, is_file_line
 from chaoslib.methods import methods_for
 from chaoslib.protocol import RUN_PROTOCOL
 from chaoslib.schema import load_schema, validate
@@ -32,7 +32,8 @@ class _Errors:
         self.lines: list[str] = []
 
     def add(self, owner: str, rule: str, path: str, detail: str) -> None:
-        self.lines.append(f"{_show(owner) if owner != '$' else '$'}: {rule}: {path}: {detail}")
+        who = owner if owner == "$" else repr(owner)  # named in full, on one line
+        self.lines.append(f"{who}: {rule}: {path}: {detail}")
 
 
 def _check_top(plan: dict, scenarios: list[dict], table: dict, out: _Errors) -> None:
@@ -42,6 +43,8 @@ def _check_top(plan: dict, scenarios: list[dict], table: dict, out: _Errors) -> 
         )
     if not plan["target"] or not os.path.isabs(plan["target"]):
         out.add("$", "target", "$.target", f"must be an absolute path, got {_show(plan['target'])}")
+    elif has_dot_segments(plan["target"]):
+        out.add("$", "target", "$.target", f"must be normalized, without '.' or '..' segments: {_show(plan['target'])}")
     protocol = plan["run_protocol"]  # the schema fixes its length at six
     for i, (step, expected) in enumerate(zip(protocol, RUN_PROTOCOL, strict=False)):
         if step != expected:
@@ -427,4 +430,4 @@ def check_plan(plan: object, table: dict) -> list[str]:
     except RecursionError:
         return ["$: schema: the document is nested too deeply to check"]
     except Exception as exc:
-        return [f"$: check: the checker could not process this document ({type(exc).__name__}: {str(exc)[:80]})"]
+        return [f"$: check: the checker could not process this document ({type(exc).__name__}: {str(exc)[:80]!r})"]

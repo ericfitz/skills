@@ -796,7 +796,8 @@ def test_check_plan_survives_hostile_values_inside_a_schema_valid_plan():
     plan["scenarios"][0]["id"] = "x" * 10000 + "\n" + "\u0000"
     errors = check_plan(plan, load_methods())
     assert errors and all("\n" not in line for line in errors)
-    assert max(len(line) for line in errors) < 1000
+    hostile = plan["scenarios"][0]["id"]
+    assert all(repr(hostile) in line for line in errors if line.startswith("'x"))  # named in full, escaped
 
 
 def test_checker_does_not_mutate_its_input():
@@ -850,3 +851,155 @@ def test_variants_cover_what_the_published_inputs_cannot_produce():
     target = next(s for s in scenarios if s["expected_signals"])
     target["result"] = _result("fail", [(0, False)])
     assert check_plan(plan, load_methods()) == []
+
+
+def test_a_long_scenario_id_is_named_in_full_on_the_line():
+    plan = base()
+    long_id = "service:" + "a" * 120 + "/unavailable"
+    scenario = _gap(plan)
+    scenario["id"] = long_id
+    errors = check_plan(plan, load_methods())
+    assert any(line.startswith(repr(long_id) + ": id: ") for line in errors)
+
+
+def test_the_catch_all_line_has_no_newline(monkeypatch):
+    import chaoslib.check as module
+
+    def boom(*_):
+        raise ValueError("first\nsecond")
+
+    monkeypatch.setattr(module, "_rules", boom)
+    errors = check_plan(base(), load_methods())
+    assert len(errors) == 1 and "\n" not in errors[0] and errors[0].startswith("$: check: ")
+
+
+def test_a_not_applicable_category_cannot_hold_a_scenario():
+    plan = base()
+    plan["coverage"]["categories"]["network"]["status"] = "not-applicable"
+    errors = check_plan(plan, load_methods())
+    assert any(": category: " in e and "coverage not-applicable" in e for e in errors), errors
+
+
+@pytest.mark.parametrize("target", ["/a/../b", "/a/./b"])
+def test_a_non_normalized_target_is_a_named_violation(target):
+    plan = base()
+    plan["target"] = target
+    assert any(": target: $.target: must be normalized" in e for e in check_plan(plan, load_methods()))
+
+
+def test_rank_above_its_position_is_named():
+    plan = base()
+    plan["scenarios"][1]["priority"]["rank"] = 5
+    assert any(".rank: must be 2 (its position), got 5" in e for e in check_plan(plan, load_methods()))
+
+
+def test_wrong_rank_on_the_first_scenario_is_named():
+    plan = base()
+    plan["scenarios"][0]["priority"]["rank"] = 7
+    assert any(
+        "$.scenarios[0].priority.rank: must be 1 (its position), got 7" in e for e in check_plan(plan, load_methods())
+    )
+
+
+def test_signal_index_equal_to_the_signal_count_is_out_of_range():
+    plan = base()
+    scenario = _covered(plan)
+    count = len(scenario["expected_signals"])
+    scenario["result"] = _result("fail", [(count, True)])
+    assert any("outside expected_signals" in e for e in check_plan(plan, load_methods()))
+    scenario["result"] = _result("fail", [(count - 1, True)])
+    assert check_plan(plan, load_methods()) == []
+
+
+def test_two_primaries_are_named_by_the_primary_rule_itself():
+    plan = base()
+    m_two_primaries(plan)
+    assert any("needs exactly one primary target, got 2" in e for e in check_plan(plan, load_methods()))
+    plan = base()
+    m_no_primary(plan)
+    assert any("needs exactly one primary target, got 0" in e for e in check_plan(plan, load_methods()))
+
+
+def test_an_unresolved_target_that_is_not_last_still_needs_an_assumption():
+    plan = base()
+    scenario = _covered(plan)
+    extra = copy.deepcopy(next(t for t in scenario["targets"] if not t["unresolved"]))
+    extra.update(role="related", id="service:zzz-resolved")
+    scenario["targets"].append(extra)
+    assert not scenario["targets"][-1]["unresolved"] and any(t["unresolved"] for t in scenario["targets"][:-1])
+    for item in plan["assumptions"]:
+        item["scenario_ids"] = [s for s in item["scenario_ids"] if s != scenario["id"]]
+    assert any(
+        "has an unresolved target but no assumption names this scenario" in e for e in check_plan(plan, load_methods())
+    )
+
+
+def _mixed_plan():
+    resilience = resilience_doc()
+    resilience["findings"] = [finding(SVC, "authentication_failed", "gap", signals=[("log", "a log line")])]
+    resilience["assumptions"] = []
+    return make(resilience)
+
+
+def test_mixed_reversible_and_irreversible_methods_are_not_all_irreversible():
+    plan = _mixed_plan()
+    methods = plan["scenarios"][0]["injection_methods"]
+    assert any(m["reversible"] for m in methods) and any(not m["reversible"] for m in methods)
+    assert plan["scenarios"][0]["all_methods_irreversible"] is False
+    assert check_plan(plan, load_methods()) == []
+    plan["scenarios"][0]["all_methods_irreversible"] = True
+    assert any(".all_methods_irreversible: must be true exactly when" in e for e in check_plan(plan, load_methods()))
+
+
+def test_a_covered_scenario_with_mixed_signal_sources_is_valid():
+    plan = base()
+    scenario = _covered(plan)
+    extra = copy.deepcopy(scenario["expected_signals"][0])
+    extra.update(source="remediation", evidence=None)
+    scenario["expected_signals"].append(extra)
+    assert {s["source"] for s in scenario["expected_signals"]} == {"handling", "remediation"}
+    assert check_plan(plan, load_methods()) == []
+
+
+def test_a_scenario_wrongly_gap_is_named():
+    plan = base()
+    scenario = _covered(plan)
+    scenario["status"] = "gap"
+    assert any(
+        ".status: must be the worst finding status covered, got gap" in e for e in check_plan(plan, load_methods())
+    )
+
+
+def test_whitespace_only_reason_for_unavailable_ordering_is_rejected():
+    plan = base()
+    m_unavailable_with_journeys(plan)
+    plan["journeys"] = []
+    plan["journey_ordering"]["reason"] = "   "
+    for scenario in plan["scenarios"]:
+        scenario.update(exposure_basis="no_exposure_input", exposed_journeys=[])
+        scenario["priority"]["criticality"] = None
+    assert any("$.journey_ordering.reason: must say why" in e for e in check_plan(plan, load_methods()))
+
+
+def test_empty_string_profile_fields_are_rejected_when_not_supplied():
+    plan = base()
+    plan["environment_profile"] = {"supplied": False, "name": "", "cloud": "", "addressing": [], "do_not_touch": []}
+    errors = check_plan(plan, load_methods())
+    assert any("environment_profile.name: must be null" in e for e in errors)
+    assert any("environment_profile.cloud: must be null" in e for e in errors)
+
+
+def test_dependency_id_prefix_case_matters():
+    plan = base()
+    scenario = _gap(plan)
+    scenario["dependency_id"] = "Network:postgres-5432"
+    scenario["id"] = "Network:postgres-5432/unreachable"
+    errors = check_plan(plan, load_methods())
+    assert any(": category: " in e and "dependency id prefix 'Network'" in e for e in errors)
+
+
+def test_remediation_signal_with_empty_string_evidence_is_rejected():
+    plan = base()
+    signal = next(s for s in _gap(plan)["expected_signals"] if s["source"] == "remediation")
+    signal["evidence"] = ""
+    assert any("a remediation signal has no evidence" in e for e in check_plan(plan, load_methods()))

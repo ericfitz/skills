@@ -310,6 +310,13 @@ def build_plan(
     # Validated against every finding, before the category filter: a name whose only finding sits in a failed or
     # not-run category is recorded in inputs.accepted_proposed but yields no scenario (the category limitation applies).
     accepted = _check_accept(accept_proposed, table, resilience["findings"])
+    for found in resilience["findings"]:
+        state = resilience["categories"][found["category"]]
+        if state not in _UNAVAILABLE_STATES and state != "discovered":
+            raise ChaosError(
+                f"resilience: finding {_quote(found['id'])}: category {_quote(found['category'])} has coverage "
+                f"state {_quote(state)}, yet it has a finding; the resilience contract is inconsistent"
+            )
     findings = [f for f in resilience["findings"] if resilience["categories"][f["category"]] not in _UNAVAILABLE_STATES]
     scenarios, skipped = [], []
     for found in sorted(findings, key=lambda f: f["id"]):

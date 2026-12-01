@@ -173,14 +173,21 @@ def test_out_must_not_overwrite_an_input(tmp_path):
     paths = inputs(tmp_path)
     before = paths["resilience"].read_bytes()
     message = assert_json_error(generate(paths, paths["resilience"], "--force"))
-    assert "overwrite input" in message
+    assert message.startswith(f"{paths['resilience'].resolve()}: output would overwrite input")
+    assert "NUL" not in message
     assert paths["resilience"].read_bytes() == before
 
 
 def test_out_must_be_json_and_parent_must_exist(tmp_path):
     paths = inputs(tmp_path)
-    assert_json_error(generate(paths, outdir(tmp_path) / "plan.txt"))
-    assert_json_error(generate(paths, tmp_path / "missing" / "plan.json"))
+    bad = outdir(tmp_path) / "plan.txt"
+    message = assert_json_error(generate(paths, bad))
+    assert message.startswith(f"{bad}: output must end in .json") and "NUL" not in message
+    missing = tmp_path / "missing" / "plan.json"
+    message = assert_json_error(generate(paths, missing))
+    assert message.startswith(f"{missing}: parent directory does not exist") and "NUL" not in message
+    message = assert_json_error(generate(paths, outdir(tmp_path)))
+    assert "NUL" not in message and "output must end in .json" in message
     assert not list(tmp_path.rglob("*.tmp"))
 
 
@@ -470,3 +477,26 @@ def test_example_is_the_generator_output(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert out.read_bytes() == PLAN_EXAMPLE.read_bytes()
     assert run("check", PLAN_EXAMPLE).returncode == 0
+
+
+def test_a_finding_in_a_not_applicable_category_is_a_named_input_error(tmp_path):
+    paths = inputs(tmp_path)
+    doc = json.loads(paths["resilience"].read_text(encoding="utf-8"))
+    doc["coverage"]["categories"]["service"] = {"status": "not-applicable", "confidence": None}
+    paths["resilience"].write_text(json.dumps(doc), encoding="utf-8")
+    out = outdir(tmp_path) / "plan.json"
+    message = assert_json_error(generate(paths, out))
+    assert "internal error" not in message
+    assert "service:postgres-primary/" in message
+    assert "'service'" in message and "'not-applicable'" in message
+    assert not out.exists()
+
+
+def test_a_non_normalized_target_is_an_input_error(tmp_path):
+    paths = inputs(tmp_path, target="/a/../b")
+    message = assert_json_error(generate(paths, outdir(tmp_path) / "plan.json"))
+    assert "internal error" not in message and "normalized" in message
+
+
+def test_the_script_is_executable():
+    assert SCRIPT.stat().st_mode & 0o111 == 0o111

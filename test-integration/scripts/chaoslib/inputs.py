@@ -44,6 +44,11 @@ _DESCRIPTOR_FIELDS = {
 _PROFILE_KEYS = ("name", "cloud", "addressing", "do_not_touch")
 
 
+def has_dot_segments(path: str) -> bool:
+    """True when an absolute path contains a '.' or '..' segment (it is not normalized)."""
+    return any(part in (".", "..") for part in path.split("/"))
+
+
 def is_file_line(value: object) -> bool:
     """True for 'path:line' with a non-empty path and a positive integer line."""
     if not isinstance(value, str):
@@ -115,6 +120,8 @@ class _Reader:
         target = self.string(self.required(doc, "target", "$"), "$.target", nonempty=True)
         if not os.path.isabs(target):
             raise self.fail("$.target", f"must be an absolute path, got {_ident(target)}")
+        if has_dot_segments(target):
+            raise self.fail("$.target", f"must be a normalized path without '.' or '..' segments, got {_ident(target)}")
         return {"contract_version": version, "target": target, "ref": self.ref(doc.get("ref"))}
 
     def ref(self, value: object) -> dict | None:

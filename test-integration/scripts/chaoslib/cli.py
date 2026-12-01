@@ -96,6 +96,8 @@ def destination(out: Path, *, suffixes: tuple[str, ...], target: str, inputs: li
                 if ancestor.exists() and os.path.samefile(ancestor, target_resolved):
                     inside = True
                     break
+    except ChaosError:
+        raise
     except ValueError as exc:
         raise ChaosError(f"{out}: path contains an invalid character such as NUL ({exc})") from exc
     if inside:
