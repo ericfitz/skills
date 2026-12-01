@@ -1,15 +1,17 @@
 """Pure, self-contained HTML presentation of approved saved profile artifacts."""
 
-import base64
-import hashlib
 import json
 import math
-from html import escape
 
-from .assets import SCRIPT, STYLE
+from .html import MISSING as _MISSING
+from .html import details as _details
+from .html import e as _e
+from .html import label as _label
+from .html import plain as _plain
+from .html import value as _value
 from .inputs import Artifact, ProfileBundle
+from .page import render_page
 
-_MISSING = object()
 _SECTIONS = (
     ("overview", "Overview"),
     ("stack", "Stack and build"),
@@ -19,10 +21,6 @@ _SECTIONS = (
     ("gaps", "Gaps and assumptions"),
     ("evidence", "Evidence and supplied artifacts"),
 )
-
-
-def _e(value: object) -> str:
-    return escape(str(value), quote=True).replace("\r", "&#13;")
 
 
 def _name(value: object) -> str | None:
@@ -65,51 +63,8 @@ def _software_name(bundle: ProfileBundle) -> str:
     return "Unknown software"
 
 
-def _label(key: str) -> str:
-    return key.replace("_", " ").capitalize()
-
-
 def _pointer(*parts: object) -> str:
     return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in parts)
-
-
-def _plain(value: object, limit: int = 170) -> str:
-    if value is _MISSING:
-        return "not supplied"
-    if value is None:
-        return "null (recorded)"
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, list):
-        text = ", ".join(_plain(item) for item in value) if value else "none recorded"
-    elif isinstance(value, dict):
-        text = json.dumps(value, ensure_ascii=False)
-    else:
-        text = str(value)
-    return text if len(text) <= limit else text[: limit - 1] + "…"
-
-
-def _value(value: object) -> str:
-    if value is _MISSING:
-        return '<span class="muted">not supplied</span>'
-    if value is None:
-        return '<span class="muted">null (recorded)</span>'
-    if isinstance(value, dict):
-        if not value:
-            return '<span class="muted">empty object (recorded)</span>'
-        return "<dl>" + "".join(f"<dt>{_e(_label(k))}</dt><dd>{_value(v)}</dd>" for k, v in value.items()) + "</dl>"
-    if isinstance(value, list):
-        if not value:
-            return '<span class="muted">none recorded</span>'
-        return "<ul>" + "".join(f"<li>{_value(item)}</li>" for item in value) + "</ul>"
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    return _e(value)
-
-
-def _details(summary: str, body: str, identifier: str | None = None) -> str:
-    attribute = f' id="{identifier}"' if identifier else ""
-    return f'<details{attribute}><summary>{summary}</summary><div class="detail-body">{body}</div></details>'
 
 
 class _Report:
@@ -636,32 +591,16 @@ def render_report(bundle: ProfileBundle, title: str | None = None) -> str:
     report = _Report(bundle)
     bodies = [report.overview(), report.stack(), report.docs(), report.journeys(), report.deployment(), report.gaps()]
     bodies.append(report.evidence())
-    sections = "".join(
-        f'<section id="{key}" aria-labelledby="heading-{key}"><h2 id="heading-{key}">{heading}</h2>{body}</section>'
-        for (key, heading), body in zip(_SECTIONS, bodies, strict=True)
-    )
-    navigation = "".join(f'<a href="#{key}">{heading}</a>' for key, heading in _SECTIONS)
     heading = title if title is not None else f"Automated Profile of {_software_name(bundle)}"
-    style_hash = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
-    script_hash = base64.b64encode(hashlib.sha256(SCRIPT.encode()).digest()).decode()
-    csp = (
-        f"default-src 'none'; style-src 'sha256-{style_hash}'; script-src 'sha256-{script_hash}'; "
-        "connect-src 'none'; img-src 'none'; object-src 'none'; frame-src 'none'; "
-        "base-uri 'none'; form-action 'none'"
-    )
-    return (
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f'<meta http-equiv="Content-Security-Policy" content="{_e(csp)}">'
-        f"<title>{_e(heading)}</title><style>{STYLE}</style></head><body>"
-        '<a class="skip" href="#main">Skip to report</a>'
-        f'<header><div class="eyebrow">Saved artifact profile</div><h1>{_e(heading)}</h1>'
-        "<p>A readable map of the recorded stack, documentary obligations, "
-        "candidate journeys and declared deployment.</p>"
-        "<p>Evidence stays in this file. Discovery and runtime verification were not performed by this renderer.</p>"
-        f'<nav aria-label="Report sections">{navigation}</nav></header>'
-        f'<main id="main">{sections}</main>'
-        "<footer>Offline, self-contained report · Supplied evidence only · Expand details for complete recorded values "
-        "and source attribution.</footer>"
-        f"<script>{SCRIPT}</script></body></html>"
+    return render_page(
+        title=heading,
+        eyebrow="Saved artifact profile",
+        intro=[
+            "A readable map of the recorded stack, documentary obligations, "
+            "candidate journeys and declared deployment.",
+            "Evidence stays in this file. Discovery and runtime verification were not performed by this renderer.",
+        ],
+        sections=[(key, name, body) for (key, name), body in zip(_SECTIONS, bodies, strict=True)],
+        footer="Offline, self-contained report · Supplied evidence only · Expand details for complete recorded values "
+        "and source attribution.",
     )

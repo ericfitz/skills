@@ -35,7 +35,7 @@ def _reject_json_constant(value: str) -> None:
     raise ValueError(f"nonstandard numeric constant {value!r}")
 
 
-def _read_artifact(path: Path, media_type: str) -> Artifact:
+def read_artifact(path: Path, media_type: str) -> Artifact:
     try:
         resolved = path.resolve()
         raw = resolved.read_bytes()
@@ -52,6 +52,9 @@ def _read_artifact(path: Path, media_type: str) -> Artifact:
         except (ValueError, RecursionError) as exc:
             raise ReportInputError(f"{path}: invalid JSON: {exc}") from exc
     return Artifact(path.name, resolved, hashlib.sha256(raw).hexdigest(), media_type, text, data)
+
+
+_read_artifact = read_artifact
 
 
 def _matches_type(value: object, kind: str) -> bool:
@@ -138,8 +141,8 @@ def load_profile(artifact_dir: Path, support_paths: list[Path] | None = None) ->
     """Read four saved contracts and only the explicitly supplied support files."""
     contracts = {}
     for name in _CONTRACT_NAMES:
-        artifact = _read_artifact(artifact_dir / f"{name}.json", "application/json")
-        schema = _read_artifact(_SCHEMAS / f"{name}.schema.json", "application/json").data
+        artifact = read_artifact(artifact_dir / f"{name}.json", "application/json")
+        schema = read_artifact(_SCHEMAS / f"{name}.schema.json", "application/json").data
         _validate(artifact.data, schema, artifact.name)
         if artifact.data["contract_version"] != "1.0.0":
             raise ReportInputError(
@@ -152,5 +155,5 @@ def load_profile(artifact_dir: Path, support_paths: list[Path] | None = None) ->
         media_type = _SUPPORT_MEDIA_TYPES.get(path.suffix.lower())
         if media_type is None:
             raise ReportInputError(f"{path}: unsupported support format; expected .json, .txt or .md")
-        support.append(_read_artifact(path, media_type))
+        support.append(read_artifact(path, media_type))
     return ProfileBundle(contracts, support, _reference_diagnostics(contracts))

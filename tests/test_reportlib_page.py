@@ -1,0 +1,82 @@
+"""The shared report page shell and HTML helpers, plus a byte-identity pin on the profile report."""
+
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "discover" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+from reportlib.assets import STYLE
+from reportlib.inputs import Artifact, ProfileBundle
+from reportlib.render import render_report
+
+PINNED_PROFILE_SHA256 = "163dc13fffb1cf8531a6a963c07ed3b5b477755e10f2f430242ac4e06a21fecd"
+
+
+def _artifact(name, data):
+    text = json.dumps(data, ensure_ascii=False, indent=2)
+    return Artifact(
+        name, Path("/synthetic") / name, hashlib.sha256(text.encode()).hexdigest(), "application/json", text, data
+    )
+
+
+def _example_bundle():
+    directory = SCRIPTS.parent / "references" / "contracts" / "examples"
+    contracts = {}
+    for name in ("stack", "docs", "journeys", "topology"):
+        data = json.loads((directory / f"{name}.example.json").read_text())
+        contracts[name] = _artifact(f"{name}.json", data)
+    return ProfileBundle(contracts, [], [])
+
+
+def _page(**overrides):
+    from reportlib.page import render_page
+
+    args = {
+        "title": "T",
+        "eyebrow": "Eye",
+        "intro": ["one", "two"],
+        "sections": [("a", "Alpha", "<p>A</p>"), ("b", "Beta", "<p>B</p>")],
+        "footer": "foot",
+    }
+    args.update(overrides)
+    return render_page(**args)
+
+
+def test_profile_report_bytes_are_unchanged():
+    digest = hashlib.sha256(render_report(_example_bundle()).encode()).hexdigest()
+    assert digest == PINNED_PROFILE_SHA256
+
+
+def test_render_page_shell():
+    page = _page()
+    assert page.startswith("<!doctype html>")
+    assert page.count("<title>") == 1
+    assert '<main id="main">' in page
+    for key in ("a", "b"):
+        assert f'<section id="{key}"' in page
+        assert f'<a href="#{key}">' in page
+
+
+def test_csp_hashes_follow_the_style_passed():
+    default = _page()
+    custom = _page(style=STYLE + ".x{}")
+    pattern = r"style-src &#x27;sha256-([^&]+)&#x27;"
+    assert re.search(pattern, default).group(1) != re.search(pattern, custom).group(1)
+    assert f"<style>{STYLE}.x{{}}</style>" in custom
+
+
+def test_title_and_intro_are_escaped():
+    page = _page(title="<b>t</b>", intro=["<script>x</script>"])
+    assert "<b>t</b>" not in page
+    assert "&lt;b&gt;t&lt;/b&gt;" in page
+    assert "<p>&lt;script&gt;x&lt;/script&gt;</p>" in page
+
+
+def test_helpers_are_public():
+    from reportlib.html import details, e
+
+    assert e("<") == "&lt;"
+    assert details("s", "b", "i") == '<details id="i"><summary>s</summary><div class="detail-body">b</div></details>'
