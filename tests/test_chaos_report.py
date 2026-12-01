@@ -201,7 +201,7 @@ def test_banner_says_unproven_exposure_is_never_safe(plan):
 
 def test_banner_counts_unresolved_targets_skipped_and_assumptions(plan):
     banner = doc_of(plan).banner
-    assert "4 unresolved targets" in banner
+    assert "1 distinct unresolved target (in 4 scenarios)" in banner
     assert "1 proposed finding skipped" in banner
     assert "6 assumptions recorded" in banner
 
@@ -487,10 +487,25 @@ def test_hostile_enum_values_are_rejected_not_rendered():
             render_plan(mutated)
 
 
-def test_hostile_values_in_every_string_leaf_never_reach_attributes():
-    plan = mutate(saturated_plan(), _schema(), "$", lambda p, old: marker(1), enums=True)
-    with pytest.raises(ValueError):
-        render_plan(plan)
+def evil(n):
+    return f'"><x-evil a=b onclick=evil{n}>#{n}'
+
+
+def test_hostile_free_text_never_reaches_an_attribute_or_creates_an_element():
+    seen = []
+
+    def visit(path, old):
+        seen.append(path)
+        return evil(len(seen) - 1)
+
+    plan = mutate(saturated_plan(), _schema(), "$", visit, enums=False)
+    document = Document(render_plan(plan, evil(999)))
+    assert len(seen) >= 40
+    text = document.root.text
+    assert [p for n, p in enumerate(seen) if evil(n) not in text] == []
+    assert document.root.all("x-evil") == []
+    for element in document.root.all():
+        assert not any("evil" in value for value in element.attrs.values() if value), element.tag
 
 
 @pytest.mark.parametrize(
@@ -689,3 +704,248 @@ def test_cli_more_hostile_plans_are_one_json_error(tmp_path, content):
 
 def test_cli_directory_as_plan_is_one_json_error(tmp_path):
     error_of(run(tmp_path, "--out", tmp_path / "r.html"))
+
+
+# ---- meaning of the values shown ----------------------------------------------------------------------------
+
+
+def rows(document):
+    """scenario id -> its <details> element, in page order."""
+    section = document.section("scenarios")
+    return {d.with_class("sid")[0].text: d for d in section.all("details")}
+
+
+def row_text(row, cls):
+    return [el.text for el in row.with_class(cls)]
+
+
+def test_tiles_count_status_with_unequal_numbers_in_spec_order(plan):
+    for sc, status in zip(
+        plan["scenarios"], ["gap"] * 4 + ["partial"] * 2 + ["not_assessable", "covered"], strict=False
+    ):
+        sc["status"] = status
+    document = doc_of(plan)
+    labels = [t.with_class("label")[0].text for t in document.root.with_class("tile")]
+    assert labels == ["Gap", "Partial", "Not assessable", "Covered"]
+    assert tiles(document) == {"Gap": "4", "Partial": "2", "Not assessable": "1", "Covered": "1"}
+
+
+def test_tiles_count_accepted_proposed_scenarios_and_say_so(plan):
+    plan["scenarios"][0]["proposed"] = True
+    document = doc_of(plan)
+    assert sum(int(v) for v in tiles(document).values()) == 8
+    caption = document.section("summary").with_class("tile-caption")[0].text
+    assert "including accepted proposed modes" in caption and "not scenarios" in caption
+
+
+def test_sections_are_in_the_fixed_order(plan):
+    ids = [s.attrs["id"] for s in doc_of(plan).root.all("section")]
+    assert ids == ["summary", "scenarios", "protocol", "proposed", "assumptions"]
+
+
+def test_scenario_summary_shows_the_right_rank_and_status_label(plan):
+    statuses = ["gap", "partial", "covered", "not_assessable"]
+    for index, status in enumerate(statuses):
+        plan["scenarios"][index]["status"] = status
+        plan["scenarios"][index]["priority"]["rank"] = 10 + index
+    found = rows(doc_of(plan))
+    ids = [s["id"] for s in plan["scenarios"]]
+    expected = [
+        ("#10", "Gap", "bad"),
+        ("#11", "Partial", "warn"),
+        ("#12", "Covered", "ok"),
+        ("#13", "Not assessable", "muted"),
+    ]
+    for sid, (rank, label, css) in zip(ids, expected, strict=False):
+        row = found[sid]
+        assert row_text(row, "rank") == [rank]
+        assert row_text(row, "status") == [label]
+        assert css in row.with_class("status")[0].attrs["class"].split()
+
+
+def test_findings_referenced_show_their_own_status_and_confidence(plan):
+    plan["scenarios"][0]["status"] = "gap"
+    plan["scenarios"][0]["findings"][0].update(status="covered", confidence="low")
+    row = rows(doc_of(plan))[plan["scenarios"][0]["id"]]
+    assert row_text(row, "finding") == [f"{plan['scenarios'][0]['findings'][0]['id']}: Covered, confidence low"]
+
+
+def test_pass_criterion_basis_labels_are_not_swapped(plan):
+    plan["scenarios"][0]["pass_criterion"]["basis"] = "target"
+    plan["scenarios"][1]["pass_criterion"]["basis"] = "current"
+    found = rows(doc_of(plan))
+    first, second = (found[plan["scenarios"][i]["id"]] for i in (0, 1))
+    assert row_text(first, "basis")[0].startswith("Basis target: every expected signal must be observed.")
+    assert row_text(second, "basis")[0].startswith("Basis current: record what is observed; remediation signals are")
+
+
+def link(journey_id, status):
+    return {"journey_id": journey_id, "business_criticality": "high", "link_status": status}
+
+
+def test_link_status_labels_and_the_unproven_banner_count_are_exact(plan):
+    scenarios = plan["scenarios"]
+    scenarios[0]["exposed_journeys"] = [link("J1", "reachable")] * 4
+    scenarios[1]["exposed_journeys"] = [link("J1", "not_reached")] * 2
+    scenarios[2]["exposed_journeys"] = [link("J2", "unresolved")]
+    for sc in scenarios[3:]:
+        sc["exposed_journeys"] = []
+    document = doc_of(plan)
+    found = rows(document)
+    assert set(row_text(found[scenarios[0]["id"]], "journey")) == {"J1 Create an order: high, link reachable"}
+    assert set(row_text(found[scenarios[1]["id"]], "journey")) == {
+        "J1 Create an order: high, link not reached (treated as possibly exposed)"
+    }
+    assert row_text(found[scenarios[2]["id"]], "journey") == [
+        "J2 Cancel an order: high, link unresolved (treated as possibly exposed)"
+    ]
+    assert "3 journey links not proven reachable (not_reached or unresolved), in 2 scenarios" in document.banner
+
+
+def test_not_analyzed_scenario_carries_the_possibly_exposed_note(plan):
+    found = rows(doc_of(plan))
+    notes = [row_text(row, "not-analyzed") for row in found.values()]
+    assert sum(1 for n in notes if n) == 4
+    assert all("treated as possibly exposed to every journey" in n[0] for n in notes if n)
+
+
+def test_result_block_pins_outcome_signal_index_and_observed_flag(plan):
+    scenarios = plan["scenarios"]
+    for i, sc in enumerate(scenarios[:3]):
+        template = sc["expected_signals"][0] if sc["expected_signals"] else scenarios[0]["expected_signals"][0]
+        sc["expected_signals"] = [dict(template, description=f"SIG-A-{i}"), dict(template, description=f"SIG-B-{i}")]
+    scenarios[0]["result"] = {"outcome": "pass", "observed_signals": [{"signal": 1, "observed": True, "note": "n1"}]}
+    scenarios[1]["result"] = {"outcome": "fail", "observed_signals": [{"signal": 0, "observed": False, "note": None}]}
+    scenarios[2]["result"] = {
+        "outcome": "not_observed",
+        "observed_signals": [
+            {"signal": 1, "observed": False, "note": "gone"},
+            {"signal": 0, "observed": True, "note": None},
+        ],
+    }
+    found = rows(doc_of(plan))
+    passed, failed, unseen = (found[scenarios[i]["id"]] for i in range(3))
+    assert row_text(passed, "outcome") == ["Outcome: pass"] and "ok" in passed.with_class("outcome")[0].attrs["class"]
+    assert row_text(failed, "outcome") == ["Outcome: fail"] and "bad" in failed.with_class("outcome")[0].attrs["class"]
+    assert row_text(unseen, "outcome") == ["Outcome: not observed"]
+    assert "warn" in unseen.with_class("outcome")[0].attrs["class"]
+    assert row_text(passed, "obs") == ["SIG-B-0: observed. Note: n1"]
+    assert row_text(failed, "obs") == ["SIG-A-1: not observed."]
+    assert row_text(unseen, "obs") == ["SIG-B-2: not observed. Note: gone", "SIG-A-2: observed."]
+
+
+def test_protocol_marks_exactly_the_environment_and_irreversible_steps(plan):
+    items = doc_of(plan).section("protocol").all("li")
+    must = {li.all("strong")[0].text for li in items if "must" in li.attrs["class"].split()}
+    plain = {li.all("strong")[0].text for li in items if "must" not in li.attrs["class"].split()}
+    titles = {step["id"]: step["title"] for step in plan["run_protocol"]}
+    assert must == {titles["identify_environment"], titles["confirm_irreversible"]}
+    assert plain == {titles[k] for k in ("baseline", "one_fault_at_a_time", "observe_and_judge", "restore_and_verify")}
+
+
+def test_protocol_leads_with_the_prominent_user_assertion(plan):
+    section = doc_of(plan).section("protocol")
+    lead = section.with_class("must-assert")
+    assert len(lead) == 1
+    paragraph = lead[0]
+    assert paragraph.tag == "p" and [c.tag for c in paragraph.children if not isinstance(c, str)] == ["strong"]
+    assert paragraph.all("strong")[0].text == (
+        "Before any injection the user must state explicitly that the environment is a test environment, "
+        "and any irreversible action needs the user's explicit confirmation."
+    )
+    first = next(c for c in section.children if isinstance(c, Element) and c.tag != "h2")
+    assert first is paragraph
+
+
+def test_the_banner_points_to_the_run_protocol(plan):
+    document = doc_of(plan)
+    pointer = document.root.with_class("protocol-pointer")[0]
+    link_element = pointer.all("a")[0]
+    assert link_element.attrs["href"] == "#protocol" and link_element.text == "run protocol"
+    assert "test environment" in pointer.text
+    assert document.section("protocol")
+
+
+def test_coverage_shows_every_category_status(plan):
+    plan["coverage"]["categories"]["platform"]["status"] = "not-applicable"
+    plan["coverage"]["categories"]["security"]["status"] = "failed"
+    document = doc_of(plan)
+    assert [li.text for li in document.section("summary").with_class("category")] == [
+        "config: not-run",
+        "network: discovered",
+        "platform: not-applicable",
+        "security: failed",
+        "service: discovered",
+    ]
+
+
+def test_unresolved_targets_are_counted_distinct(plan):
+    assert "1 distinct unresolved target (in 4 scenarios)" in doc_of(plan).banner
+    second = next(t for t in plan["scenarios"][1]["targets"] if t["unresolved"])
+    second["id"] = "config:other"
+    assert "2 distinct unresolved targets (in 4 scenarios)" in doc_of(plan).banner
+
+
+def test_unresolved_text_is_marked_bad(plan):
+    row = rows(doc_of(plan))[plan["scenarios"][0]["id"]]
+    unresolved = [el for el in row.all("div") if el.text.startswith("Unresolved:")]
+    assert unresolved and "bad" in unresolved[0].attrs["class"].split()
+
+
+# ---- the shared output guard: the plan holding results must never be replaced --------------------------------
+
+
+def case_insensitive(tmp_path):
+    (tmp_path / "CaseProbe").write_text("x", encoding="utf-8")
+    return (tmp_path / "caseprobe").exists()
+
+
+def snapshot(path):
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_cli_refuses_a_case_flipped_output_over_the_plan(tmp_path, force):
+    if not case_insensitive(tmp_path):
+        pytest.skip("case-sensitive filesystem")
+    path = write_plan(tmp_path, name="p.html")
+    before = snapshot(path)
+    args = [path, "--out", tmp_path / "P.html"] + (["--force"] if force else [])
+    assert "overwrite input" in error_of(run(*args))
+    assert snapshot(path) == before
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_cli_refuses_a_symlink_to_the_plan(tmp_path, force):
+    path = write_plan(tmp_path, name="p.html")
+    (tmp_path / "link.html").symlink_to(path)
+    before = snapshot(path)
+    args = [path, "--out", tmp_path / "link.html"] + (["--force"] if force else [])
+    assert "overwrite input" in error_of(run(*args))
+    assert snapshot(path) == before
+    assert (tmp_path / "link.html").is_symlink()
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_cli_refuses_a_hard_link_to_the_plan(tmp_path, force):
+    path = write_plan(tmp_path, name="p.html")
+    (tmp_path / "hard.html").hardlink_to(path)
+    before = snapshot(path)
+    args = [path, "--out", tmp_path / "hard.html"] + (["--force"] if force else [])
+    assert "overwrite input" in error_of(run(*args))
+    assert snapshot(path) == before
+
+
+def test_destination_guard_uses_the_filesystem_not_strings(tmp_path):
+    from chaoslib.cli import destination
+
+    (tmp_path / "in.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "alias.json").hardlink_to(tmp_path / "in.json")
+    with pytest.raises(ChaosError, match="overwrite input"):
+        destination(
+            tmp_path / "alias.json", suffixes=(".json",), target=str(tmp_path / "repo"), inputs=[tmp_path / "in.json"]
+        )
+    fresh = destination(
+        tmp_path / "new.json", suffixes=(".json",), target=str(tmp_path / "repo"), inputs=[tmp_path / "in.json"]
+    )
+    assert fresh == (tmp_path / "new.json").resolve()

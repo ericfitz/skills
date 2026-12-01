@@ -87,7 +87,10 @@ def destination(out: Path, *, suffixes: tuple[str, ...], target: str, inputs: li
         if resolved.is_dir():
             raise ChaosError(f"{out}: is a directory")
         for item in inputs:
-            if Path(item).resolve() == resolved:
+            same = Path(item).resolve() == resolved
+            if not same and resolved.exists() and Path(item).exists():
+                same = os.path.samefile(item, resolved)  # case-insensitive filesystems and hard links
+            if same:
                 raise ChaosError(f"{out}: output would overwrite input {item}")
         inside = resolved.is_relative_to(target_resolved)
         if not inside and target_resolved.exists():

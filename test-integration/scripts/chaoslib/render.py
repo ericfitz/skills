@@ -50,8 +50,10 @@ li{overflow-wrap:anywhere}
 """
 
 
-def _ul(items: list[str]) -> str:
-    return "<ul>" + "".join(f"<li>{item}</li>" for item in items) + "</ul>" if items else ""
+def _ul(items: list[str], cls: str | None = None) -> str:
+    """A bulleted list; cls is a fixed class name for the items, never plan text."""
+    attribute = f' class="{cls}"' if cls else ""
+    return "<ul>" + "".join(f"<li{attribute}>{item}</li>" for item in items) + "</ul>" if items else ""
 
 
 def _none(text: str) -> str:
@@ -98,11 +100,12 @@ def _banner(plan: dict) -> str:
             f"{plural(irreversible, 'scenario')} whose injection methods are all irreversible: explicit user "
             "confirmation is required before any is used."
         )
-    unresolved = sum(1 for s in scenarios for t in s["targets"] if t["unresolved"])
-    if unresolved:
+    unresolved_ids = {t["id"] for s in scenarios for t in s["targets"] if t["unresolved"]}
+    unresolved_in = sum(1 for s in scenarios if any(t["unresolved"] for t in s["targets"]))
+    if unresolved_ids:
         items.append(
-            f"{plural(unresolved, 'unresolved target')}: the executing agent must locate each with the user "
-            "before injecting."
+            f"{plural(len(unresolved_ids), 'distinct unresolved target')} (in {plural(unresolved_in, 'scenario')}): "
+            "the executing agent must locate each with the user before injecting."
         )
     skipped = len(plan["skipped_proposed"])
     if skipped:
@@ -114,10 +117,11 @@ def _banner(plan: dict) -> str:
             "possibly exposed to every journey."
         )
     unproven = sum(1 for s in scenarios for j in s["exposed_journeys"] if j["link_status"] != "reachable")
+    unproven_in = sum(1 for s in scenarios if any(j["link_status"] != "reachable" for j in s["exposed_journeys"]))
     if unproven:
         items.append(
-            f"{plural(unproven, 'journey link')} not proven reachable (not_reached or unresolved): unproven "
-            "exposure is treated as possibly exposed, never as safe."
+            f"{plural(unproven, 'journey link')} not proven reachable (not_reached or unresolved), in "
+            f"{plural(unproven_in, 'scenario')}: unproven exposure is treated as possibly exposed, never as safe."
         )
     count = len(plan["assumptions"])
     if count:
@@ -125,7 +129,10 @@ def _banner(plan: dict) -> str:
     return (
         '<div class="notice"><h3>Assumptions and limits</h3><ul>'
         + "".join(f"<li>{e(item)}</li>" for item in items)
-        + "</ul></div>"
+        + "</ul>"
+        '<p class="protocol-pointer"><strong>Before running anything, read the '
+        '<a href="#protocol">run protocol</a>: the user must state that the environment is a test environment.'
+        "</strong></p></div>"
     )
 
 
@@ -147,9 +154,24 @@ def _profile(plan: dict) -> str:
     )
 
 
+def _coverage(plan: dict) -> str:
+    rows = "".join(
+        f'<li class="category"><code>{e(name)}</code>: {e(entry["status"])}</li>'
+        for name, entry in sorted(plan["coverage"]["categories"].items())
+    )
+    return (
+        "<h4>Categories analyzed</h4>"
+        f'<ul class="coverage">{rows}</ul>'
+        '<p class="muted">Only a discovered category produced scenarios; not-run and failed categories were not '
+        "assessed.</p>"
+    )
+
+
 def _summary(plan: dict) -> str:
     scenarios = _scenarios(plan)
     counts = {status: sum(1 for s in scenarios if s["status"] == status) for status in STATUS_LABEL}
+    # Every tile counts all scenarios by status, accepted proposed modes included; skipped proposed findings are not
+    # scenarios and are never counted. The four tiles therefore sum to the scenario total.
     tiles = "".join(
         f'<div class="tile"><span class="value">{counts[status]}</span><span class="label">{label}</span></div>'
         for status, label in STATUS_LABEL.items()
@@ -181,7 +203,9 @@ def _summary(plan: dict) -> str:
     return (
         f"<p><strong>{plural(len(scenarios), 'scenario')}</strong> in priority order.</p>"
         f'<div class="tiles">{tiles}</div>'
-        f"{_banner(plan)}{_profile(plan)}{_ul(facts)}"
+        '<p class="muted tile-caption">Tiles count all scenarios by status, including accepted proposed modes; '
+        "skipped proposed findings are not scenarios.</p>"
+        f"{_banner(plan)}{_coverage(plan)}{_profile(plan)}{_ul(facts)}"
     )
 
 
@@ -255,9 +279,13 @@ def _exposure(sc: dict, names: dict[str, str]) -> str:
     lines = [_journey(j, names) for j in sc["exposed_journeys"]]
     if basis == "no_exposure_input":
         return _none("No journey ordering: no exposure contract was supplied.")
+    note = ""
     if basis == "not_analyzed":
-        lines.insert(0, "<strong>Not in the exposure analysis: treated as possibly exposed to every journey.</strong>")
-    return _ul(lines) or _none("no exposed journeys recorded")
+        note = (
+            '<p class="not-analyzed"><strong>Not in the exposure analysis: treated as possibly exposed to every '
+            "journey.</strong></p>"
+        )
+    return note + (_ul(lines, "journey") or _none("no exposed journeys recorded"))
 
 
 def _result(sc: dict) -> str:
@@ -273,7 +301,10 @@ def _result(sc: dict) -> str:
         note = f" Note: {e(item['note'])}" if item["note"] is not None else ""
         rows.append(f"{e(what)}: {'observed' if item['observed'] else 'not observed'}.{note}")
     cls = OUTCOME_CLASS.get(result["outcome"], NEUTRAL)
-    return f'<h4>Result</h4><p class="{cls}">Outcome: {OUTCOME_LABEL.get(result["outcome"], "unknown")}</p>{_ul(rows)}'
+    return (
+        f'<div class="result"><h4>Result</h4><p class="outcome {cls}">'
+        f"Outcome: {OUTCOME_LABEL.get(result['outcome'], 'unknown')}</p>{_ul(rows, 'obs')}</div>"
+    )
 
 
 def _scenario(sc: dict, names: dict[str, str]) -> str:
@@ -282,7 +313,7 @@ def _scenario(sc: dict, names: dict[str, str]) -> str:
     cls = STATUS_CLASS.get(sc["status"], NEUTRAL)
     summary = (
         f'<span class="rank">#{e(priority["rank"])}</span> <code class="sid">{e(sc["id"])}</code> '
-        f'<span class="{cls}">{STATUS_LABEL.get(sc["status"], "Unknown")}</span> '
+        f'<span class="status {cls}">{STATUS_LABEL.get(sc["status"], "Unknown")}</span> '
         f"{e(crit)}{_flags(sc)}"
     )
     methods = _ul([_method(m) for m in sc["injection_methods"]])
@@ -300,10 +331,10 @@ def _scenario(sc: dict, names: dict[str, str]) -> str:
         f"<h4>Injection methods</h4>{methods}"
         f"<h4>Exposed journeys</h4>{_exposure(sc, names)}"
         f"<h4>Expected signals</h4>{_ul([_signal(s) for s in sc['expected_signals']]) or _none('none')}"
-        f"<h4>Pass criterion</h4><p>Basis {BASIS_LABEL.get(sc['pass_criterion']['basis'], 'unknown')}. "
+        f'<h4>Pass criterion</h4><p class="basis">Basis {BASIS_LABEL.get(sc["pass_criterion"]["basis"], "unknown")}. '
         f"{e(sc['pass_criterion']['description'])}</p>"
         f"<h4>Verify steps</h4><ol>{''.join(f'<li>{e(s)}</li>' for s in sc['verify_steps'])}</ol>"
-        f"<h4>Findings referenced</h4>{_ul(findings)}"
+        f"<h4>Findings referenced</h4>{_ul(findings, 'finding')}"
         f"{_result(sc)}"
     )
     return details(summary, body)
@@ -323,7 +354,8 @@ def _protocol(plan: dict) -> str:
         cls = "must" if step["id"] in MUST_STEPS else NEUTRAL
         steps.append(f'<li class="{cls}"><strong>{e(step["title"])}</strong><br>{e(step["instruction"])}</li>')
     return (
-        "<p><strong>Before any injection the user must state explicitly that the environment is a test "
+        '<p class="must-assert"><strong>'
+        "Before any injection the user must state explicitly that the environment is a test "
         "environment, and any irreversible action needs the user's explicit confirmation.</strong> The plan does "
         "not detect production.</p>"
         f"<ol>{''.join(steps)}</ol>"
