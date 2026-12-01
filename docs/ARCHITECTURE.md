@@ -56,6 +56,7 @@ flowchart LR
     i_conv["conventions"]
     i_crit["critique"]
     i_state["state"]
+    i_chaos["chaos-plan"]
   end
 
   subgraph openapi["test-api-workflows"]
@@ -100,6 +101,9 @@ flowchart LR
   i_design -- "orchestrates" --> i_crit
   i_design -- "orchestrates" --> i_state
   i_design -. "doc/code conflicts, offered" .-> gh
+  x_res -- "resilience" --> i_chaos
+  x_synth -- "synthesis" --> i_chaos
+  x_expo -. "exposure, optional" .-> i_chaos
   sess -. "no queued work, optional" .-> ghb
 
   i_design -. "docs/journeys.md" .-> o_arazzo
@@ -159,9 +163,10 @@ reports browser-opening failures separately from successful generation.
 second gate: `journeys` and the `test-integration` discovery skills read the documentary record
 from its contract rather than re-reading the documents.
 
-`test-integration:integration-test-plan` is the only orchestrator in the marketplace that spans plugins — it
-orchestrates skills in both `discover` and `test-integration`, where `localization:backfill` and
-`discover:synthesize` each orchestrate only within their own plugin. It runs
+`test-integration:integration-test-plan` and `test-integration:chaos-plan` both span plugins —
+`integration-test-plan` orchestrates skills in both `discover` and `test-integration`, and `chaos-plan` consumes the `resilience`, `synthesis` and
+(optionally) `exposure` contracts from `discover`, invoking `discover:synthesize`, `discover:resilience` and `discover:exposure` by name when
+a contract is missing, where `localization:backfill` and `discover:synthesize` each orchestrate only within their own plugin. It runs
 the two gates in sequence, fans the remaining five phases out concurrently, holds a
 human confirmation gate, and emits the `scenario` contract. Its durable side effect is
 `docs/journeys.md` — the confirmed journey set, with the `discover:journeys` contract in
@@ -230,6 +235,7 @@ the scan's run dir instead, so the checked-out tree is never touched, and `--out
 | `conventions` | How tests are written and run here — frameworks, runner commands, unit/integration separation, house style | `conventions` contract | `stack`; `docs` optional |
 | `critique` | Which existing tests mislead — over-mocking, implementation-detail assertions, non-determinism; keep/repair/replace/delete per test | `critique` contract | `stack`; `docs` optional |
 | `state` | How test state can be established and torn down — writable stores, factories, seeds, test-only endpoints | `state` contract | `stack`; `docs` optional |
+| `chaos-plan` | A chaos test plan with one scenario per dependency and failure mode, ordered by the journeys that reach each dependency, and an embedded run protocol; it executes nothing | `chaos-plan` contract and `chaos-plan.html`, written beside the resilience file | `resilience` and `synthesis` contracts; `exposure` contract optional; an environment profile supplied by the dev owner |
 
 ### test-api-workflows
 
@@ -272,6 +278,7 @@ These have no cross-plugin edges. Internal orchestration is noted where it exist
 | Generate an Arazzo workflow spec | `/test-integration:integration-test-plan` | `/api-workflows`, or `/test-api-workflows:init` then `/test-api-workflows:arazzo` — arazzo needs the confirmed `docs/journeys.md` |
 | Fuzz an API | `/api-fuzz` | Runs `/test-api-fuzzing:init` when needed, then `run`, `report`, `analyze`; or `/test-api-fuzzing:init`, `/test-api-fuzzing:run`, then `/test-api-fuzzing:analyze`; `/test-api-fuzzing:fp` to suppress confirmed false positives |
 | Audit a system's deployment shape and dependencies | `/dependency-model` | Runs `/discover:synthesize` then `/discover:dependency-report`; or `/discover:stack`, `/discover:topology`, then `/discover:synthesize` and `/discover:dependency-report` |
+| Plan failure testing of dependencies | `/test-integration:chaos-plan` | Needs the `resilience` and `synthesis` contracts (invokes `/discover:synthesize` and `/discover:resilience` when handed none) and optionally `/discover:exposure`; writes `chaos-plan.json` and `chaos-plan.html`, and executes nothing |
 | Find which journeys reach which dependencies | `/discover:exposure` | Runs `/discover:synthesize` (and `/discover:journeys` when there is no confirmed `docs/journeys.md`) when handed no contracts; writes `exposure.json`, `synthesis.exposure.json` and an HTML report |
 | Find monitoring and resilience gaps | `/discover:resilience` | Runs `/discover:synthesize` when handed no `synthesis` contract; writes `resilience.json` and an HTML report |
 | Update dependencies | `/dependencies:bump` | — |

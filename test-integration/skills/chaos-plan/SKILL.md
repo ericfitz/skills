@@ -1,0 +1,157 @@
+---
+name: chaos-plan
+description: "Plan chaos tests for a system's run-time dependencies: one scenario per dependency and failure mode, with targets, injection methods, expected signals, pass criteria, journey-based priority and an embedded run protocol. Read-only: it generates a plan and runs nothing. Use when failure testing needs to be planned from the resilience and synthesis contracts, optionally ordered by the exposure contract. Emits the test-integration:chaos-plan contract and an HTML report."
+---
+
+# chaos-plan
+
+Turn the `resilience` and `synthesis` contracts (and, optionally, the `exposure` contract) into a
+chaos test plan: for every dependency and failure mode, what to break, how, what an operator should
+see, and in what order to test. **This skill generates a plan and executes nothing.** No fault is
+started, no environment is contacted, and nothing is written inside the repository. The run
+protocol embedded in the plan is what a later, separate executing agent follows.
+
+Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/chaos-plan.schema.json`
+Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/chaos-plan.example.json`
+Injection methods: `${CLAUDE_PLUGIN_ROOT}/references/injection-methods.json`
+Scripts: `${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py`, `${CLAUDE_PLUGIN_ROOT}/scripts/chaos_report.py`
+
+Run each script as `uv run --script <path> ...`; where `uv` is unavailable, `python3 <path> ...` runs the same file.
+Any failure prints one `{"error": ...}` JSON object on stderr and exits 2: fix the cause it names and re-run that step.
+`check` exits 1 with one error per line on stdout; exit 0 means the plan is valid.
+
+## Usage
+
+    /test-integration:chaos-plan [path] [--ref <branch>] [--resilience <resilience.json>] [--synthesis <synthesis.json>] [--exposure <exposure.json>] [--profile <profile.json>] [--accept-proposed <mode>[,<mode>...]] [--out <chaos-plan.json>]
+
+`--ref` is forwarded to the discover skills when they have to be invoked; the scripts do not take it.
+`--exposure` is the exposure contract `exposure.json`, not `synthesis.exposure.json`.
+
+## Procedure
+
+1. **Preflight.** When `--resilience` and `--synthesis` are not both given, check that `discover:synthesize`
+   and `discover:resilience` are available skills. If either is missing, stop and tell the user:
+
+   > This skill needs the `discover` plugin, which is not installed. Install it from the `estack`
+   > marketplace and run `/test-integration:chaos-plan` again.
+
+   Consume other plugins' output by contract file or by name. Never reach into another plugin's directory
+   and never run another plugin's scripts.
+
+2. **Work dir and inputs.** First fix `<work_dir>`: when `--resilience` was given and its directory is outside
+   the repository, that directory; in every other case a fresh one from `mktemp -d`, created before anything
+   else and reported to the user. The scripts refuse an output whose parent directory does not exist, and
+   nothing is ever written inside the repository. Create the directory when it is not there yet:
+
+       mkdir -p <work_dir>
+
+   Then the inputs: use the files given. A missing synthesis file is looked for as `synthesis.json` beside the
+   resilience file. When a file is still missing, invoke `discover:synthesize` by name (same path and `--ref`),
+   write the emitted contract as exact JSON with the file-writing tool to `<work_dir>/synthesis.json`, then,
+   when there is no resilience file, invoke `discover:resilience` by name with
+   `--synthesis <work_dir>/synthesis.json` and take the `resilience.json` path it reports. The plan and report
+   still go to `<work_dir>`.
+
+3. **Exposure.** `--exposure` is the exposure contract `exposure.json`, not `synthesis.exposure.json`. When none
+   is given, ask the user once whether to run `discover:exposure` (by name; it needs `graphify`) or to continue
+   without journey ordering. Without it, say in the summary that scenarios are ordered by status alone.
+
+4. **Environment profile.** Ask the user (the dev owner) for: a name for the environment, the cloud, how it is
+   addressed (for example account alias, region, cluster or context, namespace), and the resources that must
+   not be touched. Write `<work_dir>/profile.json` with exactly these keys, omitting what the user did not
+   state:
+   - `name` (string)
+   - `cloud` (string)
+   - `addressing` (list of `{"name": ..., "value": ...}`)
+   - `do_not_touch` (list of `{"resource": ..., "reason": ...}`; `reason` may be null)
+
+   Do not guess: never fill a field from the repository, and never write a secret value; write only the name of the secret
+   that holds it. With no answers, omit `--profile`; the executing agent asks at run time.
+
+5. **Generate.** Run:
+
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py generate --resilience <resilience.json> --synthesis <synthesis.json> [--exposure <exposure.json>] [--profile <work_dir>/profile.json] --out <work_dir>/chaos-plan.json
+
+   It prints one JSON summary line (`plan`, `scenarios`, `by_status`, `journey_ordering`, `skipped_proposed`,
+   `unresolved_targets`, `no_injection_method`). An existing output is refused (exit 2, naming `--force`):
+   confirm with the user that it may be replaced, because it can hold results an agent filled in, then add
+   `--force`.
+
+6. **Proposed modes.** Show the summary's `skipped_proposed` to the user. Only for mode names the user
+   explicitly accepts, re-run step 5 with `--accept-proposed <mode>[,<mode>...] --force` added. Never accept
+   one on the user's behalf. An accepted proposed mode has no injection method in the table and its scenario
+   says so.
+
+7. **Check.** Run:
+
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py check <work_dir>/chaos-plan.json
+
+   It must exit 0. The generator already ran these checks. Never edit the plan by hand to make it pass:
+   fix the inputs and re-run step 5 with `--force`.
+
+8. **Report.** Run (add `--force` after a re-run):
+
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_report.py <work_dir>/chaos-plan.json --out <work_dir>/chaos-plan.html
+
+9. **Emit** the contract (the contents of `chaos-plan.json`) and a short summary: scenario counts by status,
+   whether journey ordering was available, skipped proposed modes, limited scenarios, scenarios with no
+   injection method, unresolved targets, categories with no scenarios because discovery failed or did not run
+   (reported as such, never as nothing to test), whether a profile was supplied, and both paths.
+
+## What the plan says
+
+The checker enforces each of these; a plan that breaks one exits 1.
+
+- One scenario per dependency and failure mode; its id is `<dependency-id>/<mode>` and its status is the worst of its findings: `gap`, then `partial`, then `not_assessable`, then `covered`.
+- `covered` scenarios have `basis: target`: the handling exists today, so every expected signal must be observed.
+- `partial`, `gap` and `not_assessable` scenarios have `basis: current`: record what is observed; signals whose `source` is `remediation` are target state, and the scenario is run again after remediation.
+- Scenarios are ordered by journey criticality, then status, then id. A `not_reached` or `unresolved` link counts as possibly exposed and never ranks a scenario lower; a dependency outside the exposure analysis counts as possibly exposed to every journey.
+- A target has `file:line` evidence, or `unresolved: true` with a reason and null evidence; every unresolved target is named in `assumptions[]`.
+- Each injection method has a `reversible` flag; `false` means the action cannot be undone and needs the user's explicit confirmation.
+- `result.outcome` is `pass` when every expected signal was observed, `not_observed` when at least one was not seen, and `fail` when behavior contradicted an expected signal.
+
+Exposure statuses: `reachable` means a path from the journey to the dependency was found. `not_reached` is
+never proof of absence and `unresolved` means the graph could not be queried, so both mean possibly exposed,
+never safe. Where the exposure contract carries a `review`, `corroborated` means the reviewer read the code and
+agrees there is no route, and `uncorroborated` means that was not confirmed (the code may show a route the graph
+missed). The plan does not demote a scenario for either value.
+
+## The run protocol
+
+The plan embeds `run_protocol`, six steps for the agent that later executes it. This skill does not follow them;
+it hands them on. The executing agent does not start any fault until step 1 is complete.
+
+1. **Identify the environment** (`identify_environment`). Read the names and metadata of the environment it is
+   connected to (account id and alias, region, cluster or context, database endpoints) and show them to the
+   user beside `environment_profile`. Ask for every profile field that is null or empty. The executing agent
+   does not start any fault until the user has explicitly stated that this is a test environment and has seen
+   that identification. The plan does not detect production; the user's statement is the only check.
+2. **Baseline** (`baseline`). Before each injection, observe normal behavior and confirm the scenario's expected
+   signals are currently quiet. If one is not, do not inject; tell the user.
+3. **One fault at a time** (`one_fault_at_a_time`). Inject the fault of one scenario only, using one of its
+   `injection_methods` and preferring one whose `reversible` is true. Never touch a resource in
+   `environment_profile.do_not_touch`. A scenario with `no_injection_method` lists none: ask the user how to
+   produce the failure, or skip it.
+4. **Observe and judge** (`observe_and_judge`). While the fault is active, run the scenario's exposed journeys
+   and compare what is observed with `expected_signals`, judging by `pass_criterion.basis` as stated above.
+   Fill in the scenario's `result`.
+5. **Restore and verify** (`restore_and_verify`). Reverse the fault with the method's `restore` step, follow
+   `verify_steps` and confirm recovery before the next scenario. If recovery cannot be verified, stop and tell
+   the user.
+6. **Irreversible actions need confirmation** (`confirm_irreversible`). Before any action that looks
+   irreversible (dropping a table, deleting objects from a bucket, deleting a resource), and before using any
+   method whose `reversible` is false, get the user's explicit confirmation for that action.
+
+Filling a result: set the scenario's `result` to `{"outcome": ..., "observed_signals": [...]}` with one
+`{"signal": <zero-based index into expected_signals>, "observed": <true or false>, "note": <string or null>}`
+entry per expected signal. `pass` needs every signal observed and one entry for each; `not_observed` needs at
+least one `observed: false`. Then run `check` again; it must exit 0. Never write a secret value into a note.
+
+## Rules
+
+- Read-only: this skill generates a plan and executes nothing against any environment.
+- Record names and locations, never a secret value: a secret is referenced by its name only.
+- A category whose discovery failed or did not run is reported as such, never as nothing to test.
+- Consume other skills' output by contract file or by name: obtain the contracts from `discover:synthesize`,
+  `discover:resilience` and `discover:exposure` by name; never by path.
+- Never accept a proposed failure mode on the user's behalf, and never edit a generated plan to satisfy the checker.

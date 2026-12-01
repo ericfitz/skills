@@ -1,4 +1,19 @@
 {
   "requirements_version": "1.0.0",
-  "plugin": "test-integration"
+  "plugin": "test-integration",
+  "tools": [
+    {
+      "name": "uv",
+      "required": false,
+      "why": "chaos-plan runs its bundled scripts via uv run --script; the skill documents a python3 fallback when uv is unavailable",
+      "probe": [
+        "uv",
+        "--version"
+      ],
+      "install": {
+        "macos": "brew install uv",
+        "docs": "https://docs.astral.sh/uv/getting-started/installation/"
+      }
+    }
+  ]
 }

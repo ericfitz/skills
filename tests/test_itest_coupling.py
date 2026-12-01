@@ -16,7 +16,8 @@ PROFILE_SKILLS = [REPO / "discover" / "skills" / name / "SKILL.md" for name in P
 class TestCrossPluginCoupling(unittest.TestCase):
     def test_itest_skills_exist(self):
         self.assertEqual(
-            [p.parent.name for p in ITEST_SKILLS], ["conventions", "critique", "integration-test-plan", "state"]
+            [p.parent.name for p in ITEST_SKILLS],
+            ["chaos-plan", "conventions", "critique", "integration-test-plan", "state"],
         )
 
     def test_itest_never_references_the_inventory_script(self):
