@@ -169,3 +169,47 @@ def irreversible_table() -> dict:
             "authentication_failed": ["revoke_and_reissue_credential"],
         },
     }
+
+
+PLAN_EXAMPLE = REPO / "test-integration" / "references" / "contracts" / "examples" / "chaos-plan.example.json"
+PLAN_SCHEMA = REPO / "test-integration" / "references" / "contracts" / "chaos-plan.schema.json"
+
+
+def _built(node: dict) -> object:
+    """A minimal non-null value for a schema node (strings 'x', first enum value, one element per array)."""
+    if "enum" in node:
+        return next(v for v in node["enum"] if v is not None)
+    kinds = node["type"] if isinstance(node["type"], list) else [node["type"]]
+    kind = next(k for k in kinds if k != "null")
+    if kind == "string":
+        return "x"
+    if kind == "integer":
+        return 0
+    if kind == "boolean":
+        return False
+    if kind == "array":
+        return [_built(node["items"])]
+    return {name: _built(sub) for name, sub in node["properties"].items()}
+
+
+def _saturate(value: object, node: dict) -> object:
+    if value is None:
+        return _built(node)
+    if isinstance(value, dict):
+        return {k: _saturate(v, node["properties"][k]) for k, v in value.items()}
+    if isinstance(value, list):
+        if not value:
+            return [_built(node["items"])]
+        return [_saturate(v, node["items"]) for v in value]
+    return value
+
+
+def plan_example() -> dict:
+    return json.loads(PLAN_EXAMPLE.read_text(encoding="utf-8"))
+
+
+def saturated_plan() -> dict:
+    """The example plan with every nullable value and every empty array filled, so that every string-typed schema
+    path occurs at least once. It follows the schema but need not pass check_plan; it is rendered directly."""
+    schema = json.loads(PLAN_SCHEMA.read_text(encoding="utf-8"))
+    return _saturate(plan_example(), schema)

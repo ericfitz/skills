@@ -1,0 +1,691 @@
+"""The chaos-plan HTML report: content, banner, inertness of hostile text, and the CLI."""
+
+import copy
+import json
+import subprocess
+import sys
+from html.parser import HTMLParser
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test-integration" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from chaos_fixtures import (
+    PLAN_SCHEMA,
+    exposure_doc,
+    finding,
+    irreversible_table,
+    plan_example,
+    resilience_doc,
+    saturated_plan,
+    synthesis_doc,
+)
+from chaoslib.generate import build_plan
+from chaoslib.inputs import read_exposure, read_resilience, read_synthesis
+from chaoslib.cli import ChaosError
+from chaoslib.markup import e, page, plural
+from chaoslib.methods import load_methods
+from chaoslib.render import render_plan
+
+REPO = Path(__file__).resolve().parents[1]
+SCRIPT = REPO / "test-integration" / "scripts" / "chaos_report.py"
+RENDER_SOURCE = REPO / "test-integration" / "scripts" / "chaoslib" / "render.py"
+SVC = "service:postgres-primary"
+NO_EXPOSURE_REASON = "No exposure contract was supplied; scenarios are ordered by status alone."
+VOID = {"meta", "link", "br", "hr", "input", "img", "wbr"}
+
+
+class Element:
+    def __init__(self, tag="", attrs=()):
+        self.tag = tag
+        self.attrs = dict(attrs)
+        self.children = []
+
+    @property
+    def text(self):
+        return "".join(item.text if isinstance(item, Element) else item for item in self.children)
+
+    def all(self, tag=None):
+        result = []
+        for child in self.children:
+            if isinstance(child, Element):
+                if tag is None or child.tag == tag:
+                    result.append(child)
+                result.extend(child.all(tag))
+        return result
+
+    def with_class(self, name):
+        return [el for el in self.all() if name in el.attrs.get("class", "").split()]
+
+
+class Document(HTMLParser):
+    def __init__(self, text):
+        super().__init__(convert_charrefs=True)
+        self.root = Element()
+        self.stack = [self.root]
+        self.feed(text)
+
+    def handle_starttag(self, tag, attrs):
+        element = Element(tag, attrs)
+        self.stack[-1].children.append(element)
+        if tag not in VOID:
+            self.stack.append(element)
+
+    def handle_startendtag(self, tag, attrs):
+        self.stack[-1].children.append(Element(tag, attrs))
+
+    def handle_endtag(self, tag):
+        for index in range(len(self.stack) - 1, 0, -1):
+            if self.stack[index].tag == tag:
+                self.stack = self.stack[:index]
+                break
+
+    def handle_data(self, data):
+        self.stack[-1].children.append(data)
+
+    def section(self, key):
+        return next(s for s in self.root.all("section") if s.attrs.get("id") == key)
+
+    @property
+    def banner(self):
+        return self.root.with_class("notice")[0].text
+
+
+@pytest.fixture
+def plan():
+    return plan_example()
+
+
+def doc_of(plan_doc, title=None):
+    return Document(render_plan(plan_doc, title))
+
+
+def generated(findings=None, *, exposure="example", table=None, accept=()):
+    resilience = resilience_doc()
+    if findings is not None:
+        resilience["findings"] = findings
+    exp = exposure_doc() if exposure == "example" else exposure
+    return build_plan(
+        read_resilience(resilience),
+        read_synthesis(synthesis_doc()),
+        None if exp is None else read_exposure(exp),
+        None,
+        table if table is not None else load_methods(),
+        list(accept),
+    )
+
+
+def tiles(document):
+    result = {}
+    for tile in document.root.with_class("tile"):
+        result[tile.with_class("label")[0].text] = tile.with_class("value")[0].text
+    return result
+
+
+def test_summary_counts(plan):
+    document = doc_of(plan)
+    assert tiles(document) == {"Gap": "3", "Partial": "3", "Not assessable": "0", "Covered": "2"}
+    assert "8 scenarios" in document.section("summary").text
+
+
+def test_scenarios_are_in_priority_order(plan):
+    ids = [el.text for el in doc_of(plan).section("scenarios").with_class("sid")]
+    assert ids == [s["id"] for s in plan["scenarios"]]
+    assert len(ids) == 8
+
+
+def test_evidence_is_inside_details(plan):
+    section = doc_of(plan).section("scenarios")
+    assert any("docker-compose.yml:12" in d.text for d in section.all("details"))
+
+
+def test_banner_without_exposure():
+    banner = doc_of(generated(exposure=None)).banner
+    assert NO_EXPOSURE_REASON in banner
+    assert "This plan was generated from static analysis. Nothing was executed." in banner
+
+
+def test_banner_for_available_ordering_has_no_unavailable_item(plan):
+    assert "ordering is unavailable" not in doc_of(plan).banner
+
+
+def test_banner_names_not_run_categories(plan):
+    banner = doc_of(plan).banner
+    assert "config: not-run" in banner
+    assert "not a statement that nothing needs testing" in banner
+
+
+def test_banner_names_failed_categories(plan):
+    plan["coverage"]["categories"]["network"]["status"] = "failed"
+    assert "network: failed" in doc_of(plan).banner
+
+
+def test_banner_counts_limited_and_no_method_scenarios(plan):
+    plan["scenarios"][0]["limited"] = True
+    plan["scenarios"][0]["status"] = "not_assessable"
+    plan["scenarios"][1]["no_injection_method"] = True
+    plan["scenarios"][1]["injection_methods"] = []
+    plan["scenarios"][2]["no_injection_method"] = True
+    plan["scenarios"][2]["injection_methods"] = []
+    banner = doc_of(plan).banner
+    assert "1 limited scenario (not assessable)" in banner
+    assert "2 scenarios with no injection method" in banner
+
+
+def test_banner_for_candidate_journeys(plan):
+    plan["inputs"]["journey_source"] = "candidate"
+    assert "unconfirmed candidates" in doc_of(plan).banner
+    plan["inputs"]["journey_source"] = "confirmed"
+    assert "unconfirmed candidates" not in doc_of(plan).banner
+
+
+def test_banner_for_not_analyzed_dependencies(plan):
+    banner = doc_of(plan).banner
+    assert "4 scenarios for dependencies outside the exposure analysis" in banner
+    assert "possibly exposed to every journey" in banner
+    for sc in plan["scenarios"][1:]:
+        sc["exposure_basis"] = "links"
+    plan["scenarios"][0]["exposure_basis"] = "not_analyzed"
+    assert "1 scenario for dependencies outside the exposure analysis" in doc_of(plan).banner
+    plan["scenarios"][0]["exposure_basis"] = "links"
+    assert "outside the exposure analysis" not in doc_of(plan).banner
+
+
+def test_banner_says_unproven_exposure_is_never_safe(plan):
+    banner = doc_of(plan).banner
+    assert "never as safe" in banner
+    assert "4 journey links not proven reachable" in banner
+
+
+def test_banner_counts_unresolved_targets_skipped_and_assumptions(plan):
+    banner = doc_of(plan).banner
+    assert "4 unresolved targets" in banner
+    assert "1 proposed finding skipped" in banner
+    assert "6 assumptions recorded" in banner
+
+
+def test_irreversible_method_is_marked():
+    doc = generated([finding(SVC, "authentication_failed", "gap")], table=irreversible_table())
+    document = doc_of(doc)
+    assert "NOT reversible" in document.section("scenarios").text
+    assert "whose injection methods are all irreversible" in document.banner
+
+
+def test_unresolved_target_shows_its_reason(plan):
+    text = doc_of(plan).section("scenarios").text
+    assert "Unresolved: not in the synthesis inventory; its category may not have been discovered" in text
+
+
+def test_protocol_section_lists_six_steps_in_order(plan):
+    section = doc_of(plan).section("protocol")
+    items = section.all("li")
+    assert [li.all("strong")[0].text for li in items] == [step["title"] for step in plan["run_protocol"]]
+    assert len(items) == 6
+    assert "test environment" in section.text
+    assert "explicit confirmation" in section.text
+    assert len(section.with_class("must")) == 2
+
+
+def test_skipped_proposed_are_listed(plan):
+    document = doc_of(plan)
+    assert "replica_lag" in document.section("proposed").text
+    for key in ("summary", "scenarios", "protocol", "assumptions"):
+        assert "replica_lag" not in document.section(key).text
+    assert (
+        "no scenario" in document.section("proposed").text.lower()
+        or "none produced" in document.section("proposed").text
+    )
+
+
+def test_assumptions_are_listed(plan):
+    text = doc_of(plan).section("assumptions").text
+    assert plan["assumptions"][1]["claim"] in text
+    assert plan["assumptions"][1]["why_unconfirmed"] in text
+    assert "network:postgres-5432/high_latency" in text
+
+
+def test_filled_result_is_rendered(plan):
+    plan["scenarios"][0]["result"] = {
+        "outcome": "not_observed",
+        "observed_signals": [{"signal": 0, "observed": False, "note": "no log line seen"}],
+    }
+    text = doc_of(plan).section("scenarios").text
+    assert "Outcome: not observed" in text
+    assert "no log line seen" in text
+
+
+def test_unfilled_result_renders_no_result_block(plan):
+    assert "Outcome:" not in doc_of(plan).section("scenarios").text
+
+
+def test_profile_absent_says_the_agent_asks():
+    doc = generated()
+    doc["environment_profile"] = {"supplied": False, "name": None, "cloud": None, "addressing": [], "do_not_touch": []}
+    assert "the executing agent asks for it" in doc_of(doc).section("summary").text
+
+
+def test_profile_present_shows_do_not_touch(plan):
+    text = doc_of(plan).section("summary").text
+    assert "shared billing database" in text
+    assert "shared with production reporting" in text
+
+
+def test_no_findings_plan_renders_and_says_so():
+    doc = generated([])
+    document = doc_of(doc)
+    assert "0 scenarios" in document.section("summary").text
+    assert "0 scenarios" in document.section("scenarios").text
+    assert "config: not-run" in document.banner
+
+
+def test_no_journey_ordering_is_labelled_in_the_scenario_summary():
+    document = doc_of(generated(exposure=None))
+    assert "no journey ordering" in document.section("scenarios").all("summary")[0].text
+
+
+@pytest.mark.parametrize(
+    "count, phrase",
+    [
+        (0, "0 scenarios"),
+        (1, "1 scenario"),
+        (2, "2 scenarios"),
+        (11, "11 scenarios"),
+        (21, "21 scenarios"),
+        (101, "101 scenarios"),
+    ],
+)
+def test_plural_helper(count, phrase):
+    assert plural(count, "scenario") == phrase
+
+
+def test_irregular_plurals():
+    for one, many in (("dependency", "dependencies"), ("category", "categories"), ("journey", "journeys")):
+        assert plural(1, one, many) == f"1 {one}"
+        assert plural(2, one, many) == f"2 {many}"
+        assert plural(0, one, many) == f"0 {many}"
+
+
+def test_page_escapes_title_intro_keys_and_headings():
+    hostile = "<script>alert(1)</script>\"'"
+    html = page(title=hostile, intro=[hostile], sections=[(hostile, hostile, "<p>ok</p>")], style="b{}")
+    document = Document(html)
+    assert "<script" not in html
+    assert document.root.all("script") == []
+    assert document.section(hostile).attrs["id"] == hostile  # escaped in the attribute, read back as text
+    assert [el.tag for el in document.root.all("section")[0].all()] == ["h2", "p"]
+    assert hostile in document.root.all("h2")[0].text
+    assert hostile in document.root.all("title")[0].text
+    assert hostile in document.root.all("nav")[0].text
+
+
+def test_scenario_summary_shows_flags(plan):
+    plan["scenarios"][0].update(limited=True, status="not_assessable", no_injection_method=True, injection_methods=[])
+    plan["scenarios"][1].update(all_methods_irreversible=True, proposed=True)
+    summaries = [s.text for s in doc_of(plan).section("scenarios").all("summary")]
+    for flag in ("limited", "no injection method", "unresolved target"):
+        assert flag in summaries[0]
+    for flag in ("all methods irreversible", "proposed mode"):
+        assert flag in summaries[1]
+    assert "outside exposure analysis" in summaries[4]
+    assert "limited" not in summaries[2]
+
+
+def test_resolved_target_without_evidence_says_so(plan):
+    target = plan["scenarios"][0]["targets"][0]
+    target["evidence"] = None
+    assert "no file:line evidence in the discovery contract" in doc_of(plan).section("scenarios").text
+
+
+def test_unresolved_target_without_evidence_does_not_claim_the_contract_gave_none(plan):
+    unresolved = [t for t in plan["scenarios"][0]["targets"] if t["unresolved"]]
+    assert unresolved and unresolved[0]["evidence"] is None
+    assert "no file:line evidence" not in doc_of(plan).section("scenarios").text
+
+
+def test_escape_helper_handles_quotes_markup_and_carriage_return():
+    assert e('<a href="x">\'&\r') == "&lt;a href=&quot;x&quot;&gt;&#x27;&amp;&#13;"
+    assert e(5) == "5"
+    assert e(None) == "None"
+
+
+def test_render_source_has_no_replace_call():
+    assert ".replace(" not in RENDER_SOURCE.read_text(encoding="utf-8")
+
+
+def test_page_has_one_style_no_script_and_a_pinned_csp(plan):
+    document = doc_of(plan)
+    assert document.root.all("script") == []
+    csp = next(m for m in document.root.all("meta") if "http-equiv" in m.attrs).attrs["content"]
+    assert csp.startswith("default-src 'none'; style-src 'sha256-")
+    assert csp.endswith("base-uri 'none'; form-action 'none'")
+
+
+def test_default_title_is_the_target_segment(plan):
+    plan["target"] = "/work/shop"
+    assert doc_of(plan).root.all("title")[0].text == "Chaos test plan: shop"
+    assert doc_of(plan, "Custom").root.all("title")[0].text == "Custom"
+
+
+# ---- hostile text -------------------------------------------------------------------------------------------
+
+
+def _schema():
+    return json.loads(PLAN_SCHEMA.read_text(encoding="utf-8"))
+
+
+def _is_string(node):
+    kinds = node.get("type")
+    kinds = kinds if isinstance(kinds, list) else [kinds]
+    return "string" in kinds
+
+
+def schema_string_paths(node, path="$"):
+    """Schema paths of every string-typed node (enum or not), as (path, is_enum) pairs."""
+    found = set()
+    if _is_string(node):
+        found.add((path, "enum" in node))
+    for name, sub in node.get("properties", {}).items():
+        found |= schema_string_paths(sub, f"{path}.{name}")
+    if "items" in node:
+        found |= schema_string_paths(node["items"], f"{path}[]")
+    return found
+
+
+def mutate(value, node, path, visit, *, enums):
+    """Replace every string leaf (non-enum, or all when enums) via visit(path, old)."""
+    if isinstance(value, str):
+        if "enum" in node and not enums:
+            return value
+        return visit(path, value)
+    if isinstance(value, dict):
+        return {k: mutate(v, node["properties"][k], f"{path}.{k}", visit, enums=enums) for k, v in value.items()}
+    if isinstance(value, list):
+        return [mutate(v, node["items"], f"{path}[]", visit, enums=enums) for v in value]
+    return value
+
+
+def marker(n):
+    return f"<script>alert('{n}')</script></pre><img src=x onerror=\"{n}\">'\"&amp;"
+
+
+def test_hostile_strings_are_inert_in_every_free_text_field():
+    seen = {}
+
+    def visit(path, old):
+        seen[len(seen)] = path
+        return marker(len(seen) - 1)
+
+    plan = mutate(saturated_plan(), _schema(), "$", visit, enums=False)
+    html = render_plan(plan, "<script>alert('title')</script>")
+    document = Document(html)
+    assert document.root.all("script") == []
+    assert document.root.all("img") == []
+    assert "<script" not in html
+    text = document.root.text
+    missing = [seen[n] for n in seen if marker(n) not in text]
+    assert missing == []
+    for element in document.root.all():
+        if element.tag == "meta":
+            continue
+        assert not any("alert(" in value for value in element.attrs.values() if value), element.tag
+    assert "<script>alert('title')</script>" in document.root.all("title")[0].text
+
+
+def test_the_walker_covers_every_free_text_field():
+    paths = set()
+
+    def visit(path, old):
+        paths.add(path)
+        return old
+
+    mutate(saturated_plan(), _schema(), "$", visit, enums=False)
+    expected = {path for path, is_enum in schema_string_paths(_schema()) if not is_enum}
+    assert paths == expected
+    assert len(paths) >= 40
+
+
+def test_saturated_plan_fills_every_nullable_and_empty_array():
+    plan = saturated_plan()
+    assert plan["ref"] and plan["journey_ordering"]["reason"] and plan["inputs"]["exposure_contract_version"]
+    for sc in plan["scenarios"]:
+        assert sc["result"] and sc["result"]["observed_signals"][0]["note"]
+        for target in sc["targets"]:
+            assert target["name"] and target["reason"] and target["evidence"] and target["descriptor"]
+        assert sc["exposed_journeys"] and sc["injection_methods"]
+        for signal in sc["expected_signals"]:
+            assert signal["evidence"] and signal["conventions"]
+    assert plan["inputs"]["accepted_proposed"]
+    assert all(d["reason"] for d in plan["environment_profile"]["do_not_touch"])
+    assert all(s["reason"] for s in plan["skipped_proposed"])
+    assert all(a["scenario_ids"] for a in plan["assumptions"])
+
+
+def _enum_paths():
+    return sorted(path for path, is_enum in schema_string_paths(_schema()) if is_enum)
+
+
+def test_hostile_enum_values_are_rejected_not_rendered():
+    """Each enum-typed string leaf, mutated alone, makes render_plan raise; nothing hostile is rendered."""
+    enum_paths = set(_enum_paths())
+    base = saturated_plan()
+    visited = []
+    mutate(base, _schema(), "$", lambda p, old: visited.append(p) or old, enums=True)
+    positions = [i for i, p in enumerate(visited) if p in enum_paths]
+    assert len(positions) >= 15
+    assert enum_paths - {"$.inputs.journey_source"} <= {visited[i] for i in positions}
+    for position in positions:
+        counter = []
+
+        def visit(path, old, position=position, counter=counter):
+            counter.append(path)
+            return marker(0) if len(counter) - 1 == position else old
+
+        mutated = mutate(copy.deepcopy(base), _schema(), "$", visit, enums=True)
+        with pytest.raises(ValueError, match="schema"):
+            render_plan(mutated)
+
+
+def test_hostile_values_in_every_string_leaf_never_reach_attributes():
+    plan = mutate(saturated_plan(), _schema(), "$", lambda p, old: marker(1), enums=True)
+    with pytest.raises(ValueError):
+        render_plan(plan)
+
+
+@pytest.mark.parametrize(
+    "mutate_plan",
+    [
+        lambda p: p["scenarios"][0].update(status="bogus"),
+        lambda p: p["scenarios"][0]["priority"].update(criticality="urgent"),
+        lambda p: p["scenarios"][0]["exposed_journeys"][0].update(link_status="maybe"),
+        lambda p: p["scenarios"][0]["expected_signals"][0].update(source="guess"),
+        lambda p: p["scenarios"][0]["expected_signals"][0].update(kind="vibe"),
+        lambda p: p["scenarios"][0]["pass_criterion"].update(basis="hope"),
+        lambda p: p["scenarios"][0].update(exposure_basis="assumed"),
+        lambda p: p["scenarios"][0]["targets"][0].update(role="boss"),
+        lambda p: p["scenarios"][0]["findings"][0].update(confidence="medium"),
+        lambda p: p["coverage"]["categories"]["config"].update(status="skipped"),
+        lambda p: p["inputs"].update(journey_source="rumor"),
+        lambda p: p["run_protocol"][0].update(id="anything"),
+        lambda p: p["journeys"][0].update(business_criticality="vital"),
+    ],
+)
+def test_unknown_enum_values_raise(plan, mutate_plan):
+    mutate_plan(plan)
+    with pytest.raises(ValueError, match="schema"):
+        render_plan(plan)
+
+
+def test_unknown_result_outcome_raises(plan):
+    plan["scenarios"][0]["result"] = {"outcome": "shrug", "observed_signals": []}
+    with pytest.raises(ValueError, match="schema"):
+        render_plan(plan)
+
+
+def test_non_object_plan_raises():
+    with pytest.raises(ValueError):
+        render_plan([])  # ty: ignore[invalid-argument-type]
+
+
+# ---- CLI ----------------------------------------------------------------------------------------------------
+
+
+def run(*args) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], capture_output=True, text=True)
+
+
+def error_of(proc):
+    assert proc.returncode == 2, (proc.returncode, proc.stderr[-300:])
+    assert proc.stdout == ""
+    lines = proc.stderr.splitlines()
+    assert len(lines) == 1, proc.stderr[-300:]
+    assert "Traceback" not in proc.stderr
+    body = json.loads(lines[0])
+    assert list(body) == ["error"] and isinstance(body["error"], str)
+    return body["error"]
+
+
+def write_plan(tmp_path, plan_doc=None, name="plan.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps(plan_doc if plan_doc is not None else plan_example()), encoding="utf-8")
+    return path
+
+
+def test_cli_writes_the_report(tmp_path):
+    path = write_plan(tmp_path)
+    proc = run(path, "--out", tmp_path / "r.html")
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stderr == ""
+    assert proc.stdout.startswith("Report saved: ")
+    assert (tmp_path / "r.html").read_text(encoding="utf-8").startswith("<!doctype html>")
+
+
+def test_cli_default_output_is_beside_the_plan(tmp_path):
+    path = write_plan(tmp_path)
+    assert run(path).returncode == 0
+    assert (tmp_path / "chaos-plan.html").is_file()
+
+
+def test_cli_accepts_htm_and_a_title(tmp_path):
+    path = write_plan(tmp_path)
+    out = tmp_path / "r.htm"
+    assert run(path, "--out", out, "--title", "My plan").returncode == 0
+    assert "<title>My plan</title>" in out.read_text(encoding="utf-8")
+
+
+def test_cli_refuses_existing_without_force(tmp_path):
+    path = write_plan(tmp_path)
+    out = tmp_path / "r.html"
+    out.write_text("keep", encoding="utf-8")
+    assert "--force" in error_of(run(path, "--out", out))
+    assert out.read_text(encoding="utf-8") == "keep"
+    assert run(path, "--out", out, "--force").returncode == 0
+    assert out.read_text(encoding="utf-8").startswith("<!doctype html>")
+    assert list(tmp_path.glob(".*.tmp")) == []
+
+
+def test_cli_second_run_is_byte_identical(tmp_path):
+    path = write_plan(tmp_path)
+    run(path, "--out", tmp_path / "a.html")
+    run(path, "--out", tmp_path / "b.html")
+    assert (tmp_path / "a.html").read_bytes() == (tmp_path / "b.html").read_bytes()
+
+
+def test_cli_refuses_out_inside_target(tmp_path):
+    target = tmp_path / "repo"
+    target.mkdir()
+    doc = plan_example()
+    doc["target"] = str(target)
+    path = write_plan(tmp_path, doc)
+    assert "inside the target" in error_of(run(path, "--out", target / "r.html"))
+    assert not (target / "r.html").exists()
+
+
+def test_cli_refuses_out_over_the_plan(tmp_path):
+    path = write_plan(tmp_path)
+    assert "html" in error_of(run(path, "--out", tmp_path / "plan.json"))
+
+
+def test_cli_refuses_out_over_the_plan_itself(tmp_path):
+    path = write_plan(tmp_path, name="plan.html")
+    assert "overwrite input" in error_of(run(path, "--out", path))
+    assert json.loads(path.read_text(encoding="utf-8"))["target"]
+
+
+def test_cli_maps_a_render_failure_to_a_chaos_error(tmp_path, monkeypatch):
+    sys.path.insert(0, str(SCRIPT.parent))
+    import chaos_report
+
+    def boom(plan_doc, title=None):
+        raise ValueError("boom")
+
+    monkeypatch.setattr(chaos_report, "render_plan", boom)
+    with pytest.raises(ChaosError, match="boom"):
+        chaos_report.main([str(write_plan(tmp_path)), "--out", str(tmp_path / "r.html")])
+    assert not (tmp_path / "r.html").exists()
+
+
+def test_cli_refuses_a_bad_suffix(tmp_path):
+    path = write_plan(tmp_path)
+    assert ".html" in error_of(run(path, "--out", tmp_path / "r.txt"))
+
+
+def test_cli_refuses_an_invalid_plan(tmp_path):
+    doc = plan_example()
+    doc["scenarios"][0]["pass_criterion"]["basis"] = "target"
+    path = write_plan(tmp_path, doc)
+    assert "basis" in error_of(run(path, "--out", tmp_path / "r.html"))
+    assert not (tmp_path / "r.html").exists()
+
+
+def test_cli_refuses_a_plan_with_an_unknown_enum(tmp_path):
+    doc = plan_example()
+    doc["scenarios"][0]["status"] = "bogus"
+    path = write_plan(tmp_path, doc)
+    error_of(run(path, "--out", tmp_path / "r.html"))
+    assert not (tmp_path / "r.html").exists()
+
+
+def test_cli_error_lists_five_problems_and_counts_the_rest(tmp_path):
+    doc = plan_example()
+    for sc in doc["scenarios"]:
+        sc["priority"]["rank"] = 99
+    path = write_plan(tmp_path, doc)
+    message = error_of(run(path, "--out", tmp_path / "r.html"))
+    shown, _, rest = message.partition("the plan failed its check: ")[2].rpartition(" (+")
+    assert shown.count("; ") == 4
+    assert rest.endswith(" more)") and int(rest.split()[0]) >= 1
+
+
+def test_cli_rejects_an_empty_title(tmp_path):
+    path = write_plan(tmp_path)
+    assert "title" in error_of(run(path, "--title", "  "))
+
+
+def test_cli_unknown_flag_is_a_json_error(tmp_path):
+    error_of(run(write_plan(tmp_path), "--nope"))
+
+
+def test_cli_missing_argument_is_a_json_error():
+    error_of(run())
+
+
+@pytest.mark.parametrize("content", [None, b"", b"{", b"[]", b"[" * 100000 + b"]" * 100000, b"{}"])
+def test_cli_hostile_plan_is_one_json_error(tmp_path, content):
+    path = tmp_path / "plan.json"
+    if content is not None:
+        path.write_bytes(content)
+    error_of(run(path, "--out", tmp_path / "r.html"))
+    assert not (tmp_path / "r.html").exists()
+
+
+@pytest.mark.parametrize("content", [b"\xff\xfe", b'{"a": NaN}', b"1" * 5000, b'"text"'])
+def test_cli_more_hostile_plans_are_one_json_error(tmp_path, content):
+    path = tmp_path / "plan.json"
+    path.write_bytes(content)
+    error_of(run(path, "--out", tmp_path / "r.html"))
+
+
+def test_cli_directory_as_plan_is_one_json_error(tmp_path):
+    error_of(run(tmp_path, "--out", tmp_path / "r.html"))
