@@ -52,12 +52,17 @@ def is_file_line(value: object) -> bool:
     return bool(sep and path and line.isascii() and line.isdigit() and int(line) > 0)
 
 
-def _show(value: object) -> str:
+def _show(value: object, limit: int = 40) -> str:
     """A short, safe rendering of a value for an error message; never repr a container."""
     if isinstance(value, str):
-        text = value if len(value) <= 40 else value[:37] + "..."
+        text = value if len(value) <= limit else value[: limit - 3] + "..."
         return repr(text)
     return type(value).__name__
+
+
+def _ident(value: object) -> str:
+    """Render an id, path, key or commit that a reader must be able to name in full."""
+    return _show(value, 300)
 
 
 class _Reader:
@@ -109,7 +114,7 @@ class _Reader:
         version = self.string(self.required(doc, "contract_version", "$"), "$.contract_version")
         target = self.string(self.required(doc, "target", "$"), "$.target", nonempty=True)
         if not os.path.isabs(target):
-            raise self.fail("$.target", f"must be an absolute path, got {_show(target)}")
+            raise self.fail("$.target", f"must be an absolute path, got {_ident(target)}")
         return {"contract_version": version, "target": target, "ref": self.ref(doc.get("ref"))}
 
     def ref(self, value: object) -> dict | None:
@@ -144,7 +149,7 @@ def _guarded(label: str):
 def _evidence(r: _Reader, value: object, path: str, owner: str) -> str:
     text = r.string(value, path)
     if not is_file_line(text):
-        raise r.fail(path, f"finding {owner}: evidence {_show(text)} is not file:line")
+        raise r.fail(path, f"finding {owner}: evidence {_ident(text)} is not file:line")
     return text
 
 
@@ -174,7 +179,7 @@ def _read_finding(r: _Reader, raw: object, path: str) -> dict:
     finding_id = r.string(r.required(item, "id", path), f"{path}.id", nonempty=True)
     dependency_id = r.string(r.required(item, "dependency_id", path), f"{path}.dependency_id", nonempty=True)
     mode = r.string(r.required(item, "failure_mode", path), f"{path}.failure_mode")
-    owner = _show(finding_id)
+    owner = _ident(finding_id)
     if not mode or "/" in mode:
         raise r.fail(f"{path}.failure_mode", f"finding {owner}: must be non-empty and contain no '/'")
     if finding_id != f"{dependency_id}/{mode}":
@@ -200,7 +205,7 @@ def _read_finding(r: _Reader, raw: object, path: str) -> dict:
     reason = item.get("proposed_reason")
     if reason is not None:
         reason = r.string(reason, f"{path}.proposed_reason")
-    if proposed and not reason:
+    if proposed and not (reason and reason.strip()):
         raise r.fail(f"{path}.proposed_reason", f"finding {owner}: a proposed finding needs proposed_reason")
     signals = [
         _read_signal(r, rem, f"{path}.remediation[{k}]", owner)
@@ -240,7 +245,7 @@ def read_resilience(doc: dict) -> dict:
     for i, raw in enumerate(r.arr(r.required(doc, "findings", "$"), "$.findings")):
         found = _read_finding(r, raw, f"$.findings[{i}]")
         if found["id"] in seen:
-            raise r.fail(f"$.findings[{i}].id", f"duplicate finding id {_show(found['id'])}")
+            raise r.fail(f"$.findings[{i}].id", f"duplicate finding id {_ident(found['id'])}")
         seen.add(found["id"])
         findings.append(found)
     assumptions = []
@@ -282,7 +287,7 @@ def read_synthesis(doc: dict) -> dict:
     for category, bucket in categories.items():
         path = f"$.inventory.categories.{category}"
         if category != "package" and category not in CATEGORIES:
-            raise r.fail(path, f"unknown category {_show(category)}")
+            raise r.fail(path, f"unknown category {_ident(category)}")
         bucket = r.obj(bucket, path)
         if category == "package":
             continue
@@ -291,7 +296,7 @@ def read_synthesis(doc: dict) -> dict:
             dep = r.obj(raw, dpath)
             dep_id = r.string(r.required(dep, "id", dpath), f"{dpath}.id", nonempty=True)
             if dep_id in dependencies:
-                raise r.fail(f"{dpath}.id", f"duplicate dependency id {_show(dep_id)}")
+                raise r.fail(f"{dpath}.id", f"duplicate dependency id {_ident(dep_id)}")
             details = dep.get("details")
             details = {} if details is None else r.obj(details, f"{dpath}.details")
             dependencies[dep_id] = {
@@ -323,7 +328,7 @@ def read_exposure(doc: dict) -> dict:
         raw = r.obj(raw, path)
         journey_id = r.string(r.required(raw, "id", path), f"{path}.id", nonempty=True)
         if journey_id in ids:
-            raise r.fail(f"{path}.id", f"duplicate journey id {_show(journey_id)}")
+            raise r.fail(f"{path}.id", f"duplicate journey id {_ident(journey_id)}")
         ids.add(journey_id)
         journeys.append(
             {
@@ -342,9 +347,9 @@ def read_exposure(doc: dict) -> dict:
         dep_id = r.string(r.required(raw, "dependency_id", path), f"{path}.dependency_id", nonempty=True)
         status = r.enum(r.required(raw, "status", path), LINK_STATUSES, f"{path}.status")
         if journey_id not in ids:
-            raise r.fail(f"{path}.journey_id", f"link names unknown journey {_show(journey_id)}")
+            raise r.fail(f"{path}.journey_id", f"link names unknown journey {_ident(journey_id)}")
         if (journey_id, dep_id) in pairs:
-            raise r.fail(path, f"duplicate link for journey {_show(journey_id)} and dependency {_show(dep_id)}")
+            raise r.fail(path, f"duplicate link for journey {_ident(journey_id)} and dependency {_ident(dep_id)}")
         pairs.add((journey_id, dep_id))
         links.append({"journey_id": journey_id, "dependency_id": dep_id, "status": status})
     return {**result, "journey_source": source, "journeys": journeys, "links": links}
@@ -357,7 +362,7 @@ def read_profile(doc: dict) -> dict:
     r.obj(doc, "$")
     for key in doc:
         if key not in _PROFILE_KEYS:
-            raise r.fail("$", f"unknown key {_show(key)}")
+            raise r.fail("$", f"unknown key {_ident(key)}")
     scalars = {}
     for key in ("name", "cloud"):
         value = doc.get(key)
@@ -368,7 +373,7 @@ def read_profile(doc: dict) -> dict:
         raw = r.obj(raw, path)
         for key in raw:
             if key not in ("name", "value"):
-                raise r.fail(path, f"unknown key {_show(key)}")
+                raise r.fail(path, f"unknown key {_ident(key)}")
         addressing.append(
             {
                 "name": r.string(r.required(raw, "name", path), f"{path}.name"),
@@ -381,7 +386,7 @@ def read_profile(doc: dict) -> dict:
         raw = r.obj(raw, path)
         for key in raw:
             if key not in ("resource", "reason"):
-                raise r.fail(path, f"unknown key {_show(key)}")
+                raise r.fail(path, f"unknown key {_ident(key)}")
         reason = raw.get("reason")
         do_not_touch.append(
             {
@@ -406,7 +411,7 @@ def require_same_analysis(resilience: dict, synthesis: dict, exposure: dict | No
     for name, other in others:
         if resilience["target"] != other["target"]:
             raise ChaosError(
-                f"inputs: target differs: resilience {_show(resilience['target'])} vs {name} {_show(other['target'])}"
+                f"inputs: target differs: resilience {_ident(resilience['target'])} vs {name} {_ident(other['target'])}"
             )
         if not _same_ref(resilience["ref"], other["ref"]):
             raise ChaosError(
@@ -415,4 +420,4 @@ def require_same_analysis(resilience: dict, synthesis: dict, exposure: dict | No
 
 
 def _ref_text(ref: dict | None) -> str:
-    return "the working tree" if ref is None else f"commit {_show(ref['commit'])}"
+    return "the working tree" if ref is None else f"commit {_ident(ref['commit'])}"

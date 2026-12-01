@@ -22,8 +22,10 @@ from chaoslib.cli import ChaosError
 from chaoslib.inputs import (
     CATEGORIES,
     CATEGORY_STATES,
+    CONFIDENCES,
     CRITICALITIES,
     HANDLING_KINDS,
+    JOURNEY_SOURCES,
     LINK_STATUSES,
     SIGNAL_KINDS,
     STATUSES,
@@ -40,13 +42,28 @@ def _finding(result: dict, finding_id: str) -> dict:
     return next(f for f in result["findings"] if f["id"] == finding_id)
 
 
+def _schema(name: str) -> dict:
+    path = Path(__file__).resolve().parents[1] / "discover/references/contracts" / name
+    return json.loads(path.read_text())
+
+
 def test_constants_match_the_published_schemas():
-    schema = json.loads(
-        (Path(__file__).resolve().parents[1] / "discover/references/contracts/resilience.schema.json").read_text()
-    )
-    item = schema["properties"]["findings"]["items"]["properties"]
+    res = _schema("resilience.schema.json")["properties"]
+    exp = _schema("exposure.schema.json")["properties"]
+    item = res["findings"]["items"]["properties"]
+    signal = item["remediation"]["items"]["properties"]["expected_signal"]["properties"]
+    states = res["coverage"]["properties"]["categories"]["properties"]
     assert sorted(HANDLING_KINDS) == sorted(item["handling"]["items"]["properties"]["kind"]["enum"])
     assert sorted(STATUSES) == sorted(item["status"]["enum"])
+    assert sorted(CONFIDENCES) == sorted(item["confidence"]["enum"])
+    assert sorted(SIGNAL_KINDS) == sorted(signal["kind"]["enum"])
+    assert sorted(CATEGORIES) == sorted(set(states) - {"package"})
+    for category in states:
+        assert sorted(CATEGORY_STATES) == sorted(states[category]["properties"]["status"]["enum"])
+    assert sorted(CRITICALITIES) == sorted(exp["journeys"]["items"]["properties"]["business_criticality"]["enum"])
+    assert sorted(LINK_STATUSES) == sorted(exp["links"]["items"]["properties"]["status"]["enum"])
+    assert sorted(JOURNEY_SOURCES) == sorted(exp["journey_source"]["enum"])
+    # orderings the sort keys depend on
     assert STATUSES == ("gap", "partial", "not_assessable", "covered")
     assert CATEGORIES == ("config", "network", "platform", "security", "service")
     assert SIGNAL_KINDS == ("metric", "alarm", "log", "behavior")
@@ -225,9 +242,17 @@ def test_same_analysis_accepts_the_examples_and_rejects_mismatches():
         require_same_analysis(res, syn, dict(exp, ref=ref_main))
 
 
-def test_irreversible_table_fixture_has_an_irreversible_class():
-    table = irreversible_table()
-    assert table["classes"]["revoke_and_reissue_credential"]["reversible"] is False
+def test_irreversible_table_fixture_loads_and_reports_the_irreversible_method(tmp_path):
+    from chaoslib.methods import load_methods, methods_for
+
+    path = tmp_path / "table.json"
+    path.write_text(json.dumps(irreversible_table()))
+    table = load_methods(path)
+    assert methods_for(table, "authentication_failed") == [
+        {"class": "revoke_and_reissue_credential", **table["classes"]["revoke_and_reissue_credential"]}
+    ]
+    assert methods_for(table, "authentication_failed")[0]["reversible"] is False
+    assert methods_for(table, "unavailable")[0]["reversible"] is True
 
 
 def _set_finding_id(finding_id):
@@ -259,36 +284,81 @@ def _bad_convention_evidence(doc):
     doc["findings"][1]["remediation"][0]["expected_signal"]["conventions"][0]["evidence"] = "pool.go"
 
 
-@pytest.mark.parametrize(
-    "mutate",
-    [
-        _set_finding_id("x"),
-        _mode_with_slash,
-        _empty_mode,
-        _covered_without_handling,
-        _bad_handling_evidence,
+FINDING_RULES = [
+    (_set_finding_id("x"), "findings[0].id", "must be '<dependency_id>/<failure_mode>'", "id-mismatch"),
+    (_mode_with_slash, "findings[0].failure_mode", "no '/'", "mode-with-slash"),
+    (_empty_mode, "findings[0].failure_mode", "non-empty", "empty-mode"),
+    (_covered_without_handling, "findings[0].handling", "covered finding must cite handling", "covered-no-handling"),
+    (_bad_handling_evidence, "findings[0].handling[0].evidence", "is not file:line", "handling-evidence"),
+    (
         _bad_convention_evidence,
-    ],
-    ids=[
-        "id-mismatch",
-        "mode-with-slash",
-        "empty-mode",
-        "covered-without-handling",
-        "handling-evidence",
+        "findings[1].remediation[0].expected_signal.conventions[0].evidence",
+        "is not file:line",
         "convention-evidence",
-    ],
-)
-def test_resilience_reader_enforces_the_producer_guarantees(mutate):
+    ),
+]
+
+
+@pytest.mark.parametrize("mutate, path, rule", [pytest.param(m, p, r, id=i) for m, p, r, i in FINDING_RULES])
+def test_resilience_reader_enforces_the_producer_guarantees(mutate, path, rule):
     doc = resilience_doc()
     mutate(doc)
-    target = doc["findings"][0] if doc["findings"][0]["id"] != "x" else None
-    finding_id = target["id"] if target else "x"
-    if mutate is _bad_convention_evidence:
-        finding_id = doc["findings"][1]["id"]
+    index = 1 if mutate is _bad_convention_evidence else 0
+    finding_id = doc["findings"][index]["id"]
     with pytest.raises(ChaosError) as caught:
         read_resilience(doc)
-    assert repr(finding_id) in str(caught.value) or finding_id in str(caught.value)
-    assert str(caught.value).startswith("resilience: ")
+    message = str(caught.value)
+    assert message.startswith(f"resilience: $.{path}: ")
+    assert rule in message
+    assert f"finding {finding_id!r}" in message
+
+
+LONG_DEP = "service:postgres-primary-with-a-long-name"
+LONG_MODE = "authentication_failed"
+LONG_ID = f"{LONG_DEP}/{LONG_MODE}"
+
+
+@pytest.mark.parametrize("rule", ["covered", "handling-evidence", "convention-evidence", "id-mismatch", "mode"])
+def test_finding_level_errors_name_a_long_finding_id_in_full(rule):
+    assert len(LONG_ID) >= 60
+    handling = [("log", "a.py:1")]
+    doc = resilience_doc()
+    f = finding(LONG_DEP, LONG_MODE, "covered", handling=handling, signals=[("log", "d")])
+    f["remediation"][0]["expected_signal"]["conventions"] = [{"description": "c", "evidence": "a.py:2"}]
+    if rule == "covered":
+        f["handling"] = []
+    elif rule == "handling-evidence":
+        f["handling"][0]["evidence"] = "nofile"
+    elif rule == "convention-evidence":
+        f["remediation"][0]["expected_signal"]["conventions"][0]["evidence"] = "nofile"
+    elif rule == "id-mismatch":
+        f["id"] = LONG_ID + "-different"
+    else:
+        f["failure_mode"] = "a/b"
+        f["id"] = f"{LONG_DEP}/a/b"
+    doc["findings"] = [f]
+    with pytest.raises(ChaosError) as caught:
+        read_resilience(doc)
+    assert f"finding {f['id']!r}" in str(caught.value)
+
+
+def test_whitespace_only_proposed_reason_is_rejected():
+    doc = resilience_doc()
+    doc["findings"] = [finding("service:s", "unavailable", "gap", proposed=True)]
+    doc["findings"][0]["proposed_reason"] = "  \t "
+    with pytest.raises(ChaosError, match=r"\$\.findings\[0\]\.proposed_reason"):
+        read_resilience(doc)
+
+
+def test_duplicate_synthesis_dependency_ids_are_rejected():
+    doc = synthesis_doc()
+    add_dependency(doc, "service", "service:postgres-primary", "again", ["a:1"])
+    with pytest.raises(ChaosError, match=r"duplicate dependency id 'service:postgres-primary'"):
+        read_synthesis(doc)
+    doc = synthesis_doc()
+    add_dependency(doc, "network", "service:postgres-primary", "other-category", ["a:1"])
+    with pytest.raises(ChaosError, match="duplicate dependency id"):
+        read_synthesis(doc)
 
 
 def test_a_covered_finding_with_handling_is_accepted():
@@ -331,6 +401,10 @@ def test_errors_never_echo_a_deeply_nested_value():
     assert len(str(caught.value)) < 400
 
 
+def _jpath(keys):
+    return "$" + "".join(f"[{k}]" if isinstance(k, int) else f".{k}" for k in keys)
+
+
 def _delete(*keys):
     def mutate(doc):
         node = doc
@@ -339,10 +413,11 @@ def _delete(*keys):
         del node[keys[-1]]
         return doc
 
+    mutate.expect = f"{_jpath(keys[:-1])}: missing required key '{keys[-1]}'"
     return mutate
 
 
-def _set(*keys, value):
+def _set(*keys, value, expect=None):
     def mutate(doc):
         node = doc
         for key in keys[:-1]:
@@ -350,6 +425,7 @@ def _set(*keys, value):
         node[keys[-1]] = value
         return doc
 
+    mutate.expect = expect if expect is not None else _jpath(keys)
     return mutate
 
 
@@ -368,7 +444,38 @@ def _whole(value):
     return lambda doc: value
 
 
+def _proposed_with_reason(doc):
+    doc["findings"][0]["proposed_reason"] = "a reason"
+    doc["findings"][0]["proposed"] = "yes"
+    return doc
+
+
+_proposed_with_reason.expect = "$.findings[0].proposed: expected a boolean"
+
 HOSTILE = [
+    # consumed-field checks added after review
+    (read_resilience, resilience_doc, _set("findings", 0, "proposed", value=7), "res-proposed-int"),
+    (read_resilience, resilience_doc, _proposed_with_reason, "res-proposed-string-with-reason"),
+    (
+        read_resilience,
+        resilience_doc,
+        _set("findings", 6, "handling", 0, "description", value=5),
+        "res-handling-description-int",
+    ),
+    (
+        read_resilience,
+        resilience_doc,
+        _set("ref", value={"name": 5, "commit": "abc"}, expect="$.ref.name"),
+        "res-ref-name-int",
+    ),
+    (read_synthesis, synthesis_doc, _set("inventory", "categories", "package", value="x"), "syn-package-bucket-string"),
+    (read_exposure, exposure_doc, _set("links", 0, "dependency_id", value=""), "exp-link-empty-dep"),
+    (
+        read_profile,
+        lambda: copy.deepcopy(PROFILE),
+        _set("do_not_touch", 0, "extra", value="x", expect="$.do_not_touch[0]: unknown key 'extra'"),
+        "prof-dnt-key",
+    ),
     # resilience
     (read_resilience, resilience_doc, _delete("findings"), "res-key-missing"),
     (read_resilience, resilience_doc, _delete("coverage"), "res-coverage-missing"),
@@ -492,13 +599,23 @@ HOSTILE = [
     (read_exposure, exposure_doc, _set("links", 0, "dependency_id", value=_deep()), "exp-deep-field"),
     # profile
     (read_profile, lambda: copy.deepcopy(PROFILE), _set("addressing", value=[{"name": 1}]), "prof-addressing-name"),
-    (read_profile, lambda: copy.deepcopy(PROFILE), _set("addressing", 0, "extra", value="x"), "prof-addressing-key"),
+    (
+        read_profile,
+        lambda: copy.deepcopy(PROFILE),
+        _set("addressing", 0, "extra", value="x", expect="$.addressing[0]: unknown key 'extra'"),
+        "prof-addressing-key",
+    ),
     (read_profile, lambda: copy.deepcopy(PROFILE), _set("addressing", value={}), "prof-addressing-dict"),
     (read_profile, lambda: copy.deepcopy(PROFILE), _set("do_not_touch", 0, "reason", value=7), "prof-reason-int"),
     (read_profile, lambda: copy.deepcopy(PROFILE), _set("do_not_touch", 0, value="x"), "prof-dnt-string"),
     (read_profile, lambda: copy.deepcopy(PROFILE), _set("name", value=5), "prof-name-int"),
     (read_profile, lambda: copy.deepcopy(PROFILE), _set("cloud", value=_deep()), "prof-cloud-deep"),
-    (read_profile, lambda: copy.deepcopy(PROFILE), _set("password", value="x"), "prof-unknown-key"),
+    (
+        read_profile,
+        lambda: copy.deepcopy(PROFILE),
+        _set("password", value="x", expect="$: unknown key 'password'"),
+        "prof-unknown-key",
+    ),
     (read_profile, dict, _whole([]), "prof-top-level-list"),
     (read_profile, dict, _whole("x"), "prof-top-level-string"),
 ]
@@ -518,7 +635,11 @@ def test_hostile_documents_raise_only_chaos_error(reader, factory, mutate):
     doc = mutate(factory())
     with pytest.raises(ChaosError) as caught:
         reader(doc)
-    assert str(caught.value).startswith(LABELS[reader])
+    message = str(caught.value)
+    assert message.startswith(LABELS[reader])
+    expect = getattr(mutate, "expect", None)
+    if expect is not None:
+        assert expect in message
 
 
 def test_duplicate_journey_ids_and_links_are_rejected():
@@ -578,3 +699,27 @@ def test_an_unexpected_internal_error_still_surfaces_as_chaos_error(monkeypatch,
     monkeypatch.setattr(inputs._Reader, "obj", boom)
     with pytest.raises(ChaosError, match=f"^{label}: .*RuntimeError"):
         reader(factory())
+
+
+def test_target_mismatch_names_both_long_targets_in_full():
+    head = "/Users/someone/Projects/skills/.worktrees/feature-chaos-"
+    a, b = head + "a", head + "b"
+    assert len(a) > 50
+    res = dict(read_resilience(resilience_doc()), target=a)
+    syn = dict(read_synthesis(synthesis_doc()), target=b)
+    with pytest.raises(ChaosError) as caught:
+        require_same_analysis(res, syn, None)
+    assert f"resilience {a!r} vs synthesis {b!r}" in str(caught.value)
+    exp = dict(read_exposure(exposure_doc()), target=b)
+    with pytest.raises(ChaosError) as caught:
+        require_same_analysis(dict(res, target=a), dict(syn, target=a), exp)
+    assert f"resilience {a!r} vs exposure {b!r}" in str(caught.value)
+
+
+def test_ref_mismatch_names_both_64_char_commits_in_full():
+    one, two = "a" * 63 + "1", "a" * 63 + "2"
+    res = dict(read_resilience(resilience_doc()), ref={"name": "main", "commit": one})
+    syn = dict(read_synthesis(synthesis_doc()), ref={"name": "main", "commit": two})
+    with pytest.raises(ChaosError) as caught:
+        require_same_analysis(res, syn, None)
+    assert f"commit {one!r} vs synthesis commit {two!r}" in str(caught.value)
