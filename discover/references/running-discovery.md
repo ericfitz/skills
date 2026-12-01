@@ -65,6 +65,16 @@ skill decides what to keep. Evidence for a running system normally comes from
 context at most, and cite them only when nothing first-party backs the claim.
 A URL literal's URL is in `value` (with `scheme`, `host`), not `url`.
 
+## Alarm and health-check evidence
+
+`findings.alarm_defs` holds alarm definitions (Terraform alarm resources and
+Prometheus Operator `PrometheusRule` alerts) and `findings.health_checks`
+holds compose `healthcheck:` blocks; `findings.instrumentation_calls` and
+`findings.fallback_calls` hold the code-level counterparts. Only the formats
+named in `coverage.alarm_formats` are scanned; `handling-signatures.md`
+(`## Alarm and health-check formats`) lists exactly what each matches. A
+missing record means unconfirmed, never confirmed absence.
+
 ## What depscan does not extract
 
 Look by hand (`rg` the snapshot) for these; do not assume absence:
@@ -77,6 +87,11 @@ Look by hand (`rg` the snapshot) for these; do not assume absence:
   not list.
 - Pod specs embedded in Terraform (`kubernetes_*` resources) and Terraform
   security-group rules; `files.iac` lists the files.
+- Alarm and dashboard definitions in any format outside `coverage.alarm_formats`
+  (plain Prometheus rule files, Datadog or Grafana JSON, CloudFormation),
+  Kubernetes probes, and Terraform alarms built with `for_each` over a map
+  (one record for the block). This is a case where "do not assume absence"
+  applies to alarm formats outside the table.
 - Kubernetes RBAC and cloud IAM, and `envFrom` secret refs (only
   `secretKeyRef` is in `secret_refs`).
 - Tracked directories named like an excluded one (`vendor`, `build`, `dist`,

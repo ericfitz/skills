@@ -5,6 +5,7 @@ from pathlib import Path
 from repowalk import EXCLUDE_DIRS, git_ignored, walk_repo_and_links
 
 from depscanlib import VERSION
+from depscanlib.alarms import ALARM_FORMATS, HEALTH_CHECK_FORMATS, scan_alarms
 from depscanlib.files import classify_files
 from depscanlib.k8s import scan_k8s
 from depscanlib.literals import scan_literals
@@ -22,6 +23,8 @@ EMPTY_FINDINGS = (
     "dynamic_loads",
     "instrumentation_calls",
     "fallback_calls",
+    "alarm_defs",
+    "health_checks",
     "k8s_network",
     "secret_refs",
 )
@@ -57,6 +60,7 @@ def build_scan(root, target=None, ref=None, run_dir=None, refused=()):
     findings.update(scan_literals(root, paths))
     findings["resource_limits"] = scan_resources(root, paths, files)
     findings.update(scan_k8s(root, files["k8s"]))
+    findings.update(scan_alarms(root, files))
     for records in findings.values():
         tag_paths(root, records)
 
@@ -74,5 +78,8 @@ def build_scan(root, target=None, ref=None, run_dir=None, refused=()):
         "files": files,
         "file_classes": {p: classify_path(root, p) for group in files.values() for p in group},
         "findings": findings,
-        "coverage": build_coverage(paths, skipped),
+        "coverage": {
+            **build_coverage(paths, skipped),
+            "alarm_formats": sorted([*ALARM_FORMATS, *HEALTH_CHECK_FORMATS]),
+        },
     }

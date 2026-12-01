@@ -18,9 +18,11 @@ REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "discover" / "scripts" / "depscan.py"
 
 FINDING_KEYS = [
+    "alarm_defs",
     "dynamic_loads",
     "env_refs",
     "fallback_calls",
+    "health_checks",
     "host_port_literals",
     "instrumentation_calls",
     "k8s_network",

@@ -1,4 +1,5 @@
 # tests/test_resilience_references.py
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -6,6 +7,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
+from depscanlib.alarms import ALARM_FORMATS, HEALTH_CHECK_FORMATS, TERRAFORM_ALARM_TYPES
 from depscanlib.handling import FALLBACK_PATTERNS, INSTRUMENTATION_PATTERNS
 
 REFERENCES = Path(__file__).resolve().parents[1] / "discover" / "references"
@@ -108,6 +110,36 @@ class TestHandlingSignaturesMatchCode(unittest.TestCase):
                     sample = DOC_SAMPLES[table][language][cell]
                     covered.update(i for i, (p, _) in enumerate(TABLES[table][language]) if p.search(sample))
                 self.assertEqual(covered, set(range(len(TABLES[table][language]))))
+
+
+class TestAlarmFormatsMatchCode(unittest.TestCase):
+    def rows(self):
+        rows, active = [], False
+        text = (REFERENCES / "handling-signatures.md").read_text(encoding="utf-8")
+        for line in text.splitlines():
+            if line.startswith("## "):
+                active = line[3:].strip() == "Alarm and health-check formats"
+            elif active and line.startswith("|"):
+                cells = [c.strip() for c in line.strip().strip("|").split("|")]
+                if cells[0] != "Format" and not set(cells[0]) <= {"-"}:
+                    rows.append(cells)
+        return rows
+
+    def test_format_column_equals_code(self):
+        self.assertEqual(sorted(r[0].strip("`") for r in self.rows()), sorted([*ALARM_FORMATS, *HEALTH_CHECK_FORMATS]))
+
+    def test_terraform_resource_types_equal_code(self):
+        row = next(r for r in self.rows() if r[0].strip("`") == "terraform")
+        self.assertEqual(sorted(re.findall(r"`([a-z_]+)`", row[1])), sorted(TERRAFORM_ALARM_TYPES))
+
+
+class TestRunningDiscovery(unittest.TestCase):
+    def test_names_keys_and_the_absence_caveat(self):
+        text = (REFERENCES / "running-discovery.md").read_text(encoding="utf-8")
+        for key in ("alarm_defs", "health_checks", "instrumentation_calls", "fallback_calls", "alarm_formats"):
+            self.assertIn(key, text)
+        self.assertIn("alarm formats outside", text.split("What depscan does not extract", 1)[1])
+        self.assertIn("do not assume absence", text)
 
 
 if __name__ == "__main__":

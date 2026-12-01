@@ -62,3 +62,17 @@ confirmed absence. Info-level and debug-level logs are deliberately not matched.
 | Pattern | `call` | `kind` |
 |---|---|---|
 | `.fallback(` method (opossum, cockatiel) | `fallback` | `fallback` |
+
+## Alarm and health-check formats
+
+What `depscan.py` matches to populate `findings.alarm_defs` (alarm
+definitions) and `findings.health_checks` (compose health checks), and what
+`coverage.alarm_formats` lists. Line-based; only the declaration's name and
+location are recorded, never an expression, threshold or command. A new format
+is one function registered in `ALARM_FORMATS` plus a row here.
+
+| Format | What is matched | Record |
+|---|---|---|
+| `terraform` | `resource "<type>" "<name>"` in a `.tf` file (`files.iac`) where `<type>` is one of `aws_cloudwatch_metric_alarm`, `aws_cloudwatch_composite_alarm`, `google_monitoring_alert_policy`, `azurerm_monitor_metric_alert`, `datadog_monitor`, `grafana_rule_group` | `kind: alarm`, `resource_type`, `name`, `file`, `line` |
+| `prometheus-rule` | each `- alert: <Name>` line in a Kubernetes document of kind `PrometheusRule` (`files.k8s`) | `kind: alarm`, `resource` (the object's `metadata.name` or null), `name`, `file`, `line` |
+| `compose-healthcheck` | a `healthcheck:` key under a compose service, skipped when the block sets `disable: true` | `kind: health_check`, `component`, `file`, `line`, `block_start`, `block_end` |
