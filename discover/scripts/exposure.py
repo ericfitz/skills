@@ -143,8 +143,9 @@ def resolve(args, build, version) -> int:
             "ref": synthesis.get("ref"),
             "journey_source": source,
             "engine": {"tool": "graphify", "version": tool_version, "relations": list(CALL_RELATIONS)},
-            "graph": str(graph_json),
-            "calls_graph": str(calls_graph),
+            "root": str(root.resolve()),
+            "graph": str(graph_json.resolve()),
+            "calls_graph": str(calls_graph.resolve()),
             "journeys": resolved_journeys,
             "dependencies": dependencies,
         },
@@ -174,6 +175,15 @@ def link(args, runner) -> int:
                     f"{key} {paths[key]} named by the resolution file is missing "
                     "(a failed 'resolve --force' can delete it); rerun resolve"
                 )
+        real_out = out.resolve()
+        for key, path in paths.items():
+            if real_out == path.resolve():
+                raise ExposureError(f"--out {out} is the {key} file the resolution points at; it would be overwritten")
+        root = resolution.get("root")
+        if isinstance(root, str) and root.strip() and real_out.is_relative_to(Path(root).resolve()):
+            raise ExposureError(
+                f"--out {out} (resolves to {real_out}) is inside the scan root {root}; it is never written"
+            )
         resolution = {**resolution, "graph": str(paths["graph"]), "calls_graph": str(paths["calls_graph"])}
         contract = build_contract(resolution, load_graph(paths["graph"]), runner)
     except ResolutionError as exc:

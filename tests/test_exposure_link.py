@@ -557,3 +557,64 @@ def test_producer_enforces_the_cross_field_rules(res_path):
     next(x for x in broken["links"] if x["status"] == "reachable")["evidence"] = []
     assert any("reachable" in p for p in check_contract(broken))
     assert issubclass(ContractError, ValueError)
+
+
+def test_resolve_with_a_relative_run_dir_then_link_works(repo, tmp_path, monkeypatch):
+    synthesis = tmp_path / "synthesis.json"
+    synthesis.write_text(json.dumps(fixture_synthesis()), encoding="utf-8")
+    journeys = tmp_path / "journeys.json"
+    journeys.write_text(json.dumps(fixture_journeys()), encoding="utf-8")
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    args = ["resolve", "--root", str(repo), "--synthesis", str(synthesis), "--run-dir", "relrun",
+            "--journeys", str(journeys)]  # fmt: skip
+    assert cli(args) == 0
+    doc = load(work / "relrun" / "exposure.resolution.json")
+    assert Path(doc["graph"]).is_absolute() and Path(doc["calls_graph"]).is_absolute()
+    assert cli(["link", "relrun/exposure.resolution.json"]) == 0
+    assert (work / "relrun" / "exposure.json").is_file()
+
+
+def test_resolution_records_the_scan_root(res_path, repo):
+    assert load(res_path)["root"] == str(repo.resolve())
+
+
+def snapshot(*paths):
+    return {str(p): Path(p).read_bytes() for p in paths}
+
+
+def test_out_may_not_overwrite_the_graph_inputs(res_path, run_dir, capsys):
+    graph, calls = run_dir / "graphify-out" / "graph.json", run_dir / "graph.calls.json"
+    before = snapshot(graph, calls)
+    assert "graph" in fails(capsys, ["link", str(res_path), "--out", str(graph)])
+    assert "graph" in fails(capsys, ["link", str(res_path), "--out", str(calls)])
+    assert snapshot(graph, calls) == before
+
+
+def test_out_may_not_reach_the_graph_through_a_symlink(res_path, run_dir, tmp_path, capsys):
+    graph = run_dir / "graphify-out" / "graph.json"
+    alias = tmp_path / "alias.json"
+    alias.symlink_to(graph)
+    before = snapshot(graph)
+    assert "graph" in fails(capsys, ["link", str(res_path), "--out", str(alias)])
+    assert snapshot(graph) == before
+
+
+def test_out_may_not_be_under_the_scan_root(res_path, repo, tmp_path, capsys):
+    before = listing(repo)
+    assert "scan root" in fails(capsys, ["link", str(res_path), "--out", str(repo / "exposure.json")])
+    link_dir = tmp_path / "linkdir"
+    link_dir.symlink_to(repo, target_is_directory=True)
+    assert "scan root" in fails(capsys, ["link", str(res_path), "--out", str(link_dir / "e.json")])
+    assert listing(repo) == before
+
+
+def test_a_resolution_without_a_scan_root_is_rejected(res_path, capsys):
+    edit_resolution(res_path, lambda d: d.pop("root"))
+    assert "root" in fails(capsys, ["link", str(res_path)])
+
+
+def test_resolution_version_true_is_rejected(res_path, capsys):
+    edit_resolution(res_path, lambda d: d.update(resolution_version=True))
+    assert "resolution_version" in fails(capsys, ["link", str(res_path)])

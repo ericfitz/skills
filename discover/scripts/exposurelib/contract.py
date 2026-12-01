@@ -128,7 +128,8 @@ def validate_resolution(resolution, graph: CodeGraph | None = None) -> None:
     if not isinstance(resolution, dict):
         raise ResolutionError(f"expected a resolution object, got {type(resolution).__name__}")
     problems = []
-    if resolution.get("resolution_version") != RESOLUTION_VERSION:
+    version = resolution.get("resolution_version")
+    if isinstance(version, bool) or version != RESOLUTION_VERSION:
         problems.append(
             f"resolution_version must be {RESOLUTION_VERSION}, got {resolution.get('resolution_version')!r}"
         )
@@ -147,7 +148,7 @@ def validate_resolution(resolution, graph: CodeGraph | None = None) -> None:
         and all(_text(r) for r in engine["relations"])
     ):
         problems.append("'engine' must be {tool: 'graphify', version: string, relations: [string]}")
-    for key in ("graph", "calls_graph"):
+    for key in ("root", "graph", "calls_graph"):
         if not _text(resolution.get(key)):
             problems.append(f"'{key}' must be a path string")
     journeys, dependencies = resolution.get("journeys"), resolution.get("dependencies")
