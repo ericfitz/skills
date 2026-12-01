@@ -22,7 +22,7 @@ Measured on the call-only graph (`graph.calls.json`); `raw` is the plain graph.
 
 Seconds per query: 0.109.
 
-## This repository (368+ files, commit base f2c6c2d)
+## This repository (run at commit a1b3103, clean tree)
 
 | Measure | Threshold | Measured | Pilot | Result |
 |---|---|---|---|---|
@@ -34,6 +34,10 @@ Seconds per query: 0.109.
 | Raw graph: false reachable / overall recall | evidence for Design Change 1 | 0/98 / 9/12 | 0/98 / 9/12 | matches pilot |
 
 Seconds per query: 0.163.
+
+Run provenance: first run on the working tree at base f2c6c2d plus the then-uncommitted gate files; re-run after
+committing, on a clean tree at a1b3103, with identical numbers (`git ls-files | wc -l` gives 423 tracked files, 181 of
+them `.py` or `.sh`; the graph is built from the working tree by `graphify update`, so graph size is not separately claimed).
 
 ## sem (Step 10)
 
@@ -54,6 +58,19 @@ Threshold for adoption is `disagreements / sites > 0.05` on either repository. D
 No false `reachable` on the call-only graph in either repository. The five fixture pairs that the raw graph reports as
 `path` between unrelated symbols (same-file `contains` hops) are the evidence for Design Change 1.
 No pair came back `ambiguous` or `no_node`.
+
+## Limits of this gate
+
+- Threshold 2 on this repository (10/10) is close to tautological. All ten code evidence anchors are `def main` lines
+  (checked against `gate_skills.json`: ten lines, all `def main...`), so rule 3(a) maps the node starting at the
+  line to `main` and the `entry_point` strings are never consulted. Only the fixture exercises real heuristics: J1 to J4
+  (literal search), J5 (rule 3c on a `set_defaults` line) and J6 (no match).
+- Threshold 1 on this repository (11/11): all 11 sites are `subprocess.` lines inside a named function, each expected
+  node a function (`_run`, `execute`, `run_gh`, ...). Module-level, decorated and compose (not-code) cases appear only in
+  the fixture (4 resolved sites plus one not-code site).
+- The fixture is Python only. Labels are hand-made: 12 truly reachable pairs among 110 here, 7 among 20 in the fixture.
+- sem was compared on 15 sites in total (0 of 4 on the fixture, 0 of 11 here), not on the 817-site planning pilot. No
+  `ambiguous` or `no_node` path outcome occurred in either live run, so those branches are covered by unit tests only.
 
 ## Verdict
 
