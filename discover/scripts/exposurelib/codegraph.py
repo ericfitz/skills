@@ -129,13 +129,34 @@ def graphify_version(run=subprocess.run) -> str:
     return match.group(1)
 
 
+def _bad(graph_json: Path, what: str) -> GraphBuildError:
+    return GraphBuildError(f"{graph_json} is not a graphify graph: {what}")
+
+
+def _check_shapes(graph_json: Path, doc: dict) -> None:
+    for i, node in enumerate(doc["nodes"]):
+        if not isinstance(node, dict) or not isinstance(node.get("id"), str):
+            raise _bad(graph_json, f"node {i} is not an object with a string 'id'")
+        for key in ("label", "source_file"):
+            if node.get(key) is not None and not isinstance(node[key], str):
+                raise _bad(graph_json, f"node {i} ({node['id']}): '{key}' is not a string")
+    for i, link in enumerate(doc["links"]):
+        if (
+            not isinstance(link, dict)
+            or not isinstance(link.get("source"), str)
+            or not isinstance(link.get("target"), str)
+        ):
+            raise _bad(graph_json, f"link {i} is not an object with string 'source' and 'target'")
+
+
 def _read(graph_json: Path) -> dict:
     try:
         doc = json.loads(Path(graph_json).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise GraphBuildError(f"cannot read graph {graph_json}: {exc}") from exc
+    except (OSError, ValueError, RecursionError) as exc:
+        raise GraphBuildError(f"cannot read graph {graph_json}: {type(exc).__name__}: {str(exc)[:120]}") from exc
     if not isinstance(doc, dict) or not isinstance(doc.get("nodes"), list) or not isinstance(doc.get("links"), list):
-        raise GraphBuildError(f"{graph_json} is not a graphify graph: missing 'nodes' or 'links' list")
+        raise _bad(graph_json, "missing 'nodes' or 'links' list")
+    _check_shapes(graph_json, doc)
     return doc
 
 

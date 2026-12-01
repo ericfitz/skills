@@ -17,6 +17,7 @@ one run dir are not supported; the atomic write keeps the file whole.
 Exit codes: 0 done; 2 any failure, reported as one {"error": ...} JSON object on stderr.
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -44,8 +45,6 @@ class ExposureError(Exception):
 
 
 def _fail(message: str) -> int:
-    import json
-
     json.dump({"error": message}, sys.stderr)
     sys.stderr.write("\n")
     return 2
@@ -76,8 +75,13 @@ def _check_dirs(root: Path, run_dir: Path) -> None:
         raise ExposureError(f"--root {root} is not a directory")
     if run_dir.exists() and not run_dir.is_dir():
         raise ExposureError(f"--run-dir {run_dir} exists and is not a directory")
-    if run_dir.resolve().is_relative_to(root.resolve()):
-        raise ExposureError(f"--run-dir {run_dir} is inside the scan root {root}; the scan root is never written")
+    real_root = root.resolve()
+    for written in (run_dir, run_dir / "graphify-out", run_dir / "graph.calls.json", run_dir / RESOLUTION_FILE):
+        if written.resolve().is_relative_to(real_root):  # resolve() follows symlinks planted in the run dir
+            raise ExposureError(
+                f"{written} is inside the scan root {root} (resolves to {written.resolve()}); "
+                "the scan root is never written"
+            )
 
 
 def resolve(args, build, version) -> int:
@@ -136,6 +140,7 @@ def resolve(args, build, version) -> int:
     return 0
 
 
+# `runner` is accepted for Task 5 (link); resolve does not query paths.
 def main(argv=None, *, build=build_graph, runner=graphify_path, version=graphify_version) -> int:
     parser = JsonErrorParser(prog="exposure.py", description="Journey exposure stages.")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=JsonErrorParser)
@@ -150,6 +155,8 @@ def main(argv=None, *, build=build_graph, runner=graphify_path, version=graphify
         return resolve(args, build, version)
     except (ExposureError, JourneyInputError, SynthesisInputError, GraphBuildError, ValueError, OSError) as exc:
         return _fail(str(exc))
+    except Exception as exc:  # final guard: an unforeseen failure is still one JSON error, never a traceback
+        return _fail(f"unexpected {type(exc).__name__}: {exc}")
 
 
 if __name__ == "__main__":

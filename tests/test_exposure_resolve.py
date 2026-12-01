@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
 from exposure_fixture import (
+    RECORDED_GRAPH,
     FIXTURE_FILES,
     bfs_runner,
     fake_build,
@@ -164,26 +165,30 @@ def test_unreadable_synthesis_exits_2_naming_the_path(repo, inputs, run_dir, cap
 
 def _bad_synthesis_cases():
     good = fixture_synthesis()
-    yield "not_an_object", []
-    yield "null", None
-    yield "no_target", {k: v for k, v in good.items() if k != "target"}
-    yield "target_not_string", good | {"target": 5}
-    yield "ref_string", good | {"ref": "main"}
-    yield "ref_missing_commit", good | {"ref": {"name": "main"}}
-    yield "ref_commit_not_string", good | {"ref": {"name": "main", "commit": 7}}
-    yield "no_inventory", {k: v for k, v in good.items() if k != "inventory"}
+    yield "not_an_object", [], "list"
+    yield "null", None, "NoneType"
+    yield "no_target", {k: v for k, v in good.items() if k != "target"}, "target"
+    yield "target_not_string", good | {"target": 5}, "target"
+    yield "ref_string", good | {"ref": "main"}, "ref"
+    yield "ref_missing_commit", good | {"ref": {"name": "main"}}, "ref"
+    yield "ref_commit_not_string", good | {"ref": {"name": "main", "commit": 7}}, "ref"
+    yield "no_inventory", {k: v for k, v in good.items() if k != "inventory"}, "inventory"
     yield (
         "category_failed",
         good | {"inventory": {"categories": {**good["inventory"]["categories"], "service": {"status": "failed"}}}},
+        "service",
     )
 
 
-@pytest.mark.parametrize(("label", "doc"), list(_bad_synthesis_cases()), ids=lambda v: v if isinstance(v, str) else "")
-def test_malformed_synthesis_is_one_named_error(label, doc, repo, inputs, run_dir, capsys):
+@pytest.mark.parametrize(
+    ("label", "doc", "names"),
+    list(_bad_synthesis_cases()),
+)
+def test_malformed_synthesis_is_one_named_error(label, doc, names, repo, inputs, run_dir, capsys):
     inputs[0].write_text(json.dumps(doc), encoding="utf-8")
     assert cli(args_for(repo, inputs, run_dir)) == 2
     err = json.loads(capsys.readouterr().err)
-    assert list(err) == ["error"] and err["error"]
+    assert list(err) == ["error"] and names in err["error"]
     assert not (run_dir / "exposure.resolution.json").exists()
 
 
@@ -231,7 +236,7 @@ def test_unrecognized_graph_output_exits_2(repo, inputs, run_dir, capsys):
         return out_dir / "graph.json"
 
     assert cli(args_for(repo, inputs, run_dir), build=build) == 2
-    assert "graph" in json.loads(capsys.readouterr().err)["error"]
+    assert "not a graphify graph" in json.loads(capsys.readouterr().err)["error"]
 
 
 def test_version_failure_exits_2(repo, inputs, run_dir, capsys):
@@ -307,3 +312,94 @@ def test_read_json_names_the_path(tmp_path):
     good = tmp_path / "good.json"
     good.write_text('{"a": 1}', encoding="utf-8")
     assert read_json(good) == {"a": 1}
+
+
+def _graph_with(mutate):
+    doc = json.loads(RECORDED_GRAPH.read_text(encoding="utf-8"))
+    mutate(doc)
+    return json.dumps(doc)
+
+
+def _drop(key, where):
+    def mutate(doc):
+        del doc[where][0][key]
+
+    return mutate
+
+
+BAD_GRAPHS = {
+    "node_without_id": (_graph_with(_drop("id", "nodes")), "node"),
+    "node_id_not_string": (_graph_with(lambda d: d["nodes"][0].update(id=5)), "node"),
+    "node_label_not_string": (_graph_with(lambda d: d["nodes"][0].update(label=["x"])), "label"),
+    "non_object_node": (_graph_with(lambda d: d["nodes"].append("loose")), "node"),
+    "non_object_link": (_graph_with(lambda d: d["links"].append(7)), "link"),
+    "link_without_source": (_graph_with(_drop("source", "links")), "link"),
+    "link_without_target": (_graph_with(_drop("target", "links")), "link"),
+    "deep_nesting": ("[" * 100000 + "]" * 100000, "graph"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(BAD_GRAPHS))
+def test_malformed_graph_is_one_named_error(case, repo, inputs, run_dir, capsys):
+    text, names = BAD_GRAPHS[case]
+
+    def build(root, out_dir, run=None):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "graph.json").write_text(text, encoding="utf-8")
+        return out_dir / "graph.json"
+
+    assert cli(args_for(repo, inputs, run_dir), build=build) == 2
+    err = json.loads(capsys.readouterr().err)
+    assert list(err) == ["error"] and names in err["error"] and str(run_dir) in err["error"]
+    assert not (run_dir / "exposure.resolution.json").exists()
+
+
+def test_unexpected_exception_is_one_json_error(repo, inputs, run_dir, capsys):
+    def build(root, out_dir, run=None):
+        raise RuntimeError("boom")
+
+    assert cli(args_for(repo, inputs, run_dir), build=build) == 2
+    err = json.loads(capsys.readouterr().err)
+    assert list(err) == ["error"] and "boom" in err["error"] and "RuntimeError" in err["error"]
+
+
+def test_journeys_error_names_the_real_flag(repo, inputs, run_dir, capsys):
+    args = ["resolve", "--root", str(repo), "--synthesis", str(inputs[0]), "--run-dir", str(run_dir)]
+    assert cli(args) == 2
+    assert "--journeys" in json.loads(capsys.readouterr().err)["error"]
+
+
+def test_symlinked_graph_output_into_the_scan_root_is_rejected(repo, inputs, run_dir, capsys):
+    run_dir.mkdir()
+    (run_dir / "graphify-out").symlink_to(repo, target_is_directory=True)
+    before = listing(repo)
+    assert cli(args_for(repo, inputs, run_dir)) == 2
+    assert "inside" in json.loads(capsys.readouterr().err)["error"]
+    assert listing(repo) == before
+
+
+def test_symlinked_calls_graph_into_the_scan_root_is_rejected(repo, inputs, run_dir, capsys):
+    run_dir.mkdir()
+    (run_dir / "graph.calls.json").symlink_to(repo / "planted.json")
+    assert cli(args_for(repo, inputs, run_dir)) == 2
+    assert "inside" in json.loads(capsys.readouterr().err)["error"]
+    assert not (repo / "planted.json").exists()
+
+
+def test_rerun_after_a_failed_run_leftovers_succeeds(repo, inputs, run_dir):
+    def broken(root, out_dir, run=None):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "graph.json").write_text("{}", encoding="utf-8")
+        return out_dir / "graph.json"
+
+    assert cli(args_for(repo, inputs, run_dir), build=broken) == 2
+    assert cli(args_for(repo, inputs, run_dir)) == 0
+    assert resolution(run_dir)["journeys"][0]["node_id"] is not None
+
+
+def test_force_rerun_is_byte_identical(repo, inputs, run_dir):
+    assert cli(args_for(repo, inputs, run_dir)) == 0
+    names = ("exposure.resolution.json", "graph.calls.json", "graphify-out/graph.json")
+    first = {n: (run_dir / n).read_bytes() for n in names}
+    assert cli(args_for(repo, inputs, run_dir, "--force")) == 0
+    assert {n: (run_dir / n).read_bytes() for n in names} == first

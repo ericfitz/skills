@@ -103,7 +103,7 @@ def load_journeys(root: Path, candidates_path: Path | None) -> tuple[str, list[d
         return "confirmed", _journeys(_last_json_block(text, CONFIRMED_DOC), CONFIRMED_DOC)
     if candidates_path is None:
         raise JourneyInputError(
-            f"no {CONFIRMED_DOC} under {root} and no --candidates file given; "
+            f"no {CONFIRMED_DOC} under {root} and no --journeys file given; "
             "run discover:journeys first or pass its output"
         )
     label = str(candidates_path)
