@@ -41,19 +41,79 @@ def test_every_mode_has_at_least_one_method():
         assert classes, mode
 
 
-def test_spec_pinned_mappings():
-    modes = load_methods()["modes"]
-    assert modes["high_latency"] == ["delay"]
-    assert modes["low_throughput"] == ["bandwidth_throttle", "rate_throttle"]
+EXPECTED_MODES = {
+    "unavailable": ["stop_service", "pause_process"],
+    "error_response": ["inject_error_response"],
+    "high_latency": ["delay"],
+    "low_throughput": ["bandwidth_throttle", "rate_throttle"],
+    "unreachable": ["block_traffic"],
+    "unresolvable": ["break_name_resolution"],
+    "authentication_failed": [
+        "invalidate_credential",
+        "supply_invalid_credential",
+        "revoke_and_reissue_credential",
+    ],
+    "authorization_denied": ["remove_permission"],
+    "insufficient_resource": ["lower_resource_limit", "consume_resource"],
+    "config_missing": ["unset_config"],
+    "config_invalid": ["corrupt_config"],
+}
 
 
-def test_every_shipped_class_is_reversible_and_used():
+def test_all_mode_mappings_are_pinned():
+    assert load_methods()["modes"] == EXPECTED_MODES
+
+
+def test_every_shipped_class_is_used_and_documented():
     table = load_methods()
     used = {c for classes in table["modes"].values() for c in classes}
     assert used == set(table["classes"])
     for name, entry in table["classes"].items():
-        assert entry["reversible"] is True, name
-        assert entry["description"] and entry["restore"], name
+        assert entry["description"].strip() and entry["restore"].strip(), name
+
+
+def test_only_revoke_and_reissue_is_irreversible():
+    classes = load_methods()["classes"]
+    irreversible = {n for n, e in classes.items() if not e["reversible"]}
+    assert irreversible == {"revoke_and_reissue_credential"}
+
+
+def test_every_shipped_mode_has_a_reversible_method():
+    table = load_methods()
+    for mode in table["modes"]:
+        first = methods_for(table, mode)[0]
+        assert first["reversible"] is True, mode
+
+
+def test_a_mode_with_only_irreversible_methods_is_still_returned():
+    table = {
+        "classes": {"a": _class(False), "b": _class(False)},
+        "modes": {"unavailable": ["a", "b"]},
+    }
+    assert [m["class"] for m in methods_for(table, "unavailable")] == ["a", "b"]
+
+
+def test_credential_texts_never_ask_to_print_or_record_a_value():
+    text = load_methods()["classes"]["supply_invalid_credential"]
+    assert "never print or record" in (text["description"] + text["restore"]).lower()
+
+
+def test_unset_config_covers_every_config_source():
+    desc = load_methods()["classes"]["unset_config"]["description"]
+    for source in ("environment", "file", "flag", "remote"):
+        assert source in desc
+
+
+def test_remove_permission_restore_names_where_the_grant_is_recorded():
+    restore = load_methods()["classes"]["remove_permission"]["restore"]
+    assert "reattach the recorded grant" in restore
+    assert "baseline" in restore
+
+
+def test_consume_resource_is_bounded_and_cleans_only_its_own_file():
+    entry = load_methods()["classes"]["consume_resource"]
+    assert "bounded" in entry["description"]
+    assert "scratch file it created" in entry["restore"]
 
 
 def test_methods_for_puts_reversible_first():
@@ -106,6 +166,32 @@ def _bad_description(t):
     t["classes"]["alpha"]["description"] = 3
 
 
+def _empty_description(t):
+    t["classes"]["alpha"]["description"] = "  "
+
+
+def _empty_restore(t):
+    t["classes"]["alpha"]["restore"] = ""
+
+
+def _empty_class_id(t):
+    t["classes"][""] = _class()
+    t["modes"]["unavailable"].append("")
+
+
+def _empty_classes(t):
+    t["classes"] = {}
+    t["modes"] = {}
+
+
+def _empty_modes(t):
+    t["modes"] = {}
+
+
+def _unhashable_class_in_mode(t):
+    t["modes"]["unavailable"].append([])
+
+
 def _extra_field(t):
     t["classes"]["alpha"]["note"] = "x"
 
@@ -131,6 +217,12 @@ def _empty_mode(t):
         (_extra_field, "note"),
         (_missing_modes, "modes"),
         (_empty_mode, "unavailable"),
+        (_empty_description, "alpha"),
+        (_empty_restore, "alpha"),
+        (_empty_class_id, "empty"),
+        (_empty_classes, "classes"),
+        (_empty_modes, "modes"),
+        (_unhashable_class_in_mode, "unavailable"),
     ],
 )
 def test_load_methods_rejects(tmp_path, mutate, needle):
@@ -149,17 +241,92 @@ def test_load_methods_accepts_a_valid_synthetic_table(tmp_path):
     assert load_methods(_write(tmp_path, table)) == table
 
 
-@pytest.mark.parametrize("text", ["[]", "3", "{not json", ""])
-def test_load_methods_rejects_malformed_files(tmp_path, text):
-    path = tmp_path / "bad.json"
+_DUP_CLASS = (
+    '{"classes": {"a": {"description": "d", "reversible": true, "restore": "r"},'
+    ' "a": {"description": "d", "reversible": false, "restore": "r"}},'
+    ' "modes": {"unavailable": ["a"]}}'
+)
+_DUP_MODE = (
+    '{"classes": {"a": {"description": "d", "reversible": true, "restore": "r"}},'
+    ' "modes": {"unavailable": ["a"], "unavailable": ["a"]}}'
+)
+_DUP_FIELD = (
+    '{"classes": {"a": {"description": "d", "reversible": true, "reversible": false,'
+    ' "restore": "r"}}, "modes": {"unavailable": ["a"]}}'
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "needle"),
+    [(_DUP_CLASS, "'a'"), (_DUP_MODE, "'unavailable'"), (_DUP_FIELD, "'reversible'")],
+    ids=["class", "mode", "field"],
+)
+def test_load_methods_rejects_duplicate_keys(tmp_path, text, needle):
+    path = tmp_path / "dup.json"
     path.write_text(text, encoding="utf-8")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=f"duplicate key {needle}"):
+        load_methods(path)
+
+
+@pytest.mark.parametrize(
+    ("data", "needle"),
+    [
+        (b"[]", "top level must be an object"),
+        (b"3", "top level must be an object"),
+        (b"{not json", "cannot read"),
+        (b"", "cannot read"),
+        (b"\xff\xfe\x00bad", "cannot read"),
+        (b"\xef\xbb\xbf{}", "cannot read"),
+        (b"[" * 200000, "cannot read"),
+        (b'{"a":' * 50000, "cannot read"),
+        (b"1" * 20000, "cannot read"),
+        (b'{"classes": NaN, "modes": {}}', "must be a non-empty object"),
+    ],
+    ids=[
+        "list",
+        "int",
+        "malformed",
+        "empty",
+        "non-utf8",
+        "bom",
+        "deep-array",
+        "deep-object",
+        "huge-int",
+        "nan",
+    ],
+)
+def test_load_methods_rejects_hostile_files(tmp_path, data, needle):
+    path = tmp_path / "bad.json"
+    path.write_bytes(data)
+    with pytest.raises(ValueError, match=needle):
         load_methods(path)
 
 
 def test_load_methods_rejects_a_missing_file(tmp_path):
-    with pytest.raises(ValueError, match="nope"):
+    with pytest.raises(ValueError, match=r"nope\.json"):
         load_methods(tmp_path / "nope.json")
+
+
+def test_load_methods_rejects_a_directory(tmp_path):
+    with pytest.raises(ValueError, match="cannot read"):
+        load_methods(tmp_path)
+
+
+def test_load_methods_rejects_nul_in_path(tmp_path):
+    with pytest.raises(ValueError, match="cannot read"):
+        load_methods(Path(str(tmp_path / "a") + "\0b"))
+
+
+@pytest.mark.parametrize("bad", [None, 5, [], b"x"])
+def test_load_methods_rejects_non_path_arguments(bad):
+    with pytest.raises(ValueError, match="cannot read"):
+        load_methods(bad)
+
+
+@pytest.mark.parametrize("mode", [[], {}, None, 3])
+def test_methods_for_rejects_non_string_modes(mode):
+    with pytest.raises(ValueError, match="mode"):
+        methods_for(load_methods(), mode)
 
 
 def _top_level_names(scripts: Path) -> set[str]:

@@ -13,12 +13,21 @@ def _fail(path: Path, message: str) -> ValueError:
     return ValueError(f"{path}: {message}")
 
 
+def _no_duplicates(pairs: list[tuple[str, object]]) -> dict:
+    result: dict = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate key {key!r}")
+        result[key] = value
+    return result
+
+
 def load_methods(path: Path = TABLE_PATH) -> dict:
     """Return the validated table; raise ValueError naming the offender otherwise."""
-    path = Path(path)
     try:
-        table = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError) as exc:
+        path = Path(path)
+        table = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_no_duplicates)
+    except (OSError, ValueError, RecursionError, TypeError) as exc:
         raise _fail(path, f"cannot read injection-method table: {exc}") from exc
     if not isinstance(table, dict):
         raise _fail(path, "top level must be an object")
@@ -26,10 +35,12 @@ def load_methods(path: Path = TABLE_PATH) -> dict:
     if unknown:
         raise _fail(path, f"unknown top-level key {unknown[0]!r}")
     for key in sorted(_TOP_KEYS):
-        if not isinstance(table.get(key), dict):
-            raise _fail(path, f"{key!r} must be an object")
+        if not isinstance(table.get(key), dict) or not table[key]:
+            raise _fail(path, f"{key!r} must be a non-empty object")
     classes, modes = table["classes"], table["modes"]
     for name, entry in classes.items():
+        if not name.strip():
+            raise _fail(path, "a class id is empty")
         if not isinstance(entry, dict):
             raise _fail(path, f"class {name!r} must be an object")
         for field, kind in _CLASS_FIELDS.items():
@@ -37,11 +48,15 @@ def load_methods(path: Path = TABLE_PATH) -> dict:
                 raise _fail(path, f"class {name!r} is missing {field!r}")
             if not isinstance(entry[field], kind):
                 raise _fail(path, f"class {name!r} field {field!r} must be {kind.__name__}")
+            if kind is str and not entry[field].strip():
+                raise _fail(path, f"class {name!r} field {field!r} is empty")
         extra = sorted(set(entry) - set(_CLASS_FIELDS))
         if extra:
             raise _fail(path, f"class {name!r} has unknown field {extra[0]!r}")
     used: set[str] = set()
     for mode, names in modes.items():
+        if not mode.strip():
+            raise _fail(path, "a mode id is empty")
         if not isinstance(names, list) or not names:
             raise _fail(path, f"mode {mode!r} must be a non-empty list of class ids")
         seen: set[str] = set()
@@ -60,6 +75,8 @@ def load_methods(path: Path = TABLE_PATH) -> dict:
 
 def methods_for(table: dict, mode: str) -> list[dict] | None:
     """Methods for a mode, reversible first, table order otherwise; None when absent."""
+    if not isinstance(mode, str):
+        raise ValueError(f"mode must be a string, got {type(mode).__name__}")
     names = table["modes"].get(mode)
     if names is None:
         return None

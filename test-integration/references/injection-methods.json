@@ -45,15 +45,20 @@
       "reversible": true,
       "restore": "point it back at the original credential"
     },
-    "revoke_and_reissue_credential": {
-      "description": "revoke the credential the dependent component presents",
+    "supply_invalid_credential": {
+      "description": "substitute an invalid credential in the dependent component's configuration so authentication fails; never print or record a credential value",
       "reversible": true,
-      "restore": "reissue it and deliver it to the dependent component"
+      "restore": "put the original value back from where it is stored, never printing or recording the credential value"
+    },
+    "revoke_and_reissue_credential": {
+      "description": "revoke the credential the dependent component presents; the original cannot be brought back, and only an issuer that can reissue allows a restore",
+      "reversible": false,
+      "restore": "reissue a credential from the issuer and deliver it to the dependent component; it differs from the original"
     },
     "remove_permission": {
       "description": "detach the grant, role binding or policy statement that permits the operation",
       "reversible": true,
-      "restore": "reattach the grant"
+      "restore": "reattach the recorded grant from the definition captured in the baseline step"
     },
     "lower_resource_limit": {
       "description": "lower the limit or quota of the resource for the dependent component",
@@ -61,12 +66,12 @@
       "restore": "set the limit back to the setting it had before"
     },
     "consume_resource": {
-      "description": "consume the resource beside the dependent component with a scratch file or a load",
+      "description": "consume the resource beside the dependent component with a scratch file or a load, bounded to the dependent component so it cannot exhaust a shared host",
       "reversible": true,
-      "restore": "stop the load and delete the scratch file"
+      "restore": "stop the load and delete the scratch file it created"
     },
     "unset_config": {
-      "description": "remove the setting from the dependent component's environment and restart it",
+      "description": "remove the setting from its source, whether the dependent component's environment, a config file, a flag or remote config, and restart it",
       "reversible": true,
       "restore": "put the setting back from its source and restart"
     },
@@ -99,6 +104,7 @@
     ],
     "authentication_failed": [
       "invalidate_credential",
+      "supply_invalid_credential",
       "revoke_and_reissue_credential"
     ],
     "authorization_denied": [
