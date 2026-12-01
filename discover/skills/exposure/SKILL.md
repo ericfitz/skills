@@ -22,7 +22,8 @@ Scripts: `${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py`, `${CLAUDE_PLUGIN_ROOT}/scri
 
 Run each script as `uv run --script <path> ...`; where `uv` is unavailable, `python3 <path> ...` runs the same file.
 A script failure prints one `{"error": ...}` JSON object on stderr and exits 2; fix the cause it names and re-run
-that step. `graphify` is required and has no fallback.
+that step. `validate.py` exits 1 on an invalid document (printing one error per line) and
+2 on a bad invocation. `graphify` is required and has no fallback.
 
 ## Usage
 
@@ -43,13 +44,14 @@ that step. `graphify` is required and has no fallback.
 
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py <path> [--ref <ref>] --write
 
-   Then `mkdir -p <run_dir>` and save the contract as `<run_dir>/synthesis.json`
-   (validate it with `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis <run_dir>/synthesis.json`).
+   Then `mkdir -p <run_dir>` and write the contract to `<run_dir>/synthesis.json`
+   with the file-writing tool as exact JSON (validate it with `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis <run_dir>/synthesis.json`).
    The scan root is `<path>`, or `<run_dir>/snapshot` for a `--ref` run.
 
 3. Journeys: when `<scan_root>/docs/journeys.md` exists the script reads its
    last `json` block (the confirmed set) and ignores any journeys file.
-   Otherwise invoke `discover:journeys` by name and save its contract as
+   Otherwise invoke `discover:journeys` by name and write its contract with the
+   file-writing tool as exact JSON to
    `<run_dir>/journeys.json`; the links are then reported as candidates, not
    confirmed journeys.
 
@@ -75,8 +77,12 @@ that step. `graphify` is required and has no fallback.
    - A site with a null `node_id` and reason `file_not_in_graph` may be
      resolved the same way (`node_id`, `resolved_by: "llm"`). Sites left null
      keep their `reason`, which must stay one of `not_code`, `malformed`,
-     `file_not_in_graph`. Sites carry no `candidates`; search the graph with
-     `graphify explain` on the node ids of the file's neighbors.
+     `file_not_in_graph`. Sites carry no `candidates`. Read
+     `<run_dir>/graphify-out/graph.json` (each node has `nodes[].id`,
+     `label` and `source_file`), list the nodes whose `source_file` matches
+     the site's file, run `graphify explain "<node id>" --graph
+     <run_dir>/graphify-out/graph.json` on those, and read the cited code
+     around the site's line before choosing one.
    - Never guess, and never point an entry at a function that registers many
      handlers; leave it null instead. Change no other field.
 
@@ -87,8 +93,8 @@ that step. `graphify` is required and has no fallback.
    It re-validates the whole resolution file, so a `node_id` outside the graph
    or a bad `resolved_by` exits 2 naming the offender: fix the file and re-run.
    It writes `<run_dir>/exposure.json` (path printed) and replaces
-   `exposure.json` and resets every review to `none` on each run, so re-apply
-   step 8 after any re-run.
+   `exposure.json` and resets every review to `none` on each run, so after any
+   re-run redo steps 8 through 11 (review, enrich, validate, report).
 
 7. Review the `not_reached` links, the ones with a `structural_hint` first
    (the graph found no path, but the code suggests a blind spot such as a
@@ -123,7 +129,9 @@ that step. `graphify` is required and has no fallback.
    `journey:<id>` for every reachable link. `synthesis.json` is never touched.
    This copy is what `discover:resilience --exposure` reads.
 
-10. Validate both, each must exit 0:
+10. Validate both, each must exit 0. On exit 1, read the printed errors, fix
+    the file they name (re-run the step that wrote it, never hand-edit around
+    the error), then validate again:
 
         uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py exposure <run_dir>/exposure.json
         uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis <run_dir>/synthesis.exposure.json

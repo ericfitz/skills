@@ -128,6 +128,61 @@ def test_skill_names_every_field_the_validators_require():
         assert token in text, token
 
 
+def test_skill_points_site_resolution_at_graph_json_fields():
+    text = prose()
+    for phrase in (
+        "`<run_dir>/graphify-out/graph.json`",
+        "`nodes[].id`",
+        "`label`",
+        "`source_file`",
+        "whose `source_file` matches the site's file",
+    ):
+        assert phrase in text, phrase
+    assert "file's neighbors" not in text
+
+
+def test_graph_json_fields_named_by_the_skill_exist_in_a_real_graph():
+    node = json.loads(RECORDED_GRAPH.read_text(encoding="utf-8"))["nodes"][0]
+    assert {"id", "label", "source_file"} <= set(node)
+
+
+def test_skill_distinguishes_validate_exit_one_from_script_exit_two():
+    text = prose()
+    assert "`validate.py` exits 1 on an invalid document" in text
+    assert "On exit 1" in text.split("10. Validate", 1)[1].split("11. Report", 1)[0]
+
+
+def test_skill_says_rerunning_link_redoes_steps_8_through_11():
+    assert "redo steps 8 through 11" in prose()
+
+
+def test_skill_writes_saved_contracts_with_the_file_writing_tool_as_exact_json():
+    text = prose()
+    assert text.count("with the file-writing tool as exact JSON") >= 2
+
+
+def test_skill_vocabulary_matches_the_validators():
+    from exposurelib.contract import (
+        JOURNEY_RESOLVERS,
+        REVIEW_VALUES,
+        SITE_RESOLVERS,
+        SITE_UNRESOLVED_REASONS,
+        _review_rows,
+    )
+
+    text = prose()
+    for value in REVIEW_VALUES + JOURNEY_RESOLVERS:
+        if value in ("heuristic",):
+            continue  # set by the script, never by the LLM
+        assert f"`{value}`" in text or f'"{value}"' in text, value
+    assert "llm" in SITE_RESOLVERS and "llm" in JOURNEY_RESOLVERS
+    for reason in SITE_UNRESOLVED_REASONS:
+        assert f"`{reason}`" in text, reason
+    example = re.search(r'\{"reviews": \[.*?\]\}', skill_text()).group(0)
+    rows = _review_rows(json.loads(example))
+    assert rows[0]["review"] in REVIEW_VALUES
+
+
 def test_skill_states_the_enforced_status_rules():
     text = prose().replace("Only a", "only a")
     for phrase in (
@@ -185,6 +240,9 @@ def test_readme_and_architecture_document_exposure():
 
 # ------------------------------------------------------------------ the real CLIs end to end
 
+# The stub models only what the pipeline needs: it ignores the `update` root (always copies the recorded graph),
+# prints a one-line synthetic path for `path`, and has no `explain`. Real-graphify coverage lives in
+# test_exposure_gate.py (test_live_graphify_agrees_with_bfs_runner_on_the_fixture).
 STUB = textwrap.dedent(
     """\
     #!{python}
