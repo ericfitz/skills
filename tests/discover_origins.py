@@ -39,6 +39,9 @@ DEPENDENCY_SCHEMAS = (
 ANALYSIS_SCHEMAS = ("resilience",)
 ANALYSIS_SKILLS = ("resilience",)
 
+# Layer 3 as well: `reachable` is this contract's vocabulary, so the layer-1 bans do not apply.
+EXPOSURE_SCHEMAS = ("exposure",)
+
 _SUFFIX = ".schema.json"
 
 

@@ -1,0 +1,419 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "discover:exposure contract",
+  "description": "The envelope `exposure` emits: for each (journey, dependency) pair, whether a path was found in the code knowledge graph from the journey's entry point to a call site of the dependency. A `reachable` link means at least one path was found; `not_reached` means no path was found, which is never proof of non-exposure (the graph is built from static call relations and misses dynamic dispatch, reflection, queues, and code in unscanned languages); `unresolved` means an end of the pair could not be located in the graph. Consumers must treat `not_reached` and `unresolved` as possibly exposed. A `review` of `corroborated` or `uncorroborated` records an independent second look at a link and never changes its status.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version",
+    "target",
+    "journey_source",
+    "engine",
+    "journeys",
+    "links",
+    "assumptions",
+    "statistics"
+  ],
+  "properties": {
+    "contract_version": {
+      "type": "string"
+    },
+    "target": {
+      "type": "string",
+      "description": "Absolute path of the repository this was analyzed from."
+    },
+    "ref": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "The git ref this was analyzed from, as the synthesis contract recorded it. Absent or null means the working tree, uncommitted edits included.",
+      "required": [
+        "name",
+        "commit"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The ref as given, e.g. main."
+        },
+        "commit": {
+          "type": "string",
+          "description": "The commit SHA it resolved to."
+        }
+      }
+    },
+    "journey_source": {
+      "enum": [
+        "confirmed",
+        "candidate"
+      ],
+      "description": "Whether the journeys came from a confirmed customer-journeys document or from discover:journeys candidates."
+    },
+    "engine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tool",
+        "version",
+        "relations"
+      ],
+      "properties": {
+        "tool": {
+          "enum": ["graphify"],
+          "description": "The graph engine used."
+        },
+        "version": {
+          "type": "string",
+          "description": "The engine version."
+        },
+        "relations": {
+          "type": "array",
+          "description": "The edge relations the path search followed.",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "The code knowledge graph engine and what it followed."
+    },
+    "journeys": {
+      "type": "array",
+      "description": "Every journey considered, with where its entry point resolved in the graph.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "business_criticality",
+          "entry_point",
+          "resolved_node",
+          "unresolved_reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The journey id from the journeys document, e.g. J1."
+          },
+          "name": {
+            "type": "string"
+          },
+          "business_criticality": {
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ],
+            "description": "As the journeys document ranked it."
+          },
+          "entry_point": {
+            "type": "string",
+            "description": "The journey's entry point as stated, e.g. POST /orders."
+          },
+          "resolved_node": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The graph node the entry point resolved to; null when it did not.",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label",
+              "location",
+              "resolved_by"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The graph node id."
+              },
+              "label": {
+                "type": "string"
+              },
+              "location": {
+                "type": "string",
+                "description": "file:line of the node."
+              },
+              "resolved_by": {
+                "enum": [
+                  "heuristic",
+                  "llm"
+                ],
+                "description": "How the entry point was matched to the node."
+              }
+            }
+          },
+          "unresolved_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the entry point did not resolve; null when it did."
+          }
+        }
+      }
+    },
+    "links": {
+      "type": "array",
+      "description": "One link per (journey, dependency) pair.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "journey_id",
+          "dependency_id",
+          "status",
+          "review",
+          "review_note",
+          "unresolved",
+          "evidence",
+          "covered_by"
+        ],
+        "properties": {
+          "journey_id": {
+            "type": "string",
+            "description": "A journeys[].id."
+          },
+          "dependency_id": {
+            "type": "string",
+            "description": "A synthesis dependency id, e.g. service:postgres-primary."
+          },
+          "status": {
+            "enum": [
+              "reachable",
+              "not_reached",
+              "unresolved"
+            ],
+            "description": "See the schema description: not_reached is never proof of non-exposure."
+          },
+          "review": {
+            "enum": [
+              "none",
+              "corroborated",
+              "uncorroborated"
+            ],
+            "description": "The outcome of an independent second look: none when not reviewed."
+          },
+          "review_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reviewer's note; null when not reviewed."
+          },
+          "unresolved": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Which end could not be located and why; null unless status is unresolved.",
+            "additionalProperties": false,
+            "required": [
+              "end",
+              "reason"
+            ],
+            "properties": {
+              "end": {
+                "enum": [
+                  "entry_point",
+                  "dependency",
+                  "both"
+                ],
+                "description": "The end of the pair that did not resolve."
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "description": "One entry per call site of the dependency checked.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "site",
+                "node_id",
+                "outcome",
+                "path",
+                "structural_hint"
+              ],
+              "properties": {
+                "site": {
+                  "type": "string",
+                  "description": "file:line of the dependency call site."
+                },
+                "node_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The graph node the site resolved to; null when it did not."
+                },
+                "outcome": {
+                  "enum": [
+                    "path",
+                    "no_path",
+                    "unresolved"
+                  ],
+                  "description": "The path search result for this site."
+                },
+                "path": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "description": "The path found; null unless outcome is path.",
+                  "additionalProperties": false,
+                  "required": [
+                    "hops",
+                    "text",
+                    "confidence"
+                  ],
+                  "properties": {
+                    "hops": {
+                      "type": "integer"
+                    },
+                    "text": {
+                      "type": "string",
+                      "description": "The path as the engine printed it."
+                    },
+                    "confidence": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "The engine's confidence label for the path, when it gives one."
+                    }
+                  }
+                },
+                "structural_hint": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The raw-graph path text when the call-only graph has none; a hint for review, never a status."
+                }
+              }
+            }
+          },
+          "covered_by": {
+            "type": "array",
+            "description": "Reserved for a later producer; always empty in this version.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "description": "Claims made without confirmation.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "claim",
+          "why_unconfirmed"
+        ],
+        "properties": {
+          "claim": {
+            "type": "string"
+          },
+          "why_unconfirmed": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "statistics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "journeys",
+        "sites",
+        "links"
+      ],
+      "properties": {
+        "journeys": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "total",
+            "resolved",
+            "unresolved"
+          ],
+          "properties": {
+            "total": {
+              "type": "integer"
+            },
+            "resolved": {
+              "type": "integer"
+            },
+            "unresolved": {
+              "type": "integer"
+            }
+          },
+          "description": "Journey counts."
+        },
+        "sites": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "total",
+            "resolved",
+            "unresolved",
+            "skipped_non_code"
+          ],
+          "properties": {
+            "total": {
+              "type": "integer"
+            },
+            "resolved": {
+              "type": "integer"
+            },
+            "unresolved": {
+              "type": "integer"
+            },
+            "skipped_non_code": {
+              "type": "integer"
+            }
+          },
+          "description": "Call-site counts."
+        },
+        "links": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "total",
+            "reachable",
+            "not_reached",
+            "unresolved"
+          ],
+          "properties": {
+            "total": {
+              "type": "integer"
+            },
+            "reachable": {
+              "type": "integer"
+            },
+            "not_reached": {
+              "type": "integer"
+            },
+            "unresolved": {
+              "type": "integer"
+            }
+          },
+          "description": "Link counts by status."
+        }
+      },
+      "description": "Counts that agree with journeys[] and links[]."
+    }
+  }
+}

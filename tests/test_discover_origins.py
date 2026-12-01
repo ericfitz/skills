@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from discover_origins import (
     ANALYSIS_SCHEMAS,
+    EXPOSURE_SCHEMAS,
     DEPENDENCY_SCHEMAS,
     ANALYSIS_SKILLS,
     DEPENDENCY_SKILLS,
@@ -42,10 +43,11 @@ class TestDiscoverOrigins(unittest.TestCase):
         self.assertTrue(set(PROFILE_SCHEMAS).isdisjoint(DEPENDENCY_SCHEMAS))
         self.assertTrue(set(ANALYSIS_SCHEMAS).isdisjoint(PROFILE_SCHEMAS))
         self.assertTrue(set(ANALYSIS_SCHEMAS).isdisjoint(DEPENDENCY_SCHEMAS))
+        self.assertTrue(set(EXPOSURE_SCHEMAS).isdisjoint(PROFILE_SCHEMAS + DEPENDENCY_SCHEMAS + ANALYSIS_SCHEMAS))
         self.assertEqual(
             schema_drift(
                 REPO / "discover" / "references" / "contracts",
-                PROFILE_SCHEMAS + DEPENDENCY_SCHEMAS + ANALYSIS_SCHEMAS,
+                PROFILE_SCHEMAS + DEPENDENCY_SCHEMAS + ANALYSIS_SCHEMAS + EXPOSURE_SCHEMAS,
             ),
             ([], []),
         )

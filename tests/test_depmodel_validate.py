@@ -8,6 +8,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "discover" / "scripts" / "validate.py"
+sys.path.insert(0, str(REPO / "discover" / "scripts"))
+
+from validate import validate as validate_instance
+
 EXAMPLES = REPO / "discover" / "references" / "contracts" / "examples"
 
 
@@ -57,6 +61,15 @@ class ValidateCliTest(unittest.TestCase):
         result = self.run_doc(self.service_doc_with([{"component_id": "component:api", "evidence": []}]))
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("at least 1", result.stdout)
+
+    def test_max_items_rejects_a_longer_array(self):
+        schema = {"type": "array", "maxItems": 1}
+        self.assertEqual(validate_instance(["a", "b"], schema), ["$: expected at most 1 item"])
+
+    def test_max_items_accepts_the_limit(self):
+        schema = {"type": "array", "maxItems": 1}
+        self.assertEqual(validate_instance(["a"], schema), [])
+        self.assertEqual(validate_instance([], {"type": "array", "maxItems": 0}), [])
 
     def test_used_by_extra_property_rejected(self):
         result = self.run_doc(

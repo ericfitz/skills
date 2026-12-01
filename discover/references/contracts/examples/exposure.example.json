@@ -1,0 +1,123 @@
+{
+  "contract_version": "1.0.0",
+  "target": "/abs/path/to/repo",
+  "journey_source": "confirmed",
+  "engine": {
+    "tool": "graphify",
+    "version": "0.4.0",
+    "relations": [
+      "calls"
+    ]
+  },
+  "journeys": [
+    {
+      "id": "J1",
+      "name": "Create an order",
+      "business_criticality": "critical",
+      "entry_point": "POST /orders",
+      "resolved_node": {
+        "id": "internal_http_orders_go_createorder",
+        "label": "CreateOrder()",
+        "location": "internal/http/orders.go:18",
+        "resolved_by": "heuristic"
+      },
+      "unresolved_reason": null
+    },
+    {
+      "id": "J2",
+      "name": "Cancel an order",
+      "business_criticality": "high",
+      "entry_point": "POST /orders/{id}/cancel",
+      "resolved_node": null,
+      "unresolved_reason": "No graph node matched the handler for this route."
+    }
+  ],
+  "links": [
+    {
+      "journey_id": "J1",
+      "dependency_id": "service:postgres-primary",
+      "status": "reachable",
+      "review": "corroborated",
+      "review_note": "The path's middle call is a direct call in internal/orders/store.go:33.",
+      "unresolved": null,
+      "evidence": [
+        {
+          "site": "internal/db/pool.go:41",
+          "node_id": "internal_db_pool_go_newpool",
+          "outcome": "path",
+          "path": {
+            "hops": 3,
+            "text": "CreateOrder() --calls--> Store.Save() --calls--> NewPool()",
+            "confidence": "EXTRACTED"
+          },
+          "structural_hint": null
+        }
+      ],
+      "covered_by": []
+    },
+    {
+      "journey_id": "J1",
+      "dependency_id": "service:redis-cache",
+      "status": "not_reached",
+      "review": "uncorroborated",
+      "review_note": "The cache is wired through an interface the call graph does not follow.",
+      "unresolved": null,
+      "evidence": [
+        {
+          "site": "internal/cache/client.go:12",
+          "node_id": "internal_cache_client_go_get",
+          "outcome": "no_path",
+          "path": null,
+          "structural_hint": "CreateOrder() --uses--> Cache (interface) --implements--> RedisCache.Get()"
+        }
+      ],
+      "covered_by": []
+    },
+    {
+      "journey_id": "J2",
+      "dependency_id": "service:postgres-primary",
+      "status": "unresolved",
+      "review": "none",
+      "review_note": null,
+      "unresolved": {
+        "end": "entry_point",
+        "reason": "The journey's entry point did not resolve to a graph node."
+      },
+      "evidence": [
+        {
+          "site": "internal/db/pool.go:41",
+          "node_id": null,
+          "outcome": "unresolved",
+          "path": null,
+          "structural_hint": null
+        }
+      ],
+      "covered_by": []
+    }
+  ],
+  "assumptions": [
+    {
+      "claim": "The call-only graph covers the request path.",
+      "why_unconfirmed": "Dynamic dispatch and queue consumers are not edges in the graph."
+    }
+  ],
+  "statistics": {
+    "journeys": {
+      "total": 2,
+      "resolved": 1,
+      "unresolved": 1
+    },
+    "sites": {
+      "total": 3,
+      "resolved": 2,
+      "unresolved": 1,
+      "skipped_non_code": 0
+    },
+    "links": {
+      "total": 3,
+      "reachable": 1,
+      "not_reached": 1,
+      "unresolved": 1
+    }
+  }
+}
