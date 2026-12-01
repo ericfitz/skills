@@ -116,7 +116,8 @@ dead service, blocked port, DNS failure) are ways to produce a symptom and belon
 |---|---|---|
 | service | `unavailable` | transport works (handshake completes, or the port refuses) but no reply comes, or the service explicitly says it cannot serve (503, gRPC `UNAVAILABLE`, `Retry-After`, a maintenance page) |
 | service | `error_response` | any other error reply (500, 4xx, an error body); also an uninformative error where the client cannot tell it is an outage |
-| service, network | `slow` | reply later than the dependent tolerates |
+| service, network | `high_latency` | each reply takes longer than the dependent tolerates |
+| service, network | `low_throughput` | replies arrive, but the volume that can move (bandwidth, rate, bulk transfer) is below what the dependent needs |
 | network | `unreachable` | no response to packets at all (a DNS server that never answers is `unreachable` for that dependency) |
 | network | `unresolvable` | a name lookup returns no address |
 | security | `authentication_failed` | authentication did not succeed, for any reason |
@@ -139,11 +140,12 @@ limits and sweep-sourced findings.
 - **What a finding requires.** Findings exist for every run-lifecycle, non-package
   dependency and each applicable failure mode, whether or not it has a `health[]`
   entry. When conditions exist they define the requirement (`bound` applies to
-  `slow`; `presence` to `unresolvable`, `unreachable`, `config_missing` or
+  `high_latency`; `presence` to `unresolvable`, `unreachable`, `config_missing` or
   `config_invalid`;
   `upstream_health` to the upstream's modes). Where no condition covers a mode, a fixed
-  baseline applies: `slow` needs a bounded wait; `error_response` needs the error
-  handled and signaled; `unavailable`, `unreachable`, `unresolvable`,
+  baseline applies: `high_latency` needs a bounded wait; `low_throughput` needs a
+  detection signal for sustained low throughput, plus stall detection for streaming and
+  bulk transfers; `error_response` needs the error handled and signaled; `unavailable`, `unreachable`, `unresolvable`,
   `authentication_failed`, `authorization_denied`, `config_missing` and
   `insufficient_resource` need a detection signal; `config_invalid` needs fail-fast
   validation and a signal. Each finding records `requirement.source: condition | baseline`. The

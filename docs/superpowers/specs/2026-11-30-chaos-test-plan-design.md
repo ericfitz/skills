@@ -166,7 +166,8 @@ evidence, and a banner for assumptions and limits (missing journey ordering,
 
 ## Left to the builder
 
-The set of injection-method classes and their mapping to each failure mode; the exact
+The set of injection-method classes and their mapping to each failure mode (delay for
+`high_latency`, bandwidth or rate throttling for `low_throughput`); the exact
 schema; how pass criteria are phrased for each signal kind; the environment-profile
 format; report layout; fixtures.
 
