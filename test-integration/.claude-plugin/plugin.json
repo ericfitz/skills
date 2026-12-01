@@ -1,6 +1,6 @@
 {
   "name": "test-integration",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Integration test design toolkit: discover a project's test conventions (conventions), assess the quality of the tests it already has (critique), find its state-establishment affordances (state), synthesize a full integration test design from customer journeys (integration-test-plan), and plan failure tests for each run-time dependency and failure mode from the resilience, synthesis and optional exposure contracts, without running anything (chaos-plan). Read-only discovery; requires the discover plugin.",
   "author": { "name": "efitz" }
 }
