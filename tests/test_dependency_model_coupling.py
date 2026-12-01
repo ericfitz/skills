@@ -311,7 +311,7 @@ class TestRegistration(unittest.TestCase):
     def test_verify_script_declares_the_plugin_with_its_full_skill_list(self):
         text = (REPO / "scripts" / "verify-marketplace.sh").read_text(encoding="utf-8")
         self.assertIn(
-            '"discover:development:config,dependency-model,dependency-report,docs,journeys,network,package,platform,'
+            '"discover:development:config,dependency-model,dependency-report,docs,exposure,journeys,network,package,platform,'
             'project-profile,project-report,resilience,security,service,stack,synthesize,topology"',
             text,
         )
@@ -319,7 +319,7 @@ class TestRegistration(unittest.TestCase):
         self.assertIn("discover/scripts/depgraph.py", text)
         self.assertIn("discover/scripts/health.py", text)
         self.assertIn("discover/scripts/pkglifecycle.py", text)
-        for name in ("resilience_evidence", "resilience_check", "resilience_report"):
+        for name in ("resilience_evidence", "resilience_check", "resilience_report", "exposure", "exposure_report"):
             self.assertIn(f"discover/scripts/{name}.py", text)
 
     def test_requirements_declare_syft_as_required(self):

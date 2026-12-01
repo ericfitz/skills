@@ -16,9 +16,24 @@
       }
     },
     {
+      "name": "graphify",
+      "required": true,
+      "why": "exposure builds the code graph and answers every journey-to-dependency path query with graphify; there is no fallback engine",
+      "probe": [
+        "graphify",
+        "--version"
+      ],
+      "version_pattern": "graphify (\\d+\\.\\d+\\.\\d+)",
+      "min_version": "0.9.123",
+      "install": {
+        "macos": "uv tool install graphifyy",
+        "docs": "https://docs.graphify.com"
+      }
+    },
+    {
       "name": "uv",
       "required": false,
-      "why": "stack and project-report run dependency-free bundled scripts via uv run --script, and the five file-scanning dependency skills run the bundled depscan.py the same way, and the resilience scripts run the same way with the same python3 fallback; each skill documents a python3 fallback when uv is unavailable",
+      "why": "stack and project-report run dependency-free bundled scripts via uv run --script, and the five file-scanning dependency skills run the bundled depscan.py the same way, and the resilience and exposure scripts run the same way with the same python3 fallback; each skill documents a python3 fallback when uv is unavailable",
       "probe": [
         "uv",
         "--version"

@@ -1,0 +1,158 @@
+---
+name: exposure
+description: Find which user journeys reach which run-time dependencies, by resolving each journey entry point and each dependency call site to a node in a code graph and querying the paths between them. A link is reachable, not_reached or unresolved; not_reached is never proof. Read-only. Use when a dependency model needs to say which workflows a failing dependency would break. Emits the discover:exposure contract, a synthesis copy carrying journey ids, and an HTML report.
+---
+
+# exposure
+
+For every journey and every run-lifecycle dependency of the `synthesis`
+contract, state whether the journey's entry point reaches a call site of the
+dependency through the code graph. Scripts build the graph, resolve nodes,
+query paths and check the output; you resolve what the scripts could not and
+second-look the links the graph could not connect.
+
+**This skill is read-only against the target.** The code graph is built in the
+run dir and nothing is written into the target; the only files written are the
+run-dir files listed below, the contract, and the HTML report.
+
+Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/exposure.schema.json`
+Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/exposure.example.json`
+Scripts: `${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py`, `${CLAUDE_PLUGIN_ROOT}/scripts/exposure.py`,
+`${CLAUDE_PLUGIN_ROOT}/scripts/exposure_report.py`, `${CLAUDE_PLUGIN_ROOT}/scripts/validate.py`
+
+Run each script as `uv run --script <path> ...`; where `uv` is unavailable, `python3 <path> ...` runs the same file.
+A script failure prints one `{"error": ...}` JSON object on stderr and exits 2; fix the cause it names and re-run
+that step. `graphify` is required and has no fallback.
+
+## Usage
+
+    /discover:exposure [path] [--ref <branch>] [--out <file.html>]
+
+`--out` overrides the report location in step 11.
+
+## Procedure
+
+1. Preflight: run `graphify --version`. When it is absent or older than the
+   `min_version` in `${CLAUDE_PLUGIN_ROOT}/requirements.json`, stop and print
+   the install command declared there.
+
+2. Obtain the `synthesis` contract: the one you were handed, or invoke
+   `discover:synthesize` by name with the same `--ref` and take what it emits.
+   Find the run dir, the directory `synthesize` saved its envelopes in; this
+   prints it and writes nothing into the repo:
+
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py <path> [--ref <ref>] --write
+
+   Then `mkdir -p <run_dir>` and save the contract as `<run_dir>/synthesis.json`
+   (validate it with `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis <run_dir>/synthesis.json`).
+   The scan root is `<path>`, or `<run_dir>/snapshot` for a `--ref` run.
+
+3. Journeys: when `<scan_root>/docs/journeys.md` exists the script reads its
+   last `json` block (the confirmed set) and ignores any journeys file.
+   Otherwise invoke `discover:journeys` by name and save its contract as
+   `<run_dir>/journeys.json`; the links are then reported as candidates, not
+   confirmed journeys.
+
+4. Resolve:
+
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/exposure.py resolve --root <scan_root> --synthesis <run_dir>/synthesis.json --run-dir <run_dir> [--journeys <run_dir>/journeys.json]
+
+   It builds the graph into `<run_dir>/graphify-out` and writes
+   `<run_dir>/exposure.resolution.json` (its path is printed). That file
+   records the scan `root`, the `graph` path (`<run_dir>/graphify-out/graph.json`),
+   `journey_source`, the `journeys[]` and, per dependency, its `sites[]`. The file may
+   hold your edits, so a re-run refuses to replace it and exits 2; add
+   `--force` only to discard them and start over.
+
+5. LLM resolution, edit `exposure.resolution.json` in place:
+   - A journey with a null `node_id` lists its `candidates` (node id, label,
+     location) and a `reason`. Read each candidate with
+     `graphify explain "<node id>" --graph <run_dir>/graphify-out/graph.json`
+     and the cited code. To resolve it, set `node_id` to an id that exists in
+     the graph and `resolved_by` to `"llm"`; keep `reason` as is. To leave it
+     unresolved, keep `node_id` null and `resolved_by` null; a null `node_id`
+     needs a `reason` string.
+   - A site with a null `node_id` and reason `file_not_in_graph` may be
+     resolved the same way (`node_id`, `resolved_by: "llm"`). Sites left null
+     keep their `reason`, which must stay one of `not_code`, `malformed`,
+     `file_not_in_graph`. Sites carry no `candidates`; search the graph with
+     `graphify explain` on the node ids of the file's neighbors.
+   - Never guess, and never point an entry at a function that registers many
+     handlers; leave it null instead. Change no other field.
+
+6. Link:
+
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/exposure.py link <run_dir>/exposure.resolution.json
+
+   It re-validates the whole resolution file, so a `node_id` outside the graph
+   or a bad `resolved_by` exits 2 naming the offender: fix the file and re-run.
+   It writes `<run_dir>/exposure.json` (path printed) and replaces
+   `exposure.json` and resets every review to `none` on each run, so re-apply
+   step 8 after any re-run.
+
+7. Review the `not_reached` links, the ones with a `structural_hint` first
+   (the graph found no path, but the code suggests a blind spot such as a
+   dynamic import, registry or module-level call), then by
+   `business_criticality`. Start from the journey's entry point and read the
+   code. Write `<run_dir>/exposure.review.json` as exactly:
+
+       {"reviews": [{"journey_id": "J1", "dependency_id": "service:redis", "review": "corroborated", "note": "app/orders.py:9 calls cache.client() on this path"}]}
+
+   Each row has exactly `journey_id`, `dependency_id`, `review` and `note`.
+   `review` is `corroborated` (the code shows the journey does reach the
+   dependency, so the link is not proof of absence) or `uncorroborated` (the
+   code was read and shows no path). `note` is non-empty and cites
+   `file:line`. Review a link at most once per file; links you do not review
+   stay `none`.
+
+8. Apply the reviews:
+
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/exposure.py review <run_dir>/exposure.json <run_dir>/exposure.review.json
+
+   Only a `not_reached` link can be reviewed, and a link reviewed more than
+   once in the file is refused (exit 2, naming it). A review never changes a
+   status: a `corroborated` link stays `not_reached`. Applying the same file
+   twice gives identical bytes.
+
+9. Enrich:
+
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/exposure.py enrich <run_dir>/exposure.json <run_dir>/synthesis.json
+
+   It writes `<run_dir>/synthesis.exposure.json` (path printed), a copy of the
+   synthesis in which `health[].conditions[].required_for[]` also carries
+   `journey:<id>` for every reachable link. `synthesis.json` is never touched.
+   This copy is what `discover:resilience --exposure` reads.
+
+10. Validate both, each must exit 0:
+
+        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py exposure <run_dir>/exposure.json
+        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis <run_dir>/synthesis.exposure.json
+
+11. Report:
+
+        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/exposure_report.py <run_dir>/exposure.json [--out <file.html>]
+
+    The default is `<run_dir>/exposure.html`; the report is never written
+    inside the scan root. Then emit the `exposure` contract (the contents of
+    `exposure.json`) and a short summary: the journey source (confirmed or
+    candidate), the reachable, `not_reached` and unresolved link counts, the
+    unresolved journeys with their reasons, the corroborated and
+    uncorroborated review counts, and the three paths
+    (`exposure.json`, `synthesis.exposure.json`, `exposure.html`).
+
+## Rules
+
+- Read-only. The graph is built in the run dir and nothing is written into the
+  target. Nothing is executed, started or queried at runtime.
+- `not_reached` is never proof that a journey does not use a dependency: the
+  graph is static. A review is a second look and is never rewritten to
+  `reachable`; a `corroborated` note says the code shows a path, and the status
+  stays `not_reached`.
+- Cross-service paths are not followed: a journey that reaches a dependency
+  only through another component over the network is `not_reached`.
+- No criticality judgment beyond carrying each journey's
+  `business_criticality`.
+- Invoke `discover:synthesize` and `discover:journeys` by name, never by
+  path, and never run another plugin's scripts.
+- Record names and locations, never a secret value: cite `file:line` and never
+  copy argument text, command text or a value into a note.

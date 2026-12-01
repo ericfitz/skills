@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from discover_origins import (
     ANALYSIS_SCHEMAS,
     EXPOSURE_SCHEMAS,
+    EXPOSURE_SKILLS,
     DEPENDENCY_SCHEMAS,
     ANALYSIS_SKILLS,
     DEPENDENCY_SKILLS,
@@ -70,7 +71,7 @@ class TestSkillOrigins(unittest.TestCase):
             self.assertEqual(skill_drift(Path(tmp), ["a", "b"]), ([], ["b"]))
 
     def test_real_skill_dir_matches_the_origin_lists(self):
-        lists = (PROFILE_SKILLS, DEPENDENCY_SKILLS, SHORTCUT_SKILLS, ANALYSIS_SKILLS)
+        lists = (PROFILE_SKILLS, DEPENDENCY_SKILLS, SHORTCUT_SKILLS, ANALYSIS_SKILLS, EXPOSURE_SKILLS)
         names = [n for lst in lists for n in lst]
         self.assertEqual(len(names), len(set(names)), "a skill is listed under two origins")
         self.assertEqual(skill_drift(REPO / "discover" / "skills", names), ([], []))

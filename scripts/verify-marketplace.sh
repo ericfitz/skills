@@ -45,7 +45,7 @@ declare -a PLUGINS=(
   "test-ui:development:vrt"
   "dependencies:development:bump"
   "test-api-fuzzing:testing:analyze,api-fuzz,fp,init,report,run"
-  "discover:development:config,dependency-model,dependency-report,docs,journeys,network,package,platform,project-profile,project-report,resilience,security,service,stack,synthesize,topology"
+  "discover:development:config,dependency-model,dependency-report,docs,exposure,journeys,network,package,platform,project-profile,project-report,resilience,security,service,stack,synthesize,topology"
   "test-integration:development:conventions,critique,integration-test-plan,state"
   "test-api-workflows:development:api-workflows,arazzo,init"
   "environment:development:check"
@@ -123,6 +123,8 @@ declare -a SCRIPTS=(
   "discover/scripts/resilience_evidence.py"
   "discover/scripts/resilience_check.py"
   "discover/scripts/resilience_report.py"
+  "discover/scripts/exposure.py"
+  "discover/scripts/exposure_report.py"
 )
 for s in "${SCRIPTS[@]}"; do
   if [ -f "$s" ]; then ok "$s exists"; else bad "$s missing"; fi
