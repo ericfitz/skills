@@ -80,3 +80,11 @@ def test_helpers_are_public():
 
     assert e("<") == "&lt;"
     assert details("s", "b", "i") == '<details id="i"><summary>s</summary><div class="detail-body">b</div></details>'
+
+
+def test_section_key_and_heading_are_escaped():
+    page = _page(sections=[('k"><x', "<img src=x onerror=1>", "<p>B</p>")])
+    assert "<img src=x onerror=1>" not in page
+    assert '"><x' not in page
+    assert "&lt;img src=x onerror=1&gt;" in page
+    assert "k&quot;&gt;&lt;x" in page

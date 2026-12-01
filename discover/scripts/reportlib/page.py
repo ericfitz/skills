@@ -23,10 +23,11 @@ def render_page(
 ) -> str:
     """Wrap (key, heading, body_html) sections in the page shell; CSP hashes cover the style and script passed."""
     body = "".join(
-        f'<section id="{key}" aria-labelledby="heading-{key}"><h2 id="heading-{key}">{heading}</h2>{html}</section>'
+        f'<section id="{e(key)}" aria-labelledby="heading-{e(key)}">'
+        f'<h2 id="heading-{e(key)}">{e(heading)}</h2>{html}</section>'
         for key, heading, html in sections
     )
-    navigation = "".join(f'<a href="#{key}">{heading}</a>' for key, heading, _ in sections)
+    navigation = "".join(f'<a href="#{e(key)}">{e(heading)}</a>' for key, heading, _ in sections)
     csp = (
         f"default-src 'none'; style-src 'sha256-{_hash(style)}'; script-src 'sha256-{_hash(script)}'; "
         "connect-src 'none'; img-src 'none'; object-src 'none'; frame-src 'none'; "
