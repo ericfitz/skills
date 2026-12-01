@@ -20,7 +20,9 @@ SCRIPT = REPO / "discover" / "scripts" / "depscan.py"
 FINDING_KEYS = [
     "dynamic_loads",
     "env_refs",
+    "fallback_calls",
     "host_port_literals",
+    "instrumentation_calls",
     "k8s_network",
     "resilience_calls",
     "resource_limits",

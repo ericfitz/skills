@@ -20,6 +20,8 @@ EMPTY_FINDINGS = (
     "resource_limits",
     "resilience_calls",
     "dynamic_loads",
+    "instrumentation_calls",
+    "fallback_calls",
     "k8s_network",
     "secret_refs",
 )

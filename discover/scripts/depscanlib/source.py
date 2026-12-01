@@ -15,6 +15,8 @@ from collections import Counter
 
 from repowalk import read_text
 
+from depscanlib.handling import scan_handling_line
+
 SOURCE_LANGUAGES = {
     ".go": "go",
     ".ts": "ts",
@@ -205,12 +207,13 @@ def _scan_dynamic_loads(root, path, language, out):
         _scan_dynamic_loads_line(path, language, number, line, out)
 
 
-def _scan_file(root, path, language, env_out, resilience_out, dynamic_out):
+def _scan_file(root, path, language, env_out, resilience_out, dynamic_out, instrumentation_out, fallback_out):
     text = read_text(root, path)
     if not text:
         return
     for number, line in enumerate(text.splitlines(), start=1):
         _scan_dynamic_loads_line(path, language, number, line, dynamic_out)
+        scan_handling_line(path, language, number, line, instrumentation_out, fallback_out)
         for pattern, extractor in ENV_PATTERNS.get(language, []):
             for match in pattern.finditer(line):
                 for name in extractor(match):
@@ -232,20 +235,24 @@ def _scan_file(root, path, language, env_out, resilience_out, dynamic_out):
 
 
 def scan_source(root, paths):
-    """Return ({"env_refs", "resilience_calls", "dynamic_loads"}, skipped).
+    """Return ({"env_refs", "resilience_calls", "dynamic_loads",
+    "instrumentation_calls", "fallback_calls"}, skipped).
 
     skipped carries one record per out-of-scope language actually present,
     so each skill can turn it into a named assumption. A skipped language
     that has DYNAMIC_LOAD_PATTERNS is still matched for dynamic_loads only.
     """
     env_refs, resilience_calls, dynamic_loads = [], [], []
+    instrumentation_calls, fallback_calls = [], []
     unscanned = Counter()
 
     for path in sorted(paths):
         suffix = _suffix(path)
         language = SOURCE_LANGUAGES.get(suffix)
         if language:
-            _scan_file(root, path, language, env_refs, resilience_calls, dynamic_loads)
+            _scan_file(
+                root, path, language, env_refs, resilience_calls, dynamic_loads, instrumentation_calls, fallback_calls
+            )
         elif suffix in OTHER_LANGUAGES:
             unscanned[OTHER_LANGUAGES[suffix]] += 1
             if OTHER_LANGUAGES[suffix] in DYNAMIC_LOAD_PATTERNS:
@@ -254,4 +261,10 @@ def scan_source(root, paths):
     skipped = [
         {"reason": SKIP_REASON, "language": language, "count": count} for language, count in sorted(unscanned.items())
     ]
-    return {"env_refs": env_refs, "resilience_calls": resilience_calls, "dynamic_loads": dynamic_loads}, skipped
+    return {
+        "env_refs": env_refs,
+        "resilience_calls": resilience_calls,
+        "dynamic_loads": dynamic_loads,
+        "instrumentation_calls": instrumentation_calls,
+        "fallback_calls": fallback_calls,
+    }, skipped
