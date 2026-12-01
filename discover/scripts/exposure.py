@@ -14,6 +14,12 @@ entry point and each dependency site to a graph node, and writes RUN_DIR/exposur
 The resolution file may hold LLM edits, so an existing one is never replaced without --force. Overlapping runs in
 one run dir are not supported; the atomic write keeps the file whole.
 
+link RESOLUTION.json [--out EXPOSURE.json] re-validates the resolution file in full (it may hold LLM edits), queries
+paths, and writes EXPOSURE.json (default: exposure.json beside the resolution file; path printed). It is deterministic
+and replaces its output, which resets every review to none; it never replaces the resolution file itself.
+review EXPOSURE.json REVIEW.json applies reviews to EXPOSURE.json atomically in place; applying one file twice
+gives identical bytes. Both write nothing under the scan root.
+
 Exit codes: 0 done; 2 any failure, reported as one {"error": ...} JSON object on stderr.
 """
 
@@ -29,10 +35,17 @@ from exposurelib.codegraph import (
     load_graph,
     write_calls_graph,
 )
+from exposurelib.contract import (
+    ContractError,
+    ResolutionError,
+    apply_review,
+    build_contract,
+    validate_resolution,
+)
 from exposurelib.entrypoints import resolve_entry
 from exposurelib.journeys import JourneyInputError, load_journeys
 from exposurelib.jsonio import read_json, write_json_atomic
-from exposurelib.pathquery import graphify_path
+from exposurelib.pathquery import PathQueryError, graphify_path
 from exposurelib.sites import SynthesisInputError, dependency_sites
 from jsonargs import JsonErrorParser
 
@@ -140,7 +153,48 @@ def resolve(args, build, version) -> int:
     return 0
 
 
-# `runner` is accepted for Task 5 (link); resolve does not query paths.
+def link(args, runner) -> int:
+    res_path = Path(args.resolution)
+    out = Path(args.out) if args.out else res_path.parent / "exposure.json"
+    if out.resolve() == res_path.resolve():
+        raise ExposureError(f"--out {out} is the resolution file; it would be overwritten")
+    resolution = read_json(res_path)
+    try:
+        usable = isinstance(resolution, dict) and all(
+            isinstance(resolution.get(k), str) and resolution[k].strip() for k in ("graph", "calls_graph")
+        )
+        if not usable:
+            validate_resolution(resolution)  # raises: the graph paths themselves are unusable
+        paths = {}
+        for key in ("graph", "calls_graph"):
+            path = Path(resolution[key])
+            paths[key] = path if path.is_absolute() else res_path.parent / path
+            if not paths[key].is_file():
+                raise ResolutionError(
+                    f"{key} {paths[key]} named by the resolution file is missing "
+                    "(a failed 'resolve --force' can delete it); rerun resolve"
+                )
+        resolution = {**resolution, "graph": str(paths["graph"]), "calls_graph": str(paths["calls_graph"])}
+        contract = build_contract(resolution, load_graph(paths["graph"]), runner)
+    except ResolutionError as exc:
+        raise ExposureError(f"{res_path}: {exc}") from exc
+    write_json_atomic(out, contract)
+    print(out)
+    return 0
+
+
+def review(args) -> int:
+    path = Path(args.exposure)
+    contract, review_doc = read_json(path), read_json(Path(args.review))
+    try:
+        updated = apply_review(contract, review_doc)
+    except ContractError as exc:
+        raise ExposureError(f"{path}: {exc}") from exc
+    write_json_atomic(path, updated)
+    print(path)
+    return 0
+
+
 def main(argv=None, *, build=build_graph, runner=graphify_path, version=graphify_version) -> int:
     parser = JsonErrorParser(prog="exposure.py", description="Journey exposure stages.")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=JsonErrorParser)
@@ -150,9 +204,21 @@ def main(argv=None, *, build=build_graph, runner=graphify_path, version=graphify
     p.add_argument("--run-dir", required=True, metavar="RUN_DIR")
     p.add_argument("--journeys", metavar="JOURNEYS.json")
     p.add_argument("--force", action="store_true", help="replace an existing resolution file")
+    p = sub.add_parser("link", help="query paths and write the exposure contract")
+    p.add_argument("resolution", metavar="RESOLUTION.json")
+    p.add_argument("--out", metavar="EXPOSURE.json", help="default: exposure.json beside the resolution file")
+    p = sub.add_parser("review", help="apply second-look reviews to an exposure contract")
+    p.add_argument("exposure", metavar="EXPOSURE.json")
+    p.add_argument("review", metavar="REVIEW.json")
     args = parser.parse_args(argv)
     try:
+        if args.command == "link":
+            return link(args, runner)
+        if args.command == "review":
+            return review(args)
         return resolve(args, build, version)
+    except PathQueryError as exc:
+        return _fail(str(exc))
     except (ExposureError, JourneyInputError, SynthesisInputError, GraphBuildError, ValueError, OSError) as exc:
         return _fail(str(exc))
     except Exception as exc:  # final guard: an unforeseen failure is still one JSON error, never a traceback
