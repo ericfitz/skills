@@ -1,0 +1,190 @@
+{
+  "modes": [
+    {
+      "mode": "unavailable",
+      "categories": [
+        "service"
+      ],
+      "observation": "transport works (handshake completes, or the port refuses) but no reply comes, or the service explicitly says it cannot serve (503, gRPC `UNAVAILABLE`, `Retry-After`, a maintenance page)",
+      "condition_kinds": [
+        "upstream_health"
+      ],
+      "baseline": "a detection signal",
+      "floor_kinds": [
+        "metric",
+        "log",
+        "alarm",
+        "health_check"
+      ]
+    },
+    {
+      "mode": "error_response",
+      "categories": [
+        "service"
+      ],
+      "observation": "any other error reply (500, 4xx, an error body); also an uninformative error where the client cannot tell it is an outage",
+      "condition_kinds": [
+        "upstream_health"
+      ],
+      "baseline": "the error handled and signaled",
+      "floor_kinds": [
+        "retry",
+        "circuit-breaker",
+        "fallback",
+        "metric",
+        "log",
+        "alarm"
+      ]
+    },
+    {
+      "mode": "high_latency",
+      "categories": [
+        "service",
+        "network"
+      ],
+      "observation": "each reply takes longer than the dependent tolerates",
+      "condition_kinds": [
+        "bound",
+        "upstream_health"
+      ],
+      "baseline": "a bounded wait",
+      "floor_kinds": [
+        "timeout",
+        "deadline"
+      ]
+    },
+    {
+      "mode": "low_throughput",
+      "categories": [
+        "service",
+        "network"
+      ],
+      "observation": "replies arrive, but the volume that can move (bandwidth, rate, bulk transfer) is below what the dependent needs",
+      "condition_kinds": [
+        "upstream_health"
+      ],
+      "baseline": "a detection signal for sustained low throughput, plus stall detection for streaming and bulk transfers",
+      "floor_kinds": [
+        "metric",
+        "log",
+        "alarm"
+      ]
+    },
+    {
+      "mode": "unreachable",
+      "categories": [
+        "network"
+      ],
+      "observation": "no response to packets at all (a DNS server that never answers is `unreachable` for that dependency)",
+      "condition_kinds": [
+        "presence"
+      ],
+      "baseline": "a detection signal",
+      "floor_kinds": [
+        "metric",
+        "log",
+        "alarm"
+      ]
+    },
+    {
+      "mode": "unresolvable",
+      "categories": [
+        "network"
+      ],
+      "observation": "a name lookup returns no address",
+      "condition_kinds": [
+        "presence"
+      ],
+      "baseline": "a detection signal",
+      "floor_kinds": [
+        "metric",
+        "log",
+        "alarm"
+      ]
+    },
+    {
+      "mode": "authentication_failed",
+      "categories": [
+        "security"
+      ],
+      "observation": "authentication did not succeed, for any reason",
+      "condition_kinds": [],
+      "baseline": "a detection signal",
+      "floor_kinds": [
+        "metric",
+        "log",
+        "alarm"
+      ]
+    },
+    {
+      "mode": "authorization_denied",
+      "categories": [
+        "security"
+      ],
+      "observation": "authenticated but not permitted",
+      "condition_kinds": [],
+      "baseline": "a detection signal",
+      "floor_kinds": [
+        "metric",
+        "log",
+        "alarm"
+      ]
+    },
+    {
+      "mode": "insufficient_resource",
+      "categories": [
+        "platform"
+      ],
+      "details_kinds": [
+        "cpu",
+        "memory",
+        "disk",
+        "gpu",
+        "cloud-service"
+      ],
+      "observation": "needed resource unavailable in sufficient amount (disk, memory, CPU, file handles)",
+      "condition_kinds": [],
+      "baseline": "a detection signal",
+      "floor_kinds": [
+        "metric",
+        "log",
+        "alarm"
+      ]
+    },
+    {
+      "mode": "config_missing",
+      "categories": [
+        "config"
+      ],
+      "observation": "required setting absent",
+      "condition_kinds": [
+        "presence"
+      ],
+      "baseline": "a detection signal",
+      "floor_kinds": [
+        "metric",
+        "log",
+        "alarm"
+      ]
+    },
+    {
+      "mode": "config_invalid",
+      "categories": [
+        "config"
+      ],
+      "observation": "setting present but malformed or out of range",
+      "condition_kinds": [
+        "presence"
+      ],
+      "baseline": "fail-fast validation and a signal",
+      "floor_kinds": [
+        "metric",
+        "log",
+        "alarm"
+      ]
+    }
+  ],
+  "excluded_categories": {
+    "package": "in-process libraries have no injectable failure; excluded"
+  }
+}
