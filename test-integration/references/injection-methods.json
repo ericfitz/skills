@@ -1,0 +1,118 @@
+{
+  "classes": {
+    "stop_service": {
+      "description": "stop the target or scale it to zero, keeping its data",
+      "reversible": true,
+      "restore": "start it or scale back to the size it ran at before"
+    },
+    "pause_process": {
+      "description": "suspend the target process so connections open but nothing replies",
+      "reversible": true,
+      "restore": "resume the process"
+    },
+    "inject_error_response": {
+      "description": "route calls through a fault-injecting proxy or stub that returns error replies",
+      "reversible": true,
+      "restore": "remove the proxy or stub and restore the original route"
+    },
+    "delay": {
+      "description": "add latency to traffic between the dependent component and the target",
+      "reversible": true,
+      "restore": "remove the latency rule"
+    },
+    "bandwidth_throttle": {
+      "description": "cap the bandwidth of the link to the target",
+      "reversible": true,
+      "restore": "remove the cap"
+    },
+    "rate_throttle": {
+      "description": "lower the request or operation rate the target will serve",
+      "reversible": true,
+      "restore": "set the rate back to the setting it had before"
+    },
+    "block_traffic": {
+      "description": "drop packets between the dependent component and the target",
+      "reversible": true,
+      "restore": "remove the blocking rule"
+    },
+    "break_name_resolution": {
+      "description": "make the target's name return no address for the dependent component",
+      "reversible": true,
+      "restore": "restore the resolver setting or record from its source"
+    },
+    "invalidate_credential": {
+      "description": "make the dependent component present a credential the target rejects, without deleting the original",
+      "reversible": true,
+      "restore": "point it back at the original credential"
+    },
+    "revoke_and_reissue_credential": {
+      "description": "revoke the credential the dependent component presents",
+      "reversible": true,
+      "restore": "reissue it and deliver it to the dependent component"
+    },
+    "remove_permission": {
+      "description": "detach the grant, role binding or policy statement that permits the operation",
+      "reversible": true,
+      "restore": "reattach the grant"
+    },
+    "lower_resource_limit": {
+      "description": "lower the limit or quota of the resource for the dependent component",
+      "reversible": true,
+      "restore": "set the limit back to the setting it had before"
+    },
+    "consume_resource": {
+      "description": "consume the resource beside the dependent component with a scratch file or a load",
+      "reversible": true,
+      "restore": "stop the load and delete the scratch file"
+    },
+    "unset_config": {
+      "description": "remove the setting from the dependent component's environment and restart it",
+      "reversible": true,
+      "restore": "put the setting back from its source and restart"
+    },
+    "corrupt_config": {
+      "description": "replace the setting with a malformed or out-of-range value and restart",
+      "reversible": true,
+      "restore": "put the setting back from its source and restart"
+    }
+  },
+  "modes": {
+    "unavailable": [
+      "stop_service",
+      "pause_process"
+    ],
+    "error_response": [
+      "inject_error_response"
+    ],
+    "high_latency": [
+      "delay"
+    ],
+    "low_throughput": [
+      "bandwidth_throttle",
+      "rate_throttle"
+    ],
+    "unreachable": [
+      "block_traffic"
+    ],
+    "unresolvable": [
+      "break_name_resolution"
+    ],
+    "authentication_failed": [
+      "invalidate_credential",
+      "revoke_and_reissue_credential"
+    ],
+    "authorization_denied": [
+      "remove_permission"
+    ],
+    "insufficient_resource": [
+      "lower_resource_limit",
+      "consume_resource"
+    ],
+    "config_missing": [
+      "unset_config"
+    ],
+    "config_invalid": [
+      "corrupt_config"
+    ]
+  }
+}
