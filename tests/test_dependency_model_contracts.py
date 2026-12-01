@@ -285,10 +285,6 @@ class TestContractStaysInItsLayer(unittest.TestCase):
         for path in schema_paths(CONTRACTS, DEPENDENCY_SCHEMAS):
             text = path.read_text(encoding="utf-8").lower()
             for word in banned:
-                if path.name == "synthesis.schema.json" and word == "reachable":
-                    # the required_for description says discover:exposure adds journey ids for links it found
-                    # statically reachable in a code graph; that is call-graph reachability, not a probe (#54)
-                    continue
                 with self.subTest(schema=path.name, word=word):
                     self.assertNotIn(word, text)
 

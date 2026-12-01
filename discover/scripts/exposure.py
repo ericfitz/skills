@@ -21,7 +21,8 @@ review EXPOSURE.json REVIEW.json applies reviews to EXPOSURE.json atomically in 
 gives identical bytes. Both write nothing under the scan root.
 enrich EXPOSURE.json SYNTHESIS.json writes synthesis.exposure.json beside SYNTHESIS.json (path printed): a copy whose
 health[].conditions[].required_for[] also carries journey:<id> for every reachable link. The synthesis file itself is
-never touched; a second run gives identical bytes.
+never touched; a second run gives identical bytes. The output is never written inside the scan root (the
+synthesis target, when it is a directory). A failed rerun leaves the previous synthesis.exposure.json in place.
 
 Exit codes: 0 done; 2 any failure, reported as one {"error": ...} JSON object on stderr.
 """
@@ -220,10 +221,21 @@ def enrich_synthesis(args) -> int:
             raise ExposureError(f"{out} is the {label} file; it would be overwritten")
     exposure_doc = read_json(exposure_path)
     synthesis_doc = _synthesis(synthesis_path)
+    target = Path(synthesis_doc["target"])
+    if target.is_dir() and out.parent.resolve().is_relative_to(target.resolve()):
+        raise ExposureError(
+            f"{out} (resolves to {out.parent.resolve() / ENRICHED_FILE}) is inside the scan root {target}; "
+            "the scan root is never written"
+        )
     try:
         enriched = enrich(synthesis_doc, exposure_doc)
     except EnrichError as exc:
-        raise ExposureError(f"{exposure_path}: {exc}") from exc
+        files = {"exposure": exposure_path, "synthesis": synthesis_path}
+        raise ExposureError(f"{files[exc.source]}: {exc}" if exc.source else str(exc)) from exc
+    if enriched == synthesis_doc and any(link["status"] == "reachable" for link in exposure_doc["links"]):
+        sys.stderr.write(
+            json.dumps({"warning": "reachable links exist but no condition in health[] received a journey id"}) + "\n"
+        )
     write_json_atomic(out, enriched)
     print(out)
     return 0

@@ -8,7 +8,14 @@ from exposurelib.contract import check_contract
 
 
 class EnrichError(ValueError):
-    """The exposure and synthesis documents do not go together, or one is malformed."""
+    """The exposure and synthesis documents do not go together, or one is malformed.
+
+    `source` is "exposure" or "synthesis" when one document is at fault, None when the pair is.
+    """
+
+    def __init__(self, message: str, source: str | None = None):
+        super().__init__(message)
+        self.source = source
 
 
 def _ref_commit(doc: dict) -> str | None:
@@ -20,13 +27,15 @@ def _reachable(exposure) -> dict[str, set[str]]:
     """dependency id -> ids of the journeys with a reachable link to it. Unknown statuses are rejected."""
     problems = check_contract(exposure)
     if problems:
-        raise EnrichError("exposure document is not a valid exposure contract: " + "; ".join(problems[:3]))
+        raise EnrichError("not a valid exposure contract: " + "; ".join(problems[:3]), "exposure")
     out: dict[str, set[str]] = {}
     for link in exposure["links"]:
         if link["status"] == "reachable":
             out.setdefault(link["dependency_id"], set()).add(link["journey_id"])
         elif link["status"] not in ("not_reached", "unresolved"):
-            raise EnrichError(f"link {link['journey_id']}/{link['dependency_id']}: unknown status {link['status']!r}")
+            raise EnrichError(
+                f"link {link['journey_id']}/{link['dependency_id']}: unknown status {link['status']!r}", "exposure"
+            )
     return out
 
 
@@ -34,25 +43,25 @@ def _node_ids(synthesis: dict) -> set[str]:
     graph = synthesis.get("graph")
     nodes = graph.get("nodes") if isinstance(graph, dict) else None
     if not isinstance(nodes, list):
-        raise EnrichError("synthesis document has no graph.nodes[] list")
+        raise EnrichError("no graph.nodes[] list", "synthesis")
     return {n["id"] for n in nodes if isinstance(n, dict) and isinstance(n.get("id"), str)}
 
 
 def _conditions(synthesis: dict) -> list[tuple[str, dict]]:
     health = synthesis.get("health")
     if not isinstance(health, list):
-        raise EnrichError("synthesis document has no health[] list")
+        raise EnrichError("no health[] list", "synthesis")
     out = []
     for i, entry in enumerate(health):
         conditions = entry.get("conditions") if isinstance(entry, dict) else None
         if not isinstance(conditions, list):
-            raise EnrichError(f"health[{i}] is not an object with a conditions[] list")
+            raise EnrichError(f"health[{i}] is not an object with a conditions[] list", "synthesis")
         for j, cond in enumerate(conditions):
             if not isinstance(cond, dict):
-                raise EnrichError(f"health[{i}].conditions[{j}] is not an object")
+                raise EnrichError(f"health[{i}].conditions[{j}] is not an object", "synthesis")
             existing = cond.get("required_for")
             if not isinstance(existing, list) or not all(isinstance(x, str) for x in existing):
-                raise EnrichError(f"health[{i}].conditions[{j}].required_for is not a list of strings")
+                raise EnrichError(f"health[{i}].conditions[{j}].required_for is not a list of strings", "synthesis")
             out.append((entry.get("service_id"), cond))
     return out
 
@@ -60,15 +69,15 @@ def _conditions(synthesis: dict) -> list[tuple[str, dict]]:
 def enrich(synthesis: dict, exposure: dict) -> dict:
     """A deep copy of synthesis with journey:<id> added to required_for[]; both inputs are left untouched."""
     if not isinstance(synthesis, dict):
-        raise EnrichError(f"synthesis document must be an object, got {type(synthesis).__name__}")
+        raise EnrichError(f"expected a synthesis object, got {type(synthesis).__name__}", "synthesis")
     if not isinstance(exposure, dict):
-        raise EnrichError(f"exposure document must be an object, got {type(exposure).__name__}")
+        raise EnrichError(f"expected an exposure object, got {type(exposure).__name__}", "exposure")
     reachable = _reachable(exposure)
     if exposure["target"] != synthesis.get("target"):
         raise EnrichError(f"exposure is for target {exposure['target']!r}, not {synthesis.get('target')!r}")
     ref = synthesis.get("ref")
     if ref is not None and not isinstance(ref, dict):
-        raise EnrichError("synthesis 'ref' must be null or an object")
+        raise EnrichError("'ref' must be null or an object", "synthesis")
     if _ref_commit(exposure) != _ref_commit(synthesis):
         raise EnrichError(
             f"exposure ref {_ref_commit(exposure)!r} differs from synthesis ref {_ref_commit(synthesis)!r}"
@@ -76,7 +85,9 @@ def enrich(synthesis: dict, exposure: dict) -> dict:
     known = _node_ids(synthesis)
     unknown = sorted(d for d in reachable if d not in known)
     if unknown:
-        raise EnrichError("reachable links name dependency ids that are not graph.nodes[] ids: " + ", ".join(unknown))
+        raise EnrichError(
+            "reachable links name dependency ids that are not synthesis graph.nodes[] ids: " + ", ".join(unknown)
+        )
 
     out = copy.deepcopy(synthesis)
     for anchor, cond in _conditions(out):

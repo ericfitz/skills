@@ -260,6 +260,7 @@ def test_required_for_description_admits_journey_ids():
     cond = schema["properties"]["health"]["items"]["properties"]["conditions"]["items"]
     description = cond["properties"]["required_for"]["description"]
     assert "journey:<id>" in description and ENRICHED in description
+    assert "call-graph" in description and "reachable" not in description.lower()
 
 
 def test_synthesis_example_still_validates():
@@ -318,3 +319,82 @@ def test_resilience_cli_accepts_the_enriched_copy(tmp_path, paths):
     assert proc.returncode == 0, proc.stderr
     items = {i["dependency_id"]: i["journeys"] for i in json.loads(proc.stdout)["items"]}
     assert items["service:postgres"] == ["journey:J1", "journey:J2", "journey:J4", "journey:J5"]
+
+
+def retarget(paths, target):
+    """Point the synthesis and exposure documents at `target` (the scan root)."""
+    exposure, synthesis = paths
+    for path in paths:
+        doc = load(path)
+        doc["target"] = str(target)
+        path.write_text(json.dumps(doc), encoding="utf-8")
+    return exposure, synthesis
+
+
+def test_output_inside_the_scan_root_is_refused_and_nothing_written(tmp_path, paths, capsys):
+    root = tmp_path / "scan"
+    root.mkdir()
+    exposure, synthesis = retarget(paths, root)
+    inside = root / "run"
+    inside.mkdir()
+    moved = inside / "synthesis.json"
+    moved.write_text(synthesis.read_text(encoding="utf-8"), encoding="utf-8")
+    assert "scan root" in fails(capsys, ["enrich", str(exposure), str(moved)])
+    assert not (inside / ENRICHED).exists()
+
+
+def test_symlinked_directory_into_the_scan_root_is_refused(tmp_path, paths, capsys):
+    root = tmp_path / "scan"
+    root.mkdir()
+    exposure, synthesis = retarget(paths, root)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "synthesis.json").write_text(synthesis.read_text(encoding="utf-8"), encoding="utf-8")
+    link = tmp_path / "link"
+    link.symlink_to(root, target_is_directory=True)
+    moved = link / "synthesis.json"
+    moved.write_text(synthesis.read_text(encoding="utf-8"), encoding="utf-8")
+    assert "scan root" in fails(capsys, ["enrich", str(exposure), str(moved)])
+    assert not (root / ENRICHED).exists()
+
+
+def test_output_outside_an_existing_scan_root_still_works(tmp_path, paths):
+    root = tmp_path / "scan"
+    root.mkdir()
+    exposure, synthesis = retarget(paths, root)
+    assert cli(["enrich", str(exposure), str(synthesis)]) == 0
+    assert (synthesis.parent / ENRICHED).is_file()
+
+
+def test_errors_name_the_document_at_fault(tmp_path, paths, capsys):
+    exposure, synthesis = paths
+    doc = load(synthesis)
+    doc["health"] = "x"
+    synthesis.write_text(json.dumps(doc), encoding="utf-8")
+    message = fails(capsys, ["enrich", str(exposure), str(synthesis)])
+    assert str(synthesis) in message and str(exposure) not in message
+    synthesis.write_text(json.dumps(fixture_synthesis()), encoding="utf-8")
+    good = load(exposure)
+    bad = copy.deepcopy(good)
+    bad["links"][0]["status"] = "probably"
+    exposure.write_text(json.dumps(bad), encoding="utf-8")
+    message = fails(capsys, ["enrich", str(exposure), str(synthesis)])
+    assert str(exposure) in message and str(synthesis) not in message
+    exposure.write_text(json.dumps(good | {"target": "/elsewhere"}), encoding="utf-8")
+    message = fails(capsys, ["enrich", str(exposure), str(synthesis)])
+    assert "target" in message and str(synthesis) not in message and str(exposure) not in message
+
+
+def test_warns_when_reachable_links_reach_no_condition(paths, capsys):
+    exposure, synthesis = paths
+    doc = load(synthesis)
+    doc["health"] = []
+    synthesis.write_text(json.dumps(doc), encoding="utf-8")
+    capsys.readouterr()
+    assert cli(["enrich", str(exposure), str(synthesis)]) == 0
+    err = capsys.readouterr().err
+    assert json.loads(err)["warning"].startswith("reachable links exist")
+    capsys.readouterr()
+    synthesis.write_text(json.dumps(fixture_synthesis()), encoding="utf-8")
+    assert cli(["enrich", str(exposure), str(synthesis)]) == 0
+    assert capsys.readouterr().err == ""
