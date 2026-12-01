@@ -25,6 +25,10 @@ OUTCOME_LABEL = {"pass": "pass", "fail": "fail", "not_observed": "not observed"}
 OUTCOME_CLASS = {"pass": "ok", "fail": "bad", "not_observed": "warn"}
 MUST_STEPS = {"identify_environment", "confirm_irreversible"}
 NEUTRAL = "neutral"
+NO_METHOD_ACTION = (
+    "proposes a method (including how it will be restored) and gets the user's explicit confirmation before "
+    "injecting, or skips the scenario"
+)
 
 STYLE = """
 :root{color-scheme:light dark;--bg:#fff;--fg:#1c2126;--muted:#5b6670;--line:#d5dae0;--card:#f5f7f9;--bad:#a4262c;
@@ -81,6 +85,11 @@ def _banner(plan: dict) -> str:
     if not ordering["available"]:
         reason = ordering["reason"] if ordering["reason"] is not None else "Journey ordering is unavailable."
         items.append(f"Journey ordering is unavailable. {reason}")
+    elif not plan["journeys"]:
+        items.append(
+            "The exposure contract lists no journeys, so scenarios are ordered by status alone and none has a "
+            "criticality."
+        )
     if plan["inputs"]["journey_source"] == "candidate":
         items.append(
             "The journeys are unconfirmed candidates, so the criticality ordering rests on candidates, not on "
@@ -101,8 +110,7 @@ def _banner(plan: dict) -> str:
     no_method = sum(1 for s in scenarios if s["no_injection_method"])
     if no_method:
         items.append(
-            f"{plural(no_method, 'scenario')} with no injection method: the executing agent asks the user how "
-            "to produce the failure."
+            f"{plural(no_method, 'scenario')} with no injection method: the executing agent {NO_METHOD_ACTION}."
         )
     irreversible = sum(1 for s in scenarios if s["all_methods_irreversible"])
     if irreversible:
@@ -334,7 +342,7 @@ def _scenario(sc: dict, names: dict[str, str], plan: dict) -> str:
     )
     methods = _ul([_method(m) for m in sc["injection_methods"]])
     if not methods:
-        methods = _none("none: the executing agent asks the user how to produce the failure")
+        methods = _none(f"none: the executing agent {NO_METHOD_ACTION}")
     findings = [
         f"<code>{e(f['id'])}</code>: {STATUS_LABEL.get(f['status'], 'Unknown')}, confidence {e(f['confidence'])}"
         for f in sc["findings"]

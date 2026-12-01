@@ -123,7 +123,9 @@ collected), else the `--profile` value when given.
 
 The checker enforces the structural rules among these (identity, status, basis, ordering, targets, injection
 methods and result consistency); the meaning of `fail` and of the exposure statuses is guidance for the
-executing agent, not a checked rule. A plan that breaks a checked rule exits 1.
+executing agent, not a checked rule. A plan that breaks a checked rule exits 1. The checker also compares each
+scenario's rationale, pass criterion description and verify steps with the generator's text, and requires a
+limitation assumption for every `failed` or `not-run` category, so edit a plan only to fill `result`.
 
 - One scenario per dependency and failure mode; its id is `<dependency-id>/<mode>` and its status is the worst of its findings: `gap`, then `partial`, then `not_assessable`, then `covered`.
 - `covered` scenarios have `basis: target`: the handling exists today, so every expected signal must be observed.

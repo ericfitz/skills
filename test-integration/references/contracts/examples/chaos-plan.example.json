@@ -420,7 +420,7 @@
         {
           "class": "break_name_resolution",
           "description": "make the target's name return no address for the dependent component",
-          "restore": "restore the resolver setting or record from its source",
+          "restore": "restore the resolver setting or record to the value recorded immediately before injecting; if it was not recorded, stop and ask the user",
           "reversible": true
         }
       ],
@@ -561,7 +561,7 @@
         {
           "class": "inject_error_response",
           "description": "route calls through a fault-injecting proxy or stub that returns error replies",
-          "restore": "remove the proxy or stub and restore the original route",
+          "restore": "remove the proxy or stub and restore the route recorded immediately before injecting; if it was not recorded, stop and ask the user",
           "reversible": true
         }
       ],
@@ -1130,7 +1130,7 @@
         {
           "class": "stop_service",
           "description": "stop the target or scale it to zero, keeping its data",
-          "restore": "start it or scale back to the size it ran at before",
+          "restore": "start it, or scale it back to the size recorded immediately before injecting; if it was not recorded, stop and ask the user",
           "reversible": true
         },
         {

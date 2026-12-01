@@ -61,7 +61,7 @@ def basis_for(status: str) -> str:
     return "target" if _status_index(status) == STATUSES.index("covered") else "current"
 
 
-def _proven(scenario: dict) -> int:
+def proven_rank(scenario: dict) -> int:
     top = scenario["priority"]["criticality"]
     exposed = scenario["exposed_journeys"]
     return 0 if any(j["business_criticality"] == top and j["link_status"] == "reachable" for j in exposed) else 1
@@ -71,7 +71,7 @@ def sort_key(scenario: dict) -> tuple:
     """(criticality index, null last; status index; proven index; id); proven = reachable link at top criticality."""
     top = scenario["priority"]["criticality"]
     crit = len(CRITICALITIES) if top is None else CRITICALITIES.index(top)
-    return (crit, _status_index(scenario["status"]), _proven(scenario), scenario["id"])
+    return (crit, _status_index(scenario["status"]), proven_rank(scenario), scenario["id"])
 
 
 def _check_findings(findings: list[dict]) -> None:
@@ -202,7 +202,8 @@ def _top(criticalities: list[str]) -> str | None:
     return min(criticalities, key=CRITICALITIES.index) if criticalities else None
 
 
-def _rationale(basis: str, criticality: str | None, proven: int, status: str, unlinked: int = 0) -> str:
+def rationale_for(basis: str, criticality: str | None, proven: int, status: str, unlinked: int = 0) -> str:
+    """The generator's rationale text; the checker recomputes it so a plan cannot claim proven against its links."""
     if basis == "no_exposure_input":
         where = "journey ordering unavailable"
     elif criticality is None:
@@ -219,6 +220,34 @@ def _rationale(basis: str, criticality: str | None, proven: int, status: str, un
     return text + "."
 
 
+def pass_description_for(basis: str, limited: bool) -> str:
+    return _PASS_TARGET if basis == "target" else (_PASS_LIMITED if limited else _PASS_CURRENT)
+
+
+def verify_steps_for(has_exposed_journeys: bool) -> list[str]:
+    return [
+        "Confirm every expected signal has returned to its baseline state.",
+        "Run each exposed journey and confirm it succeeds."
+        if has_exposed_journeys
+        else "Exercise the dependent component's normal request path and confirm it succeeds.",
+        "If recovery cannot be verified, stop and tell the user.",
+    ]
+
+
+def category_limitation(category: str, state: str) -> dict:
+    """The assumption recorded for a failed or not-run category; the checker requires it."""
+    return {
+        "claim": (
+            f"No scenarios exist for category {category!r}: its discovery state is {state}. "
+            "This is not a statement that nothing in it needs testing."
+        ),
+        "why_unconfirmed": (
+            "The resilience analysis did not complete for this category, so its dependencies were not assessed."
+        ),
+        "scenario_ids": [],
+    }
+
+
 def _scenario(group: list[dict], dependencies: dict, exposure: dict | None, table: dict) -> dict:
     first = group[0]
     mode = first["failure_mode"]
@@ -228,7 +257,7 @@ def _scenario(group: list[dict], dependencies: dict, exposure: dict | None, tabl
     limited = status == "not_assessable"
     signals = _signals(group, mode)
     basis = basis_for(status)
-    description = _PASS_TARGET if basis == "target" else (_PASS_LIMITED if limited else _PASS_CURRENT)
+    description = pass_description_for(basis, limited)
     exposure_basis, exposed, criticality = _exposure(first["dependency_id"], exposure)
     scenario = {
         "id": f"{first['dependency_id']}/{mode}",
@@ -248,18 +277,14 @@ def _scenario(group: list[dict], dependencies: dict, exposure: dict | None, tabl
         "exposed_journeys": exposed,
         "expected_signals": signals,
         "pass_criterion": {"basis": basis, "description": description},
-        "verify_steps": [
-            "Confirm every expected signal has returned to its baseline state.",
-            "Run each exposed journey and confirm it succeeds."
-            if exposed
-            else "Exercise the dependent component's normal request path and confirm it succeeds.",
-            "If recovery cannot be verified, stop and tell the user.",
-        ],
+        "verify_steps": verify_steps_for(bool(exposed)),
         "priority": {"rank": 0, "criticality": criticality, "rationale": ""},
         "result": None,
     }
     unlinked = len(exposure["journeys"]) - len(exposed) if exposure is not None else 0
-    scenario["priority"]["rationale"] = _rationale(exposure_basis, criticality, _proven(scenario), status, unlinked)
+    scenario["priority"]["rationale"] = rationale_for(
+        exposure_basis, criticality, proven_rank(scenario), status, unlinked
+    )
     return scenario
 
 
@@ -289,19 +314,7 @@ def _assumptions(scenarios: list[dict], resilience: dict) -> list[dict]:
     for category in CATEGORIES:
         state = resilience["categories"][category]
         if state in _UNAVAILABLE_STATES:
-            result.append(
-                {
-                    "claim": (
-                        f"No scenarios exist for category {category!r}: its discovery state is {state}. "
-                        "This is not a statement that nothing in it needs testing."
-                    ),
-                    "why_unconfirmed": (
-                        "The resilience analysis did not complete for this category, "
-                        "so its dependencies were not assessed."
-                    ),
-                    "scenario_ids": [],
-                }
-            )
+            result.append(category_limitation(category, state))
     return result
 
 

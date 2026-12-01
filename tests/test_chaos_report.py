@@ -997,7 +997,7 @@ def test_zero_scenarios_with_a_skipped_proposed_finding_points_at_the_banner():
 
 def test_cli_a_lone_surrogate_is_a_named_error_not_an_internal_one(tmp_path):
     doc = plan_example()
-    doc["scenarios"][0]["priority"]["rationale"] = "bad \ud800 text"  # valid JSON once escaped, not encodable
+    doc["scenarios"][0]["dependency_name"] = "bad \ud800 text"  # valid JSON once escaped, not encodable
     path = write_plan(tmp_path, doc)
     message = error_of(run(path, "--out", tmp_path / "r.html"))
     assert "internal error" not in message and "UTF-8" in message
