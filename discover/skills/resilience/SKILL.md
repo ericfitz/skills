@@ -1,6 +1,6 @@
 ---
 name: resilience
-description: Assess what a system does and what an operator would see when each run-time dependency degrades or fails: per dependency and failure mode, the handling found (cited), what is required, a status, and a remediation item with an expected signal. Read-only. Use when a dependency model needs a monitoring and resilience gap analysis, or before planning failure testing. Emits the discover:resilience contract and an HTML report.
+description: Assess what a system does and what an operator would see when each run-time dependency degrades or fails. Per dependency and failure mode, it states the handling found (cited), what is required, a status, and a remediation item with an expected signal. Read-only. Use when a dependency model needs a monitoring and resilience gap analysis, or before planning failure testing. Emits the discover:resilience contract and an HTML report.
 ---
 
 # resilience
@@ -77,7 +77,11 @@ only fills each finding's `journeys[]`.
    makes the finding `confidence: low`, and gets an assumption naming the
    finding id. Nothing found: `not_assessable` when `unscanned_language` is
    true, else `gap`. A dependency cut off by the run limit is recorded
-   `truncated: true`.
+   `truncated: true`. A `gap` needs `confidence: low` and an assumption naming
+   the finding id when the sweep read zero files for the dependency, or when
+   `coverage.skipped` is not empty and the item's `languages` are both empty
+   (its evidence is only in compose, YAML or other non-source files).
+   `not_assessable` is invalid when `floor_evidence` is true.
 
 6. Remediation for each `partial` and `gap`: `where` (`path`, `line`,
    `new_file`), the `action`, and an expected signal (`metric`, `alarm`, `log`

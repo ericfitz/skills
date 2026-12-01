@@ -19,7 +19,7 @@ SOURCE_KEYS = ("resilience_calls", "instrumentation_calls", "fallback_calls")
 REQUIRED_FINDINGS = (*SOURCE_KEYS, "alarm_defs", "health_checks")
 CATEGORY_STATUSES = ("discovered", "not-applicable", "failed", "not-run")
 MIN_NAME_SLUG = 3
-LINE_RE = re.compile(r"^(.*):(\d+)$")
+LINE_RE = re.compile(r"(.*):([0-9]{1,9})")
 STALE = "the scan index predates the resilience scans (missing {what}); re-run depscan.py to rebuild it"
 
 
@@ -28,7 +28,7 @@ class EvidenceError(ValueError):
 
 
 def _split(evidence: str) -> tuple[str, int | None]:
-    m = LINE_RE.match(evidence)
+    m = LINE_RE.fullmatch(evidence)
     return (m.group(1), int(m.group(2))) if m else (evidence, None)
 
 

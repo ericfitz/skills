@@ -18,7 +18,7 @@ from repowalk import is_unsafe_link, read_text
 from resiliencelib.modes import SCAN_KINDS
 
 SCHEMA_PATH = validate.CONTRACTS / "resilience.schema.json"
-LINE_RE = re.compile(r"^(.*):(-?\d+)$")
+LINE_RE = re.compile(r"(.*):(-?[0-9]{1,9})")
 
 
 def _path_problem(scan_root: Path, rel: str) -> str | None:
@@ -60,7 +60,7 @@ def _file_problem(scan_root: Path, rel: str) -> str | None:
 
 def resolve_citation(scan_root: Path, citation: str) -> str | None:
     """Return an error text, or None when `path:line` names an existing line of a file under scan_root."""
-    m = LINE_RE.match(citation)
+    m = LINE_RE.fullmatch(citation)
     if not m:
         return f"{citation!r} is not path:line"
     rel, line = m.group(1), int(m.group(2))
@@ -92,7 +92,7 @@ def _where_problem(scan_root: Path, where: dict) -> str | None:
 
 
 def _split(evidence: str) -> tuple[str, int | None]:
-    m = LINE_RE.match(evidence)
+    m = LINE_RE.fullmatch(evidence)
     return (m.group(1), int(m.group(2))) if m else (evidence, None)
 
 
@@ -142,6 +142,15 @@ def _proposed(f, mode_names, dep_ids, errors):
         errors.append(f"{fid}: proposed: mode {f['failure_mode']!r} is not in the failure-mode table; mark it proposed")
 
 
+def _needs_low_confidence_gap(f, item, why, assumed, errors):
+    """A gap that rests on an unlooked-at repo or sweep is only a low-confidence, assumed gap."""
+    fid = f["id"]
+    if f["confidence"] != "low":
+        errors.append(f"{fid}: low-confidence-gap: {why}; a gap here must have confidence low")
+    if fid not in assumed:
+        errors.append(f"{fid}: low-confidence-gap: {why}; a gap here must be named in an assumption's finding_ids")
+
+
 def _status(f, item, unscanned, errors):
     fid, status, handling = f["id"], f["status"], f["handling"]
     if status == "covered" and not handling:
@@ -156,6 +165,8 @@ def _status(f, item, unscanned, errors):
         errors.append(
             f"{fid}: not-assessable: every call site is in an unscanned language; the status must be not_assessable"
         )
+    if status == "not_assessable" and item is not None and item["floor_evidence"]:
+        errors.append(f"{fid}: not-assessable: the scan found correlated evidence, so not_assessable is invalid")
     if status == "not_assessable" and not (unscanned and not handling):
         errors.append(
             f"{fid}: not-assessable: not_assessable needs call sites only in an unscanned language and no handling"
@@ -182,7 +193,9 @@ def _citations(f, scan_root, errors):
 def _scan_index(scan):
     index = {}
     for key in SCAN_KINDS:
-        index[key] = {(r["file"], r["line"]) for r in scan["findings"].get(key, [])}
+        index[key] = {
+            (r["file"], r["line"]) for r in scan["findings"].get(key, []) if r.get("path_class") == "first-party"
+        }
     return index
 
 
@@ -260,6 +273,7 @@ def check_contract(contract: dict, worklist: dict, scan: dict, scan_root: Path, 
     index = _scan_index(scan)
     assumed = {i for a in contract["assumptions"] for i in a.get("finding_ids", [])}
     findings = contract["findings"]
+    swept_files = {e["dependency_id"]: e["files"] for e in contract["coverage"]["sweep"]["swept"]}
 
     _completeness(findings, items, errors)
     for f in findings:
@@ -268,6 +282,17 @@ def check_contract(contract: dict, worklist: dict, scan: dict, scan_root: Path, 
         unscanned = item["unscanned_language"] if item else any(i["unscanned_language"] for i in siblings)
         _proposed(f, mode_names, set(by_dep), errors)
         _status(f, item, unscanned, errors)
+        if f["status"] == "gap" and item is not None:
+            if worklist["coverage"]["skipped"] and item["languages"] == {"scanned": [], "skipped": []}:
+                _needs_low_confidence_gap(
+                    f,
+                    item,
+                    "the scan skipped a language and this dependency's evidence is in no scanned language",
+                    assumed,
+                    errors,
+                )
+            if item["needs_sweep"] and not swept_files.get(item["dependency_id"]):
+                _needs_low_confidence_gap(f, item, "the sweep read zero files for this dependency", assumed, errors)
         _citations(f, scan_root, errors)
         _sources(f, index, assumed, errors)
         want_journeys = item["journeys"] if item else (siblings[0]["journeys"] if siblings else [])

@@ -73,6 +73,11 @@ def _banner(data: dict) -> str:
             f"{_plural(swept, 'finding')} cite handling read by the analysis (llm) that no scan pattern matched."
         )
     for entry in coverage["sweep"]["swept"]:
+        if not entry["files"]:
+            items.append(
+                f"Sweep for {entry['dependency_id']} swept zero files, so handling may be missed "
+                "and a gap there is low confidence."
+            )
         if entry["truncated"]:
             items.append(
                 f"Sweep truncated for {entry['dependency_id']}: the run limit of "
@@ -93,9 +98,7 @@ def _summary(data: dict) -> str:
     excluded = data["coverage"]["excluded"]
     lines = [
         f"{_plural(excluded['package'], 'package')} excluded (packages get no findings)",
-        f"{excluded['build']} build-lifecycle dependencies excluded".replace(
-            "1 build-lifecycle dependencies", "1 build-lifecycle dependency"
-        ),
+        f"{_plural(excluded['build'], 'build-lifecycle dependency', 'build-lifecycle dependencies')} excluded",
         f"{excluded['not_applicable']} not applicable (fixed platform facts)",
         f"{_plural(proposed, 'proposed finding')} not counted above (see Proposed modes)",
     ]

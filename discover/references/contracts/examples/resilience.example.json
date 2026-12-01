@@ -194,7 +194,7 @@
       },
       "handling": [],
       "status": "gap",
-      "confidence": "high",
+      "confidence": "low",
       "remediation": [
         {
           "where": {
@@ -231,7 +231,7 @@
       },
       "handling": [],
       "status": "gap",
-      "confidence": "high",
+      "confidence": "low",
       "remediation": [
         {
           "where": {
@@ -300,7 +300,7 @@
       },
       "handling": [],
       "status": "gap",
-      "confidence": "high",
+      "confidence": "low",
       "remediation": [
         {
           "where": {
@@ -361,6 +361,15 @@
       "why_unconfirmed": "No scan pattern matches the assignment, and the pool may be built elsewhere with its own config",
       "finding_ids": [
         "network:postgres-5432/high_latency"
+      ]
+    },
+    {
+      "claim": "Nothing handles these failures: the dependency is evidenced only by the compose file, and the scan skipped rust",
+      "why_unconfirmed": "No call site of a scanned language names this dependency, so handling in skipped or non-source files was not seen",
+      "finding_ids": [
+        "network:postgres-5432/unreachable",
+        "network:postgres-5432/unresolvable",
+        "network:postgres-5432/low_throughput"
       ]
     }
   ],

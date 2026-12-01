@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import ClassVar
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -15,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scrip
 import resilience_fixtures as fixtures
 from depscanlib.report import build_scan
 from resiliencelib.check import check_contract, resolve_citation
+from resiliencelib.evidence import _split as evidence_split
 from resiliencelib.evidence import build_worklist
 from resiliencelib.modes import load_modes
 
@@ -195,7 +197,9 @@ class TestRules(Base):
     def test_llm_handling_needs_low_confidence_and_an_assumption(self):
         finding = self.w.finding(f"{NET}/high_latency")
         finding["confidence"] = "high"
-        self.w.contract["assumptions"] = []
+        self.w.contract["assumptions"] = [
+            a for a in self.w.contract["assumptions"] if finding["id"] not in a["finding_ids"]
+        ]
         errors = self.w.check()
         self.assert_rule(errors, "llm-source")
         self.assertEqual(len(errors), 2, errors)
@@ -384,6 +388,128 @@ class TestCitations(Base):
                 where = self.w.finding(f"{NET}/unreachable")["remediation"][0]["where"]
                 where["path"] = bad
                 self.assert_rule(self.w.check(), "citation", bad)
+
+
+def _only_rule_four(w):
+    """Remove the skipped-language condition so only the empty-sweep rule can apply."""
+    w.worklist["coverage"]["skipped"] = []
+    w.contract["coverage"]["skipped"] = []
+
+
+class TestFixWave(Base):
+    GAPS: ClassVar[list[str]] = [f"{NET}/unreachable", f"{NET}/unresolvable", f"{NET}/low_throughput"]
+
+    def low_rule(self, errors):
+        return [e for e in errors if ": low-confidence-gap:" in e]
+
+    def test_gap_on_config_only_evidence_in_a_skipped_repo_needs_low_confidence_and_an_assumption(self):
+        self.assertEqual(self.low_rule(self.w.check()), [])
+        for fid in self.GAPS:
+            self.w.finding(fid)["confidence"] = "high"
+        errors = self.low_rule(self.w.check())
+        self.assertEqual(len(errors), 3, errors)
+        self.assertTrue(all("confidence low" in e and "skipped a language" in e for e in errors), errors)
+        for fid in self.GAPS:
+            self.w.finding(fid)["confidence"] = "low"
+        self.w.contract["assumptions"] = [
+            a for a in self.w.contract["assumptions"] if self.GAPS[0] not in a["finding_ids"]
+        ]
+        errors = self.low_rule(self.w.check())
+        self.assertEqual(len(errors), 3, errors)
+        self.assertTrue(all("assumption" in e for e in errors), errors)
+
+    def test_gap_is_unconstrained_when_nothing_was_skipped(self):
+        _only_rule_four(self.w)
+        for fid in self.GAPS:
+            self.w.finding(fid)["confidence"] = "high"
+        self.assertEqual(self.low_rule(self.w.check()), [])
+
+    def test_gap_after_a_sweep_of_zero_files_needs_low_confidence_and_an_assumption(self):
+        _only_rule_four(self.w)
+        self.w.contract["coverage"]["sweep"]["swept"][0]["files"] = []
+        for fid in self.GAPS:
+            self.w.finding(fid)["confidence"] = "high"
+        errors = self.low_rule(self.w.check())
+        self.assertEqual(len(errors), 3, errors)
+        self.assertTrue(all("zero files" in e and "confidence low" in e for e in errors), errors)
+        for fid in self.GAPS:
+            self.w.finding(fid)["confidence"] = "low"
+        self.assertEqual(self.low_rule(self.w.check()), [])
+
+    def test_a_swept_gap_with_files_stays_high_confidence_when_nothing_was_skipped(self):
+        _only_rule_four(self.w)
+        for fid in self.GAPS:
+            self.w.finding(fid)["confidence"] = "high"
+        self.assertEqual(self.w.check(), [])
+
+    def test_a_non_first_party_scan_record_cannot_be_cited_as_scan(self):
+        root = self.w.root
+        (root / "tests").mkdir()
+        (root / "tests" / "test_pool.go").write_text("package db\n" * 10, encoding="utf-8")
+        record = {"kind": "log", "call": "slog.Error", "file": "tests/test_pool.go", "line": 5, "path_class": "test"}
+        self.w.scan["findings"]["instrumentation_calls"].append(record)
+        handling = self.w.finding(f"{PG}/unavailable")["handling"][2]
+        handling.update(kind="log", evidence="tests/test_pool.go:5", source="scan")
+        self.assert_rule(self.w.check(), "scan-source", "tests/test_pool.go:5")
+        record["path_class"] = "first-party"
+        self.assertEqual(self.w.check(), [])
+
+
+class TestFixWaveRustOnly(Base):
+    rust_only = True
+
+    def test_not_assessable_is_rejected_when_floor_evidence_is_true(self):
+        item = next(i for i in self.w.worklist["items"] if i["id"] == "service:legacy-queue/unavailable")
+        self.assertEqual(self.w.check(), [])
+        item["floor_evidence"] = True
+        errors = self.w.check()
+        self.assert_rule(errors, "not-assessable", "service:legacy-queue/unavailable")
+        self.assertIn("correlated evidence", errors[0])
+
+
+class TestLineNumbers(Base):
+    BAD: ClassVar[dict[str, str]] = {
+        "5000 digits": "internal/db/pool.go:" + "9" * 5000,
+        "ten digits": "internal/db/pool.go:1234567890",
+        "unicode digit": "internal/db/pool.go:\u0664\u0667",
+        "trailing newline": "internal/db/pool.go:47\n",
+        "newline in the middle": "internal/db/pool.go\n:47",
+    }
+
+    def test_resolve_citation_rejects_them(self):
+        for label, citation in self.BAD.items():
+            with self.subTest(label):
+                self.assertIn("is not path:line", resolve_citation(self.w.root, citation) or "")
+
+    def test_the_checker_names_the_finding(self):
+        for label, citation in self.BAD.items():
+            with self.subTest(label):
+                self.w.finding(f"{PG}/unavailable")["handling"][2]["evidence"] = citation
+                errors = self.w.check()
+                self.assert_has_rule(errors, "citation")
+                self.assertTrue(any(e.startswith(f"{PG}/unavailable: citation:") for e in errors), errors)
+
+    def test_the_worklist_split_does_not_accept_them(self):
+        for label, citation in self.BAD.items():
+            with self.subTest(label):
+                self.assertEqual(evidence_split(citation), (citation, None))
+        self.assertEqual(evidence_split("a/b.go:47"), ("a/b.go", 47))
+
+    def test_cli_exits_1_naming_the_finding(self):
+        tmp = Path(self._tmp.name)
+        self.w.finding(f"{PG}/unavailable")["handling"][2]["evidence"] = self.BAD["5000 digits"]
+        paths = {
+            "c.json": self.w.contract,
+            "s.json": fixtures.synthesis(self.w.root),
+            "d.json": self.w.scan,
+        }
+        for name, doc in paths.items():
+            (tmp / name).write_text(json.dumps(doc))
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), *(str(tmp / n) for n in paths)], capture_output=True, text=True
+        )
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn(f"{PG}/unavailable: citation:", proc.stdout)
 
 
 class TestCli(unittest.TestCase):

@@ -113,7 +113,29 @@ def test_banner_states_coverage_limits(data):
     for needle in ("rust", "not-run", "compose-healthcheck", "prometheus-rule", "terraform"):
         assert needle in text
     assert "an alarm in any other format was not seen" in text.lower()
-    assert "1 finding with low confidence" in text
+    assert "4 findings with low confidence" in text
+
+
+@pytest.mark.parametrize(
+    ("count", "phrase"),
+    [
+        (0, "0 build-lifecycle dependencies excluded"),
+        (1, "1 build-lifecycle dependency excluded"),
+        (2, "2 build-lifecycle dependencies excluded"),
+        (11, "11 build-lifecycle dependencies excluded"),
+        (21, "21 build-lifecycle dependencies excluded"),
+        (101, "101 build-lifecycle dependencies excluded"),
+    ],
+)
+def test_build_exclusion_is_pluralized(data, count, phrase):
+    data["coverage"]["excluded"]["build"] = count
+    assert phrase in Document(render(data)).section("summary").text
+
+
+def test_banner_states_a_sweep_of_zero_files(data):
+    data["coverage"]["sweep"]["swept"][0]["files"] = []
+    text = Document(render(data)).section("summary").text
+    assert "network:postgres-5432 swept zero files" in text
 
 
 def test_failed_category_is_in_the_banner(data):

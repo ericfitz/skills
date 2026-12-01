@@ -5,6 +5,8 @@ import sys
 import unittest
 from pathlib import Path
 
+import yaml
+
 sys.dont_write_bytecode = True
 
 REPO = Path(__file__).resolve().parents[1]
@@ -50,6 +52,14 @@ class TestPluginStructure(unittest.TestCase):
                 front = text.split("---", 2)[1]
                 self.assertRegex(front, r"(?m)^name:\s*\S+")
                 self.assertRegex(front, r"(?m)^description:\s*\S+")
+
+    def test_every_skill_frontmatter_is_strict_yaml(self):
+        for skill in skill_files():
+            with self.subTest(skill=str(skill.relative_to(REPO))):
+                front = skill.read_text(encoding="utf-8").split("---", 2)[1]
+                data = yaml.safe_load(front)
+                self.assertIsInstance(data["description"], str)
+                self.assertTrue(data["description"].strip())
 
     def test_skill_frontmatter_name_matches_directory(self):
         for skill in skill_files():
