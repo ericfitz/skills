@@ -61,7 +61,15 @@ path.
      "none". `package` is the exception: in place of the incomplete-list
      sentence, say that a scan confidence that is not `high` qualifies only
      its loading sites; the inventory itself is syft's and is not called
-     incomplete on that account. Still state the confidence value. For a
+     incomplete on that account. Still state the confidence value, and say that
+     for `package` it is a proxy inherited from the shared scan: a language the
+     scan skipped for env and resilience analysis (a Java-only tree, say) makes
+     it `partial` even where that language's loading sites were scanned, so
+     `partial` there is conservative, not a sign of missed sites. Under each
+     `package` dependency that has `details.loading_sites`, list every site's
+     `kind` and `file:line`; a dependency with none lists nothing, and an empty
+     list never reads as "confirmed bundled". Assumptions about computed or
+     unmatched loading sites go in the category's assumptions. For a
      category whose `status` is `not-applicable`, say the category does not
      apply to this project. For a category whose `status` is `failed`, state
      that the scan for that category failed and why, if the contract's

@@ -174,7 +174,11 @@ use the ids it lists for the components and services the topology names (rule:
    missing `findings.dynamic_loads` key means the index predates this finding:
    record one assumption that loading sites were not scanned, never "none".
    Record one assumption per `coverage.skipped` language that
-   `references/dynamic-loading-signatures.md` does not list.
+   `references/dynamic-loading-signatures.md` does not list. When
+   `coverage.confidence` is `partial` only because of skipped languages that
+   file does list (a Java-only tree), record one assumption saying so: the
+   confidence is the shared scan's proxy, and those languages' loading sites
+   were scanned.
 6. Set `resilience` on every package entry: all four facts `null` and
    `on_path: ["build"]`. A library declaration carries no timeout or retry of
    its own; the code that calls it does, and that belongs to `service`.
