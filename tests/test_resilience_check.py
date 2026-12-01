@@ -1,0 +1,465 @@
+# tests/test_resilience_check.py
+import copy
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
+
+import resilience_fixtures as fixtures
+from depscanlib.report import build_scan
+from resiliencelib.check import check_contract, resolve_citation
+from resiliencelib.evidence import build_worklist
+from resiliencelib.modes import load_modes
+
+REPO = Path(__file__).resolve().parents[1]
+SCRIPT = REPO / "discover" / "scripts" / "resilience_check.py"
+MODES = load_modes()
+PG = "service:postgres-primary"
+NET = "network:postgres-5432"
+
+
+def _remediation(path="internal/db/pool.go", line=41, new_file=False):
+    return {
+        "where": {"path": path, "line": line, "new_file": new_file},
+        "action": "Add handling",
+        "expected_signal": {"kind": "behavior", "description": "The failure is observed", "conventions": []},
+    }
+
+
+def _finding_for(item, status, handling, remediation):
+    return {
+        "id": item["id"],
+        "dependency_id": item["dependency_id"],
+        "dependency_name": item["dependency_name"],
+        "category": item["category"],
+        "failure_mode": item["failure_mode"],
+        "proposed": False,
+        "requirement": {
+            "source": item["requirement"]["source"],
+            "description": "d",
+            "conditions": item["requirement"]["conditions"],
+        },
+        "handling": handling,
+        "status": status,
+        "confidence": "high",
+        "remediation": remediation,
+    }
+
+
+class World:
+    """Fixture repo, scan, worklist and the example contract, with one thing mutable per test."""
+
+    def __init__(self, tmp, rust_only=False):
+        self.root = fixtures.build_fixture(Path(tmp).resolve())
+        synth = fixtures.synthesis(self.root)
+        if rust_only:
+            synth = fixtures.with_rust_only_service(synth)
+        self.scan = build_scan(self.root)
+        self.worklist = build_worklist(synth, self.scan, MODES)
+        self.contract = fixtures.contract(self.root)
+        if rust_only:
+            queue = [i for i in self.worklist["items"] if i["dependency_id"] == "service:legacy-queue"]
+            self.contract["findings"] += [_finding_for(i, "not_assessable", [], []) for i in queue]
+            self.contract["coverage"]["sweep"]["swept"].append(
+                {"dependency_id": "service:legacy-queue", "files": ["legacy/worker.rs"], "truncated": False}
+            )
+
+    def finding(self, finding_id):
+        return next(f for f in self.contract["findings"] if f["id"] == finding_id)
+
+    def check(self):
+        return check_contract(self.contract, self.worklist, self.scan, self.root, MODES)
+
+
+class Base(unittest.TestCase):
+    rust_only = False
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.w = World(self._tmp.name, self.rust_only)
+
+    def assert_rule(self, errors, rule, fragment=None):
+        self.assertTrue(errors, "expected errors")
+        for error in errors:
+            self.assertEqual(error.split(": ")[1], rule, error)
+        if fragment is not None:
+            self.assertTrue(any(fragment in e for e in errors), (fragment, errors))
+
+    def assert_has_rule(self, errors, rule, fragment=None):
+        hits = [e for e in errors if e.split(": ")[1] == rule]
+        self.assertTrue(hits, (rule, errors))
+        if fragment is not None:
+            self.assertTrue(any(fragment in e for e in hits), (fragment, hits))
+
+
+class TestRules(Base):
+    def test_the_worked_example_passes(self):
+        self.assertEqual(self.w.check(), [])
+
+    def test_schema_error_returns_early(self):
+        del self.w.contract["findings"][0]["status"]
+        errors = self.w.check()
+        self.assert_rule(errors, "schema", "status")
+        self.assertTrue(all(e.startswith("$: ") for e in errors))
+
+    def test_missing_finding(self):
+        removed = self.w.contract["findings"].pop(0)
+        self.assert_rule(self.w.check(), "completeness", removed["id"])
+
+    def test_extra_finding_for_a_package(self):
+        extra = copy.deepcopy(self.w.contract["findings"][0])
+        extra["id"] = "package:left-pad/unavailable"
+        extra["dependency_id"] = "package:left-pad"
+        self.w.contract["findings"].append(extra)
+        self.assert_rule(self.w.check(), "completeness", "package:left-pad/unavailable")
+
+    def test_duplicate_finding(self):
+        self.w.contract["findings"].append(copy.deepcopy(self.w.contract["findings"][0]))
+        self.assert_rule(self.w.check(), "completeness", "duplicate")
+
+    def test_requirement_source_must_match(self):
+        self.w.finding(f"{NET}/high_latency")["requirement"]["source"] = "condition"
+        self.assert_rule(self.w.check(), "completeness", f"{NET}/high_latency")
+
+    def test_conditions_and_names_must_match(self):
+        self.w.finding(f"{PG}/unavailable")["requirement"]["conditions"] = []
+        self.w.finding(f"{PG}/error_response")["dependency_name"] = "mysql"
+        self.w.finding(f"{PG}/high_latency")["category"] = "network"
+        errors = self.w.check()
+        self.assert_rule(errors, "completeness")
+        self.assertEqual(len(errors), 3, errors)
+
+    def test_proposed_mode_in_the_vocabulary(self):
+        finding = self.w.finding(f"{PG}/replica_lag")
+        finding["failure_mode"] = "unavailable"
+        self.assert_has_rule(self.w.check(), "proposed", "unavailable")
+
+    def test_proposed_needs_a_reason_and_a_worklist_dependency(self):
+        finding = self.w.finding(f"{PG}/replica_lag")
+        del finding["proposed_reason"]
+        finding["dependency_id"] = "service:ghost"
+        errors = self.w.check()
+        self.assert_has_rule(errors, "proposed", "proposed_reason")
+        self.assert_has_rule(errors, "proposed", "service:ghost")
+
+    def test_unknown_mode_not_marked_proposed(self):
+        finding = self.w.finding(f"{PG}/replica_lag")
+        finding["proposed"] = False
+        self.assert_has_rule(self.w.check(), "proposed", "replica_lag")
+
+    def test_proposed_gap_is_valid_without_a_floor(self):
+        finding = self.w.finding(f"{PG}/replica_lag")
+        self.assertTrue(finding["proposed"] and finding["status"] == "gap")
+        self.assertEqual(self.w.check(), [])
+
+    def test_covered_without_evidence(self):
+        finding = self.w.finding(f"{PG}/high_latency")
+        finding["handling"] = []
+        self.assert_rule(self.w.check(), "covered-needs-evidence", f"{PG}/high_latency")
+
+    def test_partial_without_evidence(self):
+        finding = self.w.finding(f"{PG}/error_response")
+        finding["handling"] = []
+        self.assert_rule(self.w.check(), "partial-needs-evidence", f"{PG}/error_response")
+
+    def test_gap_with_handling(self):
+        finding = self.w.finding(f"{NET}/unreachable")
+        finding["handling"] = [{"kind": "log", "evidence": "internal/db/pool.go:47", "source": "scan"}]
+        self.assert_rule(self.w.check(), "partial-needs-evidence", f"{NET}/unreachable")
+
+    def test_gap_when_scanned_evidence_exists(self):
+        finding = self.w.finding(f"{PG}/high_latency")
+        finding.update(status="gap", handling=[], remediation=[_remediation()])
+        self.assert_rule(self.w.check(), "gap-with-scanned-evidence", f"{PG}/high_latency")
+
+    def test_gap_without_remediation(self):
+        self.w.finding(f"{NET}/unreachable")["remediation"] = []
+        self.assert_rule(self.w.check(), "remediation", f"{NET}/unreachable")
+
+    def test_partial_without_remediation(self):
+        self.w.finding(f"{PG}/error_response")["remediation"] = []
+        self.assert_rule(self.w.check(), "remediation")
+
+    def test_covered_with_remediation(self):
+        self.w.finding(f"{PG}/high_latency")["remediation"] = [_remediation()]
+        self.assert_rule(self.w.check(), "remediation", f"{PG}/high_latency")
+
+    def test_llm_handling_needs_low_confidence_and_an_assumption(self):
+        finding = self.w.finding(f"{NET}/high_latency")
+        finding["confidence"] = "high"
+        self.w.contract["assumptions"] = []
+        errors = self.w.check()
+        self.assert_rule(errors, "llm-source")
+        self.assertEqual(len(errors), 2, errors)
+
+    def test_scan_source_must_match_a_scan_record(self):
+        self.w.finding(f"{NET}/high_latency")["handling"][0]["source"] = "scan"
+        self.assert_rule(self.w.check(), "scan-source", "internal/db/pool.go:50")
+
+    def test_scan_source_kind_must_map_to_a_scan_key(self):
+        handling = self.w.finding(f"{PG}/unavailable")["handling"][0]
+        handling.update(kind="validation", evidence="internal/db/pool.go:47")
+        self.assert_rule(self.w.check(), "scan-source", "validation")
+
+    def test_scan_source_wrong_key_for_the_kind(self):
+        self.w.finding(f"{PG}/unavailable")["handling"][2]["kind"] = "timeout"
+        self.assert_rule(self.w.check(), "scan-source", "pool.go:47")
+
+    def test_journeys_must_match(self):
+        self.w.finding(f"{PG}/unavailable")["journeys"] = ["journey:checkout"]
+        self.assert_rule(self.w.check(), "journeys", f"{PG}/unavailable")
+
+    def test_coverage_must_match_the_scan(self):
+        self.w.contract["coverage"]["alarm_formats"] = ["terraform"]
+        self.w.contract["inputs"]["scan"]["confidence"] = "high"
+        errors = self.w.check()
+        self.assert_rule(errors, "coverage")
+        self.assertEqual(len(errors), 2, errors)
+
+    def test_sweep_limits(self):
+        sweep = self.w.contract["coverage"]["sweep"]["swept"]
+        sweep[0]["files"] = ["internal/db/pool.go"] * 21
+        self.assert_rule(self.w.check(), "coverage", "20")
+        sweep.clear()
+        self.assert_rule(self.w.check(), "coverage", NET)
+
+    def test_sweep_total_limit(self):
+        sweep = self.w.contract["coverage"]["sweep"]["swept"]
+        sweep[0]["files"] = ["internal/db/pool.go"] * 20
+        for n in range(10):
+            sweep.append(
+                {"dependency_id": f"service:extra{n}", "files": ["internal/db/pool.go"] * 20, "truncated": False}
+            )
+        self.assert_has_rule(self.w.check(), "coverage", "200")
+
+    def test_a_dependency_swept_twice(self):
+        sweep = self.w.contract["coverage"]["sweep"]["swept"]
+        sweep.append(copy.deepcopy(sweep[0]))
+        self.assert_rule(self.w.check(), "coverage", NET)
+
+    def test_sweep_files_are_path_checked(self):
+        for bad in ("../x.go", "/etc/passwd"):
+            with self.subTest(bad):
+                self.w.contract["coverage"]["sweep"]["swept"][0]["files"] = [bad]
+                self.assert_rule(self.w.check(), "coverage", bad)
+
+    def test_sweep_file_must_exist(self):
+        self.w.contract["coverage"]["sweep"]["swept"][0]["files"] = ["internal/db/gone.go"]
+        self.assert_rule(self.w.check(), "coverage", "gone.go")
+
+    def test_doubtful_correlated_record_has_a_valid_form(self):
+        finding = self.w.finding(f"{PG}/low_throughput")
+        finding.update(
+            handling=[
+                {
+                    "kind": "log",
+                    "evidence": "internal/db/pool.go:47",
+                    "source": "scan",
+                    "description": "An error log in the pool; it may not concern throughput",
+                }
+            ],
+            status="partial",
+            confidence="low",
+            remediation=[_remediation()],
+        )
+        self.w.contract["assumptions"].append(
+            {
+                "claim": "The pool.go:47 log is about throughput",
+                "why_unconfirmed": "It reports an error, not a rate",
+                "finding_ids": [finding["id"]],
+            }
+        )
+        self.assertEqual(self.w.check(), [])
+
+
+class TestRustOnly(Base):
+    rust_only = True
+
+    def queue_findings(self):
+        return [f for f in self.w.contract["findings"] if f["dependency_id"] == "service:legacy-queue"]
+
+    def test_the_rust_only_world_passes(self):
+        self.assertEqual(self.w.check(), [])
+
+    def test_rust_only_dependency_must_be_not_assessable(self):
+        for f in self.queue_findings():
+            f.update(status="gap", remediation=[_remediation("legacy/worker.rs", 3)])
+        errors = self.w.check()
+        self.assert_rule(errors, "not-assessable", "service:legacy-queue")
+        self.assertEqual(len(errors), 4, errors)
+
+    def test_not_assessable_not_forced_when_the_sweep_found_evidence(self):
+        for f in self.queue_findings():
+            f.update(
+                status="partial",
+                confidence="low",
+                handling=[{"kind": "log", "evidence": "legacy/worker.rs:3", "source": "llm", "description": "x"}],
+                remediation=[_remediation("legacy/worker.rs", 3)],
+            )
+        self.w.contract["assumptions"].append(
+            {"claim": "c", "why_unconfirmed": "w", "finding_ids": [f["id"] for f in self.queue_findings()]}
+        )
+        errors = self.w.check()
+        self.assertFalse([e for e in errors if ": not-assessable:" in e], errors)
+        self.assertEqual(errors, [])
+
+
+class TestNotAssessableElsewhere(Base):
+    def test_not_assessable_in_a_scanned_language(self):
+        finding = self.w.finding(f"{NET}/unreachable")
+        finding.update(status="not_assessable", remediation=[])
+        self.assert_rule(self.w.check(), "not-assessable", f"{NET}/unreachable")
+
+
+class TestCitations(Base):
+    def setUp(self):
+        super().setUp()
+        os.symlink("..", self.w.root / "linkdir")  # a directory link that leaves the repository
+        os.symlink("internal", self.w.root / "insidedir")  # a safe one that stays inside
+
+    def test_citations(self):
+        root = self.w.root
+        os.symlink("/etc/hosts", root / "escape.go")
+        os.symlink(root / "internal" / "db" / "pool.go", root / "abslink.go")  # absolute, even though it stays inside
+        cases = {
+            "missing file": "internal/db/gone.go:1",
+            "line zero": "internal/db/pool.go:0",
+            "past the end": "internal/db/pool.go:56",
+            "absolute": "/etc/passwd:1",
+            "dotdot": "../x.go:1",
+            "dotdot inside the repo": "internal/../cmd/api/main.go:1",
+            "absolute symlink": "abslink.go:1",
+            "no line number": "nolineno.go",
+            "symlink outside": "escape.go:1",
+            "symlinked directory": "linkdir/skills/x.go:1",
+            "negative line": "internal/db/pool.go:-3",
+            "empty": "",
+        }
+        for label, citation in cases.items():
+            with self.subTest(label):
+                self.assertIsNotNone(resolve_citation(root, citation))
+                self.w.finding(f"{PG}/unavailable")["handling"][2]["evidence"] = citation
+                errors = self.w.check()
+                self.assert_has_rule(errors, "citation", repr(citation))
+        self.assertIsNone(resolve_citation(root, "internal/db/pool.go:55"))
+        self.assertIsNone(resolve_citation(root, "insidedir/db/pool.go:55"))
+
+    def test_error_never_leaks_file_content(self):
+        error = resolve_citation(self.w.root, "internal/db/pool.go:56")
+        self.assertNotIn("promauto", error)
+
+    def test_a_directory_and_a_nul_byte(self):
+        self.assertIsNotNone(resolve_citation(self.w.root, "internal:1"))
+        self.assertIsNotNone(resolve_citation(self.w.root, "internal/db/pool.go\x00:1"))
+
+    def test_a_convention_citation_past_the_end(self):
+        convention = self.w.finding(f"{PG}/error_response")["remediation"][0]["expected_signal"]["conventions"][0]
+        convention["evidence"] = "internal/db/pool.go:99"
+        self.assert_has_rule(self.w.check(), "citation", "pool.go:99")
+
+    def test_where_new_file_false_on_a_missing_path(self):
+        self.w.finding(f"{PG}/error_response")["remediation"][0]["where"]["path"] = "internal/db/gone.go"
+        self.assert_rule(self.w.check(), "citation", "gone.go")
+
+    def test_where_new_file_true_on_an_existing_path(self):
+        where = self.w.finding(f"{NET}/unreachable")["remediation"][0]["where"]
+        where["path"] = "internal/db/pool.go"
+        self.assert_rule(self.w.check(), "citation", "pool.go")
+
+    def test_where_line_past_the_end(self):
+        self.w.finding(f"{PG}/error_response")["remediation"][0]["where"]["line"] = 999
+        self.assert_rule(self.w.check(), "citation", "999")
+
+    def test_where_new_file_path_is_still_confined(self):
+        for bad in ("../new.go", "/tmp/new.go", "linkdir/new.go"):
+            with self.subTest(bad):
+                where = self.w.finding(f"{NET}/unreachable")["remediation"][0]["where"]
+                where["path"] = bad
+                self.assert_rule(self.w.check(), "citation", bad)
+
+
+class TestCli(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name).resolve()
+        self.root = fixtures.build_fixture(self.tmp / "repo")
+        self.synth = fixtures.synthesis(self.root)
+        self.scan = build_scan(self.root)
+        self.contract = fixtures.contract(self.root)
+
+    def run_cli(self, contract=None, scan=None, *extra, raw=None):
+        paths = {
+            "contract.json": raw if raw is not None else json.dumps(contract or self.contract),
+            "synthesis.json": json.dumps(self.synth),
+            "depscan.json": json.dumps(scan or self.scan),
+        }
+        for name, text in paths.items():
+            (self.tmp / name).write_text(text)
+        args = [str(self.tmp / n) for n in paths]
+        return subprocess.run([sys.executable, str(SCRIPT), *args, *extra], capture_output=True, text=True)
+
+    def test_valid_exits_0(self):
+        proc = self.run_cli()
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
+
+    def test_invalid_exits_1_with_one_error_per_line(self):
+        self.contract["findings"].pop(0)
+        self.contract["findings"][0]["handling"] = []
+        proc = self.run_cli()
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        lines = proc.stdout.splitlines()
+        self.assertGreaterEqual(len(lines), 2)
+        for line in lines:
+            self.assertRegex(line, r"^\S+: [a-z-]+: ")
+
+    def test_schema_error_exits_1(self):
+        del self.contract["findings"][0]["status"]
+        proc = self.run_cli()
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("$: schema:", proc.stdout)
+
+    def test_missing_scan_root_exits_2(self):
+        scan = copy.deepcopy(self.scan)
+        scan["scan_root"] = str(self.tmp / "gone")
+        proc = self.run_cli(None, scan)
+        self.assertEqual(proc.returncode, 2, proc.stdout)
+        self.assertIn("depscan.py --write", json.loads(proc.stderr)["error"])
+
+    def test_unreadable_contract_exits_2(self):
+        proc = self.run_cli(raw="{not json")
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("contract", json.loads(proc.stderr)["error"])
+
+    def test_non_utf8_contract_exits_2(self):
+        self.run_cli()
+        (self.tmp / "contract.json").write_bytes(b"\xff\xfe")
+        args = [str(self.tmp / n) for n in ("contract.json", "synthesis.json", "depscan.json")]
+        proc = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("contract", json.loads(proc.stderr)["error"])
+
+    def test_failed_worklist_build_exits_2(self):
+        scan = copy.deepcopy(self.scan)
+        del scan["findings"]["alarm_defs"]
+        proc = self.run_cli(None, scan)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("re-run depscan.py", json.loads(proc.stderr)["error"])
+
+    def test_non_object_contract_exits_1_not_a_traceback(self):
+        proc = self.run_cli(raw="[]")
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn("schema", proc.stdout)
+        self.assertNotIn("Traceback", proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

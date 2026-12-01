@@ -109,6 +109,11 @@
         "description": "Calls to postgres must be bounded in time",
         "conditions": [
           {
+            "anchor_id": "component:api",
+            "kind": "upstream_health",
+            "subject_id": "service:postgres-primary"
+          },
+          {
             "anchor_id": "service:postgres-primary",
             "kind": "bound",
             "subject_id": "service:postgres-primary"
@@ -363,11 +368,12 @@
     "skipped": [
       {
         "language": "rust",
-        "count": 3,
-        "reason": "no resilience-call scanner for this language"
+        "count": 1,
+        "reason": "env_refs and resilience_calls scanning covers go, js, python, and ts only"
       }
     ],
     "alarm_formats": [
+      "compose-healthcheck",
       "prometheus-rule",
       "terraform"
     ],

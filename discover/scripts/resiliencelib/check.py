@@ -1,0 +1,277 @@
+"""Semantic validator for the resilience contract.
+
+JSON Schema covers the shape (`validate.validate`); everything else lives here:
+the status floor, finding completeness against the worklist, and citation
+resolution. Citations name files in the analyzed repository, which is hostile
+input: a path is rejected, never opened, when it is absolute, climbs with `..`,
+or goes through a symlink that leaves `scan_root`. Files are only counted, and
+no file content is ever put in an error.
+"""
+
+import json
+import re
+from pathlib import Path
+
+import validate
+from repowalk import is_unsafe_link, read_text
+
+from resiliencelib.modes import SCAN_KINDS
+
+SCHEMA_PATH = validate.CONTRACTS / "resilience.schema.json"
+LINE_RE = re.compile(r"^(.*):(-?\d+)$")
+
+
+def _path_problem(scan_root: Path, rel: str) -> str | None:
+    """Why `rel` may not be touched under scan_root, or None. Nothing is opened."""
+    if not rel or "\0" in rel:
+        return "path is empty or contains a NUL byte"
+    if rel.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", rel):
+        return "path is absolute"
+    parts = rel.replace("\\", "/").split("/")
+    if ".." in parts:
+        return "path contains '..'"
+    root = Path(scan_root)
+    try:
+        for i in range(1, len(parts) + 1):
+            if is_unsafe_link(root, "/".join(parts[:i])):
+                return "path goes through a symlink that leaves the repository"
+        if not (root / rel).resolve().is_relative_to(root.resolve()):
+            return "path resolves outside the repository"
+    except (OSError, RuntimeError, ValueError):
+        return "path cannot be resolved"
+    return None
+
+
+def _line_count(scan_root: Path, rel: str) -> int:
+    return len(read_text(scan_root, rel).splitlines())
+
+
+def _file_problem(scan_root: Path, rel: str) -> str | None:
+    problem = _path_problem(scan_root, rel)
+    if problem:
+        return problem
+    try:
+        if not (Path(scan_root) / rel).is_file():
+            return "no such file"
+    except (OSError, ValueError):
+        return "no such file"
+    return None
+
+
+def resolve_citation(scan_root: Path, citation: str) -> str | None:
+    """Return an error text, or None when `path:line` names an existing line of a file under scan_root."""
+    m = LINE_RE.match(citation)
+    if not m:
+        return f"{citation!r} is not path:line"
+    rel, line = m.group(1), int(m.group(2))
+    problem = _file_problem(scan_root, rel)
+    if problem:
+        return f"{citation!r}: {problem}"
+    total = _line_count(scan_root, rel)
+    if not 1 <= line <= total:
+        return f"{citation!r}: line {line} is outside 1..{total}"
+    return None
+
+
+def _where_problem(scan_root: Path, where: dict) -> str | None:
+    rel = where["path"]
+    problem = _path_problem(scan_root, rel)
+    if problem:
+        return f"{rel!r}: {problem}"
+    exists = (Path(scan_root) / rel).exists() or (Path(scan_root) / rel).is_symlink()
+    if where["new_file"]:
+        return f"{rel!r}: new_file is true but the path exists" if exists else None
+    if _file_problem(scan_root, rel):
+        return f"{rel!r}: new_file is false but the path is not an existing file"
+    line = where["line"]
+    if line is not None:
+        total = _line_count(scan_root, rel)
+        if not 1 <= line <= total:
+            return f"{rel!r}: line {line} is outside 1..{total}"
+    return None
+
+
+def _split(evidence: str) -> tuple[str, int | None]:
+    m = LINE_RE.match(evidence)
+    return (m.group(1), int(m.group(2))) if m else (evidence, None)
+
+
+def _norm_conditions(conditions: list[dict]) -> list[tuple]:
+    return sorted((c["anchor_id"], c["kind"], c["subject_id"]) for c in conditions)
+
+
+def _completeness(findings, items, errors):
+    ids = [f["id"] for f in findings if not f["proposed"]]
+    seen, dupes = set(), set()
+    for i in ids:
+        (dupes if i in seen else seen).add(i)
+    for i in sorted(set(items) - seen):
+        errors.append(f"{i}: completeness: no finding for this worklist item")
+    for i in sorted(seen - set(items)):
+        errors.append(f"{i}: completeness: finding is not a worklist item and is not marked proposed")
+    for i in sorted(dupes):
+        errors.append(f"{i}: completeness: duplicate finding id")
+    for f in findings:
+        item = items.get(f["id"])
+        if f["proposed"] or item is None:
+            continue
+        for key in ("dependency_id", "dependency_name", "category", "failure_mode"):
+            if f[key] != item[key]:
+                errors.append(f"{f['id']}: completeness: {key} {f[key]!r} differs from the worklist's {item[key]!r}")
+        want, got = item["requirement"], f["requirement"]
+        if got["source"] != want["source"]:
+            errors.append(
+                f"{f['id']}: completeness: requirement.source {got['source']!r} differs from {want['source']!r}"
+            )
+        if _norm_conditions(got["conditions"]) != _norm_conditions(want["conditions"]):
+            errors.append(f"{f['id']}: completeness: requirement.conditions differ from the worklist's")
+
+
+def _proposed(f, mode_names, dep_ids, errors):
+    fid = f["id"]
+    if f["proposed"]:
+        if f["failure_mode"] in mode_names:
+            errors.append(
+                f"{fid}: proposed: mode {f['failure_mode']!r} is in the failure-mode table, so it is not proposed"
+            )
+        if f["dependency_id"] not in dep_ids:
+            errors.append(f"{fid}: proposed: dependency_id {f['dependency_id']!r} is not a worklist dependency")
+        if not f.get("proposed_reason", "").strip():
+            errors.append(f"{fid}: proposed: a proposed finding needs proposed_reason")
+    elif f["failure_mode"] not in mode_names:
+        errors.append(f"{fid}: proposed: mode {f['failure_mode']!r} is not in the failure-mode table; mark it proposed")
+
+
+def _status(f, item, unscanned, errors):
+    fid, status, handling = f["id"], f["status"], f["handling"]
+    if status == "covered" and not handling:
+        errors.append(f"{fid}: covered-needs-evidence: covered needs at least one handling item")
+    if status == "partial" and not handling:
+        errors.append(f"{fid}: partial-needs-evidence: partial needs at least one handling item")
+    if status in ("gap", "not_assessable") and handling:
+        errors.append(f"{fid}: partial-needs-evidence: {status} cannot have handling items")
+    if status == "gap" and item is not None and item["floor_evidence"]:
+        errors.append(f"{fid}: gap-with-scanned-evidence: the scan found correlated evidence, so gap is invalid")
+    if unscanned and not handling and status != "not_assessable":
+        errors.append(
+            f"{fid}: not-assessable: every call site is in an unscanned language; the status must be not_assessable"
+        )
+    if status == "not_assessable" and not (unscanned and not handling):
+        errors.append(
+            f"{fid}: not-assessable: not_assessable needs call sites only in an unscanned language and no handling"
+        )
+    if bool(f["remediation"]) != (status in ("partial", "gap")):
+        errors.append(f"{fid}: remediation: needs at least one item iff the status is partial or gap, got {status}")
+
+
+def _citations(f, scan_root, errors):
+    fid = f["id"]
+    cites = [h["evidence"] for h in f["handling"]]
+    for r in f["remediation"]:
+        cites += [c["evidence"] for c in r["expected_signal"]["conventions"]]
+    for c in cites:
+        problem = resolve_citation(scan_root, c)
+        if problem:
+            errors.append(f"{fid}: citation: {problem}")
+    for r in f["remediation"]:
+        problem = _where_problem(scan_root, r["where"])
+        if problem:
+            errors.append(f"{fid}: citation: where {problem}")
+
+
+def _scan_index(scan):
+    index = {}
+    for key in SCAN_KINDS:
+        index[key] = {(r["file"], r["line"]) for r in scan["findings"].get(key, [])}
+    return index
+
+
+def _sources(f, index, assumed, errors):
+    fid = f["id"]
+    for h in f["handling"]:
+        if h["source"] != "scan":
+            continue
+        keys = [k for k, kinds in SCAN_KINDS.items() if h["kind"] in kinds]
+        file, line = _split(h["evidence"])
+        if not keys:
+            errors.append(f"{fid}: scan-source: kind {h['kind']!r} has no scan record kind; it cannot be source scan")
+        elif not any((file, line) in index[k] for k in keys):
+            errors.append(f"{fid}: scan-source: {h['evidence']!r} matches no {'/'.join(keys)} scan record")
+    if any(h["source"] == "llm" for h in f["handling"]):
+        if f["confidence"] != "low":
+            errors.append(f"{fid}: llm-source: a finding with llm handling must have confidence low")
+        if fid not in assumed:
+            errors.append(
+                f"{fid}: llm-source: a finding with llm handling must be named in an assumption's finding_ids"
+            )
+
+
+def _coverage(contract, worklist, scan_root, errors):
+    if contract["inputs"] != worklist["inputs"]:
+        errors.append("$: coverage: inputs differ from the worklist's")
+    mine, want = dict(contract["coverage"]), dict(worklist["coverage"])
+    mine_sweep, want_sweep = dict(mine.pop("sweep")), dict(want.pop("sweep"))
+    swept = mine_sweep.pop("swept")
+    want_sweep.pop("swept")
+    if mine != want or mine_sweep != want_sweep:
+        errors.append("$: coverage: coverage differs from the worklist's (apart from sweep.swept)")
+    counts = {}
+    for entry in swept:
+        counts[entry["dependency_id"]] = counts.get(entry["dependency_id"], 0) + 1
+    for dep in sorted({i["dependency_id"] for i in worklist["items"] if i["needs_sweep"]}):
+        if counts.get(dep, 0) != 1:
+            errors.append(
+                f"$: coverage: {dep} needs a sweep: it must be in sweep.swept once, found {counts.get(dep, 0)}"
+            )
+    for dep in sorted(
+        d
+        for d, n in counts.items()
+        if n > 1 and d not in {i["dependency_id"] for i in worklist["items"] if i["needs_sweep"]}
+    ):
+        errors.append(f"$: coverage: {dep} appears more than once in sweep.swept")
+    limit = worklist["sweep_limits"]["per_dependency"]
+    total = 0
+    for entry in swept:
+        files = entry["files"]
+        total += len(files)
+        if len(files) > limit:
+            errors.append(f"$: coverage: {entry['dependency_id']} swept {len(files)} files, over the limit of {limit}")
+        for rel in files:
+            problem = _file_problem(scan_root, rel)
+            if problem:
+                errors.append(f"$: coverage: {entry['dependency_id']} sweep file {rel!r}: {problem}")
+    if total > worklist["sweep_limits"]["total"]:
+        errors.append(f"$: coverage: {total} files swept in all, over the limit of {worklist['sweep_limits']['total']}")
+
+
+def check_contract(contract: dict, worklist: dict, scan: dict, scan_root: Path, modes: list[dict]) -> list[str]:
+    """Return one `"<finding id or $>: <rule>: <detail>"` string per violation; empty means valid."""
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    schema_errors = validate.validate(contract, schema, base_dir=validate.CONTRACTS)
+    if schema_errors:
+        return [f"$: schema: {e}" for e in schema_errors]
+
+    errors: list[str] = []
+    items = {i["id"]: i for i in worklist["items"]}
+    by_dep: dict[str, list[dict]] = {}
+    for item in worklist["items"]:
+        by_dep.setdefault(item["dependency_id"], []).append(item)
+    mode_names = {m["mode"] for m in modes}
+    index = _scan_index(scan)
+    assumed = {i for a in contract["assumptions"] for i in a.get("finding_ids", [])}
+    findings = contract["findings"]
+
+    _completeness(findings, items, errors)
+    for f in findings:
+        item = None if f["proposed"] else items.get(f["id"])
+        siblings = by_dep.get(f["dependency_id"], [])
+        unscanned = item["unscanned_language"] if item else any(i["unscanned_language"] for i in siblings)
+        _proposed(f, mode_names, set(by_dep), errors)
+        _status(f, item, unscanned, errors)
+        _citations(f, scan_root, errors)
+        _sources(f, index, assumed, errors)
+        want_journeys = item["journeys"] if item else (siblings[0]["journeys"] if siblings else [])
+        if sorted(f.get("journeys", [])) != sorted(want_journeys):
+            errors.append(f"{f['id']}: journeys: differ from the worklist's {want_journeys!r}")
+    _coverage(contract, worklist, scan_root, errors)
+    return errors
