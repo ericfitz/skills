@@ -53,7 +53,7 @@ def main(argv=None):
     for label, path in paths.items():
         try:
             docs[label] = _load(path)
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError) as exc:  # ValueError covers JSONDecodeError and UnicodeDecodeError
             return _fail(f"unreadable {label} document: {path}: {exc}")
     try:
         result = build_worklist(docs["synthesis"], docs["scan"], load_modes(), docs.get("exposure"))

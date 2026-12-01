@@ -331,6 +331,28 @@ class TestCli(unittest.TestCase):
     def test_unreadable_input_exits_2(self):
         self.assert_error(self.run_cli(synth_path=self.tmp / "missing.json"), "unreadable")
 
+    def test_non_utf8_input_exits_2(self):
+        bad = self.tmp / "bad.bin"
+        bad.write_bytes(b"\xff\xfe\x00")
+        exposure = self.tmp / "exposure.json"
+        exposure.write_text(json.dumps(self.synth))
+        for label in ("synthesis", "scan", "exposure"):
+            with self.subTest(label):
+                sp, dp, extra = self.tmp / "s.json", self.tmp / "d.json", []
+                sp.write_text(json.dumps(self.synth))
+                dp.write_text(json.dumps(self.scan))
+                if label == "synthesis":
+                    sp = bad
+                elif label == "scan":
+                    dp = bad
+                else:
+                    extra = ["--exposure", str(bad)]
+                proc = subprocess.run(
+                    [sys.executable, str(SCRIPT), str(sp), str(dp), *extra], capture_output=True, text=True
+                )
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertIn(f"unreadable {label} document", json.loads(proc.stderr)["error"])
+
     def test_malformed_synthesis_exits_2(self):
         self.assert_error(self.run_cli({"target": self.synth["target"]}), "synthesis")
 
