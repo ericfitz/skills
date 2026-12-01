@@ -228,6 +228,169 @@ def fixture_gate() -> dict:
     }
 
 
+def fixture_journeys() -> dict:
+    """J1 to J6 in the discover:journeys contract shape, entry points and anchors as in fixture_gate()."""
+
+    def j(jid, name, criticality, entry, evidence, rank):
+        return {
+            "id": jid,
+            "name": name,
+            "actor": "customer",
+            "narrative": f"{name}.",
+            "entry_point": entry,
+            "evidence": evidence,
+            "business_criticality": criticality,
+            "rank": rank,
+            "rationale": "fixture",
+            "depends_on": [],
+        }
+
+    cli = f"cli.py:{line_of('cli.py', 'set_defaults')}"
+    return {
+        "contract_version": "1.0.0",
+        "candidates": [
+            j("J1", "Place an order", "critical", "POST /orders", [], 1),
+            j("J2", "Cancel an order", "high", "POST /orders/{id}/cancel", [], 2),
+            j("J3", "Check health", "low", "GET /healthz", [], 6),
+            j("J4", "Export the admin report", "medium", "GET /admin/report", [], 4),
+            j("J5", "Export orders from the CLI", "medium", "orders-cli export", ["README.md:3", cli], 5),
+            j("J6", "Export from the settings page", "low", "Settings page > Export button", [], 3),
+        ],
+        "sources_read": ["README.md"],
+        "surface_coverage": None,
+    }
+
+
+def fixture_journeys_md() -> str:
+    """docs/journeys.md text: prose, an earlier json block that must be ignored, then the confirmed json block."""
+    import json
+
+    earlier = '```json\n{"candidates": "not the confirmed set"}\n```'
+    return (
+        "# Customer journeys\n\nConfirmed by the product owner.\n\n"
+        f"Example payload shape:\n\n{earlier}\n\n## Machine-readable set\n\n"
+        f"```json\n{json.dumps(fixture_journeys(), indent=2)}\n```\n"
+    )
+
+
+def fixture_synthesis() -> dict:
+    """A discover:synthesis document over the fixture repository."""
+    resilience = {"timeout": None, "retry": None, "fallback": None, "health_check": None, "on_path": ["request"]}
+
+    def dep(dep_id, name, lifecycle, evidence, details, related=()):
+        return {
+            "id": dep_id,
+            "name": name,
+            "lifecycle": lifecycle,
+            "evidence": evidence,
+            "related_ids": list(related),
+            "resilience": resilience,
+            "details": details,
+        }
+
+    def service(kind, used_by=None):
+        d = {"kind": kind, "protocol": None, "client_library": None, "managed_by": None, "config_keys": []}
+        if used_by is not None:
+            d["used_by"] = used_by
+        return d
+
+    def package(loading_sites):
+        return {
+            "ecosystem": "pypi",
+            "package_manager": None,
+            "purl": None,
+            "version": None,
+            "version_constraint": None,
+            "pinned": None,
+            "resolution": "declared",
+            "direct": True,
+            "depends_on": [],
+            "loading_sites": loading_sites,
+        }
+
+    compose_pg = f"docker-compose.yml:{line_of('docker-compose.yml', 'postgres:16')}"
+    compose_smtp = f"docker-compose.yml:{line_of('docker-compose.yml', 'mailhog')}"
+    db_site = f"app/db.py:{line_of('app/db.py', 'psycopg.connect')}"
+    cache_site = f"app/cache.py:{line_of('app/cache.py', 'redis.Redis')}"
+    stripe_site = f"app/providers/stripe.py:{line_of('app/providers/stripe.py', 'requests.post')}"
+    statsd_site = f"app/metrics.py:{line_of('app/metrics.py', 'StatsClient')}"
+    api = "component:api"
+    services = [
+        dep(
+            "service:postgres",
+            "postgres",
+            "run",
+            [compose_pg, db_site],
+            service("database", [{"component_id": api, "evidence": [db_site]}]),
+            ["network:postgres-5432"],
+        ),
+        dep(
+            "service:redis",
+            "redis",
+            "run",
+            [],
+            service("cache", [{"component_id": api, "evidence": [cache_site]}]),
+        ),
+        dep("service:stripe-api", "stripe", "run", [stripe_site], service("api")),
+        dep("service:statsd", "statsd", "run", [statsd_site], service("api")),
+        dep("service:smtp", "smtp", "run", [compose_smtp], service("api")),
+        dep("service:ci-cache", "ci-cache", "build", ["Makefile:3"], service("cache")),
+    ]
+    packages = [
+        dep(
+            "package:libpq-16",
+            "libpq",
+            "run",
+            ["requirements.txt"],
+            package([{"kind": "native-library", "evidence": [db_site]}]),
+        ),
+        dep("package:requests-2.32.0", "requests", "run", ["requirements.txt"], package([])),
+    ]
+    nodes = [
+        ("component:api", "api", "component", "run"),
+        ("network:postgres-5432", "postgres:5432", "network", "run"),
+        *[(d["id"], d["name"], "service", d["lifecycle"]) for d in services],
+        *[(d["id"], d["name"], "package", d["lifecycle"]) for d in packages],
+    ]
+
+    def cond(kind, subject, evidence):
+        return {"kind": kind, "subject_id": subject, "expectation": None, "required_for": [api], "evidence": evidence}
+
+    return {
+        "contract_version": "1.0.0",
+        "target": "/abs/path/to/fixture-repo",
+        "components": [{"id": api, "name": "api", "role": "HTTP API server", "evidence": ["app/routes.py:1"]}],
+        "inventory": {
+            "categories": {
+                "service": {"status": "discovered", "dependencies": services, "assumptions": []},
+                "package": {"status": "discovered", "dependencies": packages, "assumptions": []},
+            }
+        },
+        "graph": {
+            "nodes": [{"id": i, "name": n, "category": c, "lifecycle": lc} for i, n, c, lc in sorted(nodes)],
+            "edges": [{"from": api, "to": "service:postgres", "kind": "depends_on", "lifecycle": "run"}],
+            "cycles": [],
+        },
+        "health": [
+            {
+                "service_id": api,
+                "conditions": [
+                    cond("upstream_health", "service:postgres", [compose_pg, db_site]),
+                    cond("presence", "package:libpq-16", [db_site]),
+                ],
+            },
+            {
+                "service_id": "service:postgres",
+                "conditions": [
+                    cond("bound", "service:postgres", [db_site]),
+                    cond("presence", "network:postgres-5432", [compose_pg]),
+                ],
+            },
+        ],
+        "assumptions": [],
+    }
+
+
 def fake_build(root: Path, out_dir: Path, run=None) -> Path:
     """Stand-in for build_graph: copies the recorded graph to out_dir/graph.json."""
     out_dir.mkdir(parents=True, exist_ok=True)
