@@ -215,39 +215,14 @@
     {
       "service_id": "component:api",
       "conditions": [
-        {
-          "kind": "upstream_health",
-          "subject_id": "service:postgres-primary",
-          "expectation": null,
-          "required_for": ["component:api"],
-          "evidence": ["docker-compose.yml:12", "internal/db/pool.go:41"]
-        }
+        {"kind": "upstream_health", "subject_id": "service:postgres-primary", "expectation": null, "required_for": ["component:api"], "evidence": ["docker-compose.yml:12", "internal/db/pool.go:41"]}
       ]
     },
     {
       "service_id": "service:postgres-primary",
       "conditions": [
-        {
-          "kind": "presence",
-          "subject_id": "network:postgres-5432",
-          "expectation": null,
-          "required_for": ["component:api"],
-          "evidence": ["docker-compose.yml:12"]
-        },
-        {
-          "kind": "bound",
-          "subject_id": "service:postgres-primary",
-          "expectation": { "value": "5s", "evidence": ["internal/db/pool.go:44"] },
-          "required_for": ["component:api"],
-          "evidence": ["internal/db/pool.go:44"]
-        },
-        {
-          "kind": "upstream_health",
-          "subject_id": "network:postgres-5432",
-          "expectation": null,
-          "required_for": ["component:api"],
-          "evidence": ["docker-compose.yml:12", "docker-compose.yml:15"]
-        }
+        {"kind": "presence", "subject_id": "network:postgres-5432", "expectation": null, "required_for": ["component:api"], "evidence": ["docker-compose.yml:15"]},
+        {"kind": "bound", "subject_id": "service:postgres-primary", "expectation": {"value": "timeout: 5s", "evidence": ["internal/db/pool.go:44"]}, "required_for": ["component:api"], "evidence": ["internal/db/pool.go:44"]}
       ]
     }
   ],

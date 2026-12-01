@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scrip
 from discover_origins import DEPENDENCY_SCHEMAS, schema_paths
 from schema_check import resolve_refs, validate
 from depgraphlib.graph import build_graph
+from depgraphlib.health import derive_health
 from depscanlib.source import DYNAMIC_LOAD_PATTERNS
 
 REPO = Path(__file__).resolve().parents[1]
@@ -430,6 +431,11 @@ class TestSynthesisContract(unittest.TestCase):
         instance = load(EXAMPLES / "synthesis.example.json")
         del instance["inventory"]["provenance"]
         self.assertEqual(validate(instance, schema, base_dir=CONTRACTS), [])
+
+    def test_example_health_is_what_health_py_derives(self):
+        """#126: the worked example must not drift from the code that produces health[]."""
+        instance = load(EXAMPLES / "synthesis.example.json")
+        self.assertEqual(instance["health"], derive_health(instance)["health"])
 
     def test_example_demonstrates_a_non_high_confidence(self):
         inventory = load(EXAMPLES / "synthesis.example.json")["inventory"]
