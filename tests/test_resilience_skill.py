@@ -63,6 +63,40 @@ class TestSkillProse(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
 
+    def test_worklist_command_redirects_into_the_work_dir(self):
+        text = SKILL.read_text(encoding="utf-8")
+        self.assertIn("mkdir -p <run_dir>/work/resilience", text)
+        self.assertRegex(text, r"resilience_evidence\.py [^\n]*> <run_dir>/work/resilience/worklist\.json")
+
+    def test_finding_fields_copied_from_the_worklist(self):
+        text = _text()
+        for phrase in (
+            "`dependency_name`",
+            "`failure_mode`",
+            "`requirement` (`source` and `conditions`)",
+            "`contract_version`",
+            "`target`",
+            "`ref`",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
+    def test_status_floor_is_stated(self):
+        text = _text()
+        for phrase in (
+            "`gap` is invalid when the item's `floor_evidence` is true",
+            "`covered` and `partial` need at least one `handling` item",
+            "`gap` and `not_assessable` must have none",
+            "only when `unscanned_language` is true and there is no handling",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
+    def test_proposed_means_not_in_the_failure_mode_table(self):
+        text = _text()
+        self.assertIn("a mode not in `failure-modes.json`", text)
+        self.assertNotIn("the baseline does not list", text)
+
     def test_required_plugin_root_paths(self):
         text = SKILL.read_text(encoding="utf-8")
         for path in PATHS:

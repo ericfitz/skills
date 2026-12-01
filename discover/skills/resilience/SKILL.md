@@ -44,8 +44,12 @@ only fills each finding's `journeys[]`.
    dir. A saved index without `findings.alarm_defs` predates this skill: run
    the scan again, never read the gap as "none".
 
-3. `resilience_evidence.py <synthesis> <run_dir>/depscan.json [--exposure <file>]`,
-   saved to `<run_dir>/work/resilience/worklist.json`. It has one item per
+3. Build the worklist; the script prints to stdout only, so redirect it:
+
+       mkdir -p <run_dir>/work/resilience
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_evidence.py <synthesis> <run_dir>/depscan.json [--exposure <file>] > <run_dir>/work/resilience/worklist.json
+
+   It has one item per
    dependency and applicable failure mode, with the call-site `sites`, the
    correlated `scanned` records and a `floor_evidence` flag.
 
@@ -53,7 +57,11 @@ only fills each finding's `journeys[]`.
    applying conditions define the requirement, else the baseline. Cite
    `scanned` records as `source: scan`. A scan record in another file may be
    cited when an import or wrapper links it, with an assumption saying so.
-   Assign `covered`, `partial` or `gap`. A compose health check alone is
+   Assign `covered`, `partial` or `gap`. The checker enforces the status
+   floor: `gap` is invalid when the item's `floor_evidence` is true;
+   `covered` and `partial` need at least one `handling` item; `gap` and
+   `not_assessable` must have none; `not_assessable` is allowed only when
+   `unscanned_language` is true and there is no handling. A compose health check alone is
    `partial`: it is an orchestrator-local check, not a signal an operator
    sees. When a correlated record plainly does not concern this dependency,
    the checker still rejects `gap`; use this form: `partial`, the record
@@ -73,11 +81,15 @@ only fills each finding's `journeys[]`.
    or `behavior`, checkable in a test environment), with `conventions[]` cited
    to `file:line`. Follow the cited conventions for names and style.
 
-7. Proposed modes: failure modes the baseline does not list for a dependency
-   are optional, `proposed: true` with `proposed_reason`, never counted as a
+7. Proposed modes: a mode not in `failure-modes.json` (the checker rejects a
+   proposed mode that is in it) is optional, `proposed: true` with `proposed_reason`, never counted as a
    gap.
 
-8. Copy `inputs` and `coverage` from the worklist, write
+8. Copy `inputs` and `coverage` from the worklist. Each finding copies
+   `id` (the worklist item id), `dependency_id`, `dependency_name`,
+   `category`, `failure_mode` and `requirement` (`source` and `conditions`)
+   from its worklist item. The top level also needs `contract_version`,
+   `target` and `ref` (the worklist's `target` and `ref`). Write
    `<run_dir>/resilience.json`, and run
    `resilience_check.py <resilience.json> <synthesis> <run_dir>/depscan.json [--exposure <file>]`.
    Fix the document until it exits 0. Never change a status only to satisfy
