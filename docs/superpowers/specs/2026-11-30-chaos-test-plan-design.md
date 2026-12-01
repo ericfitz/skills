@@ -176,7 +176,7 @@ format; report layout; fixtures.
 Depends on #50 and #54 (optional) for inputs; their contracts must exist before the
 plan can be written, though design of this layer does not wait for them.
 
-## Amendments (controller-accepted during planning; awaiting Eric's approval)
+## Amendments (controller-accepted during planning; approved by Eric 2026-12-01)
 
 These deviate from the text above and were accepted by the controller under autonomous mode. See `docs/superpowers/plans/2026-12-01-chaos-test-plan.md` ("Design changes and resolved gaps").
 

@@ -162,7 +162,7 @@ feasibility gate uses to call the rates poor.
 using `business_criticality`, and must treat `unresolved` and `not_reached` links as
 possibly exposed.
 
-## Amendments (controller-accepted during implementation; awaiting Eric's approval)
+## Amendments (controller-accepted during implementation; approved by Eric 2026-12-01)
 
 These deviate from the text above. They were accepted by the controller under autonomous
 mode while implementing issue #54; they are architectural and are not yet approved by Eric.
