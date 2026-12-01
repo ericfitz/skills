@@ -161,7 +161,7 @@
                 },
                 "required_for": {
                   "type": "array",
-                  "description": "Ids of the components ('component:<slug>', from components[]) or functions that need this condition met, from static evidence. Records which callers depend on it, never how important any of them are; may be empty when no caller could be established.",
+                  "description": "Ids of the components ('component:<slug>', from components[]), functions, or journeys ('journey:<id>', a discover:journeys id) that need this condition met, from static evidence. `synthesize` writes components and functions; journey ids are added only by `discover:exposure`, only for links it found reachable, and only in its `synthesis.exposure.json` copy. Records which callers depend on it, never how important any of them are; may be empty when no caller could be established.",
                   "items": { "type": "string" }
                 },
                 "evidence": {

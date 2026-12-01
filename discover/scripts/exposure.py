@@ -19,6 +19,9 @@ paths, and writes EXPOSURE.json (default: exposure.json beside the resolution fi
 and replaces its output, which resets every review to none; it never replaces the resolution file itself.
 review EXPOSURE.json REVIEW.json applies reviews to EXPOSURE.json atomically in place; applying one file twice
 gives identical bytes. Both write nothing under the scan root.
+enrich EXPOSURE.json SYNTHESIS.json writes synthesis.exposure.json beside SYNTHESIS.json (path printed): a copy whose
+health[].conditions[].required_for[] also carries journey:<id> for every reachable link. The synthesis file itself is
+never touched; a second run gives identical bytes.
 
 Exit codes: 0 done; 2 any failure, reported as one {"error": ...} JSON object on stderr.
 """
@@ -42,6 +45,7 @@ from exposurelib.contract import (
     build_contract,
     validate_resolution,
 )
+from exposurelib.enrich import EnrichError, enrich
 from exposurelib.entrypoints import resolve_entry
 from exposurelib.journeys import JourneyInputError, load_journeys
 from exposurelib.jsonio import read_json, write_json_atomic
@@ -51,6 +55,7 @@ from jsonargs import JsonErrorParser
 
 RESOLUTION_FILE = "exposure.resolution.json"
 RESOLUTION_VERSION = 1
+ENRICHED_FILE = "synthesis.exposure.json"
 
 
 class ExposureError(Exception):
@@ -205,6 +210,25 @@ def review(args) -> int:
     return 0
 
 
+def enrich_synthesis(args) -> int:
+    exposure_path, synthesis_path = Path(args.exposure), Path(args.synthesis)
+    if synthesis_path.name == ENRICHED_FILE:
+        raise ExposureError(f"{synthesis_path} is already an enriched copy; pass the original synthesis file")
+    out = synthesis_path.parent / ENRICHED_FILE
+    for label, path in (("synthesis", synthesis_path), ("exposure", exposure_path)):
+        if out.resolve() == path.resolve():  # resolve() follows symlinks, so a planted link cannot redirect the write
+            raise ExposureError(f"{out} is the {label} file; it would be overwritten")
+    exposure_doc = read_json(exposure_path)
+    synthesis_doc = _synthesis(synthesis_path)
+    try:
+        enriched = enrich(synthesis_doc, exposure_doc)
+    except EnrichError as exc:
+        raise ExposureError(f"{exposure_path}: {exc}") from exc
+    write_json_atomic(out, enriched)
+    print(out)
+    return 0
+
+
 def main(argv=None, *, build=build_graph, runner=graphify_path, version=graphify_version) -> int:
     parser = JsonErrorParser(prog="exposure.py", description="Journey exposure stages.")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=JsonErrorParser)
@@ -220,8 +244,13 @@ def main(argv=None, *, build=build_graph, runner=graphify_path, version=graphify
     p = sub.add_parser("review", help="apply second-look reviews to an exposure contract")
     p.add_argument("exposure", metavar="EXPOSURE.json")
     p.add_argument("review", metavar="REVIEW.json")
+    p = sub.add_parser("enrich", help="write journey ids into a copy of the synthesis document")
+    p.add_argument("exposure", metavar="EXPOSURE.json")
+    p.add_argument("synthesis", metavar="SYNTHESIS.json")
     args = parser.parse_args(argv)
     try:
+        if args.command == "enrich":
+            return enrich_synthesis(args)
         if args.command == "link":
             return link(args, runner)
         if args.command == "review":
