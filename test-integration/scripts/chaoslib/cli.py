@@ -1,9 +1,12 @@
 """CLI plumbing: JSON-only errors, hostile-input-safe JSON reads, exclusive atomic writes."""
 
 import argparse
+import errno
 import json
+import math
 import os
 import secrets
+import stat
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -25,11 +28,32 @@ def _emit_error(message: str) -> None:
     sys.stderr.write(json.dumps({"error": message}) + "\n")
 
 
+def _reject_constant(name: str) -> object:
+    raise ValueError(f"non-finite number {name} is not allowed")
+
+
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite number {text} is not allowed")
+    return value
+
+
 def read_json_object(path: Path, label: str) -> dict:
     """Parse a JSON file whose top level must be an object; ChaosError otherwise."""
     prefix = f"{label}: {path}: "
     try:
-        document = json.loads(Path(path).read_text(encoding="utf-8"))
+        regular = stat.S_ISREG(os.stat(path).st_mode)
+    except (OSError, ValueError) as exc:
+        raise ChaosError(f"{prefix}cannot be read ({exc})") from exc
+    if not regular:  # a FIFO would block the open forever
+        raise ChaosError(f"{prefix}not a regular file")
+    try:
+        document = json.loads(
+            Path(path).read_text(encoding="utf-8"),
+            parse_constant=_reject_constant,
+            parse_float=_finite_float,
+        )
     except OSError as exc:
         raise ChaosError(f"{prefix}cannot be read ({exc})") from exc
     except UnicodeDecodeError as exc:
@@ -38,7 +62,7 @@ def read_json_object(path: Path, label: str) -> dict:
         raise ChaosError(f"{prefix}not valid JSON ({exc})") from exc
     except RecursionError as exc:
         raise ChaosError(f"{prefix}JSON nesting is too deep") from exc
-    except ValueError as exc:  # integer too large to parse
+    except ValueError as exc:  # integer too large to parse, or a non-finite number
         raise ChaosError(f"{prefix}JSON cannot be parsed ({str(exc)[:80]})") from exc
     if not isinstance(document, dict):
         raise ChaosError(f"{prefix}top level must be a JSON object, got {type(document).__name__}")
@@ -50,20 +74,54 @@ def destination(out: Path, *, suffixes: tuple[str, ...], target: str, inputs: li
     out = Path(out)
     if out.suffix not in suffixes:
         raise ChaosError(f"{out}: output must end in {' or '.join(suffixes)}")
-    resolved = out.resolve()
-    if not resolved.parent.is_dir():
-        raise ChaosError(f"{out}: parent directory does not exist")
-    if resolved.is_dir():
-        raise ChaosError(f"{out}: is a directory")
-    for item in inputs:
-        if Path(item).resolve() == resolved:
-            raise ChaosError(f"{out}: output would overwrite input {item}")
     target_path = Path(target)
     if not target_path.is_absolute():
         raise ChaosError(f"target must be an absolute path, got {target!r}")
-    if resolved.is_relative_to(target_path.resolve()):
+    try:
+        resolved = out.resolve()
+        target_resolved = target_path.resolve()
+        if resolved.suffix not in suffixes:
+            raise ChaosError(f"{out}: resolves to {resolved}, which must end in {' or '.join(suffixes)}")
+        if not resolved.parent.is_dir():
+            raise ChaosError(f"{out}: parent directory does not exist")
+        if resolved.is_dir():
+            raise ChaosError(f"{out}: is a directory")
+        for item in inputs:
+            if Path(item).resolve() == resolved:
+                raise ChaosError(f"{out}: output would overwrite input {item}")
+        inside = resolved.is_relative_to(target_resolved)
+        if not inside and target_resolved.exists():
+            # A case-insensitive or normalizing filesystem defeats the string test: ask the filesystem.
+            for ancestor in (resolved, *resolved.parents):
+                if ancestor.exists() and os.path.samefile(ancestor, target_resolved):
+                    inside = True
+                    break
+    except ValueError as exc:
+        raise ChaosError(f"{out}: path contains an invalid character such as NUL ({exc})") from exc
+    if inside:
         raise ChaosError(f"{out}: output is inside the target repository {target}; write it elsewhere")
     return resolved
+
+
+_NO_HARD_LINKS = (errno.EPERM, errno.ENOTSUP, errno.EXDEV)
+
+
+def _exists_error(path: Path) -> ChaosError:
+    return ChaosError(f"{path}: exists; pass --force to replace it")
+
+
+def _create_exclusive(path: Path, text: str) -> None:
+    """O_CREAT|O_EXCL fallback for filesystems without hard links; removes its own partial file."""
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666)
+    except FileExistsError as exc:
+        raise _exists_error(path) from exc
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(text.encode("utf-8"))
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
 
 
 def write_text_exclusive(path: Path, text: str, *, force: bool) -> None:
@@ -71,7 +129,7 @@ def write_text_exclusive(path: Path, text: str, *, force: bool) -> None:
     path = Path(path)
     tmp = path.parent / f".{path.name}.{secrets.token_hex(6)}.tmp"
     try:
-        with open(tmp, "x", encoding="utf-8") as handle:
+        with open(tmp, "x", encoding="utf-8", newline="") as handle:
             handle.write(text)
         if force:
             os.replace(tmp, path)
@@ -79,7 +137,13 @@ def write_text_exclusive(path: Path, text: str, *, force: bool) -> None:
             try:
                 os.link(tmp, path)
             except FileExistsError as exc:
-                raise ChaosError(f"{path}: exists; pass --force to replace it") from exc
+                raise _exists_error(path) from exc
+            except OSError as exc:
+                if exc.errno not in _NO_HARD_LINKS:
+                    raise
+                _create_exclusive(path, text)
+    except OSError as exc:
+        raise ChaosError(f"{path}: cannot write ({exc.strerror or exc})") from exc
     finally:
         tmp.unlink(missing_ok=True)
 

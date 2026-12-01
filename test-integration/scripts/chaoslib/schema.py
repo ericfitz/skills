@@ -25,13 +25,16 @@ def load_schema() -> dict:
 
 
 def validate(instance: object, schema: dict, path: str = "$") -> list[str]:
-    """Return error strings; empty means valid. An unknown schema type never passes silently."""
+    """Return error strings; empty means valid. An unknown schema type is an error, never a silent pass."""
     errors: list[str] = []
 
     expected = schema.get("type")
     if expected:
         types = expected if isinstance(expected, list) else [expected]
-        if not any(_TYPE_CHECKS[t](instance) for t in types if t in _TYPE_CHECKS):
+        for name in types:
+            if name not in _TYPE_CHECKS:
+                return [f"{path}: unsupported schema type {name!r}"]
+        if not any(_TYPE_CHECKS[t](instance) for t in types):
             return [f"{path}: expected type {'|'.join(types)}, got {type(instance).__name__}"]
 
     if "enum" in schema and instance not in schema["enum"]:

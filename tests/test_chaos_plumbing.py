@@ -1,8 +1,11 @@
 # tests/test_chaos_plumbing.py
 import copy
+import errno
 import json
 import os
+import stat
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -119,7 +122,10 @@ def test_validator_rejects_item_count_bounds():
         b"null",
         b"[" * 100000 + b"]" * 100000,
         b'{"a": ' + b"9" * 5000 + b"}",
-        b'{"a": NaN',
+        b'{"a": NaN}',
+        b'{"a": Infinity}',
+        b'{"a": -Infinity}',
+        b'{"a": 1e999}',
     ],
 )
 def test_read_json_object_rejects(tmp_path, content):
@@ -230,23 +236,109 @@ def test_write_replaces_with_force(tmp_path):
     assert not _temps(tmp_path)
 
 
-def test_write_leaves_no_temp_file_on_failure(tmp_path, monkeypatch):
+def test_write_reports_an_os_error_as_chaos_error_and_leaves_nothing(tmp_path, monkeypatch):
     def boom(*_args, **_kwargs):
-        raise OSError("link failed")
+        raise OSError(errno.ENOSPC, "No space left on device")
 
     monkeypatch.setattr(os, "link", boom)
     path = tmp_path / "chaos-plan.json"
-    with pytest.raises(OSError, match="link failed"):
+    with pytest.raises(ChaosError) as info:
         write_text_exclusive(path, "new", force=False)
+    assert str(info.value) == f"{path}: cannot write (No space left on device)"
     assert not _temps(tmp_path)
     assert not path.exists()
 
 
-def test_stale_temp_file_from_a_killed_run_does_not_block(tmp_path):
-    (tmp_path / ".chaos-plan.json.dead.tmp").write_text("junk", encoding="utf-8")
+def test_write_reports_a_replace_error_as_chaos_error(tmp_path, monkeypatch):
+    def boom(*_args, **_kwargs):
+        raise OSError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(os, "replace", boom)
+    path = tmp_path / "chaos-plan.json"
+    with pytest.raises(ChaosError, match="cannot write"):
+        write_text_exclusive(path, "new", force=True)
+    assert not _temps(tmp_path)
+
+
+@pytest.mark.parametrize("code", [errno.EPERM, errno.ENOTSUP, errno.EXDEV])
+def test_write_falls_back_to_exclusive_create_when_hard_links_are_unsupported(tmp_path, monkeypatch, code):
+    def no_links(*_args, **_kwargs):
+        raise OSError(code, "no hard links here")
+
+    monkeypatch.setattr(os, "link", no_links)
     path = tmp_path / "chaos-plan.json"
     write_text_exclusive(path, "new", force=False)
     assert path.read_text(encoding="utf-8") == "new"
+    assert not _temps(tmp_path)
+    with pytest.raises(ChaosError, match="--force"):
+        write_text_exclusive(path, "other", force=False)
+    assert path.read_text(encoding="utf-8") == "new"
+    assert not _temps(tmp_path)
+
+
+def test_stale_temp_files_from_a_killed_run_do_not_block_or_get_clobbered(tmp_path):
+    stale = [
+        ".chaos-plan.json.dead.tmp",
+        ".chaos-plan.json.tmp",
+        ".chaos-plan.json.tmp.tmp",
+        "chaos-plan.json.tmp",
+        ".chaos-plan.json",
+    ]
+    for name in stale:
+        (tmp_path / name).write_text("junk", encoding="utf-8")
+    path = tmp_path / "chaos-plan.json"
+    write_text_exclusive(path, "new", force=False)
+    assert path.read_text(encoding="utf-8") == "new"
+    for name in stale:
+        assert (tmp_path / name).read_text(encoding="utf-8") == "junk"
+
+
+def test_each_write_uses_a_fresh_temp_name(tmp_path, monkeypatch):
+    names = []
+    real_link = os.link
+
+    def spy(src, dst, *args, **kwargs):
+        names.append(Path(src).name)
+        return real_link(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "link", spy)
+    for index in range(3):
+        write_text_exclusive(tmp_path / f"plan{index}.json", "x", force=False)
+    assert len(names) == 3
+    assert len({n.split(".", 2)[2] for n in names}) == 3
+    assert all(n.startswith(".plan") and n.endswith(".tmp") for n in names)
+
+
+def test_write_is_byte_identical_for_newlines(tmp_path):
+    path = tmp_path / "chaos-plan.json"
+    write_text_exclusive(path, "a\nb\r\n", force=False)
+    assert path.read_bytes() == b"a\nb\r\n"
+
+
+def test_concurrent_writers_without_force_have_exactly_one_winner(tmp_path):
+    path = tmp_path / "chaos-plan.json"
+    barrier = threading.Barrier(8)
+    outcomes = [None] * 8
+
+    def worker(index):
+        barrier.wait()
+        try:
+            write_text_exclusive(path, f"writer-{index}", force=False)
+            outcomes[index] = "ok"
+        except ChaosError as exc:
+            outcomes[index] = str(exc)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert outcomes.count("ok") == 1
+    assert sum("--force" in str(o) for o in outcomes) == 7
+    winner = outcomes.index("ok")
+    assert path.read_text(encoding="utf-8") == f"writer-{winner}"
+    assert not _temps(tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["chaos-plan.json"]
 
 
 def test_run_guarded_returns_the_exit_status_of_main():
@@ -313,3 +405,147 @@ def test_parser_help_stays_plain_text(capsys):
     assert info.value.code == 0
     out = capsys.readouterr().out
     assert out.startswith("usage: x")
+
+
+# --- validator type semantics (each case pairs with schema_check) ---
+
+_TYPED = [
+    ({"type": "integer"}, True, False),
+    ({"type": "integer"}, 1.5, False),
+    ({"type": "integer"}, "1", False),
+    ({"type": "integer"}, None, False),
+    ({"type": "integer"}, 3, True),
+    ({"type": "number"}, True, False),
+    ({"type": "number"}, "1", False),
+    ({"type": "number"}, None, False),
+    ({"type": "number"}, 1.5, True),
+    ({"type": "number"}, 2, True),
+    ({"type": "boolean"}, 1, False),
+    ({"type": "boolean"}, 0, False),
+    ({"type": "boolean"}, "true", False),
+    ({"type": "boolean"}, None, False),
+    ({"type": "boolean"}, False, True),
+    ({"type": "array"}, None, False),
+    ({"type": "array"}, {}, False),
+    ({"type": "array"}, [], True),
+    ({"type": "object"}, None, False),
+    ({"type": "object"}, [], False),
+    ({"type": "string"}, None, False),
+    ({"type": "string"}, 5, False),
+    ({"type": "null"}, "x", False),
+    ({"type": "null"}, 0, False),
+    ({"type": "null"}, "", False),
+    ({"type": "null"}, [], False),
+    ({"type": "null"}, False, False),
+    ({"type": "null"}, None, True),
+    ({"type": ["string", "null"]}, None, True),
+    ({"type": ["string", "null"]}, "x", True),
+    ({"type": ["string", "null"]}, 5, False),
+    ({"type": ["string", "null"]}, [], False),
+    ({"type": ["integer", "null"]}, True, False),
+    ({"type": ["integer", "null"]}, 7, True),
+    ({"type": ["integer", "null"]}, None, True),
+]
+
+
+@pytest.mark.parametrize(("sch", "value", "valid"), _TYPED)
+def test_validator_type_semantics(sch, value, valid):
+    ours = schema.validate(value, sch)
+    assert (ours == []) is valid
+    assert ours == schema_check.validate(value, sch)
+
+
+def test_union_type_error_names_every_alternative():
+    assert schema.validate(5, {"type": ["string", "null"]}) == ["$: expected type string|null, got int"]
+
+
+def test_unknown_schema_type_fails_with_a_named_error():
+    errors = schema.validate("x", {"type": "strnig"})
+    assert errors and "strnig" in errors[0]
+    errors = schema.validate("x", {"type": ["string", "strnig"]})
+    assert errors and "strnig" in errors[0]
+
+
+# --- read_json_object hardening ---
+
+
+def test_read_json_object_names_non_finite_numbers(tmp_path):
+    for body in (b'{"a": NaN}', b'{"a": 1e999}', b'{"a": [Infinity]}'):
+        path = tmp_path / "in.json"
+        path.write_bytes(body)
+        with pytest.raises(ChaosError, match="non-finite"):
+            read_json_object(path, "resilience")
+
+
+def test_read_json_object_accepts_finite_floats(tmp_path):
+    path = tmp_path / "in.json"
+    path.write_text('{"a": 1.5, "b": 1e3}', encoding="utf-8")
+    assert read_json_object(path, "resilience") == {"a": 1.5, "b": 1000.0}
+
+
+def test_read_json_object_refuses_a_fifo_without_hanging(tmp_path):
+    fifo = tmp_path / "pipe.json"
+    os.mkfifo(fifo)
+    assert stat.S_ISFIFO(os.stat(fifo).st_mode)
+    result = []
+
+    def attempt():
+        try:
+            read_json_object(fifo, "resilience")
+        except ChaosError as exc:
+            result.append(str(exc))
+
+    thread = threading.Thread(target=attempt, daemon=True)
+    thread.start()
+    thread.join(5)
+    if thread.is_alive():  # regression: release the blocked reader so the suite can exit
+        fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+        os.close(fd)
+        thread.join(5)
+        pytest.fail("read_json_object blocked on a FIFO")
+    assert result and result[0].startswith(f"resilience: {fifo}: ") and "regular file" in result[0]
+
+
+# --- destination hardening ---
+
+
+def test_destination_rejects_a_case_flipped_target(tmp_path):
+    repo = _repo(tmp_path)
+    flipped = Path(str(repo).swapcase())
+    if flipped == repo or not flipped.exists():
+        pytest.skip("case-sensitive filesystem")
+    with pytest.raises(ChaosError, match="inside"):
+        _dest(repo / "plan.json", flipped)
+
+
+def test_destination_rejects_inside_a_symlinked_target(tmp_path):
+    repo = _repo(tmp_path)
+    link = tmp_path / "repo-link"
+    link.symlink_to(repo, target_is_directory=True)
+    with pytest.raises(ChaosError, match="inside"):
+        _dest(repo / "plan.json", link)
+    with pytest.raises(ChaosError, match="inside"):
+        _dest(link / "plan.json", repo)
+
+
+def test_destination_rechecks_the_suffix_on_the_resolved_output(tmp_path):
+    repo = _repo(tmp_path)
+    notes = tmp_path / "notes.txt"
+    notes.write_text("keep", encoding="utf-8")
+    alias = tmp_path / "alias.json"
+    alias.symlink_to(notes)
+    with pytest.raises(ChaosError, match=r"\.json"):
+        _dest(alias, repo)
+    assert notes.read_text(encoding="utf-8") == "keep"
+
+
+@pytest.mark.parametrize("which", ["out", "target"])
+def test_destination_names_a_nul_in_a_path(tmp_path, which):
+    repo = _repo(tmp_path)
+    out, target = tmp_path / "plan.json", str(repo)
+    if which == "out":
+        out = Path(str(tmp_path / "pl") + "\0an.json")
+    else:
+        target = str(repo) + "\0x"
+    with pytest.raises(ChaosError, match="NUL"):
+        destination(out, suffixes=(".json",), target=target, inputs=[])
