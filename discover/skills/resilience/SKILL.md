@@ -31,7 +31,9 @@ A script failure prints one `{"error": ...}` JSON object on stderr and exits 2; 
 
 `--out` overrides the report location below. `--exposure` is read as a
 `synthesis` document whose `required_for[]` entries name `journey:<id>`; it
-only fills each finding's `journeys[]`.
+only fills each finding's `journeys[]` with the journeys proven to reach the
+dependency (a lower bound: unresolved or not-reached links may also be
+exposed).
 
 ## Procedure
 

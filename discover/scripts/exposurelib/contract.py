@@ -151,6 +151,8 @@ def validate_resolution(resolution, graph: CodeGraph | None = None) -> None:
     for key in ("root", "graph", "calls_graph"):
         if not _text(resolution.get(key)):
             problems.append(f"'{key}' must be a path string")
+    if _text(resolution.get("root")) and not Path(resolution["root"]).is_absolute():
+        problems.append(f"'root' must be an absolute path, got {resolution['root']!r}")
     journeys, dependencies = resolution.get("journeys"), resolution.get("dependencies")
     if not isinstance(journeys, list):
         problems.append("'journeys' must be a list")

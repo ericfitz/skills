@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "discover:exposure contract",
-  "description": "The envelope `exposure` emits: for each (journey, dependency) pair, whether a path was found in the code knowledge graph from the journey's entry point to a call site of the dependency. A `reachable` link means at least one path was found; `not_reached` means no path was found, which is never proof of non-exposure (the graph is built from static call relations and misses dynamic dispatch, reflection, queues, and code in unscanned languages); `unresolved` means an end of the pair could not be located in the graph. Consumers must treat `not_reached` and `unresolved` as possibly exposed. A `review` of `corroborated` or `uncorroborated` records an independent second look at a link and never changes its status.",
+  "description": "The envelope `exposure` emits: for each (journey, dependency) pair, whether a path was found in the code knowledge graph from the journey's entry point to a call site of the dependency. A `reachable` link means at least one path was found; `not_reached` means no path was found, which is never proof of non-exposure (the graph is built from static call relations and misses dynamic dispatch, reflection, queues, and code in unscanned languages); `unresolved` means an end of the pair could not be located in the graph. Consumers must treat `not_reached` and `unresolved` as possibly exposed. A `review` records an independent second look at a `not_reached` link and never changes its status: `corroborated` means the reviewer read the code and agrees there is no route (the not_reached claim stands); `uncorroborated` means the reviewer did not confirm it, because a route was found or is suspected that the graph missed. Links exist only for the dependencies in the analyzed universe (run-lifecycle services and packages that have a loading site); a dependency with no link was not analyzed, and absence of a link is not evidence of non-exposure.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -158,7 +158,7 @@
     },
     "links": {
       "type": "array",
-      "description": "One link per (journey, dependency) pair.",
+      "description": "One link per (journey, dependency) pair, for the analyzed dependencies only: run-lifecycle services and packages that have a loading site. A dependency absent from links was not in the analyzed universe; absence is not evidence of non-exposure.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -195,7 +195,7 @@
               "corroborated",
               "uncorroborated"
             ],
-            "description": "The outcome of an independent second look: none when not reviewed."
+            "description": "The outcome of an independent second look at a not_reached link: none when not reviewed; corroborated when the reviewer read the code and agrees there is no route (the not_reached claim stands); uncorroborated when the reviewer did not confirm it because a route was found or is suspected that the graph missed (the link stays listed in assumptions[])."
           },
           "review_note": {
             "type": [

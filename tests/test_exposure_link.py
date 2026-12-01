@@ -10,7 +10,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
-from exposure_fixture import FIXTURE_FILES, bfs_runner, fake_build, fixture_journeys, fixture_synthesis
+from exposure_fixture import FIXTURE_FILES, bfs_runner, fake_build, fixture_gate, fixture_journeys, fixture_synthesis
 from schema_check import validate
 
 CONTRACTS = Path(__file__).resolve().parents[1] / "discover" / "references" / "contracts"
@@ -618,3 +618,40 @@ def test_a_resolution_without_a_scan_root_is_rejected(res_path, capsys):
 def test_resolution_version_true_is_rejected(res_path, capsys):
     edit_resolution(res_path, lambda d: d.update(resolution_version=True))
     assert "resolution_version" in fails(capsys, ["link", str(res_path)])
+
+
+def listed_dependencies(c, jid):
+    claim = unreviewed_ids(c, jid)
+    return [] if claim is None else claim.split(": ", 1)[1].rstrip(".").split(", ")
+
+
+def test_review_meaning_end_to_end(linked, res_path, exposure_path):
+    """A reviewer who finds a route writes `uncorroborated` and the link stays an assumption; one who confirms
+    there is no route writes `corroborated` and the link leaves the assumptions."""
+    truth = {(r["journey"], r["dependency"]) for r in fixture_gate()["reachable"]}
+    not_reached = [(x["journey_id"], x["dependency_id"]) for x in linked["links"] if x["status"] == "not_reached"]
+    missed = [pair for pair in not_reached if pair in truth]  # a route exists that the graph did not follow
+    clean = [pair for pair in not_reached if pair not in truth]  # no route exists
+    assert ("J1", "service:stripe-api") in missed and clean
+    for jid, dep in missed + clean:
+        assert dep in listed_dependencies(linked, jid)  # unreviewed: every one is an assumption
+    rows = [
+        (j, d, "uncorroborated" if (j, d) in missed else "corroborated", "app/orders.py:7 read on the entry path")
+        for j, d in not_reached
+    ]
+    review_file = res_path.parent / "review.json"
+    write_review(review_file, rows)
+    assert cli(["review", str(exposure_path), str(review_file)]) == 0
+    c = load(exposure_path)
+    for jid, dep in missed:
+        assert find(c, jid, dep)["review"] == "uncorroborated"
+        assert dep in listed_dependencies(c, jid)
+    for jid, dep in clean:
+        assert find(c, jid, dep)["review"] == "corroborated"
+        assert dep not in listed_dependencies(c, jid)
+
+
+def test_non_absolute_resolution_root_is_rejected(res_path, capsys):
+    edit_resolution(res_path, lambda d: d.update(root="repo"))
+    message = fails(capsys, ["link", str(res_path)])
+    assert "'root' must be an absolute path" in message and "'repo'" in message

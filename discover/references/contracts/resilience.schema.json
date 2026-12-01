@@ -247,7 +247,7 @@
           },
           "journeys": {
             "type": "array",
-            "description": "Journey ids affected when this dependency fails; present only when an exposure synthesis was supplied.",
+            "description": "Journeys proven to reach this dependency (a lower bound: unresolved or not-reached links may also be exposed); present only when an exposure synthesis was supplied.",
             "items": {
               "type": "string"
             }

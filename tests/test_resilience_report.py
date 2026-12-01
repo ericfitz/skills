@@ -166,6 +166,25 @@ def test_evidence_is_expandable_and_tagged(data):
     assert len(section.all("details")) == expected
 
 
+def test_journeys_are_presented_as_a_lower_bound(data):
+    data["findings"][0]["journeys"] = ["J1"]
+    html = " ".join(render(data).split())
+    assert (
+        "Journeys proven to reach it (a lower bound; unresolved or not-reached links may also be exposed): J1" in html
+    )
+
+
+def test_journeys_lower_bound_is_stated_in_schema_and_skill():
+    root = Path(__file__).resolve().parents[1] / "discover"
+    schema = json.loads((root / "references" / "contracts" / "resilience.schema.json").read_text(encoding="utf-8"))
+    text = json.dumps(schema)
+    assert "Journeys proven to reach this dependency (a lower bound: unresolved or not-reached links may also" in text
+    skill = " ".join((root / "skills" / "resilience" / "SKILL.md").read_text(encoding="utf-8").split())
+    assert (
+        "proven to reach the dependency (a lower bound: unresolved or not-reached links may also be exposed)" in skill
+    )
+
+
 def test_remediation_is_grouped_by_path(data):
     section = Document(render(data)).section("remediation")
     headings = [h.text for h in section.all("h3")]

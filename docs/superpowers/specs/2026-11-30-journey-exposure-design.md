@@ -75,8 +75,9 @@ example, and a report renderer in the style of `discover:dependency-report`.
 
 **Link status.** Each journey-to-dependency link carries one status:
 
-- `reachable`: `graphify path` connected the entry point to a site of the dependency.
-  Evidence is the node path and the `file:line` of the dependency site.
+- `reachable`: `graphify path` connected the entry point to a site of the dependency
+  (amended: on a call-relations-only copy of the graph, see Amendment a). Evidence is
+  the node path and the `file:line` of the dependency site.
 - `not_reached`: both ends resolved to graph nodes and no path exists. Lower
   confidence; unless the LLM review corroborates it, it is also recorded in
   `assumptions[]`.
@@ -93,7 +94,8 @@ product. A script then writes journey ids (`journey:<id>`) into `health[].requir
 of a copy of the synthesis output, adding only `reachable` links. Discovery and
 synthesis outputs are never mutated in place. The synthesis schema description of
 `required_for` currently says "components or functions"; it must be amended to admit
-journey ids, which its own example already shows.
+journey ids. (Correction: the synthesis example does not already show journey ids;
+it is left unchanged. The conditions that receive them are fixed by Amendment d.)
 
 **Feasibility check (Eric).** Folded into the design, not a standalone spike: the first
 plan task runs path resolution on this repository and one fixture repository and
@@ -122,8 +124,8 @@ so a reader can see how much to trust it.
 - **Gate outcome.** The plan stops after the feasibility task. Every later task is
   conditional on its result; a failed gate reopens this design.
 - **Tools.** `graphify` is a required tool in `discover/requirements.json`; `sem` is
-  decided by the feasibility task. The skill always runs `graphify update .` before
-  querying, so a stale graph is never used.
+  decided by the feasibility task. (Amended, see Amendment b: the graph is built fresh in
+  the run dir, never by `graphify update .` in the target, so a stale graph is never used.)
 - **LLM step.** A bundled script does the path queries and writes an intermediate
   resolution file; SKILL.md steps run the LLM resolution and review between script
   stages. Each link carries `review: none | corroborated | uncorroborated`; an
@@ -159,3 +161,37 @@ feasibility gate uses to call the rates poor.
 #50 and #51 read `required_for[]` and the exposure contract. #51 prioritizes scenarios
 using `business_criticality`, and must treat `unresolved` and `not_reached` links as
 possibly exposed.
+
+## Amendments (controller-accepted during implementation; awaiting Eric's approval)
+
+These deviate from the text above. They were accepted by the controller under autonomous
+mode while implementing issue #54; they are architectural and are not yet approved by Eric.
+Each is a deviation from the earlier text it names.
+
+a. **`reachable` means a path in a call-only copy of the graph.** Deviates from "`graphify
+   path` connected". Plain `graphify path` also joins same-file symbols through `contains`
+   links, which made unrelated pairs `reachable`. `link` runs `graphify path` with `--graph`
+   on `<run_dir>/graph.calls.json`, which keeps only links whose relation is in
+   `CALL_RELATIONS` (`exposurelib/codegraph.py`). When that finds nothing, the raw graph is
+   queried and a hit is kept on the `not_reached` link as `structural_hint`; a raw-graph hit
+   never makes a link `reachable`.
+b. **The graph is built in the run dir, never in the target.** Deviates from "always runs
+   `graphify update .`". The build runs `graphify update <root>` with `GRAPHIFY_OUT` set to
+   `<run_dir>/graphify-out`, so nothing is written into the scan root and every run builds a
+   fresh graph.
+c. **Dependency sites and universe.** Sites come from a run service's `evidence[]` and
+   `details.used_by[].evidence[]`, and from a package's `details.loading_sites[].evidence[]`
+   (`exposurelib/sites.py`). The analyzed universe is the run-lifecycle services plus the
+   packages that have a loading site. A dependency outside it gets no link, and absence of a
+   link is not evidence of non-exposure (the contract, SKILL.md and report banner say so).
+d. **`required_for` rule.** For a `reachable` link (journey J, dependency D), `journey:<J>`
+   is appended to every condition under the health entry whose `service_id` is D, and to
+   every condition anywhere whose `subject_id` is D (`exposurelib/enrich.py`). Only
+   `reachable` links contribute.
+e. **The resolution file records the scan root.** `exposure.resolution.json` carries a
+   required absolute `root` (`exposure.py` writes it; `validate_resolution` rejects a missing
+   or non-absolute one), used by `link` to refuse an output path inside the scan root.
+   `RESOLUTION_VERSION` stays 1.
+f. **`required_for` description wording.** The synthesis schema's `required_for` description
+   says "static call-graph analysis found a path" instead of "reachable", because the layer-1
+   schema tests ban the word "reachable" in the synthesis contract.

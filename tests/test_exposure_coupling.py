@@ -370,8 +370,8 @@ class TestPipeline:
                         {
                             "journey_id": target["journey_id"],
                             "dependency_id": target["dependency_id"],
-                            "review": "uncorroborated",
-                            "note": "app/orders.py:5 does not reach this dependency.",
+                            "review": "corroborated",
+                            "note": "app/orders.py:5 was read and calls no client for this dependency; no route.",
                         }
                     ]
                 }
@@ -386,7 +386,7 @@ class TestPipeline:
             for x in after["links"]
             if (x["journey_id"], x["dependency_id"]) == (target["journey_id"], target["dependency_id"])
         )
-        assert row["review"] == "uncorroborated" and row["status"] == "not_reached"
+        assert row["review"] == "corroborated" and row["status"] == "not_reached"
 
         # Reviewing a reachable link is refused: reviews never change a status.
         reach = next(x for x in after["links"] if x["status"] == "reachable")
@@ -431,3 +431,107 @@ class TestPipeline:
         html = out.read_text(encoding="utf-8")
         assert "J1" in html and "service:postgres" in html
         assert listing(root) == before, "a stage wrote into the scan root"
+
+
+# ------------------------------------------------------------------ the direction of a review, pinned by meaning
+
+
+def schema_text():
+    return (PLUGIN / "references" / "contracts" / "exposure.schema.json").read_text(encoding="utf-8")
+
+
+def test_skill_defines_the_review_values_by_what_the_reviewer_found():
+    text = prose()
+    assert "`corroborated` (the code was read and agrees there is no route" in text
+    assert "`uncorroborated` (the code shows a route, or one is suspected" in text
+    assert "an `uncorroborated` note says the code shows a route the graph missed" in text
+    assert "a `corroborated` note says the code shows a path" not in text
+
+
+def test_skill_example_row_value_agrees_with_its_note():
+    row = json.loads(re.search(r'\{"reviews": \[(\{.*?\})\]\}', skill_text()).group(1))
+    assert "calls" in row["note"]  # the note reports a route
+    assert row["review"] == "uncorroborated"
+
+
+def test_schema_states_the_direction_of_a_review():
+    schema = json.loads(schema_text())
+    top = schema["description"]
+    assert "`corroborated` means the reviewer read the code and agrees there is no route" in top
+    assert "`uncorroborated` means the reviewer did not confirm it" in top
+    review = schema["properties"]["links"]["items"]["properties"]["review"]["description"]
+    assert "corroborated when the reviewer read the code and agrees there is no route" in review
+    assert "uncorroborated when the reviewer did not confirm it" in review
+
+
+def test_report_labels_state_the_direction_of_a_review():
+    from reportlib.exposure import _REVIEW
+
+    assert "no route" in _REVIEW["corroborated"]
+    assert "route" in _REVIEW["uncorroborated"] and "no route" not in _REVIEW["uncorroborated"]
+
+
+# ------------------------------------------------------------------ the analyzed universe, stated where it is read
+
+UNIVERSE = "absence of a link is not evidence of non-exposure"
+
+
+def test_skill_states_the_analyzed_universe():
+    text = prose()
+    assert "Links cover only run-lifecycle services and packages that have a loading site" in text
+    assert "absence is not evidence of non-exposure" in text
+
+
+def test_schema_states_the_analyzed_universe():
+    schema = json.loads(schema_text())
+    assert UNIVERSE in schema["description"]
+    links = schema["properties"]["links"]["description"]
+    assert "run-lifecycle services and packages that have a loading site" in links
+    assert "absence is not evidence of non-exposure" in links
+
+
+def test_report_banner_states_the_analyzed_universe():
+    from reportlib.exposure import render_exposure
+
+    doc = json.loads(
+        (PLUGIN / "references" / "contracts" / "examples" / "exposure.example.json").read_text(encoding="utf-8")
+    )
+    html = collapse_ws(render_exposure(doc, None))
+    assert "was not in the analyzed universe; absence of a link is not evidence of non-exposure" in html
+
+
+# ------------------------------------------------------------------ the shipped example passes through the CLIs
+
+
+def test_example_passes_check_contract_enrich_and_review(tmp_path):
+    from exposurelib.contract import check_contract
+
+    contracts = PLUGIN / "references" / "contracts" / "examples"
+    example = json.loads((contracts / "exposure.example.json").read_text(encoding="utf-8"))
+    assert check_contract(example) == []
+    exposure = tmp_path / "exposure.json"
+    exposure.write_text(json.dumps(example), encoding="utf-8")
+    synthesis = tmp_path / "synthesis.json"
+    synthesis.write_text((contracts / "synthesis.example.json").read_text(encoding="utf-8"), encoding="utf-8")
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    enriched = script(env, "exposure.py", "enrich", exposure, synthesis)
+    assert enriched.returncode == 0, enriched.stderr
+    review = tmp_path / "review.json"
+    not_reached = next(x for x in example["links"] if x["status"] == "not_reached")
+    review.write_text(
+        json.dumps(
+            {
+                "reviews": [
+                    {
+                        "journey_id": not_reached["journey_id"],
+                        "dependency_id": not_reached["dependency_id"],
+                        "review": "corroborated",
+                        "note": "internal/x.go:1 read, no route",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    reviewed = script(env, "exposure.py", "review", exposure, review)
+    assert reviewed.returncode == 0, reviewed.stderr

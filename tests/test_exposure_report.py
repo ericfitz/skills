@@ -135,7 +135,7 @@ def test_unresolved_links_are_listed_as_possibly_exposed(data):
     assert "J2" in text and "service:postgres-primary" in text
     assert "entry_point" in text
     assert "The journey's entry point did not resolve to a graph node." in text
-    assert "1 not_reached link" in text
+    assert "2 not_reached links" in text
 
 
 def test_every_link_is_rendered_with_its_status_and_review(data):
@@ -143,9 +143,11 @@ def test_every_link_is_rendered_with_its_status_and_review(data):
     j1 = document.section("journey-1")
     texts = {tr.all("td")[0].text: [c.text for c in tr.all("td")] for tr in j1.all("tbody")[0].all("tr")}
     assert "Reachable" in texts["service:postgres-primary"][1]
-    assert "Corroborated" in texts["service:postgres-primary"][2]
-    assert "Not reached" in texts["service:redis-cache"][1] and "no path found" in texts["service:redis-cache"][1]
-    assert "Uncorroborated" in texts["service:redis-cache"][2]
+    assert "Not reviewed" in texts["service:postgres-primary"][2]
+    assert "Not reached" in texts["package:pgx-v5-5.5.0"][1] and "no path found" in texts["package:pgx-v5-5.5.0"][1]
+    assert "Uncorroborated" in texts["package:pgx-v5-5.5.0"][2]
+    assert "Corroborated" in texts["package:puddle-v2-2.2.1"][2]
+    assert "Uncorroborated" not in texts["package:puddle-v2-2.2.1"][2]
     j2 = document.section("journey-2")
     row = [c.text for c in j2.all("tbody")[0].all("tr")[0].all("td")]
     assert "Unresolved" in row[1] and "Not reviewed" in row[2]
@@ -155,19 +157,21 @@ def test_path_evidence_sits_in_a_details_element(data):
     document = Document(render(data))
     j1 = document.section("journey-1")
     details = j1.all("details")
-    assert len(details) == 2
+    assert len(details) == 3
     first = details[0].text
     for needle in (
         "internal/db/pool.go:41",
         "internal_db_pool_go_newpool",
         "CreateOrder() --calls--> Store.Save() --calls--> NewPool()",
         "EXTRACTED",
-        "The path's middle call is a direct call in internal/orders/store.go:33.",
     ):
         assert needle in first
     second = details[1].text
-    assert "CreateOrder() --uses--> Cache (interface) --implements--> RedisCache.Get()" in second
-    assert "The cache is wired through an interface the call graph does not follow." in second
+    assert "CreateOrder() --uses--> Store (interface) --implements--> PgStore.Save()" in second
+    assert (
+        "app wiring in internal/orders/store.go:12 hands the pool to the store through an interface, so a route from CreateOrder() exists that the call graph does not follow."
+        in second
+    )
     unresolved = document.section("journey-2").all("details")[0].text
     assert "entry_point" in unresolved and "The journey's entry point did not resolve" in unresolved
 
@@ -182,9 +186,9 @@ def test_statistics_are_rendered_without_excluding_anything(data):
         if m.attrs.get("class") == "metric"
     }
     assert metrics["Reachable links"] == "1"
-    assert metrics["Not reached links"] == "1"
+    assert metrics["Not reached links"] == "2"
     assert metrics["Unresolved links"] == "1"
-    assert metrics["Total links"] == "3"
+    assert metrics["Total links"] == "4"
     assert metrics["Journeys resolved"] == "1"
     assert metrics["Journeys unresolved"] == "1"
 
@@ -234,8 +238,9 @@ def test_a_link_for_an_unlisted_journey_is_not_dropped(data):
 
 def test_assumptions_are_listed(data):
     text = Document(render(data)).section("assumptions").text
-    assert "The call-only graph covers the request path." in text
-    assert "Dynamic dispatch and queue consumers are not edges in the graph." in text
+    assert "reported not_reached" in text
+    assert "Journey J1 (Create an order) does not reach: package:pgx-v5-5.5.0." in text
+    assert "package:puddle-v2-2.2.1" not in text  # corroborated, so it leaves the assumptions
 
 
 def test_render_is_deterministic(data):

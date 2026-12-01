@@ -31,7 +31,11 @@ _STATUS = {
     "unresolved": "Unresolved (possibly exposed)",
 }
 _STATUS_ORDER = {"reachable": 0, "not_reached": 1, "unresolved": 2}
-_REVIEW = {"none": "Not reviewed", "corroborated": "Corroborated", "uncorroborated": "Uncorroborated"}
+_REVIEW = {
+    "none": "Not reviewed",
+    "corroborated": "Corroborated: reviewer found no route",
+    "uncorroborated": "Uncorroborated: reviewer found or suspects a route",
+}
 _OUTCOME = {"path": "path found", "no_path": "no path found", "unresolved": "unresolved"}
 _NO_REASON = "no reason recorded"
 _CRITICALITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -66,6 +70,8 @@ def _banner(data: dict, links: list[dict]) -> str:
         "Not reached means no path found in the static call graph. It is not proof that a journey is free of the "
         "dependency: dynamic dispatch, reflection, queues and code in unscanned languages are not edges.",
         "Unresolved means an end could not be found in the code graph. Treat it as possibly exposed.",
+        "Only run-lifecycle services and packages with a loading site are analyzed. A dependency with no link here "
+        "was not in the analyzed universe; absence of a link is not evidence of non-exposure.",
         f"{_plural(not_reached, 'not_reached link')} are possibly exposed as well."
         if not_reached != 1
         else "1 not_reached link is possibly exposed as well.",

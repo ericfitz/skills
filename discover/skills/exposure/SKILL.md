@@ -11,6 +11,10 @@ dependency through the code graph. Scripts build the graph, resolve nodes,
 query paths and check the output; you resolve what the scripts could not and
 second-look the links the graph could not connect.
 
+Links cover only run-lifecycle services and packages that have a loading
+site. A dependency absent from `links[]` was not in the analyzed universe,
+and absence is not evidence of non-exposure.
+
 **This skill is read-only against the target.** The code graph is built in the
 run dir and nothing is written into the target; the only files written are the
 run-dir files listed below, the contract, and the HTML report.
@@ -102,12 +106,13 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
    `business_criticality`. Start from the journey's entry point and read the
    code. Write `<run_dir>/exposure.review.json` as exactly:
 
-       {"reviews": [{"journey_id": "J1", "dependency_id": "service:redis", "review": "corroborated", "note": "app/orders.py:9 calls cache.client() on this path"}]}
+       {"reviews": [{"journey_id": "J1", "dependency_id": "service:redis", "review": "uncorroborated", "note": "app/orders.py:9 calls cache.client() on this path"}]}
 
    Each row has exactly `journey_id`, `dependency_id`, `review` and `note`.
-   `review` is `corroborated` (the code shows the journey does reach the
-   dependency, so the link is not proof of absence) or `uncorroborated` (the
-   code was read and shows no path). `note` is non-empty and cites
+   `review` is `corroborated` (the code was read and agrees there is no
+   route, so the `not_reached` claim stands) or `uncorroborated` (the code
+   shows a route, or one is suspected, that the graph missed, so the claim is
+   not confirmed). `note` is non-empty and cites
    `file:line`. Review a link at most once per file; links you do not review
    stay `none`.
 
@@ -117,7 +122,7 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
 
    Only a `not_reached` link can be reviewed, and a link reviewed more than
    once in the file is refused (exit 2, naming it). A review never changes a
-   status: a `corroborated` link stays `not_reached`. Applying the same file
+   status: a reviewed link stays `not_reached`. Applying the same file
    twice gives identical bytes.
 
 9. Enrich:
@@ -154,8 +159,8 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
   target. Nothing is executed, started or queried at runtime.
 - `not_reached` is never proof that a journey does not use a dependency: the
   graph is static. A review is a second look and is never rewritten to
-  `reachable`; a `corroborated` note says the code shows a path, and the status
-  stays `not_reached`.
+  `reachable`; an `uncorroborated` note says the code shows a route the graph missed,
+  and the status stays `not_reached`.
 - Cross-service paths are not followed: a journey that reaches a dependency
   only through another component over the network is `not_reached`.
 - No criticality judgment beyond carrying each journey's

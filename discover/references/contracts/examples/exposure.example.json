@@ -35,10 +35,46 @@
   "links": [
     {
       "journey_id": "J1",
+      "dependency_id": "package:pgx-v5-5.5.0",
+      "status": "not_reached",
+      "review": "uncorroborated",
+      "review_note": "app wiring in internal/orders/store.go:12 hands the pool to the store through an interface, so a route from CreateOrder() exists that the call graph does not follow.",
+      "unresolved": null,
+      "evidence": [
+        {
+          "site": "internal/db/pool.go:41",
+          "node_id": "internal_db_pool_go_newpool",
+          "outcome": "no_path",
+          "path": null,
+          "structural_hint": "CreateOrder() --uses--> Store (interface) --implements--> PgStore.Save()"
+        }
+      ],
+      "covered_by": []
+    },
+    {
+      "journey_id": "J1",
+      "dependency_id": "package:puddle-v2-2.2.1",
+      "status": "not_reached",
+      "review": "corroborated",
+      "review_note": "internal/db/puddle.go:20 is constructed only in internal/db/pool_test.go:8; no production route from CreateOrder() reaches it.",
+      "unresolved": null,
+      "evidence": [
+        {
+          "site": "internal/db/puddle.go:20",
+          "node_id": "internal_db_puddle_go_newpuddle",
+          "outcome": "no_path",
+          "path": null,
+          "structural_hint": null
+        }
+      ],
+      "covered_by": []
+    },
+    {
+      "journey_id": "J1",
       "dependency_id": "service:postgres-primary",
       "status": "reachable",
-      "review": "corroborated",
-      "review_note": "The path's middle call is a direct call in internal/orders/store.go:33.",
+      "review": "none",
+      "review_note": null,
       "unresolved": null,
       "evidence": [
         {
@@ -56,24 +92,6 @@
       "covered_by": []
     },
     {
-      "journey_id": "J1",
-      "dependency_id": "service:redis-cache",
-      "status": "not_reached",
-      "review": "uncorroborated",
-      "review_note": "The cache is wired through an interface the call graph does not follow.",
-      "unresolved": null,
-      "evidence": [
-        {
-          "site": "internal/cache/client.go:12",
-          "node_id": "internal_cache_client_go_get",
-          "outcome": "no_path",
-          "path": null,
-          "structural_hint": "CreateOrder() --uses--> Cache (interface) --implements--> RedisCache.Get()"
-        }
-      ],
-      "covered_by": []
-    },
-    {
       "journey_id": "J2",
       "dependency_id": "service:postgres-primary",
       "status": "unresolved",
@@ -86,7 +104,7 @@
       "evidence": [
         {
           "site": "internal/db/pool.go:41",
-          "node_id": null,
+          "node_id": "internal_db_pool_go_newpool",
           "outcome": "unresolved",
           "path": null,
           "structural_hint": null
@@ -97,8 +115,12 @@
   ],
   "assumptions": [
     {
-      "claim": "The call-only graph covers the request path.",
-      "why_unconfirmed": "Dynamic dispatch and queue consumers are not edges in the graph."
+      "claim": "A journey that reaches a dependency only through another component over the network is reported not_reached.",
+      "why_unconfirmed": "The graph holds static call relations inside the scanned code only; calls that cross a process or network boundary are not edges in it."
+    },
+    {
+      "claim": "Journey J1 (Create an order) does not reach: package:pgx-v5-5.5.0.",
+      "why_unconfirmed": "No call path was found, which is not proof: the graph does not follow dynamic dispatch, dependency injection, framework routing, or module-level clients, and no reviewer has corroborated it by reading the code."
     }
   ],
   "statistics": {
@@ -109,14 +131,14 @@
     },
     "sites": {
       "total": 3,
-      "resolved": 2,
-      "unresolved": 1,
+      "resolved": 3,
+      "unresolved": 0,
       "skipped_non_code": 0
     },
     "links": {
-      "total": 3,
+      "total": 4,
       "reachable": 1,
-      "not_reached": 1,
+      "not_reached": 2,
       "unresolved": 1
     }
   }
