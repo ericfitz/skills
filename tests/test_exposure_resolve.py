@@ -403,3 +403,18 @@ def test_force_rerun_is_byte_identical(repo, inputs, run_dir):
     first = {n: (run_dir / n).read_bytes() for n in names}
     assert cli(args_for(repo, inputs, run_dir, "--force")) == 0
     assert {n: (run_dir / n).read_bytes() for n in names} == first
+
+
+def test_failed_force_rerun_after_the_build_leaves_no_stale_resolution(repo, inputs, run_dir):
+    assert cli(args_for(repo, inputs, run_dir)) == 0
+    path = run_dir / "exposure.resolution.json"
+    assert path.exists()
+
+    def broken(root, out_dir, run=None):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "graph.json").write_text("{}", encoding="utf-8")  # built, but not a graphify graph
+        return out_dir / "graph.json"
+
+    assert cli(args_for(repo, inputs, run_dir, "--force"), build=broken) == 2
+    assert not path.exists()  # the old resolution must not sit beside the new graph.json
+    assert cli(args_for(repo, inputs, run_dir)) == 0  # and the next plain run needs no --force

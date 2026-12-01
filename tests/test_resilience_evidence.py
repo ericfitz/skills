@@ -244,6 +244,15 @@ class TestWorklist(unittest.TestCase):
             expected = ["journey:checkout"] if item["dependency_id"] == "service:postgres-primary" else []
             self.assertEqual(item["journeys"], expected, item["id"])
 
+    def test_stale_exposure_is_rejected_but_journey_ids_are_not_a_difference(self):
+        exposure = copy.deepcopy(self.synth)
+        exposure["health"][1]["conditions"][1]["required_for"].append("journey:checkout")
+        self.worklist(exposure=exposure)  # an enriched copy of this very synthesis is accepted
+        stale = copy.deepcopy(exposure)
+        stale["health"][0]["conditions"][0]["evidence"] = ["app/changed_after_enrich.py:1"]
+        with self.assertRaisesRegex(EvidenceError, "stale"):
+            self.worklist(exposure=stale)
+
     def test_output_is_deterministic(self):
         a = json.dumps(self.worklist(), sort_keys=True)
         b = json.dumps(self.worklist(), sort_keys=True)

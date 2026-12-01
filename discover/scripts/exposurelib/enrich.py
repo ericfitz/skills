@@ -95,3 +95,15 @@ def enrich(synthesis: dict, exposure: dict) -> dict:
         have = set(cond["required_for"])
         cond["required_for"] += sorted(f"journey:{j}" for j in wanted if f"journey:{j}" not in have)
     return out
+
+
+def delivered(enriched: dict, exposure: dict) -> bool:
+    """True when some condition carries a journey:<id> for a reachable link to its dependency (new or already there)."""
+    reachable = _reachable(exposure)
+    for anchor, cond in _conditions(enriched):
+        for dep, journeys in reachable.items():
+            if dep in (anchor, cond.get("subject_id")) and any(
+                f"journey:{j}" in cond["required_for"] for j in journeys
+            ):
+                return True
+    return False

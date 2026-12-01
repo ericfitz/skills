@@ -12,6 +12,8 @@ from pathlib import Path
 
 from validate import CONTRACTS, validate
 
+from depscanlib.source import SOURCE_LANGUAGES
+
 from .codegraph import CodeGraph
 from .pathquery import PathResult
 
@@ -294,6 +296,24 @@ def _site_stats(dependencies: list[dict]) -> dict:
     return counts
 
 
+def _unchecked(evidence: dict) -> bool:
+    """A site no query could settle: its node failed the path query, or it is a source file with no node.
+
+    A site in a non-source file (a compose file, a manifest) is never graph-coverable, so it does not count.
+    """
+    if evidence["outcome"] != "unresolved":
+        return False
+    if evidence["node_id"] is not None:
+        return True
+    name = evidence["site"].rsplit(":", 1)[0].rsplit("/", 1)[-1]
+    return name[name.rfind(".") :].lower() in SOURCE_LANGUAGES if "." in name else False
+
+
+def _settled(link: dict) -> bool:
+    """A corroborated review settles a not_reached link only when no source site was left unchecked."""
+    return link["review"] == "corroborated" and not any(_unchecked(e) for e in link["evidence"])
+
+
 def _assumptions(contract: dict) -> list[dict]:
     out = [
         {
@@ -314,7 +334,7 @@ def _assumptions(contract: dict) -> list[dict]:
         deps = sorted(
             link["dependency_id"]
             for link in contract["links"]
-            if link["journey_id"] == jid and link["status"] == "not_reached" and link["review"] != "corroborated"
+            if link["journey_id"] == jid and link["status"] == "not_reached" and not _settled(link)
         )
         if deps:
             out.append(

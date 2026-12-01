@@ -23,7 +23,7 @@
 - Scripts are stdlib-only with the `uv run --script` header used by `discover/scripts/depgraph.py`, and fail with one `{"error": ...}` JSON object on stderr and exit 2 (`jsonargs.JsonErrorParser`).
 - Graph node ids are never constructed. They are looked up in `graph.json` by `source_file`, `source_location` and `label`.
 - Tests must pass with no `graphify` binary (CI has none): logic is tested against the recorded fixture graph with an injected path runner; tests that need the binary use `@unittest.skipUnless(shutil.which("graphify"), ...)` or `pytest.mark.skipif`.
-- Work on branch `feat/54-journey-exposure`. No pull request, no merge, no push; the final task reports and waits.
+- Work on branch `feat/54-exposure`. No pull request, no merge, no push; the final task reports and waits.
 - The five CI checks (run from the repo root; every task runs them before its commit and shows each tail):
   `uv run ruff check .` / `uv run ruff format --check .` / `uv run pytest -q` / `uv run scripts/gen_codex_manifests.py --check` / `bash scripts/verify-marketplace.sh`
 - Shell and tools: the Bash tool runs zsh (unquoted `$VAR` is not word-split; a bare word starting with `=` is a command path). Python only via `uv run`; never `python`, `pip`, or a hand-activated venv. `ruff` is the only linter and formatter. Search with `rg` and always give an explicit path. Anything beyond a one-liner goes in a script file run with `bash` and `set -euo pipefail`. Any bash script must pass `shellcheck` (SC1091 is the expected note for sourced files). American English in code, comments and docs.

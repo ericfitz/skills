@@ -17,7 +17,13 @@ and absence is not evidence of non-exposure.
 
 **This skill is read-only against the target.** The code graph is built in the
 run dir and nothing is written into the target; the only files written are the
-run-dir files listed below, the contract, and the HTML report.
+run-dir files listed below (`graphify-out/graph.json`, `graph.calls.json`,
+`exposure.resolution.json`, `exposure.json`, `exposure.review.json`,
+`synthesis.exposure.json`), the HTML report, and the `cache/last_query_stamp`
+files that `graphify path` and `graphify explain` write beside whichever graph
+file they are given (`<run_dir>/graphify-out/cache/` and a temporary directory).
+Overlapping runs in one run dir are not supported: the run dir is keyed by
+repository, so run one exposure session per repository at a time.
 
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/exposure.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/exposure.example.json`
@@ -81,11 +87,14 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
    - A site with a null `node_id` and reason `file_not_in_graph` may be
      resolved the same way (`node_id`, `resolved_by: "llm"`). Sites left null
      keep their `reason`, which must stay one of `not_code`, `malformed`,
-     `file_not_in_graph`. Sites carry no `candidates`. Read
-     `<run_dir>/graphify-out/graph.json` (each node has `nodes[].id`,
-     `label` and `source_file`), list the nodes whose `source_file` matches
-     the site's file, run `graphify explain "<node id>" --graph
-     <run_dir>/graphify-out/graph.json` on those, and read the cited code
+     `file_not_in_graph`. Sites carry no `candidates`. By
+     definition a `file_not_in_graph` site usually has no node whose
+     `source_file` equals its file, so most such sites stay null: leave them
+     null unless a node plainly matches (for example, only the path form
+     differs). Do not read all of `graph.json`; search it with `rg` or `jq`
+     (each node has `nodes[].id`, `label` and `source_file`) for the site's
+     file name, run `graphify explain "<node id>" --graph
+     <run_dir>/graphify-out/graph.json` on any match, and read the cited code
      around the site's line before choosing one.
    - Never guess, and never point an entry at a function that registers many
      handlers; leave it null instead. Change no other field.
