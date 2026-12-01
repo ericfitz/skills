@@ -16,6 +16,7 @@ from depscanlib.report import build_scan
 from repobuilder import build_repo
 from resiliencelib.evidence import (
     SWEEP_FILES_PER_DEPENDENCY,
+    PLATFORM_KINDS,
     SWEEP_FILES_TOTAL,
     EvidenceError,
     build_worklist,
@@ -355,6 +356,72 @@ class TestCli(unittest.TestCase):
 
     def test_malformed_synthesis_exits_2(self):
         self.assert_error(self.run_cli({"target": self.synth["target"]}), "synthesis")
+
+
+class TestUnrecognizedEnums(unittest.TestCase):
+    """Issue 130, Finding 17: an unrecognized lifecycle or platform kind is rejected, not silently excluded."""
+
+    APPLICABLE = ("cpu", "memory", "disk", "gpu", "cloud-service")
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root, self.synth, self.scan = _world(self._tmp.name)
+
+    def _platform(self, kind):
+        dep = {
+            "id": "platform:box",
+            "name": "box",
+            "lifecycle": "run",
+            "evidence": [],
+            "related_ids": [],
+            "resilience": {"timeout": None, "retry": None, "fallback": None, "health_check": None, "on_path": []},
+            "details": {"kind": kind, "declared_value": "2"},
+        }
+        self.synth["inventory"]["categories"]["platform"] = {"status": "discovered", "dependencies": [dep]}
+
+    def test_unrecognized_lifecycle_is_rejected(self):
+        _service(self.synth)["lifecycle"] = "runtime"
+        with self.assertRaisesRegex(EvidenceError, "lifecycle 'runtime'"):
+            build_worklist(self.synth, self.scan, MODES)
+
+    def test_unrecognized_platform_kind_is_rejected(self):
+        self._platform("bogus")
+        with self.assertRaisesRegex(EvidenceError, "details.kind 'bogus'"):
+            build_worklist(self.synth, self.scan, MODES)
+
+    def test_each_declared_platform_kind_is_accepted_and_counted(self):
+        for kind in PLATFORM_KINDS:
+            with self.subTest(kind):
+                self._platform(kind)
+                excluded = build_worklist(self.synth, self.scan, MODES)["coverage"]["excluded"]
+                self.assertEqual(excluded["not_applicable"], 0 if kind in self.APPLICABLE else 1)
+
+    def test_platform_kinds_equal_the_platform_schema_enum(self):
+        schema = json.loads((REPO / "discover/references/contracts/platform.schema.json").read_text())
+        found = []
+
+        def walk(node):
+            if isinstance(node, dict):
+                if node.get("enum") and "cpu" in node["enum"]:
+                    found.append(node["enum"])
+                for v in node.values():
+                    walk(v)
+            elif isinstance(node, list):
+                for v in node:
+                    walk(v)
+
+        walk(schema)
+        self.assertEqual([sorted(e) for e in found], [sorted(PLATFORM_KINDS)])
+
+    def test_cli_exits_2_on_an_unrecognized_lifecycle(self):
+        _service(self.synth)["lifecycle"] = "runtime"
+        sp, dp = Path(self._tmp.name) / "s.json", Path(self._tmp.name) / "d.json"
+        sp.write_text(json.dumps(self.synth))
+        dp.write_text(json.dumps(self.scan))
+        proc = subprocess.run([sys.executable, str(SCRIPT), str(sp), str(dp)], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("lifecycle", json.loads(proc.stderr)["error"])
 
 
 if __name__ == "__main__":

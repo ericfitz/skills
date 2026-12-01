@@ -13,6 +13,8 @@ from reportlib.html import e
 from reportlib.inputs import Artifact
 from reportlib.page import render_page
 
+from depscanlib.alarms import HEALTH_CHECK_FORMATS
+
 RESILIENCE_STYLE = r"""
 .status{display:inline-block;padding:.12rem .6rem;border-radius:20px;font-size:.8rem;font-weight:650;
 border:1px solid currentColor;background:var(--paper)}
@@ -54,10 +56,14 @@ def _banner(data: dict) -> str:
                 "that is not a finding that nothing needs fixing."
             )
     formats = coverage["alarm_formats"]
-    if formats:
-        items.append(f"Alarm formats scanned: {', '.join(formats)}. An alarm in any other format was not seen.")
+    alarm_formats = [f for f in formats if f not in HEALTH_CHECK_FORMATS]
+    check_formats = [f for f in formats if f in HEALTH_CHECK_FORMATS]
+    if alarm_formats:
+        items.append(f"Alarm formats scanned: {', '.join(alarm_formats)}. An alarm in any other format was not seen.")
     else:
-        items.append("No alarm definition in a scanned format was found. An alarm in any other format was not seen.")
+        items.append("The scan recorded no alarm format it understands. No alarm definition was seen.")
+    if check_formats:
+        items.append(f"Health-check formats scanned: {', '.join(check_formats)}. Any other health check was not seen.")
     unassessable = sum(f["status"] == "not_assessable" for f in scored)
     if unassessable:
         items.append(
@@ -249,14 +255,16 @@ def _coverage(data: dict) -> str:
     )
     skipped_html = f"<ul>{skipped}</ul>" if skipped else '<p class="muted">None.</p>'
     swept_html = f"<ul>{swept}</ul>" if swept else '<p class="muted">No dependency swept.</p>'
-    formats = e(", ".join(c["alarm_formats"]) or "none")
+    alarm_formats = e(", ".join(f for f in c["alarm_formats"] if f not in HEALTH_CHECK_FORMATS) or "none")
+    check_formats = e(", ".join(f for f in c["alarm_formats"] if f in HEALTH_CHECK_FORMATS) or "none")
     limits = f"{c['sweep']['per_dependency_limit']} per dependency, {c['sweep']['total_limit']} total"
     return (
         '<div class="table-wrap"><table><caption>Inventory categories</caption><thead><tr>'
         "<th>Category</th><th>Status</th><th>Confidence</th></tr></thead>"
         f"<tbody>{categories}</tbody></table></div>"
         f"<h3>Skipped languages</h3>{skipped_html}"
-        f"<h3>Alarm formats scanned</h3><p>{formats}</p>"
+        f"<h3>Alarm formats scanned</h3><p>{alarm_formats}</p>"
+        f"<h3>Health-check formats scanned</h3><p>{check_formats}</p>"
         f"<h3>Sweep (limits {limits})</h3>{swept_html}"
     )
 

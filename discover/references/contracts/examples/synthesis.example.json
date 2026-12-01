@@ -67,7 +67,7 @@
         "assumptions": [
           {
             "claim": "no outbound endpoint is declared in the Rust sources",
-            "why_unconfirmed": "the shared scan skipped 3 rust files for env_refs and resilience_calls (coverage.skipped), so its confidence is partial"
+            "why_unconfirmed": "the shared scan skipped 1 rust file for env_refs and resilience_calls (coverage.skipped), so its confidence is partial"
           }
         ]
       },

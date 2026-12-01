@@ -10,10 +10,10 @@ Usage:
 
 The default output is resilience.html beside the input. Exit 0 on success, 2
 when the input is unreadable or fails the resilience schema or the output
-destination is unsafe; an existing output is then left untouched.
+destination is unsafe; an existing output is then left untouched. A failure
+prints one {"error": ...} JSON object on stderr.
 """
 
-import argparse
 import json
 import sys
 import webbrowser
@@ -23,12 +23,13 @@ from profile_report import _destination, write_report
 from reportlib.inputs import ReportInputError, read_artifact
 from validate import CONTRACTS, validate
 
+from jsonargs import JsonErrorParser
 from resiliencelib.modes import load_modes
 from resiliencelib.render import render_resilience
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = JsonErrorParser(prog="resilience_report.py", description=__doc__.splitlines()[0])
     parser.add_argument("contract", type=Path, help="resilience contract JSON")
     parser.add_argument("--out", type=Path, help="HTML destination (default: resilience.html beside the input)")
     parser.add_argument("--title", help="report title")
@@ -46,7 +47,8 @@ def main(argv: list[str] | None = None) -> int:
         html = render_resilience(artifact, load_modes(), args.title)
         write_report(output, html, [source])
     except (OSError, ValueError, RuntimeError) as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        json.dump({"error": str(exc)}, sys.stderr)
+        sys.stderr.write("\n")
         return 2
     print(f"Report saved: {output}")
     if not args.open:

@@ -452,6 +452,10 @@ class TestFixWave(Base):
         handling.update(kind="log", evidence="tests/test_pool.go:5", source="scan")
         self.assert_rule(self.w.check(), "scan-source", "tests/test_pool.go:5")
         record["path_class"] = "first-party"
+        self.assert_rule(self.w.check(), "scan-source", "did not correlate")
+        self.w.contract["assumptions"].append(
+            {"claim": "the helper wraps it", "why_unconfirmed": "not traced", "finding_ids": [f"{PG}/unavailable"]}
+        )
         self.assertEqual(self.w.check(), [])
 
 
@@ -585,6 +589,67 @@ class TestCli(unittest.TestCase):
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertIn("schema", proc.stdout)
         self.assertNotIn("Traceback", proc.stderr)
+
+
+class TestIssue130(Base):
+    """Checker hardening from issue 130: Findings 10, 14, 15 and 16."""
+
+    def test_header_must_match_the_worklist(self):
+        for key, bad in (
+            ("target", "/somewhere/else"),
+            ("ref", {"name": "main", "commit": "deadbeef"}),
+            ("contract_version", "9.9.9"),
+        ):
+            with self.subTest(key):
+                good = self.w.contract.get(key)
+                self.w.contract[key] = bad
+                self.assert_rule(self.w.check(), "header", key)
+                self.w.contract[key] = good
+        self.assertEqual(self.w.check(), [])
+
+    def test_a_proposed_finding_id_may_not_be_a_worklist_item_id(self):
+        proposed = self.w.finding(f"{PG}/replica_lag")
+        proposed["id"] = f"{PG}/unavailable"
+        self.assert_has_rule(self.w.check(), "completeness", f"{PG}/unavailable: completeness: duplicate")
+
+    def test_proposed_finding_ids_must_be_unique(self):
+        self.w.contract["findings"].append(copy.deepcopy(self.w.finding(f"{PG}/replica_lag")))
+        self.assert_rule(self.w.check(), "completeness", f"{PG}/replica_lag")
+
+    def test_new_file_with_a_line_is_rejected(self):
+        where = self.w.finding(f"{NET}/unreachable")["remediation"][0]["where"]
+        self.assertTrue(where["new_file"])
+        where["line"] = 999999
+        self.assert_rule(self.w.check(), "citation", "new_file is true, so line must be null")
+
+    def test_scan_citation_must_match_the_record_kind(self):
+        handling = self.w.finding(f"{PG}/low_throughput")["handling"][0]
+        self.assertEqual((handling["kind"], handling["evidence"]), ("metric", "internal/db/pool.go:20"))
+        handling["kind"] = "log"
+        self.assert_rule(self.w.check(), "scan-source", "matches no log scan record")
+
+    def _uncorrelated_record(self):
+        (self.w.root / "internal" / "other.go").write_text("package db\n" * 10, encoding="utf-8")
+        self.w.scan["findings"]["instrumentation_calls"].append(
+            {
+                "kind": "metric",
+                "call": "m.Inc",
+                "file": "internal/other.go",
+                "line": 3,
+                "path_class": "first-party",
+            }
+        )
+        finding = self.w.finding(f"{PG}/error_response")
+        finding["handling"].append({"kind": "metric", "evidence": "internal/other.go:3", "source": "scan"})
+        return finding
+
+    def test_uncorrelated_scan_record_needs_an_assumption(self):
+        finding = self._uncorrelated_record()
+        self.assert_rule(self.w.check(), "scan-source", "did not correlate")
+        self.w.contract["assumptions"].append(
+            {"claim": "other.go wraps the pool", "why_unconfirmed": "import not traced", "finding_ids": [finding["id"]]}
+        )
+        self.assertEqual(self.w.check(), [])
 
 
 if __name__ == "__main__":

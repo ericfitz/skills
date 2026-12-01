@@ -19,6 +19,7 @@ from resiliencelib.modes import SCAN_KINDS
 
 SCHEMA_PATH = validate.CONTRACTS / "resilience.schema.json"
 LINE_RE = re.compile(r"(.*):(-?[0-9]{1,9})")
+CONTRACT_VERSION = "1.0.0"
 
 
 def _path_problem(scan_root: Path, rel: str) -> str | None:
@@ -80,7 +81,11 @@ def _where_problem(scan_root: Path, where: dict) -> str | None:
         return f"{rel!r}: {problem}"
     exists = (Path(scan_root) / rel).exists() or (Path(scan_root) / rel).is_symlink()
     if where["new_file"]:
-        return f"{rel!r}: new_file is true but the path exists" if exists else None
+        if exists:
+            return f"{rel!r}: new_file is true but the path exists"
+        if where["line"] is not None:
+            return f"{rel!r}: new_file is true, so line must be null, got {where['line']}"
+        return None
     if _file_problem(scan_root, rel):
         return f"{rel!r}: new_file is false but the path is not an existing file"
     line = where["line"]
@@ -105,6 +110,9 @@ def _completeness(findings, items, errors):
     seen, dupes = set(), set()
     for i in ids:
         (dupes if i in seen else seen).add(i)
+    proposed_ids = [f["id"] for f in findings if f["proposed"]]
+    for i in sorted({i for i in proposed_ids if proposed_ids.count(i) > 1 or i in items}):
+        errors.append(f"{i}: completeness: duplicate finding id; a proposed finding needs an id of its own")
     for i in sorted(set(items) - seen):
         errors.append(f"{i}: completeness: no finding for this worklist item")
     for i in sorted(seen - set(items)):
@@ -191,15 +199,22 @@ def _citations(f, scan_root, errors):
 
 
 def _scan_index(scan):
+    """{scan key: {(file, line): {record kinds}}} over first-party records."""
     index = {}
     for key in SCAN_KINDS:
-        index[key] = {
-            (r["file"], r["line"]) for r in scan["findings"].get(key, []) if r.get("path_class") == "first-party"
-        }
+        records: dict[tuple, set] = {}
+        for r in scan["findings"].get(key, []):
+            if r.get("path_class") == "first-party":
+                records.setdefault((r["file"], r["line"]), set()).add(r.get("kind"))
+        index[key] = records
     return index
 
 
-def _sources(f, index, assumed, errors):
+def _sources(f, index, assumed, correlated, errors):
+    """`correlated` is {(file, line, kind)}: the records the worklist tied to this finding's dependency.
+
+    None when the finding names no worklist dependency; completeness already rejects it then.
+    """
     fid = f["id"]
     for h in f["handling"]:
         if h["source"] != "scan":
@@ -208,8 +223,13 @@ def _sources(f, index, assumed, errors):
         file, line = _split(h["evidence"])
         if not keys:
             errors.append(f"{fid}: scan-source: kind {h['kind']!r} has no scan record kind; it cannot be source scan")
-        elif not any((file, line) in index[k] for k in keys):
-            errors.append(f"{fid}: scan-source: {h['evidence']!r} matches no {'/'.join(keys)} scan record")
+        elif not any(h["kind"] in index[k].get((file, line), ()) for k in keys):
+            errors.append(f"{fid}: scan-source: {h['evidence']!r} matches no {h['kind']} scan record")
+        elif correlated is not None and (file, line, h["kind"]) not in correlated and fid not in assumed:
+            errors.append(
+                f"{fid}: scan-source: {h['evidence']!r} is a scan record the worklist did not correlate to this "
+                "dependency; cite it only with an assumption naming the finding id that says what links it"
+            )
     if any(h["source"] == "llm" for h in f["handling"]):
         if f["confidence"] != "low":
             errors.append(f"{fid}: llm-source: a finding with llm handling must have confidence low")
@@ -217,6 +237,14 @@ def _sources(f, index, assumed, errors):
             errors.append(
                 f"{fid}: llm-source: a finding with llm handling must be named in an assumption's finding_ids"
             )
+
+
+def _header(contract, worklist, errors):
+    if contract["contract_version"] != CONTRACT_VERSION:
+        errors.append(f"$: header: contract_version {contract['contract_version']!r} must be {CONTRACT_VERSION!r}")
+    for key in ("target", "ref"):
+        if contract.get(key) != worklist[key]:
+            errors.append(f"$: header: {key} {contract.get(key)!r} differs from the worklist's {worklist[key]!r}")
 
 
 def _coverage(contract, worklist, scan_root, errors):
@@ -275,6 +303,7 @@ def check_contract(contract: dict, worklist: dict, scan: dict, scan_root: Path, 
     findings = contract["findings"]
     swept_files = {e["dependency_id"]: e["files"] for e in contract["coverage"]["sweep"]["swept"]}
 
+    _header(contract, worklist, errors)
     _completeness(findings, items, errors)
     for f in findings:
         item = None if f["proposed"] else items.get(f["id"])
@@ -294,7 +323,9 @@ def check_contract(contract: dict, worklist: dict, scan: dict, scan_root: Path, 
             if item["needs_sweep"] and not swept_files.get(item["dependency_id"]):
                 _needs_low_confidence_gap(f, item, "the sweep read zero files for this dependency", assumed, errors)
         _citations(f, scan_root, errors)
-        _sources(f, index, assumed, errors)
+        pool = [item] if item else siblings
+        correlated = {(r["file"], r["line"], r["kind"]) for i in pool for r in i["scanned"]} if pool else None
+        _sources(f, index, assumed, correlated, errors)
         want_journeys = item["journeys"] if item else (siblings[0]["journeys"] if siblings else [])
         if sorted(f.get("journeys", [])) != sorted(want_journeys):
             errors.append(f"{f['id']}: journeys: differ from the worklist's {want_journeys!r}")

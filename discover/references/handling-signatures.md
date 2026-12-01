@@ -76,3 +76,21 @@ is one function registered in `ALARM_FORMATS` plus a row here.
 | `terraform` | `resource "<type>" "<name>"` in a `.tf` file (`files.iac`) where `<type>` is one of `aws_cloudwatch_metric_alarm`, `aws_cloudwatch_composite_alarm`, `google_monitoring_alert_policy`, `azurerm_monitor_metric_alert`, `datadog_monitor`, `grafana_rule_group` | `kind: alarm`, `resource_type`, `name`, `file`, `line` |
 | `prometheus-rule` | each `- alert: <Name>` line in a Kubernetes document of kind `PrometheusRule` (`files.k8s`) | `kind: alarm`, `resource` (the object's `metadata.name` or null), `name`, `file`, `line` |
 | `compose-healthcheck` | a `healthcheck:` key under a compose service, skipped when the block sets `disable: true` | `kind: health_check`, `component`, `file`, `line`, `block_start`, `block_end` |
+
+`coverage.alarm_formats` is the same list for every scan: it names the formats
+the scan looks for, not formats in which a definition was found.
+
+### Compose scan limits
+
+The compose scan is line-based and matches only a service declared as a
+two-space-indented, unquoted name directly under a top-level `services:` key,
+and a bare `healthcheck:` key on a line of its own. It records nothing for:
+
+- a compose file indented by anything other than two spaces (for example four);
+- a quoted service name (`"db":` or `'db':`);
+- an inline `healthcheck: {...}` mapping.
+
+Each gives zero records while `compose-healthcheck` still appears in
+`coverage.alarm_formats`. The miss is on the safe side: no record means no floor
+evidence, so the sweep reads the file. Treat an absent record as unconfirmed,
+never as proof that no health check exists.

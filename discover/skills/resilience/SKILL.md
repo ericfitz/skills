@@ -96,12 +96,13 @@ exposed).
 
 8. Copy `inputs` and `coverage` from the worklist. Each finding copies
    `id` (the worklist item id), `dependency_id`, `dependency_name`,
-   `category` and `failure_mode` from its worklist item, and `requirement.source`
-   and `requirement.conditions` too. `requirement.description` is required by
+   `category`, `failure_mode` and `journeys` from its worklist item, and
+   `requirement.source` and `requirement.conditions` too. `requirement.description` is required by
    the schema and is not in the worklist: write it from the item's
    `requirement.baseline` (or from the condition text when the source is
-   `condition`). Never copy `baseline` itself; it is not a schema key. The top level also needs `contract_version`,
-   `target` and `ref` (the worklist's `target` and `ref`). Write
+   `condition`). Never copy `baseline` itself; it is not a schema key. The top level also needs `contract_version`
+   (`1.0.0`), and `target` and `ref` (the worklist's `target` and `ref`; the
+   checker rejects any other value). Write
    `<run_dir>/resilience.json`, and run
    `resilience_check.py <resilience.json> <synthesis> <run_dir>/depscan.json [--exposure <file>]`.
    Fix the document until it exits 0. Never change a status only to satisfy

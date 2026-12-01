@@ -18,6 +18,8 @@ SWEEP_FILES_TOTAL = 200
 SOURCE_KEYS = ("resilience_calls", "instrumentation_calls", "fallback_calls")
 REQUIRED_FINDINGS = (*SOURCE_KEYS, "alarm_defs", "health_checks")
 CATEGORY_STATUSES = ("discovered", "not-applicable", "failed", "not-run")
+LIFECYCLES = ("build", "run")
+PLATFORM_KINDS = ("cpu", "memory", "disk", "gpu", "arch", "os", "runtime-version", "cloud-service")
 MIN_NAME_SLUG = 3
 LINE_RE = re.compile(r"(.*):([0-9]{1,9})")
 STALE = "the scan index predates the resilience scans (missing {what}); re-run depscan.py to rebuild it"
@@ -207,12 +209,20 @@ def build_worklist(synthesis: dict, scan: dict, modes: list[dict], exposure: dic
         if cat["status"] != "discovered":
             continue
         for dep in cat.get("dependencies", []):
+            if dep["lifecycle"] not in LIFECYCLES:
+                raise EvidenceError(f"{dep['id']}: lifecycle {dep['lifecycle']!r} is not one of {list(LIFECYCLES)}")
             if category == "package":
                 coverage["excluded"]["package"] += 1
                 continue
             if dep["lifecycle"] != "run":
                 coverage["excluded"]["build"] += 1
                 continue
+            if category == "platform":
+                kind = (dep.get("details") or {}).get("kind")
+                if kind not in PLATFORM_KINDS:
+                    raise EvidenceError(
+                        f"{dep['id']}: platform details.kind {kind!r} is not one of {list(PLATFORM_KINDS)}"
+                    )
             applicable = applicable_modes(modes, category, dep.get("details") or {})
             if not applicable:
                 coverage["excluded"]["not_applicable"] += 1

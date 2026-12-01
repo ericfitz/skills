@@ -116,6 +116,36 @@ def test_banner_states_coverage_limits(data):
     assert "4 findings with low confidence" in text
 
 
+def test_banner_does_not_call_a_health_check_format_an_alarm_format(data):
+    items = [li.text for li in Document(render(data)).section("summary").all("li")]
+    alarms = next(t for t in items if t.startswith("Alarm formats scanned"))
+    checks = next(t for t in items if t.startswith("Health-check formats scanned"))
+    assert "compose-healthcheck" not in alarms
+    assert "prometheus-rule" in alarms
+    assert "compose-healthcheck" in checks
+
+
+def test_banner_with_no_alarm_format_does_not_claim_a_scan_found_none(data):
+    data["coverage"]["alarm_formats"] = []
+    text = Document(render(data)).section("summary").text
+    assert "no alarm format it understands" in text
+    assert "No alarm definition in a scanned format" not in text
+
+
+def test_a_failed_run_prints_one_json_error_on_stderr(cli, contract_file, tmp_path, capsys):
+    assert cli.main([str(tmp_path / "missing.json")]) == 2
+    err = capsys.readouterr().err
+    assert list(json.loads(err)) == ["error"]
+    assert err.count("\n") == 1
+
+
+def test_a_bad_flag_prints_one_json_error_on_stderr(cli, contract_file, capsys):
+    with pytest.raises(SystemExit) as raised:
+        cli.main([str(contract_file), "--bogus"])
+    assert raised.value.code == 2
+    assert list(json.loads(capsys.readouterr().err)) == ["error"]
+
+
 @pytest.mark.parametrize(
     ("count", "phrase"),
     [
@@ -284,9 +314,10 @@ def test_schema_invalid_input_exits_2_and_preserves_output(cli, data, contract_f
 
 def test_unreadable_and_non_json_inputs_exit_2(cli, contract_file, tmp_path, capsys):
     assert cli.main([str(tmp_path / "missing.json")]) == 2
+    assert "error" in json.loads(capsys.readouterr().err)
     contract_file.write_text("{", encoding="utf-8")
     assert cli.main([str(contract_file)]) == 2
-    assert "Error:" in capsys.readouterr().err
+    assert "error" in json.loads(capsys.readouterr().err)
     assert not (contract_file.parent / "resilience.html").exists()
 
 

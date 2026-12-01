@@ -1,14 +1,18 @@
 # tests/test_resilience_references.py
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
 from depscanlib.alarms import ALARM_FORMATS, HEALTH_CHECK_FORMATS, TERRAFORM_ALARM_TYPES
 from depscanlib.handling import FALLBACK_PATTERNS, INSTRUMENTATION_PATTERNS
+from depscanlib.report import build_scan
+from repobuilder import build_repo
 
 REFERENCES = Path(__file__).resolve().parents[1] / "discover" / "references"
 LANGUAGES = {"Go": "go", "Python": "python", "TypeScript / JavaScript": "js"}
@@ -131,6 +135,28 @@ class TestAlarmFormatsMatchCode(unittest.TestCase):
     def test_terraform_resource_types_equal_code(self):
         row = next(r for r in self.rows() if r[0].strip("`") == "terraform")
         self.assertEqual(sorted(re.findall(r"`([a-z_]+)`", row[1])), sorted(TERRAFORM_ALARM_TYPES))
+
+
+class TestComposeScanLimitsAreStated(unittest.TestCase):
+    """Issue 130, Finding 23: the compose scan's coverage limits are documented, and they are real."""
+
+    def test_limits_are_in_the_alarm_formats_section(self):
+        text = (REFERENCES / "handling-signatures.md").read_text(encoding="utf-8")
+        section = text.split("## Alarm and health-check formats", 1)[1]
+        for needle in ("two-space", "quoted service name", "inline", "absent record"):
+            self.assertIn(needle, section)
+
+    def test_the_stated_misses_are_what_the_scan_does(self):
+        cases = {
+            "four-space indent": "services:\n    db:\n        image: p\n        healthcheck:\n            test: x\n",
+            "quoted service name": 'services:\n  "db":\n    image: p\n    healthcheck:\n      test: x\n',
+            "inline healthcheck": "services:\n  db:\n    image: p\n    healthcheck: {test: x}\n",
+        }
+        for label, compose in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                scan = build_scan(build_repo(tmp, {"docker-compose.yml": compose}))
+                self.assertEqual(scan["findings"]["health_checks"], [])
+                self.assertIn("compose-healthcheck", scan["coverage"]["alarm_formats"])
 
 
 class TestRunningDiscovery(unittest.TestCase):
