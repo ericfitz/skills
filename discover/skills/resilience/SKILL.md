@@ -49,6 +49,9 @@ only fills each finding's `journeys[]`.
        mkdir -p <run_dir>/work/resilience
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_evidence.py <synthesis> <run_dir>/depscan.json [--exposure <file>] > <run_dir>/work/resilience/worklist.json
 
+   Check the exit code; on a failure the file can be empty or partial, so fix
+   the cause and re-run before judging `worklist.json`.
+
    It has one item per
    dependency and applicable failure mode, with the call-site `sites`, the
    correlated `scanned` records and a `floor_evidence` flag.
@@ -87,8 +90,11 @@ only fills each finding's `journeys[]`.
 
 8. Copy `inputs` and `coverage` from the worklist. Each finding copies
    `id` (the worklist item id), `dependency_id`, `dependency_name`,
-   `category`, `failure_mode` and `requirement` (`source` and `conditions`)
-   from its worklist item. The top level also needs `contract_version`,
+   `category` and `failure_mode` from its worklist item, and `requirement.source`
+   and `requirement.conditions` too. `requirement.description` is required by
+   the schema and is not in the worklist: write it from the item's
+   `requirement.baseline` (or from the condition text when the source is
+   `condition`). Never copy `baseline` itself; it is not a schema key. The top level also needs `contract_version`,
    `target` and `ref` (the worklist's `target` and `ref`). Write
    `<run_dir>/resilience.json`, and run
    `resilience_check.py <resilience.json> <synthesis> <run_dir>/depscan.json [--exposure <file>]`.

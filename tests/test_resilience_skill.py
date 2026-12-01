@@ -73,7 +73,10 @@ class TestSkillProse(unittest.TestCase):
         for phrase in (
             "`dependency_name`",
             "`failure_mode`",
-            "`requirement` (`source` and `conditions`)",
+            "`requirement.source` and `requirement.conditions`",
+            "`requirement.description` is required by the schema",
+            "never copy `baseline` itself",
+            "check the exit code",
             "`contract_version`",
             "`target`",
             "`ref`",
