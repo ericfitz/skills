@@ -655,3 +655,44 @@ def test_non_absolute_resolution_root_is_rejected(res_path, capsys):
     edit_resolution(res_path, lambda d: d.update(root="repo"))
     message = fails(capsys, ["link", str(res_path)])
     assert "'root' must be an absolute path" in message and "'repo'" in message
+
+
+# ---------------------------------------------------------------- #131 minors
+
+
+def _not_reached(c):
+    return next(x for x in c["links"] if x["status"] == "not_reached")
+
+
+def test_corroborated_review_does_not_settle_a_link_with_an_unchecked_site(linked):
+    from exposurelib.contract import apply_review, check_contract
+
+    c = copy.deepcopy(linked)
+    link = _not_reached(c)
+    dep, jid = link["dependency_id"], link["journey_id"]
+    link["evidence"].append(
+        {"site": "app/unchecked.py:9", "node_id": None, "outcome": "unresolved", "path": None, "structural_hint": None}
+    )
+    assert check_contract(c) == []  # one no_path site plus one never-queried site is still not_reached
+    review = {"reviews": [{"journey_id": jid, "dependency_id": dep, "review": "corroborated", "note": "read it"}]}
+    out = apply_review(c, review)
+    assert find(out, jid, dep)["review"] == "corroborated"
+    assert dep in (unreviewed_ids(out, jid) or "")  # still an assumption: a site was never queried
+    settled = apply_review(linked, review)  # control: with every site queried, the same review settles it
+    assert dep not in (unreviewed_ids(settled, jid) or "")
+
+
+def test_link_ignores_a_calls_graph_that_is_really_the_raw_graph(res_path, run_dir, exposure_path):
+    assert cli(["link", str(res_path)]) == 0
+    honest = load(exposure_path)
+    assert any(hint(honest, x["journey_id"], x["dependency_id"]) for x in honest["links"])  # raw graph connects more
+    edit_resolution(res_path, lambda d: d.update(calls_graph=d["graph"]))
+    assert cli(["link", str(res_path)]) == 0
+    assert load(exposure_path) == honest
+
+
+def test_review_error_names_the_review_file(linked, res_path, exposure_path, capsys):
+    review_file = res_path.parent / "bad.review.json"
+    write_review(review_file, [("J1", "service:postgres", "maybe", "n")])
+    err = fails(capsys, ["review", str(exposure_path), str(review_file)])
+    assert str(review_file) in err and str(exposure_path) in err

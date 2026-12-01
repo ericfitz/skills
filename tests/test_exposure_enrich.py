@@ -398,3 +398,26 @@ def test_warns_when_reachable_links_reach_no_condition(paths, capsys):
     synthesis.write_text(json.dumps(fixture_synthesis()), encoding="utf-8")
     assert cli(["enrich", str(exposure), str(synthesis)]) == 0
     assert capsys.readouterr().err == ""
+
+
+def test_no_spurious_warning_for_an_already_enriched_copy_under_another_name(tmp_path, paths, capsys):
+    exposure, synthesis = paths
+    assert cli(["enrich", str(exposure), str(synthesis)]) == 0
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    (other / "renamed.json").write_text((synthesis.parent / ENRICHED).read_text(encoding="utf-8"), encoding="utf-8")
+    capsys.readouterr()
+    assert cli(["enrich", str(exposure), str(other / "renamed.json")]) == 0
+    assert "warning" not in capsys.readouterr().err
+    assert load(other / ENRICHED) == load(synthesis.parent / ENRICHED)
+
+
+def test_warning_still_fires_when_no_condition_can_receive_a_journey(paths, capsys):
+    exposure, synthesis = paths
+    doc = load(synthesis)
+    for entry in doc["health"]:
+        entry["conditions"] = []
+    synthesis.write_text(json.dumps(doc), encoding="utf-8")
+    capsys.readouterr()
+    assert cli(["enrich", str(exposure), str(synthesis)]) == 0
+    assert "warning" in capsys.readouterr().err

@@ -29,6 +29,7 @@ Exit codes: 0 done; 2 any failure, reported as one {"error": ...} JSON object on
 
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 from exposurelib.codegraph import (
@@ -42,11 +43,12 @@ from exposurelib.codegraph import (
 from exposurelib.contract import (
     ContractError,
     ResolutionError,
+    ReviewError,
     apply_review,
     build_contract,
     validate_resolution,
 )
-from exposurelib.enrich import EnrichError, enrich
+from exposurelib.enrich import EnrichError, delivered, enrich
 from exposurelib.entrypoints import resolve_entry
 from exposurelib.journeys import JourneyInputError, load_journeys
 from exposurelib.jsonio import read_json, write_json_atomic
@@ -114,6 +116,8 @@ def resolve(args, build, version) -> int:
     sites = dependency_sites(synthesis)
     tool_version = version()
 
+    if out.exists():  # --force: drop the old resolution first, so a failure after the build cannot leave it
+        out.unlink()  # beside a new graph.json whose node ids it no longer matches (exit 2, nothing stale)
     run_dir.mkdir(parents=True, exist_ok=True)
     graph_json = build(root, run_dir / "graphify-out")
     calls_graph = write_calls_graph(graph_json, run_dir / "graph.calls.json")
@@ -191,7 +195,11 @@ def link(args, runner) -> int:
                 f"--out {out} (resolves to {real_out}) is inside the scan root {root}; it is never written"
             )
         resolution = {**resolution, "graph": str(paths["graph"]), "calls_graph": str(paths["calls_graph"])}
-        contract = build_contract(resolution, load_graph(paths["graph"]), runner)
+        with tempfile.TemporaryDirectory(prefix="exposure-calls-") as tmp:
+            # calls_graph in the resolution file is not trusted: queries run on a call-only copy derived from `graph`
+            derived = write_calls_graph(paths["graph"], Path(tmp) / "graph.calls.json")
+            resolution = {**resolution, "calls_graph": str(derived)}
+            contract = build_contract(resolution, load_graph(paths["graph"]), runner)
     except ResolutionError as exc:
         raise ExposureError(f"{res_path}: {exc}") from exc
     write_json_atomic(out, contract)
@@ -204,6 +212,8 @@ def review(args) -> int:
     contract, review_doc = read_json(path), read_json(Path(args.review))
     try:
         updated = apply_review(contract, review_doc)
+    except ReviewError as exc:  # a bad review file, or a review naming links the contract does not have
+        raise ExposureError(f"{path} / {args.review}: {exc}") from exc
     except ContractError as exc:
         raise ExposureError(f"{path}: {exc}") from exc
     write_json_atomic(path, updated)
@@ -232,7 +242,7 @@ def enrich_synthesis(args) -> int:
     except EnrichError as exc:
         files = {"exposure": exposure_path, "synthesis": synthesis_path}
         raise ExposureError(f"{files[exc.source]}: {exc}" if exc.source else str(exc)) from exc
-    if enriched == synthesis_doc and any(link["status"] == "reachable" for link in exposure_doc["links"]):
+    if any(link["status"] == "reachable" for link in exposure_doc["links"]) and not delivered(enriched, exposure_doc):
         sys.stderr.write(
             json.dumps({"warning": "reachable links exist but no condition in health[] received a journey id"}) + "\n"
         )

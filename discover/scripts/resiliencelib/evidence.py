@@ -6,6 +6,7 @@ records that correlate to it (decision B2) and the facts the skill needs to
 choose a status. Nothing here reads the target or judges handling.
 """
 
+import copy
 import re
 
 from depgraphlib.ids import slug
@@ -69,6 +70,16 @@ def _languages(sites: list[str]) -> dict:
     }
 
 
+def _without_journeys(doc: dict) -> dict:
+    """The document with the journey:<id> entries `exposure.py enrich` appends to required_for[] removed."""
+    out = copy.deepcopy(doc)
+    for entry in out.get("health") or []:
+        for cond in (entry.get("conditions") or []) if isinstance(entry, dict) else []:
+            if isinstance(cond, dict) and isinstance(cond.get("required_for"), list):
+                cond["required_for"] = [r for r in cond["required_for"] if not str(r).startswith("journey:")]
+    return out
+
+
 def _check_inputs(synthesis: dict, scan: dict, exposure: dict | None) -> None:
     try:
         categories = synthesis["inventory"]["categories"]
@@ -105,6 +116,11 @@ def _check_inputs(synthesis: dict, scan: dict, exposure: dict | None) -> None:
             )
         if not isinstance(exposure.get("health"), list):
             raise EvidenceError("exposure is not a synthesis document: missing 'health'")
+        if _without_journeys(exposure) != _without_journeys(synthesis):
+            raise EvidenceError(
+                "exposure is stale: it is not an enriched copy of this synthesis (synthesis was rerun or changed "
+                "after 'exposure.py enrich'); rerun enrich"
+            )
 
 
 def _correlate(dep: dict, sites: set[str], scan: dict, seen: set[int]) -> list[dict]:

@@ -135,7 +135,12 @@ def test_skill_points_site_resolution_at_graph_json_fields():
         "`nodes[].id`",
         "`label`",
         "`source_file`",
-        "whose `source_file` matches the site's file",
+        "usually has no node whose `source_file` equals its file",
+        "leave them null",
+        "search it with `rg` or `jq`",
+        "Overlapping runs in one run dir are not supported",
+        "`graph.calls.json`",
+        "`cache/last_query_stamp`",
     ):
         assert phrase in text, phrase
     assert "file's neighbors" not in text
