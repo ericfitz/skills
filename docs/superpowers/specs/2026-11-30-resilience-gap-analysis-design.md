@@ -107,20 +107,28 @@ config location), the action, and the **expected signal** as target state: kind
 library, cited to `file:line` (the stack hint **(Eric)**). Naming and style follow the
 cited conventions when present.
 
-**Failure-mode vocabulary (draft, pending Eric's review).** Eric asked to review the
-final vocabulary before the spec is final.
+**Failure-mode vocabulary (Eric approved).** A failure mode is what the dependent
+component observes, never the cause. Causes (wrong credential, expired validity window,
+dead service, blocked port, DNS failure) are ways to produce a symptom and belong to
+#51's injection methods, not to findings.
 
-| Category | Modes |
-|---|---|
-| service | `unavailable`, `slow`, `erroring` |
-| network | `unresolvable`, `unreachable`, `slow` |
-| config | `missing_or_invalid` |
-| security | `credential_invalid`, `permission_denied` |
-| platform | `resource_exhausted` |
-| package | none in v1: in-process libraries have no injectable failure; excluded |
+| Category | Mode | Observation |
+|---|---|---|
+| service | `unavailable` | transport works (handshake completes, or the port refuses) but no reply comes, or the service explicitly says it cannot serve (503, gRPC `UNAVAILABLE`, `Retry-After`, a maintenance page) |
+| service | `error_response` | any other error reply (500, 4xx, an error body); also an uninformative error where the client cannot tell it is an outage |
+| service, network | `slow` | reply later than the dependent tolerates |
+| network | `unreachable` | no response to packets at all (a DNS server that never answers is `unreachable` for that dependency) |
+| network | `unresolvable` | a name lookup returns no address |
+| security | `authentication_failed` | authentication did not succeed, for any reason |
+| security | `authorization_denied` | authenticated but not permitted |
+| platform | `insufficient_resource` | needed resource unavailable in sufficient amount (disk, memory, CPU, file handles) |
+| config | `config_missing` | required setting absent |
+| config | `config_invalid` | setting present but malformed or out of range |
+| package | none in v1 | in-process libraries have no injectable failure; excluded |
 
-Proposed extras (for example rate limiting, replica lag) use the same finding shape
-with `proposed: true`.
+Proposed extras (for example rate limiting, replica lag, TLS handshake failure) use
+the same finding shape with `proposed: true`. Terms follow the Cristian failure
+taxonomy (crash/omission, timing, response) and the SRE golden signals.
 
 **Report.** HTML with a summary by status, a per-dependency view with expandable
 `file:line` evidence, remediation items grouped for hand-off, and a banner for coverage
@@ -131,12 +139,14 @@ limits and sweep-sourced findings.
 - **What a finding requires.** Findings exist for every run-lifecycle, non-package
   dependency and each applicable failure mode, whether or not it has a `health[]`
   entry. When conditions exist they define the requirement (`bound` applies to
-  `slow`; `presence` to `unresolvable`, `unreachable` or `missing_or_invalid`;
+  `slow`; `presence` to `unresolvable`, `unreachable`, `config_missing` or
+  `config_invalid`;
   `upstream_health` to the upstream's modes). Where no condition covers a mode, a fixed
-  baseline applies: `slow` needs a bounded wait; `erroring` needs the error handled and
-  signaled; `unavailable`, `unreachable`, `unresolvable`, `credential_invalid`,
-  `permission_denied`, `missing_or_invalid` and `resource_exhausted` need a detection
-  signal. Each finding records `requirement.source: condition | baseline`. The
+  baseline applies: `slow` needs a bounded wait; `error_response` needs the error
+  handled and signaled; `unavailable`, `unreachable`, `unresolvable`,
+  `authentication_failed`, `authorization_denied`, `config_missing` and
+  `insufficient_resource` need a detection signal; `config_invalid` needs fail-fast
+  validation and a signal. Each finding records `requirement.source: condition | baseline`. The
   baseline lives in one reference table, shown to Eric with the vocabulary.
 - **Who sets status.** The LLM proposes status; the validator enforces a deterministic
   floor: `covered` needs at least one cited evidence item; `gap` is invalid when
