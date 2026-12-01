@@ -1,0 +1,580 @@
+import copy
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test-integration" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from chaos_fixtures import (
+    PROFILE,
+    add_dependency,
+    exposure_doc,
+    exposure_with,
+    finding,
+    irreversible_table,
+    resilience_doc,
+    synthesis_doc,
+)
+from chaoslib.cli import ChaosError
+from chaoslib.inputs import (
+    CATEGORIES,
+    CATEGORY_STATES,
+    CRITICALITIES,
+    HANDLING_KINDS,
+    LINK_STATUSES,
+    SIGNAL_KINDS,
+    STATUSES,
+    is_file_line,
+    read_exposure,
+    read_profile,
+    read_resilience,
+    read_synthesis,
+    require_same_analysis,
+)
+
+
+def _finding(result: dict, finding_id: str) -> dict:
+    return next(f for f in result["findings"] if f["id"] == finding_id)
+
+
+def test_constants_match_the_published_schemas():
+    schema = json.loads(
+        (Path(__file__).resolve().parents[1] / "discover/references/contracts/resilience.schema.json").read_text()
+    )
+    item = schema["properties"]["findings"]["items"]["properties"]
+    assert sorted(HANDLING_KINDS) == sorted(item["handling"]["items"]["properties"]["kind"]["enum"])
+    assert sorted(STATUSES) == sorted(item["status"]["enum"])
+    assert STATUSES == ("gap", "partial", "not_assessable", "covered")
+    assert CATEGORIES == ("config", "network", "platform", "security", "service")
+    assert SIGNAL_KINDS == ("metric", "alarm", "log", "behavior")
+    assert CRITICALITIES == ("critical", "high", "medium", "low")
+    assert LINK_STATUSES == ("reachable", "not_reached", "unresolved")
+    assert CATEGORY_STATES == ("discovered", "not-applicable", "failed", "not-run")
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ("internal/db/pool.go:20", True),
+        ("a:1", True),
+        ("pool.go", False),
+        ("pool.go:0", False),
+        ("pool.go:-3", False),
+        ("pool.go:x", False),
+        (":20", False),
+        ("a:b:7", True),
+        ("pool.go:", False),
+        (12, False),
+        (None, False),
+        (["a:1"], False),
+    ],
+)
+def test_is_file_line(value, expected):
+    assert is_file_line(value) is expected
+
+
+def test_reads_the_published_resilience_example():
+    result = read_resilience(resilience_doc())
+    assert len(result["findings"]) == 9
+    assert result["categories"] == {
+        "config": "not-run",
+        "network": "discovered",
+        "platform": "not-run",
+        "security": "not-run",
+        "service": "discovered",
+    }
+    assert result["target"] == "/abs/path/to/repo"
+    assert result["ref"] is None
+    assert result["contract_version"] == "1.0.0"
+    assert result["assumptions"][0]["finding_ids"] == ["network:postgres-5432/high_latency"]
+
+
+def test_remediation_signals_are_extracted():
+    found = _finding(read_resilience(resilience_doc()), "service:postgres-primary/error_response")
+    assert found["signals"][0]["kind"] == "metric"
+    assert found["signals"][0]["conventions"][0]["evidence"] == "internal/db/pool.go:20"
+    assert found["handling"][0] == {
+        "kind": "log",
+        "evidence": "internal/db/pool.go:47",
+        "description": None,
+    }
+
+
+def test_absent_category_reads_as_not_run():
+    doc = resilience_doc()
+    del doc["coverage"]["categories"]["network"]
+    assert read_resilience(doc)["categories"]["network"] == "not-run"
+
+
+def test_failed_category_is_kept_distinct_from_discovered():
+    doc = resilience_doc()
+    doc["coverage"]["categories"]["service"]["status"] = "failed"
+    assert read_resilience(doc)["categories"]["service"] == "failed"
+
+
+def test_reads_the_published_synthesis_example():
+    result = read_synthesis(synthesis_doc())
+    assert "package:pgx-v5-5.5.0" not in result["dependencies"]
+    postgres = result["dependencies"]["service:postgres-primary"]
+    assert postgres["descriptor"] == [
+        {"name": "kind", "value": "database"},
+        {"name": "protocol", "value": "postgres"},
+        {"name": "managed_by", "value": "compose"},
+        {"name": "config_key", "value": "DATABASE_URL"},
+    ]
+    assert postgres["category"] == "service"
+    assert postgres["evidence"] == ["docker-compose.yml:12", "internal/db/pool.go:41"]
+    assert "network:postgres-5432" in postgres["related_ids"]
+
+
+def test_config_default_never_leaves_the_reader():
+    doc = synthesis_doc()
+    add_dependency(
+        doc,
+        "config",
+        "config:database-url",
+        "DATABASE_URL",
+        ["x.py:1"],
+        details={"mechanism": "env", "key": "DATABASE_URL", "default": "SENTINEL-hunter2"},
+    )
+    result = read_synthesis(doc)
+    assert "SENTINEL" not in json.dumps(result)
+    assert result["dependencies"]["config:database-url"]["descriptor"] == [
+        {"name": "mechanism", "value": "env"},
+        {"name": "key", "value": "DATABASE_URL"},
+    ]
+
+
+def test_descriptor_omits_null_fields_and_splits_config_keys():
+    doc = synthesis_doc()
+    add_dependency(
+        doc,
+        "service",
+        "service:cache",
+        "cache",
+        ["a:1"],
+        details={"kind": "cache", "protocol": None, "config_keys": ["A", "B"], "client_library": "x"},
+    )
+    names = [(p["name"], p["value"]) for p in read_synthesis(doc)["dependencies"]["service:cache"]["descriptor"]]
+    assert names == [("kind", "cache"), ("config_key", "A"), ("config_key", "B")]
+
+
+def test_reads_the_published_exposure_example():
+    result = read_exposure(exposure_doc())
+    assert len(result["journeys"]) == 2
+    assert len(result["links"]) == 4
+    assert result["journey_source"] == "confirmed"
+    assert result["journeys"][0] == {"id": "J1", "name": "Create an order", "business_criticality": "critical"}
+    assert result["links"][2] == {
+        "journey_id": "J1",
+        "dependency_id": "service:postgres-primary",
+        "status": "reachable",
+    }
+
+
+def test_synthesis_exposure_passed_as_exposure_is_named():
+    with pytest.raises(ChaosError, match=r"synthesis\.exposure\.json") as caught:
+        read_exposure(synthesis_doc())
+    assert str(caught.value) == (
+        "exposure: this is a synthesis document; pass the exposure contract exposure.json, not synthesis.exposure.json"
+    )
+
+
+def test_profile_defaults_and_unknown_key():
+    assert read_profile({}) == {
+        "supplied": True,
+        "name": None,
+        "cloud": None,
+        "addressing": [],
+        "do_not_touch": [],
+    }
+    full = read_profile(copy.deepcopy(PROFILE))
+    assert full == {"supplied": True, **PROFILE}
+    with pytest.raises(ChaosError, match="password"):
+        read_profile({"password": "x"})
+
+
+def test_profile_do_not_touch_reason_may_be_absent():
+    result = read_profile({"do_not_touch": [{"resource": "db"}]})
+    assert result["do_not_touch"] == [{"resource": "db", "reason": None}]
+
+
+def test_same_analysis_accepts_the_examples_and_rejects_mismatches():
+    res, syn, exp = read_resilience(resilience_doc()), read_synthesis(synthesis_doc()), read_exposure(exposure_doc())
+    require_same_analysis(res, syn, exp)
+    require_same_analysis(res, syn, None)
+
+    other = dict(syn, target="/other/repo")
+    with pytest.raises(ChaosError, match=r"/abs/path/to/repo.*/other/repo|/other/repo.*/abs/path/to/repo"):
+        require_same_analysis(res, other, None)
+    with pytest.raises(ChaosError, match="/other/repo"):
+        require_same_analysis(res, syn, dict(exp, target="/other/repo"))
+
+    ref_main = {"name": "main", "commit": "abc"}
+    with pytest.raises(ChaosError, match="abc"):
+        require_same_analysis(res, dict(syn, ref=ref_main), None)
+    with pytest.raises(ChaosError, match="abc"):
+        require_same_analysis(dict(res, ref=ref_main), syn, None)
+    require_same_analysis(dict(res, ref=ref_main), dict(syn, ref=dict(ref_main)), None)
+    with pytest.raises(ChaosError, match=r"abc.*def|def.*abc"):
+        require_same_analysis(dict(res, ref=ref_main), dict(syn, ref={"name": "main", "commit": "def"}), None)
+    with pytest.raises(ChaosError, match="exposure"):
+        require_same_analysis(res, syn, dict(exp, ref=ref_main))
+
+
+def test_irreversible_table_fixture_has_an_irreversible_class():
+    table = irreversible_table()
+    assert table["classes"]["revoke_and_reissue_credential"]["reversible"] is False
+
+
+def _set_finding_id(finding_id):
+    def mutate(doc):
+        doc["findings"][0]["id"] = finding_id
+
+    return mutate
+
+
+def _mode_with_slash(doc):
+    doc["findings"][0]["failure_mode"] = "a/b"
+    doc["findings"][0]["id"] = f"{doc['findings'][0]['dependency_id']}/a/b"
+
+
+def _empty_mode(doc):
+    doc["findings"][0]["failure_mode"] = ""
+    doc["findings"][0]["id"] = f"{doc['findings'][0]['dependency_id']}/"
+
+
+def _covered_without_handling(doc):
+    doc["findings"][0]["handling"] = []
+
+
+def _bad_handling_evidence(doc):
+    doc["findings"][0]["handling"][0]["evidence"] = "pool.go"
+
+
+def _bad_convention_evidence(doc):
+    doc["findings"][1]["remediation"][0]["expected_signal"]["conventions"][0]["evidence"] = "pool.go"
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        _set_finding_id("x"),
+        _mode_with_slash,
+        _empty_mode,
+        _covered_without_handling,
+        _bad_handling_evidence,
+        _bad_convention_evidence,
+    ],
+    ids=[
+        "id-mismatch",
+        "mode-with-slash",
+        "empty-mode",
+        "covered-without-handling",
+        "handling-evidence",
+        "convention-evidence",
+    ],
+)
+def test_resilience_reader_enforces_the_producer_guarantees(mutate):
+    doc = resilience_doc()
+    mutate(doc)
+    target = doc["findings"][0] if doc["findings"][0]["id"] != "x" else None
+    finding_id = target["id"] if target else "x"
+    if mutate is _bad_convention_evidence:
+        finding_id = doc["findings"][1]["id"]
+    with pytest.raises(ChaosError) as caught:
+        read_resilience(doc)
+    assert repr(finding_id) in str(caught.value) or finding_id in str(caught.value)
+    assert str(caught.value).startswith("resilience: ")
+
+
+def test_a_covered_finding_with_handling_is_accepted():
+    doc = resilience_doc()
+    doc["findings"] = [finding("service:s", "unavailable", "covered", handling=[("health_check", "a.yml:3")])]
+    assert read_resilience(doc)["findings"][0]["status"] == "covered"
+
+
+def test_duplicate_finding_ids_are_rejected():
+    doc = resilience_doc()
+    doc["findings"].append(copy.deepcopy(doc["findings"][0]))
+    with pytest.raises(ChaosError, match="duplicate"):
+        read_resilience(doc)
+
+
+def test_proposed_finding_requires_a_reason():
+    doc = resilience_doc()
+    doc["findings"] = [finding("service:s", "unavailable", "gap", proposed=True)]
+    assert read_resilience(doc)["findings"][0]["proposed_reason"] == "unavailable applies to service:s"
+    del doc["findings"][0]["proposed_reason"]
+    with pytest.raises(ChaosError, match="proposed_reason"):
+        read_resilience(doc)
+
+
+def test_unknown_status_names_the_json_path():
+    doc = resilience_doc()
+    doc["findings"][2]["status"] = "broken"
+    with pytest.raises(ChaosError, match=r"\$\.findings\[2\]\.status"):
+        read_resilience(doc)
+
+
+def test_errors_never_echo_a_deeply_nested_value():
+    doc = resilience_doc()
+    nested: list = []
+    for _ in range(2000):
+        nested = [nested]
+    doc["findings"][0]["status"] = nested
+    with pytest.raises(ChaosError) as caught:
+        read_resilience(doc)
+    assert len(str(caught.value)) < 400
+
+
+def _delete(*keys):
+    def mutate(doc):
+        node = doc
+        for key in keys[:-1]:
+            node = node[key]
+        del node[keys[-1]]
+        return doc
+
+    return mutate
+
+
+def _set(*keys, value):
+    def mutate(doc):
+        node = doc
+        for key in keys[:-1]:
+            node = node[key]
+        node[keys[-1]] = value
+        return doc
+
+    return mutate
+
+
+def _first_synthesis_dep(doc):
+    return doc["inventory"]["categories"]["service"]["dependencies"][0]
+
+
+def _deep():
+    nested: list = []
+    for _ in range(2000):
+        nested = [nested]
+    return nested
+
+
+def _whole(value):
+    return lambda doc: value
+
+
+HOSTILE = [
+    # resilience
+    (read_resilience, resilience_doc, _delete("findings"), "res-key-missing"),
+    (read_resilience, resilience_doc, _delete("coverage"), "res-coverage-missing"),
+    (read_resilience, resilience_doc, _whole([]), "res-top-level-list"),
+    (read_resilience, resilience_doc, _set("findings", value={}), "res-findings-dict"),
+    (read_resilience, resilience_doc, _set("findings", 0, value="x"), "res-finding-string"),
+    (read_resilience, resilience_doc, _set("findings", 0, "status", value=7), "res-status-int"),
+    (read_resilience, resilience_doc, _set("findings", 0, "status", value="broken"), "res-status-unknown"),
+    (read_resilience, resilience_doc, _set("findings", 0, "category", value="package"), "res-category-package"),
+    (read_resilience, resilience_doc, _set("findings", 0, "confidence", value="medium"), "res-confidence"),
+    (read_resilience, resilience_doc, _set("findings", 0, "handling", value=None), "res-handling-none"),
+    (read_resilience, resilience_doc, _set("findings", 0, "handling", 0, "evidence", value=12), "res-evidence-int"),
+    (read_resilience, resilience_doc, _set("findings", 0, "handling", 0, "kind", value="magic"), "res-handling-kind"),
+    (
+        read_resilience,
+        resilience_doc,
+        _set("findings", 1, "remediation", 0, "expected_signal", "kind", value="trace"),
+        "res-signal-kind",
+    ),
+    (read_resilience, resilience_doc, _set("findings", 1, "remediation", value=None), "res-remediation-none"),
+    (
+        read_resilience,
+        resilience_doc,
+        _set("findings", 1, "remediation", 0, "expected_signal", value=[]),
+        "res-signal-list",
+    ),
+    (read_resilience, resilience_doc, _set("coverage", value=[]), "res-coverage-list"),
+    (read_resilience, resilience_doc, _set("coverage", "categories", value=[]), "res-categories-list"),
+    (
+        read_resilience,
+        resilience_doc,
+        _set("coverage", "categories", "service", "status", value="done"),
+        "res-category-state",
+    ),
+    (read_resilience, resilience_doc, _set("coverage", "categories", "service", value="discovered"), "res-state-str"),
+    (read_resilience, resilience_doc, _set("ref", value="main"), "res-ref-string"),
+    (read_resilience, resilience_doc, _set("ref", value={"name": "main"}), "res-ref-no-commit"),
+    (read_resilience, resilience_doc, _set("target", value="repo"), "res-target-relative"),
+    (read_resilience, resilience_doc, _set("target", value=5), "res-target-int"),
+    (read_resilience, resilience_doc, _set("findings", 0, "dependency_name", value=_deep()), "res-deep-field"),
+    (read_resilience, resilience_doc, _set("findings", 0, "dependency_name", value=5), "res-int-for-string"),
+    (read_resilience, resilience_doc, _set("findings", 0, "dependency_name", value=10**5000), "res-huge-int"),
+    (read_resilience, resilience_doc, _set("findings", 0, "id", value=""), "res-empty-id"),
+    (read_resilience, resilience_doc, _set("assumptions", value={}), "res-assumptions-dict"),
+    (read_resilience, resilience_doc, _set("assumptions", 0, "finding_ids", value="a"), "res-finding-ids-str"),
+    (read_resilience, resilience_doc, _set("contract_version", value=1), "res-version-int"),
+    # synthesis
+    (read_synthesis, synthesis_doc, _delete("inventory"), "syn-inventory-missing"),
+    (read_synthesis, synthesis_doc, _whole("x"), "syn-top-level-string"),
+    (read_synthesis, synthesis_doc, _set("inventory", "categories", value=[]), "syn-categories-list"),
+    (read_synthesis, synthesis_doc, _set("inventory", "categories", "bogus", value={}), "syn-category-unknown"),
+    (
+        read_synthesis,
+        synthesis_doc,
+        _set("inventory", "categories", "service", "dependencies", value={}),
+        "syn-deps-dict",
+    ),
+    (
+        read_synthesis,
+        synthesis_doc,
+        _set("inventory", "categories", "service", "dependencies", 0, "details", value=[]),
+        "syn-details-list",
+    ),
+    (
+        read_synthesis,
+        synthesis_doc,
+        _set("inventory", "categories", "service", "dependencies", 0, "details", "config_keys", value=[1]),
+        "syn-config-keys-int",
+    ),
+    (
+        read_synthesis,
+        synthesis_doc,
+        _set("inventory", "categories", "service", "dependencies", 0, "details", "kind", value=["x"]),
+        "syn-descriptor-list",
+    ),
+    (
+        read_synthesis,
+        synthesis_doc,
+        _set("inventory", "categories", "service", "dependencies", 0, "details", "protocol", value=_deep()),
+        "syn-descriptor-deep",
+    ),
+    (
+        read_synthesis,
+        synthesis_doc,
+        _set("inventory", "categories", "service", "dependencies", 0, "evidence", value="a:1"),
+        "syn-evidence-str",
+    ),
+    (
+        read_synthesis,
+        synthesis_doc,
+        _set("inventory", "categories", "service", "dependencies", 0, "id", value=""),
+        "syn-empty-id",
+    ),
+    (
+        read_synthesis,
+        synthesis_doc,
+        _set("inventory", "categories", "service", "dependencies", 0, "name", value=3),
+        "syn-name-int",
+    ),
+    (
+        read_synthesis,
+        synthesis_doc,
+        _set("inventory", "categories", "service", "dependencies", 0, "related_ids", value=[None]),
+        "syn-related-none",
+    ),
+    (read_synthesis, synthesis_doc, _set("ref", value="main"), "syn-ref-string"),
+    (read_synthesis, synthesis_doc, _set("target", value="repo"), "syn-target-relative"),
+    # exposure
+    (read_exposure, exposure_doc, _delete("links"), "exp-links-missing"),
+    (read_exposure, exposure_doc, _whole([]), "exp-top-level-list"),
+    (read_exposure, exposure_doc, _set("journeys", value=None), "exp-journeys-none"),
+    (read_exposure, exposure_doc, _set("journeys", 0, "business_criticality", value="urgent"), "exp-criticality"),
+    (read_exposure, exposure_doc, _set("journeys", 0, "id", value=""), "exp-journey-empty-id"),
+    (read_exposure, exposure_doc, _set("journeys", 0, "id", value=4), "exp-journey-id-int"),
+    (read_exposure, exposure_doc, _set("links", 0, "status", value="maybe"), "exp-link-status"),
+    (read_exposure, exposure_doc, _set("links", 0, "journey_id", value="J9"), "exp-link-unknown-journey"),
+    (read_exposure, exposure_doc, _set("links", 1, value="x"), "exp-link-string"),
+    (read_exposure, exposure_doc, _set("journey_source", value="guess"), "exp-journey-source"),
+    (read_exposure, exposure_doc, _set("ref", value="main"), "exp-ref-string"),
+    (read_exposure, exposure_doc, _set("target", value="repo"), "exp-target-relative"),
+    (read_exposure, exposure_doc, _set("links", 0, "dependency_id", value=_deep()), "exp-deep-field"),
+    # profile
+    (read_profile, lambda: copy.deepcopy(PROFILE), _set("addressing", value=[{"name": 1}]), "prof-addressing-name"),
+    (read_profile, lambda: copy.deepcopy(PROFILE), _set("addressing", 0, "extra", value="x"), "prof-addressing-key"),
+    (read_profile, lambda: copy.deepcopy(PROFILE), _set("addressing", value={}), "prof-addressing-dict"),
+    (read_profile, lambda: copy.deepcopy(PROFILE), _set("do_not_touch", 0, "reason", value=7), "prof-reason-int"),
+    (read_profile, lambda: copy.deepcopy(PROFILE), _set("do_not_touch", 0, value="x"), "prof-dnt-string"),
+    (read_profile, lambda: copy.deepcopy(PROFILE), _set("name", value=5), "prof-name-int"),
+    (read_profile, lambda: copy.deepcopy(PROFILE), _set("cloud", value=_deep()), "prof-cloud-deep"),
+    (read_profile, lambda: copy.deepcopy(PROFILE), _set("password", value="x"), "prof-unknown-key"),
+    (read_profile, dict, _whole([]), "prof-top-level-list"),
+    (read_profile, dict, _whole("x"), "prof-top-level-string"),
+]
+LABELS = {
+    read_resilience: "resilience: ",
+    read_synthesis: "synthesis: ",
+    read_exposure: "exposure: ",
+    read_profile: "profile: ",
+}
+
+
+@pytest.mark.parametrize(
+    "reader, factory, mutate",
+    [pytest.param(r, f, m, id=i) for r, f, m, i in HOSTILE],
+)
+def test_hostile_documents_raise_only_chaos_error(reader, factory, mutate):
+    doc = mutate(factory())
+    with pytest.raises(ChaosError) as caught:
+        reader(doc)
+    assert str(caught.value).startswith(LABELS[reader])
+
+
+def test_duplicate_journey_ids_and_links_are_rejected():
+    doc = exposure_with([("J1", "a", "high"), ("J1", "b", "low")], [("J1", "service:x", "reachable")])
+    with pytest.raises(ChaosError, match=r"duplicate journey id 'J1'"):
+        read_exposure(doc)
+    doc = exposure_with(
+        [("J1", "a", "high")],
+        [("J1", "service:x", "reachable"), ("J1", "service:x", "unresolved")],
+    )
+    with pytest.raises(ChaosError, match=r"duplicate link"):
+        read_exposure(doc)
+
+
+def test_readers_do_not_mutate_their_input():
+    for reader, factory in [
+        (read_resilience, resilience_doc),
+        (read_synthesis, synthesis_doc),
+        (read_exposure, exposure_doc),
+    ]:
+        doc = factory()
+        before = copy.deepcopy(doc)
+        reader(doc)
+        assert doc == before
+
+
+def test_every_constant_value_round_trips_through_the_readers():
+    for status in STATUSES:
+        doc = resilience_doc()
+        doc["findings"] = [finding("service:s", "unavailable", status, handling=[("log", "a.py:1")])]
+        assert read_resilience(doc)["findings"][0]["status"] == status
+    for kind in HANDLING_KINDS:
+        doc = resilience_doc()
+        doc["findings"] = [finding("service:s", "unavailable", "partial", handling=[(kind, "a.py:1")])]
+        assert read_resilience(doc)["findings"][0]["handling"][0]["kind"] == kind
+    for kind in SIGNAL_KINDS:
+        doc = resilience_doc()
+        doc["findings"] = [finding("service:s", "unavailable", "gap", signals=[(kind, "d")])]
+        assert read_resilience(doc)["findings"][0]["signals"][0]["kind"] == kind
+
+
+@pytest.mark.parametrize(
+    "reader, factory, label",
+    [
+        (read_resilience, resilience_doc, "resilience"),
+        (read_synthesis, synthesis_doc, "synthesis"),
+        (read_exposure, exposure_doc, "exposure"),
+        (read_profile, dict, "profile"),
+    ],
+)
+def test_an_unexpected_internal_error_still_surfaces_as_chaos_error(monkeypatch, reader, factory, label):
+    import chaoslib.inputs as inputs
+
+    def boom(self, *args, **kwargs):
+        raise RuntimeError("simulated reader bug")
+
+    monkeypatch.setattr(inputs._Reader, "obj", boom)
+    with pytest.raises(ChaosError, match=f"^{label}: .*RuntimeError"):
+        reader(factory())
