@@ -30,9 +30,13 @@ from jsonargs import JsonErrorParser
 
 
 def _outside_scan_root(output: Path, target: object) -> None:
+    if "://" in str(target):  # a URL names no directory, so there is no scan root to stay out of
+        return
     root = Path(str(target))
     if not root.is_absolute():
-        raise ReportInputError(f"target must be an absolute path to check the output against it, got {target!r}")
+        raise ReportInputError(
+            f"target must be an absolute path or a URL to check the output against it, got {target!r}"
+        )
     if inside(output, root):
         raise ReportInputError(f"{output}: output is inside the scan root {root}; the report never writes there")
 

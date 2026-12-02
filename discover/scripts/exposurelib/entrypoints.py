@@ -35,13 +35,13 @@ class LineCache:
     """Source lines by repo-relative file, each file read at most once; an unreadable file is remembered as None."""
 
     def __init__(self, root: Path) -> None:
-        self._root = Path(root)
+        self.root = Path(root)
         self._files: dict[str, list[str] | None] = {}
 
     def lines(self, file: str) -> list[str] | None:
         if file not in self._files:
             try:
-                self._files[file] = (self._root / file).read_text(encoding="utf-8", errors="replace").splitlines()
+                self._files[file] = (self.root / file).read_text(encoding="utf-8", errors="replace").splitlines()
             except OSError:
                 self._files[file] = None
         return self._files[file]
@@ -92,7 +92,10 @@ def _literal(entry_point: str) -> str:
 def resolve_entry(
     graph: CodeGraph, root: Path, entry_point: str, evidence: Sequence[str], cache: LineCache | None = None
 ) -> EntryResolution:
-    cache = cache or LineCache(root)
+    if cache is None:
+        cache = LineCache(root)
+    elif Path(root) != cache.root:
+        raise ValueError(f"cache reads {cache.root} but resolve_entry was given root {root}")
     if entry_point in graph.nodes:  # rule 1
         return EntryResolution(entry_point, "heuristic", None, ())
     found = _outcome(_rule_path(graph, entry_point))  # rule 2

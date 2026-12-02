@@ -348,7 +348,7 @@ BAD_GRAPHS = {
     "node_id_not_string": (_graph_with(lambda d: d["nodes"][0].update(id=5)), "is not a graphify graph: node"),
     "node_label_not_string": (
         _graph_with(lambda d: d["nodes"][0].update(label=["x"])),
-        "is not a graphify graph: node",
+        "'label' is not a string",
     ),
     "non_object_node": (_graph_with(lambda d: d["nodes"].append("loose")), "is not a graphify graph: node"),
     "non_object_link": (_graph_with(lambda d: d["links"].append(7)), "is not a graphify graph: link"),

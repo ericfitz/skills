@@ -32,7 +32,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from pathguard import inside
+from pathguard import inside, same_file
 
 from exposurelib.codegraph import (
     CALL_RELATIONS,
@@ -180,7 +180,7 @@ def resolve(args, build, version) -> int:
 def link(args, runner) -> int:
     res_path = Path(args.resolution)
     out = Path(args.out) if args.out else res_path.parent / "exposure.json"
-    if out.resolve() == res_path.resolve():
+    if same_file(out, res_path):
         raise ExposureError(f"--out {out} is the resolution file; it would be overwritten")
     resolution = read_json(res_path)
     try:
@@ -198,9 +198,8 @@ def link(args, runner) -> int:
                     f"{key} {paths[key]} named by the resolution file is missing "
                     "(a failed 'resolve --force' can delete it); rerun resolve"
                 )
-        real_out = out.resolve()
         for key, path in paths.items():
-            if real_out == path.resolve():
+            if same_file(out, path):
                 raise ExposureError(f"--out {out} is the {key} file the resolution points at; it would be overwritten")
         _refuse_inside(out, _scan_roots(resolution.get("root"), resolution.get("target")), "--out")
         resolution = {**resolution, "graph": str(paths["graph"]), "calls_graph": str(paths["calls_graph"])}
@@ -236,7 +235,7 @@ def enrich_synthesis(args) -> int:
         raise ExposureError(f"{synthesis_path} is already an enriched copy; pass the original synthesis file")
     out = synthesis_path.parent / ENRICHED_FILE
     for label, path in (("synthesis", synthesis_path), ("exposure", exposure_path)):
-        if out.resolve() == path.resolve():  # resolve() follows symlinks, so a planted link cannot redirect the write
+        if same_file(out, path):  # follows symlinks and hard links, so a planted link cannot redirect the write
             raise ExposureError(f"{out} is the {label} file; it would be overwritten")
     exposure_doc = read_json(exposure_path)
     synthesis_doc = _synthesis(synthesis_path)

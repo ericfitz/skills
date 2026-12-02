@@ -434,3 +434,13 @@ def test_enrich_refuses_a_case_variant_synthesis_dir(tmp_path, paths, capsys):
     moved.write_text(synthesis.read_text(encoding="utf-8"), encoding="utf-8")
     assert "inside the scan root" in fails(capsys, ["enrich", str(exposure), str(moved)])
     assert not (root / ENRICHED).exists()
+
+
+def test_enrich_refuses_a_hard_link_to_the_enriched_name_pointing_at_an_input(tmp_path, paths, capsys):
+    # the output name is fixed beside the synthesis; a hard link planted there to the exposure file must not be written
+    exposure, synthesis = paths
+    planted = synthesis.parent / ENRICHED
+    planted.hardlink_to(exposure)
+    before = exposure.read_bytes()
+    assert "would be overwritten" in fails(capsys, ["enrich", str(exposure), str(synthesis)])
+    assert exposure.read_bytes() == before

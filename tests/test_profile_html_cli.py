@@ -186,6 +186,14 @@ def test_failure_is_one_json_error_object(cli, tmp_path, capsys):
     assert len(lines) == 1 and list(json.loads(lines[0])) == ["error"]
 
 
+def test_load_profile_failure_is_one_json_error_object(cli, artifacts, capsys):
+    (artifacts / "docs.json").write_text("{", encoding="utf-8")
+    assert cli.main([str(artifacts)]) == 2
+    lines = capsys.readouterr().err.strip().splitlines()
+    assert len(lines) == 1 and list(json.loads(lines[0])) == ["error"]
+    assert "docs.json" in json.loads(lines[0])["error"]
+
+
 def test_usage_error_is_one_json_error_object(cli, capsys):
     with pytest.raises(SystemExit) as exc:
         cli.main(["--no-such-flag"])

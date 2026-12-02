@@ -28,6 +28,7 @@ from exposure_gate import (
     GATES,
     GateInputError,
     _check,
+    _contains,
     _summary,
     check_expect_text,
     choose,
@@ -419,3 +420,61 @@ def test_compare_names_the_repo_gate_by_a_stable_label_not_the_checkout(tmp_path
     assert len(files) == 10
     assert all("checkout-name" not in f.read_text(encoding="utf-8") for f in files)
     assert json.loads((out / "repo-constructor.json").read_text(encoding="utf-8"))["repo"] == "skills"
+
+
+K = ("reachable", 0)
+NEW_REJECTIONS = [
+    ("expect_resolved not a bool", _set(J, "expect_resolved", "yes"), "expect_resolved must be true or false"),
+    ("journey expect_text not a string", _set(J, "expect_text", 5), "expect_text must be absent, null or a non"),
+    ("journey expect_text empty", _set(J, "expect_text", ""), "expect_text must be absent, null or a non"),
+    ("site expect_text not a string", _set(S, "expect_text", ["x"]), "expect_text must be absent, null or a non"),
+    ("site expect_text blank", _set(S, "expect_text", "  "), "expect_text must be absent, null or a non"),
+    ("reachable item not an object", _set((), "reachable", ["x"]), "each item needs string journey"),
+    ("reachable journey not a string", _set(K, "journey", 3), "each item needs string journey"),
+    ("reachable dependency missing", _drop(K, "dependency"), "each item needs string journey"),
+    ("reachable blind_spot missing", _drop(K, "blind_spot"), "each item needs string journey"),
+    ("expect_node without file", _set(J, "expect_node", {"name": "x"}), "expect_node must be null or an object"),
+    ("expect_node without name", _set(J, "expect_node", {"file": "x"}), "expect_node must be null or an object"),
+]
+
+
+@pytest.mark.parametrize(("label", "mutate", "message"), NEW_REJECTIONS, ids=[r[0] for r in NEW_REJECTIONS])
+def test_validate_gate_rejects_more(label, mutate, message):
+    gate = fixture_gate()
+    mutate(gate)
+    with pytest.raises(GateInputError, match=message):
+        validate_gate(gate)
+
+
+def test_bad_expect_text_exits_2_not_a_traceback(repo, tmp_path, capsys):
+    gate = fixture_gate()
+    gate["journeys"][0]["expect_text"] = 5
+    path = tmp_path / "gate.json"
+    path.write_text(json.dumps(gate), encoding="utf-8")
+    assert main(["run", "--root", str(repo), "--input", str(path), "--out", str(tmp_path / "r.json")]) == 2
+    assert "expect_text" in capsys.readouterr().err
+
+
+def test_an_empty_needle_matches_nothing_instead_of_raising():
+    assert _contains("anything", "") is False
+
+
+def test_the_labeled_repo_gate_input_matches_the_tree():
+    root = Path(__file__).resolve().parents[1]
+    gate = json.loads((root / "tests" / "fixtures" / "exposure" / "gate_skills.json").read_text(encoding="utf-8"))
+    validate_gate(gate)
+    assert check_expect_text(root, gate) == []
+
+
+def test_measure_never_records_the_checkout_name(repo, tmp_path):
+    named = build_repo(tmp_path / "skills-wt-checkout-name", FIXTURE_FILES)
+    r = measure(named, fixture_gate(), tmp_path / "work", build=fake_build, runner=bfs_runner)
+    assert r["repo"] == "unlabeled"
+
+
+def test_choose_refuses_a_candidate_missing_a_gate():
+    clean = _row(True, 0, 7)
+    partial = {g: clean for g in GATES if g != "repo"}
+    assert choose({"current": partial}) is None
+    assert choose({"current": partial, "calls_only": _all_gates(clean)}) == "calls_only"
+    assert choose({"current": {}}) is None

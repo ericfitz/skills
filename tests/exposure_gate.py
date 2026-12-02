@@ -70,6 +70,10 @@ def _node_ok(node: object) -> bool:
     return node is None or (isinstance(node, dict) and "file" in node and "name" in node)
 
 
+def _text_ok(value: object) -> bool:
+    return value is None or (isinstance(value, str) and bool(value.strip()))
+
+
 def validate_gate(gate: object) -> None:
     """Reject a malformed labeled gate input, naming the first offender."""
     _need(isinstance(gate, dict), "gate", "top level must be an object")
@@ -81,6 +85,8 @@ def validate_gate(gate: object) -> None:
         for key in ("id", "entry_point", "evidence", "expect_resolved", "expect_node"):
             _need(key in j, where, f"missing {key}")
         _need(isinstance(j["evidence"], list), where, "evidence must be a list")
+        _need(isinstance(j["expect_resolved"], bool), where, "expect_resolved must be true or false")
+        _need(_text_ok(j.get("expect_text")), where, "expect_text must be absent, null or a non-empty string")
         _need(_node_ok(j["expect_node"]), where, "expect_node must be null or an object with file and name")
         _need(
             not (j["expect_resolved"] is True and j["expect_node"] is None),
@@ -98,6 +104,16 @@ def validate_gate(gate: object) -> None:
                 "each site needs site and expect_node",
             )
             _need(_node_ok(s["expect_node"]), where, "expect_node must be null or an object with file and name")
+            _need(_text_ok(s.get("expect_text")), where, "expect_text must be absent, null or a non-empty string")
+    for r in gate["reachable"]:
+        _need(
+            isinstance(r, dict)
+            and isinstance(r.get("journey"), str)
+            and isinstance(r.get("dependency"), str)
+            and "blind_spot" in r,
+            "reachable",
+            "each item needs string journey and dependency, and blind_spot",
+        )
 
 
 def record(out: Path | None = None, which: str = "base") -> Path:
@@ -148,6 +164,8 @@ def _line_text(root: Path, file: str, line: int) -> str | None:
 
 def _contains(line: str, text: str) -> bool:
     """text occurs in line; a word boundary is required on a side only when the needle's edge there is a word character."""
+    if not text:
+        return False
     head = r"\b" if re.match(r"\w", text[0]) else ""
     tail = r"\b" if re.match(r"\w", text[-1]) else ""
     return re.search(head + re.escape(text) + tail, line) is not None
@@ -215,12 +233,17 @@ def _links_kept(calls_json: Path) -> dict[str, dict[str, int]]:
 
 
 def measure(
-    root: Path, gate: dict, work: Path, build=build_graph, runner=graphify_path, relations=CALL_RELATIONS
+    root: Path,
+    gate: dict,
+    work: Path,
+    build=build_graph,
+    runner=graphify_path,
+    relations=CALL_RELATIONS,
 ) -> dict:
     root, work = Path(root), Path(work)
     graph_json = build(root, work / "graphify-out")
     calls_json = write_calls_graph(graph_json, work / "graph.calls.json", relations)
-    graph = load_graph(calls_json)
+    graph = load_graph(graph_json)  # the full graph, as production resolves; queries run on the call-only copy
     try:
         version = graphify_version()
     except GraphBuildError:
@@ -307,7 +330,7 @@ def measure(
         }
 
     return {
-        "repo": root.name,
+        "repo": "unlabeled",  # the caller names the repository; the checkout directory is never recorded here
         "graphify_version": version,
         "relations": list(relations),
         "links_kept": _links_kept(calls_json),
@@ -389,7 +412,7 @@ def _summary(result: dict, v: dict) -> list[str]:
 def _gate_sem(root: Path, gate: dict, work: Path, result: dict) -> None:
     if shutil.which("sem") is None:
         return
-    graph = load_graph(work / "graph.calls.json")
+    graph = load_graph(work / "graphify-out" / "graph.json")  # the full graph, as production resolves
     sites = [s["site"] for dep in gate["dependencies"] for s in dep["sites"]]
     result["sem"] = sem_site_disagreements(root, graph, sites)
 
@@ -398,6 +421,7 @@ def _run_gate(root: Path, gate: dict, out: Path, with_sem: bool) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         result = measure(root, gate, work)
+        result["repo"] = root.name
         if with_sem:
             _gate_sem(root, gate, work, result)
         result["sem_status"] = sem_status(with_sem, shutil.which("sem") is not None, result["sem"])
@@ -412,13 +436,13 @@ def _run_gate(root: Path, gate: dict, out: Path, with_sem: bool) -> int:
 def choose(results: dict[str, dict[str, dict]]) -> str | None:
     """The candidate relation set to adopt, from {candidate: {gate: result}}; None when no candidate qualifies.
 
-    Qualifies: the verdict passes on every gate. Then the fewest false `reachable` pairs summed over the gates,
+    Qualifies: a result for every gate in GATES, and the verdict passes on every one. Then the fewest false `reachable` pairs summed over the gates,
     then the most truly reachable pairs reached, then the fewest relation tokens.
     """
     qualified = {
         name: by_gate
         for name, by_gate in results.items()
-        if by_gate and all(r["verdict"]["pass"] for r in by_gate.values())
+        if set(by_gate) == set(GATES) and all(r["verdict"]["pass"] for r in by_gate.values())
     }
 
     def rank(name: str):
@@ -470,8 +494,7 @@ def compare(out_dir: Path, with_sem: bool = False) -> int:
             for name, relations in CANDIDATES.items():
                 work = Path(tmp) / gate_name / name
                 result = measure(root, gate, work, relations=relations)
-                if gate_name == "repo":
-                    result["repo"] = REPO_LABEL  # never the checkout's directory name
+                result["repo"] = REPO_LABEL if gate_name == "repo" else root.name  # never the checkout's name
                 if with_sem:
                     _gate_sem(root, gate, work, result)
                 result["sem_status"] = sem_status(with_sem, shutil.which("sem") is not None, result["sem"])

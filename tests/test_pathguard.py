@@ -75,3 +75,39 @@ def test_the_filesystem_is_asked_about_every_ancestor_not_just_the_first(tmp_pat
     root.mkdir()
     monkeypatch.setattr(pathguard.os.path, "samefile", lambda a, b: Path(a) == other.resolve())
     assert inside(other / "sub" / "out.json", root)
+
+
+def test_a_vanished_ancestor_is_not_inside_and_not_an_error(tmp_path, monkeypatch):
+    root, other = tmp_path / "repo", tmp_path / "other"
+    other.mkdir()
+    root.mkdir()
+
+    def gone(a, b):
+        raise FileNotFoundError(a)
+
+    monkeypatch.setattr(pathguard.os.path, "samefile", gone)
+    assert not inside(other / "out.json", root)
+
+
+def test_same_file_follows_symlinks_hard_links_and_nothing_else(tmp_path):
+    a, b = tmp_path / "a.json", tmp_path / "b.json"
+    a.write_text("{}", encoding="utf-8")
+    b.write_text("{}", encoding="utf-8")
+    hard, soft = tmp_path / "hard.json", tmp_path / "soft.json"
+    hard.hardlink_to(a)
+    soft.symlink_to(a)
+    assert pathguard.same_file(a, a) and pathguard.same_file(a, hard) and pathguard.same_file(soft, a)
+    assert not pathguard.same_file(a, b)
+    assert not pathguard.same_file(a, tmp_path / "missing.json")
+
+
+def test_same_file_survives_a_vanished_file(tmp_path, monkeypatch):
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.write_text("", encoding="utf-8")
+    b.write_text("", encoding="utf-8")
+
+    def gone(x, y):
+        raise FileNotFoundError(x)
+
+    monkeypatch.setattr(pathguard.os.path, "samefile", gone)
+    assert not pathguard.same_file(a, b)

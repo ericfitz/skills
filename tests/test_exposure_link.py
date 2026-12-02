@@ -725,3 +725,29 @@ def test_link_refuses_out_inside_the_target_of_a_ref_run(res_path, repo, tmp_pat
     before = listing(repo)
     assert "inside the scan root" in fails(capsys, ["link", str(res_path), "--out", str(repo / "exposure.json")])
     assert listing(repo) == before
+
+
+def test_link_refuses_a_hard_link_to_the_resolution_file_as_out(res_path, tmp_path, capsys):
+    alias = tmp_path / "alias.json"
+    alias.hardlink_to(res_path)
+    before = res_path.read_bytes()
+    assert "would be overwritten" in fails(capsys, ["link", str(res_path), "--out", str(alias)])
+    assert res_path.read_bytes() == before
+
+
+def test_link_refuses_a_hard_link_to_the_graph_as_out(res_path, tmp_path, capsys):
+    graph = Path(load(res_path)["graph"])
+    alias = tmp_path / "graph-alias.json"
+    alias.hardlink_to(graph)
+    before = graph.read_bytes()
+    assert "would be overwritten" in fails(capsys, ["link", str(res_path), "--out", str(alias)])
+    assert graph.read_bytes() == before
+
+
+def test_link_refuses_a_case_variant_scan_root_out(repo, res_path, capsys):
+    flipped = Path(str(repo).swapcase())
+    if flipped == repo or not flipped.exists():
+        pytest.skip("case-sensitive filesystem")
+    before = listing(repo)
+    assert "inside the scan root" in fails(capsys, ["link", str(res_path), "--out", str(flipped / "exposure.json")])
+    assert listing(repo) == before

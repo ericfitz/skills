@@ -173,9 +173,9 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
 - The path search follows `calls`, `indirect_call`, `inherits` and `method:constructor` links only, so
   reaching a class reaches its constructor and not its other methods. That holds only for the constructor labels
   `__init__`, `__new__` and `constructor`; the constructors of other languages (Java and Kotlin, Ruby `initialize`,
-  PHP `__construct`, Rust `new`) are unmeasured and not followed, a recall loss in the safe direction. The measured gate results
-  (`docs/superpowers/decisions/data/2026-12-01-exposure-gate/`) show two kinds of truly reachable pair this
-  set misses: a call made through dynamic import or dispatch the graph does not record, and a call at module
+  PHP `__construct`, Rust `new`) are unmeasured and not followed, a recall loss in the safe direction. The gate results measured
+  for this relation set (recorded in the marketplace repository, not shipped with this plugin) show two kinds of
+  truly reachable pair it misses: a call made through dynamic import or dynamic dispatch the graph does not record, and a call at module
   level, which no function node carries. Such a link is `not_reached`, with a structural hint when the raw
   graph connects the two ends.
 - Cross-service paths are not followed: a journey that reaches a dependency

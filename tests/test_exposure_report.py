@@ -509,3 +509,47 @@ def test_unhashable_enum_value_is_a_value_error(data):
     data["links"][0]["status"] = ["reachable"]
     with pytest.raises(ValueError, match="unrecognized status"):
         render(data)
+
+
+def test_report_accepts_a_url_target_and_still_writes_beside_the_contract(cli, data, contract_file, capsys):
+    data["target"] = "https://example.com/org/repo"
+    contract_file.write_text(json.dumps(data), encoding="utf-8")
+    assert cli.main([str(contract_file)]) == 0
+    assert (contract_file.parent / "exposure.html").is_file()
+
+
+def test_report_refuses_a_case_variant_scan_root(cli, data, tmp_path, capsys):
+    root = tmp_path / "scanned"
+    root.mkdir()
+    flipped = Path(str(root).swapcase())
+    if flipped == root or not flipped.exists():
+        pytest.skip("case-sensitive filesystem")
+    data["target"] = str(root)
+    contract = tmp_path / "exposure.json"
+    contract.write_text(json.dumps(data), encoding="utf-8")
+    assert cli.main([str(contract), "--out", str(flipped / "r.html")]) == 2
+    assert "scan root" in failure(capsys)
+    assert list(root.iterdir()) == []
+
+
+def _set_path(doc, path, value):
+    for step in path[:-1]:
+        doc = doc[step]
+    doc[path[-1]] = value
+
+
+@pytest.mark.parametrize(
+    ("path", "field"),
+    [
+        (("journey_source",), "journey_source"),
+        (("links", 0, "review"), "review"),
+        (("links", 0, "evidence", 0, "outcome"), "outcome"),
+        (("journeys", 0, "business_criticality"), "business_criticality"),
+    ],
+)
+@pytest.mark.parametrize("hostile", ["bogus", ["x"], {"a": 1}, None, 7])
+def test_hostile_enum_values_are_value_errors_in_every_enum_field(data, path, field, hostile):
+    assert data["links"][0]["evidence"], "the example must carry evidence for this check"
+    _set_path(data, path, hostile)
+    with pytest.raises(ValueError, match=f"unrecognized {field}"):
+        render(data)

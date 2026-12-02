@@ -92,3 +92,28 @@ def test_files_are_read_once_across_journeys(repo, monkeypatch):
     cache = LineCache(repo)
     assert [resolve_entry(G, repo, entry, [], cache) for entry in entries] == expected
     assert reads and max(reads.values()) == 1
+
+
+def test_a_cache_for_another_root_is_refused(repo, tmp_path):
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    with pytest.raises(ValueError, match="cache reads"):
+        resolve_entry(G, repo, "POST /orders", [], LineCache(other))
+
+
+def test_an_unreadable_file_is_read_once_and_remembered_as_none(tmp_path, monkeypatch):
+    calls = []
+    real = Path.read_text
+
+    def failing(self, *args, **kwargs):
+        calls.append(self)
+        if self.name == "locked.py":
+            raise PermissionError("denied")
+        return real(self, *args, **kwargs)
+
+    (tmp_path / "locked.py").write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.setattr(Path, "read_text", failing)
+    cache = LineCache(tmp_path)
+    assert cache.lines("locked.py") is None
+    assert cache.lines("locked.py") is None
+    assert len(calls) == 1
