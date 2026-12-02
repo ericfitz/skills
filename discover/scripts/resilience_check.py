@@ -63,7 +63,7 @@ def main(argv=None):
     except (ScanRootMissing, EvidenceError) as exc:
         return _fail(str(exc))
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        return _fail(f"malformed input: {exc!r}")
+        return _fail(f"malformed input (contract, synthesis or depscan index): {exc!r}")
     for error in errors:
         print(" ".join(error.split()))
     return 1 if errors else 0

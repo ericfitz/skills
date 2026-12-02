@@ -94,7 +94,33 @@ class TestResilienceSchema(unittest.TestCase):
 
 class TestResilienceExample(unittest.TestCase):
     def test_example_shows_every_required_part(self):
-        doc = _example()
+        self._assert_shows_every_required_part(_example())
+
+    def test_required_parts_check_fails_on_a_damaged_example(self):
+        def no_remediation(d):
+            next(f for f in d["findings"] if f["status"] == "gap")["remediation"] = []
+
+        def no_proposed(d):
+            for f in d["findings"]:
+                f["proposed"] = False
+
+        def no_reason(d):
+            next(f for f in d["findings"] if f["proposed"])["proposed_reason"] = ""
+
+        def llm_not_assumed(d):
+            d["assumptions"] = []
+
+        def wrong_excluded(d):
+            d["coverage"]["excluded"]["package"] = 0
+
+        for mutate in (no_remediation, no_proposed, no_reason, llm_not_assumed, wrong_excluded):
+            with self.subTest(mutate.__name__):
+                doc = _example()
+                mutate(doc)
+                with self.assertRaises(AssertionError):
+                    self._assert_shows_every_required_part(doc)
+
+    def _assert_shows_every_required_part(self, doc):
         findings = doc["findings"]
         self.assertEqual(doc["contract_version"], "1.0.0")
         statuses = {f["status"] for f in findings}
@@ -133,7 +159,28 @@ class TestResilienceExample(unittest.TestCase):
         )
 
     def test_example_citations_resolve_in_the_fixture(self):
-        doc = contract("/unused")
+        with tempfile.TemporaryDirectory() as tmp:
+            self._assert_citations_resolve(contract("/unused"), build_fixture(tmp))
+
+    def test_citation_check_fails_on_a_dangling_citation(self):
+        def past_the_end(d):
+            d["findings"][0]["handling"][0]["evidence"] = "docker-compose.yml:9999"
+
+        def missing_file(d):
+            d["findings"][0]["handling"][0]["evidence"] = "nope/missing.go:1"
+
+        def new_file_that_exists(d):
+            where = next(r["where"] for f in d["findings"] for r in f["remediation"] if r["where"]["new_file"])
+            where["path"] = "docker-compose.yml"
+
+        for mutate in (past_the_end, missing_file, new_file_that_exists):
+            with self.subTest(mutate.__name__):
+                doc = contract("/unused")
+                mutate(doc)
+                with tempfile.TemporaryDirectory() as tmp, self.assertRaises((AssertionError, OSError)):
+                    self._assert_citations_resolve(doc, build_fixture(tmp))
+
+    def _assert_citations_resolve(self, doc, root):
         citations = []
         for f in doc["findings"]:
             citations += [h["evidence"] for h in f["handling"]]
@@ -143,34 +190,40 @@ class TestResilienceExample(unittest.TestCase):
                 if not where["new_file"] and where["line"] is not None:
                     citations.append(f"{where['path']}:{where['line']}")
         self.assertTrue(citations)
-        with tempfile.TemporaryDirectory() as tmp:
-            root = build_fixture(tmp)
-            for cite in citations:
-                path, _, line = cite.rpartition(":")
-                with self.subTest(cite):
-                    lines = (root / path).read_text(encoding="utf-8").splitlines()
-                    self.assertTrue(1 <= int(line) <= len(lines))
-            for f in doc["findings"]:
-                for r in f["remediation"]:
-                    where = r["where"]
-                    self.assertEqual((root / where["path"]).exists(), not where["new_file"], where["path"])
+        for cite in citations:
+            path, _, line = cite.rpartition(":")
+            lines = (root / path).read_text(encoding="utf-8").splitlines()
+            self.assertTrue(1 <= int(line) <= len(lines), cite)
+        for f in doc["findings"]:
+            for r in f["remediation"]:
+                where = r["where"]
+                self.assertEqual((root / where["path"]).exists(), not where["new_file"], where["path"])
 
     def test_fixture_lines_carry_the_documented_text(self):
         with tempfile.TemporaryDirectory() as tmp:
+            self._assert_fixture_lines(build_fixture(tmp))
+
+    def test_fixture_line_check_fails_when_a_line_moves(self):
+        with tempfile.TemporaryDirectory() as tmp:
             root = build_fixture(tmp)
+            pool = root / "internal" / "db" / "pool.go"
+            pool.write_text("// shifted\n" + pool.read_text(encoding="utf-8"), encoding="utf-8")
+            with self.assertRaises(AssertionError):
+                self._assert_fixture_lines(root)
 
-            def at(path, n):
-                return (root / path).read_text(encoding="utf-8").splitlines()[n - 1]
+    def _assert_fixture_lines(self, root):
+        def at(path, n):
+            return (root / path).read_text(encoding="utf-8").splitlines()[n - 1]
 
-            self.assertIn("postgres:", at("docker-compose.yml", 12))
-            self.assertIn("healthcheck:", at("docker-compose.yml", 19))
-            self.assertIn("redis:", at("docker-compose.yml", 23))
-            self.assertIn("healthcheck:", at("docker-compose.yml", 27))
-            self.assertIn("promauto.NewCounter(", at("internal/db/pool.go", 20))
-            self.assertIn("context.WithTimeout(", at("internal/db/pool.go", 44))
-            self.assertIn("slog.Error(", at("internal/db/pool.go", 47))
-            self.assertIn("ConnectTimeout = 3 * time.Second", at("internal/db/pool.go", 50))
-            self.assertIn("alert: PostgresDown", at("k8s/rules.yaml", 9))
+        self.assertIn("postgres:", at("docker-compose.yml", 12))
+        self.assertIn("healthcheck:", at("docker-compose.yml", 19))
+        self.assertIn("redis:", at("docker-compose.yml", 23))
+        self.assertIn("healthcheck:", at("docker-compose.yml", 27))
+        self.assertIn("promauto.NewCounter(", at("internal/db/pool.go", 20))
+        self.assertIn("context.WithTimeout(", at("internal/db/pool.go", 44))
+        self.assertIn("slog.Error(", at("internal/db/pool.go", 47))
+        self.assertIn("ConnectTimeout = 3 * time.Second", at("internal/db/pool.go", 50))
+        self.assertIn("alert: PostgresDown", at("k8s/rules.yaml", 9))
 
     def test_no_layer1_schema_refers_to_this_one(self):
         for name in PROFILE_SCHEMAS + DEPENDENCY_SCHEMAS:

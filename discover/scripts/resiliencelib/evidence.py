@@ -82,13 +82,32 @@ def _without_journeys(doc: dict) -> dict:
 
 
 def _check_health(health: object, label: str) -> None:
-    if not isinstance(health, list):
+    if health is None:
         raise EvidenceError(f"{label} is not a synthesis document: missing 'health'")
+    if not isinstance(health, list):
+        raise EvidenceError(f"{label} 'health' must be a list, not {type(health).__name__}")
     for i, entry in enumerate(health):
         if not isinstance(entry, dict):
             raise EvidenceError(f"{label} health[{i}]: not an object")
         if not isinstance(entry.get("service_id"), str):
             raise EvidenceError(f"{label} health[{i}]: missing 'service_id'")
+
+
+def _check_scan_records(findings: object) -> None:
+    """Reject alarm/health-check records the worklist sorts and correlates on when file or line is unusable."""
+    if not isinstance(findings, dict):
+        raise EvidenceError("not a depscan.py document: 'findings' must be an object")
+    for key in ("alarm_defs", "health_checks"):
+        rows = findings.get(key)
+        if rows is None:
+            continue  # reported as a stale index below
+        if not isinstance(rows, list):
+            raise EvidenceError(f"scan findings.{key} must be a list, not {type(rows).__name__}")
+        for i, rec in enumerate(rows):
+            if not isinstance(rec, dict):
+                raise EvidenceError(f"scan findings.{key}[{i}]: not an object")
+            if not isinstance(rec.get("file"), str) or type(rec.get("line")) is not int:
+                raise EvidenceError(f"scan findings.{key}[{i}]: needs a string 'file' and an integer 'line'")
 
 
 def _check_inputs(synthesis: dict, scan: dict, exposure: dict | None) -> None:
@@ -110,6 +129,7 @@ def _check_inputs(synthesis: dict, scan: dict, exposure: dict | None) -> None:
         coverage["skipped"], coverage["confidence"]
     except (KeyError, TypeError) as exc:
         raise EvidenceError(f"not a depscan.py document: missing {exc}") from exc
+    _check_scan_records(findings)
     missing = [k for k in REQUIRED_FINDINGS if k not in findings]
     if "alarm_formats" not in coverage:
         missing.append("coverage.alarm_formats")

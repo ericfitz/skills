@@ -117,6 +117,10 @@ class ModesTest(unittest.TestCase):
                 "mode 'unavailable': details_kinds applies only to a platform mode",
             ),
             (
+                lambda d: d["modes"][8].__setitem__("details_kinds", []),
+                "mode 'insufficient_resource': 'details_kinds' must not be empty",
+            ),
+            (
                 lambda d: d["modes"][3].__setitem__("floor_kinds", ["validation"]),
                 "mode 'low_throughput': unknown floor kind 'validation'",
             ),

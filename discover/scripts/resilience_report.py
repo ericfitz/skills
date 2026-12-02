@@ -73,7 +73,9 @@ def main(argv: list[str] | None = None) -> int:
             except (ScanRootMissing, EvidenceError) as exc:
                 raise ReportInputError(f"{source}: cannot be checked: {exc}") from exc
             except (KeyError, TypeError, AttributeError) as exc:
-                raise ReportInputError(f"{source}: cannot be checked, malformed input: {exc!r}") from exc
+                raise ReportInputError(
+                    f"{source}: cannot be checked, malformed input (contract, synthesis or depscan index): {exc!r}"
+                ) from exc
             if problems:
                 shown = "; ".join(" ".join(p.split()) for p in problems[:5])
                 raise ReportInputError(f"{source}: fails resilience_check.py ({len(problems)} errors): {shown}")

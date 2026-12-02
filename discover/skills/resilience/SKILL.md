@@ -110,8 +110,10 @@ exposed).
    `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_check.py <resilience.json> <synthesis> <run_dir>/depscan.json [--exposure <file>]`.
    Fix the document until it exits 0. Never change a status only to satisfy
    the checker without re-reading the evidence. Exit 2 is not a contract
-   error: the scan index is stale or its `scan_root` is gone. Re-run steps 2
-   and 3, then check again. When the document cannot pass without changing a
+   error: an input is unreadable or malformed, the synthesis and scan index are
+   for different targets or refs, the scan index is stale, or its `scan_root`
+   is gone. Read the `{"error": ...}` line; for a stale index or missing
+   `scan_root`, re-run steps 2 and 3, then check again. When the document cannot pass without changing a
    status against the evidence, stop and report the checker's lines.
 
 9. `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_report.py <resilience.json> --synthesis <synthesis> --depscan <run_dir>/depscan.json [--exposure <file>] --out <path>`.

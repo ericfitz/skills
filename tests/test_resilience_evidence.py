@@ -373,6 +373,31 @@ class TestCli(unittest.TestCase):
         self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
         self.assertEqual(json.loads(proc.stderr)["error"], "synthesis health[0]: missing 'service_id'")
 
+    def test_non_list_health_says_so_instead_of_claiming_it_is_missing(self):
+        synth = copy.deepcopy(self.synth)
+        synth["health"] = {"service_id": "x"}
+        proc = self.run_cli(synth)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertEqual(json.loads(proc.stderr)["error"], "synthesis 'health' must be a list, not dict")
+
+    def test_scan_record_without_file_or_line_exits_2_with_a_named_error(self):
+        cases = {
+            "no file": {"line": 3},
+            "no line": {"file": "a.tf"},
+            "string line": {"file": "a.tf", "line": "3"},
+            "bool line": {"file": "a.tf", "line": True},
+            "not an object": "a.tf:3",
+        }
+        for key in ("alarm_defs", "health_checks"):
+            for label, record in cases.items():
+                with self.subTest(key=key, case=label):
+                    scan = copy.deepcopy(self.scan)
+                    scan["findings"][key].append(record)
+                    proc = self.run_cli(scan=scan)
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                    self.assertIn(f"scan findings.{key}[", json.loads(proc.stderr)["error"])
+                    self.assertNotIn("Traceback", proc.stderr)
+
     def test_exposure_health_entry_without_service_id_exits_2_with_a_named_error(self):
         exposure = copy.deepcopy(self.synth)
         del exposure["health"][0]["service_id"]

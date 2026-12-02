@@ -60,6 +60,8 @@ def _check_row(m, index):
     _check(name, "floor kind", m["floor_kinds"], {k for kinds in SCAN_KINDS.values() for k in kinds})
     if "details_kinds" in m:
         _strings(name, "details_kinds", m["details_kinds"])
+        if not m["details_kinds"]:
+            raise ValueError(f"mode {name!r}: 'details_kinds' must not be empty; omit the key instead")
         if "platform" not in m["categories"]:
             raise ValueError(f"mode {name!r}: details_kinds applies only to a platform mode")
         _check(name, "details kind", m["details_kinds"], PLATFORM_KINDS)

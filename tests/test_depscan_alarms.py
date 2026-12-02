@@ -130,10 +130,10 @@ class AlarmScanTest(unittest.TestCase):
         self.assertEqual(got["health_checks"][0]["path_class"], "first-party")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestSharedPatterns(unittest.TestCase):
     def test_service_re_is_the_one_in_resources(self):
         self.assertIs(alarms.SERVICE_RE, resources.SERVICE_RE)
+
+
+if __name__ == "__main__":
+    unittest.main()

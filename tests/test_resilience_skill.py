@@ -191,6 +191,13 @@ class TestPipeline(unittest.TestCase):
             worklist = run("resilience_evidence.py", synthesis, depscan)
             self.assertEqual(worklist.returncode, 0, worklist.stderr)
             (tmp / "worklist.json").write_text(worklist.stdout, encoding="utf-8")
+            listed = json.loads(worklist.stdout)
+            self.assertEqual(listed["target"], fixtures.synthesis(root)["target"])
+            self.assertTrue(listed["items"])
+            self.assertEqual(
+                {i["id"] for i in listed["items"]},
+                {f["id"] for f in fixtures.contract(root)["findings"] if not f["proposed"]},
+            )
             resilience = tmp / "resilience.json"
             resilience.write_text(json.dumps(fixtures.contract(root)), encoding="utf-8")
             check = run("resilience_check.py", resilience, synthesis, depscan)

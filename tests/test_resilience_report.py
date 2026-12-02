@@ -482,3 +482,41 @@ def test_exposure_without_the_checker_inputs_is_a_usage_error(cli, world, capsys
         cli.main([str(world[2]), "--exposure", str(world[0])])
     assert stop.value.code == 2
     assert json.loads(capsys.readouterr().err)["error"].startswith("usage: ")
+
+
+def test_depscan_without_synthesis_is_a_usage_error(cli, world, capsys):
+    with pytest.raises(SystemExit) as stop:
+        cli.main([str(world[2]), "--depscan", str(world[1])])
+    assert stop.value.code == 2
+    assert "must be given together" in json.loads(capsys.readouterr().err)["error"]
+
+
+@pytest.mark.parametrize("label", ["synthesis", "scan"])
+@pytest.mark.parametrize("damage", ["missing", "not_json", "not_utf8"])
+def test_unreadable_checker_inputs_exit_2_and_keep_the_previous_report(label, damage, cli, world, capsys):
+    target = world[0] if label == "synthesis" else world[1]
+    if damage == "missing":
+        target.unlink()
+    elif damage == "not_json":
+        target.write_text("{not json", encoding="utf-8")
+    else:
+        target.write_bytes(b"\xff\xfe\x00")
+    kept = world[2].parent / "keep.html"
+    kept.write_bytes(b"previous report")
+    assert cli.main(_args(world, "--out", str(kept))) == 2
+    assert f"unreadable {label} document" in json.loads(capsys.readouterr().err)["error"]
+    assert kept.read_bytes() == b"previous report"
+
+
+def test_unreadable_exposure_document_exits_2(cli, world, capsys):
+    missing = world[2].parent / "no-exposure.json"
+    assert cli.main(_args(world, "--exposure", str(missing))) == 2
+    assert "unreadable exposure document" in json.loads(capsys.readouterr().err)["error"]
+
+
+def test_malformed_checker_input_names_the_candidates(cli, world, capsys):
+    synthesis = json.loads(world[0].read_text(encoding="utf-8"))
+    synthesis["inventory"]["categories"]["service"]["dependencies"] = [1]
+    world[0].write_text(json.dumps(synthesis), encoding="utf-8")
+    assert cli.main(_args(world)) == 2
+    assert "contract, synthesis or depscan index" in json.loads(capsys.readouterr().err)["error"]
