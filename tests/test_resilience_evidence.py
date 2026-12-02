@@ -366,6 +366,22 @@ class TestCli(unittest.TestCase):
     def test_malformed_synthesis_exits_2(self):
         self.assert_error(self.run_cli({"target": self.synth["target"]}), "synthesis")
 
+    def test_health_entry_without_service_id_exits_2_with_a_named_error(self):
+        synth = copy.deepcopy(self.synth)
+        del synth["health"][0]["service_id"]
+        proc = self.run_cli(synth)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertEqual(json.loads(proc.stderr)["error"], "synthesis health[0]: missing 'service_id'")
+
+    def test_exposure_health_entry_without_service_id_exits_2_with_a_named_error(self):
+        exposure = copy.deepcopy(self.synth)
+        del exposure["health"][0]["service_id"]
+        path = self.tmp / "exposure.json"
+        path.write_text(json.dumps(exposure))
+        proc = self.run_cli(None, None, "--exposure", str(path))
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertEqual(json.loads(proc.stderr)["error"], "exposure health[0]: missing 'service_id'")
+
 
 class TestUnrecognizedEnums(unittest.TestCase):
     """Issue 130, Finding 17: an unrecognized lifecycle or platform kind is rejected, not silently excluded."""
@@ -398,6 +414,31 @@ class TestUnrecognizedEnums(unittest.TestCase):
         self._platform("bogus")
         with self.assertRaisesRegex(EvidenceError, "details.kind 'bogus'"):
             build_worklist(self.synth, self.scan, MODES)
+
+    def test_bad_platform_kind_is_rejected_even_for_a_build_dependency(self):
+        self._platform("bogus")
+        self.synth["inventory"]["categories"]["platform"]["dependencies"][0]["lifecycle"] = "build"
+        with self.assertRaisesRegex(EvidenceError, "details.kind 'bogus'"):
+            build_worklist(self.synth, self.scan, MODES)
+
+    def test_health_entry_without_service_id_is_a_named_error(self):
+        del self.synth["health"][0]["service_id"]
+        with self.assertRaisesRegex(EvidenceError, r"synthesis health\[0\]: missing 'service_id'"):
+            build_worklist(self.synth, self.scan, MODES)
+
+    def test_health_that_is_not_a_list_of_objects_is_a_named_error(self):
+        self.synth["health"] = ["loose"]
+        with self.assertRaisesRegex(EvidenceError, r"synthesis health\[0\]: not an object"):
+            build_worklist(self.synth, self.scan, MODES)
+
+    def test_uncorrelated_lists_are_sorted_by_file_and_line(self):
+        template = dict(self.scan["findings"]["alarm_defs"][0])
+        late = {**template, "file": "zz/late.tf", "line": 9, "name": "zz-unrelated", "resource": "zz-unrelated"}
+        early = {**template, "file": "aa/early.tf", "line": 2, "name": "aa-unrelated", "resource": "aa-unrelated"}
+        self.scan["findings"]["alarm_defs"] = [late, early, *self.scan["findings"]["alarm_defs"]]
+        got = build_worklist(self.synth, self.scan, MODES)["uncorrelated"]["alarm_defs"]
+        self.assertEqual(got, sorted(got, key=lambda r: (r["file"], r["line"])))
+        self.assertLess(got.index(early), got.index(late))
 
     def test_each_declared_platform_kind_is_accepted_and_counted(self):
         for kind in PLATFORM_KINDS:

@@ -1,0 +1,252 @@
+{
+ "calls": {
+  "false_reachable": [
+   0,
+   13
+  ],
+  "overall_recall": [
+   5,
+   7
+  ],
+  "static_recall": [
+   5,
+   5
+  ]
+ },
+ "entries": [
+  5,
+  5
+ ],
+ "graphify_version": "0.9.123",
+ "links_kept": {
+  "calls": {
+   "EXTRACTED": 16
+  },
+  "indirect_call": {
+   "INFERRED": 3
+  }
+ },
+ "pairs": [
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "EXTRACTED",
+   "dependency": "service:postgres",
+   "journey": "J1",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "EXTRACTED",
+   "dependency": "service:redis",
+   "journey": "J1",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": "dynamic-import",
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:stripe-api",
+   "journey": "J1",
+   "raw": "no_path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": "module-level",
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:statsd",
+   "journey": "J1",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "EXTRACTED",
+   "dependency": "service:postgres",
+   "journey": "J2",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:redis",
+   "journey": "J2",
+   "raw": "path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:stripe-api",
+   "journey": "J2",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:statsd",
+   "journey": "J2",
+   "raw": "path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:postgres",
+   "journey": "J3",
+   "raw": "path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:redis",
+   "journey": "J3",
+   "raw": "path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:stripe-api",
+   "journey": "J3",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:statsd",
+   "journey": "J3",
+   "raw": "path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "EXTRACTED",
+   "dependency": "service:postgres",
+   "journey": "J4",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:redis",
+   "journey": "J4",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:stripe-api",
+   "journey": "J4",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:statsd",
+   "journey": "J4",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "EXTRACTED",
+   "dependency": "service:postgres",
+   "journey": "J5",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:redis",
+   "journey": "J5",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:stripe-api",
+   "journey": "J5",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:statsd",
+   "journey": "J5",
+   "raw": "no_path",
+   "truly_reachable": false
+  }
+ ],
+ "raw": {
+  "false_reachable": [
+   5,
+   13
+  ],
+  "overall_recall": [
+   6,
+   7
+  ],
+  "static_recall": [
+   5,
+   5
+  ]
+ },
+ "relations": [
+  "calls",
+  "indirect_call",
+  "inherits",
+  "method:constructor"
+ ],
+ "repo": "repo",
+ "seconds_per_query": 0.123,
+ "sem": {
+  "disagreements": 0,
+  "measured": true,
+  "sites": 4
+ },
+ "sem_status": "measured",
+ "sites": [
+  4,
+  4
+ ],
+ "verdict": {
+  "pass": true,
+  "threshold_1": true,
+  "threshold_2": true,
+  "threshold_3": true,
+  "threshold_4": true,
+  "threshold_5": true
+ },
+ "wrong_entries": 0
+}

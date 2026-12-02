@@ -6,10 +6,17 @@ import json
 import os
 import re
 import subprocess
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-CALL_RELATIONS = ("calls", "indirect_call", "inherits", "method", "references", "uses")
+# every relation that marks a file as code; used only by CodeGraph._call_files to decide `not_code`
+CODE_RELATIONS = ("calls", "indirect_call", "inherits", "method", "references", "uses")
+# the target labels the token "method:constructor" lets a `method` link reach
+CONSTRUCTOR_LABELS = ("__init__", "__new__", "constructor")
+# the relation tokens the path search follows and engine.relations records: the set measured best by
+# tests/exposure_gate.py compare (docs/superpowers/decisions/data/2026-12-01-exposure-gate/summary.json)
+CALL_RELATIONS = ("calls", "indirect_call", "inherits", "method:constructor")
 SITE_RELATIONS = ("calls", "indirect_call")
 INSTALL_HINT = "install it with: uv tool install graphifyy"
 _SITE = re.compile(r"^(?P<file>.+):(?P<line>\d+)$")
@@ -57,7 +64,7 @@ class CodeGraph:
         for node in nodes.values():
             if node.function_like:
                 self._named.setdefault(_bare(node.label), []).append(node)
-        self._call_files = {link.get("source_file") for link in links if link.get("relation") in CALL_RELATIONS}
+        self._call_files = {link.get("source_file") for link in links if link.get("relation") in CODE_RELATIONS}
         self._site_sources: dict[tuple[str, str], set[str]] = {}
         for link in links:
             if link.get("relation") in SITE_RELATIONS and link["source"] in nodes:
@@ -175,10 +182,34 @@ def load_graph(graph_json: Path) -> CodeGraph:
     return CodeGraph(Path(graph_json), nodes, doc["links"])
 
 
-def write_calls_graph(graph_json: Path, out: Path) -> Path:
-    """Write a copy of the graph keeping only call-like links (drops `contains`, which joins same-file symbols)."""
+def _keep(relations: Sequence[str]):
+    """A predicate over (link, label of its target) for the relation tokens; ValueError names an unknown token."""
+    unknown = [r for r in relations if r != "method:constructor" and r not in CODE_RELATIONS]
+    if unknown:
+        raise ValueError(
+            f"unknown relation token {unknown[0]!r}; known: {', '.join((*CODE_RELATIONS, 'method:constructor'))}"
+        )
+    whole = {r for r in relations if r in CODE_RELATIONS}
+    constructors = "method:constructor" in relations and "method" not in whole
+
+    def keep(link: dict, target_label: str) -> bool:
+        relation = link.get("relation")
+        if relation in whole:
+            return True
+        return constructors and relation == "method" and _bare(target_label) in CONSTRUCTOR_LABELS
+
+    return keep
+
+
+def write_calls_graph(graph_json: Path, out: Path, relations: Sequence[str] = CALL_RELATIONS) -> Path:
+    """Write a copy of the graph keeping only the links the relation tokens select.
+
+    Drops `contains`, which joins same-file symbols. A token is a graphify relation name, or `method:constructor`.
+    """
+    keep = _keep(relations)
     doc = _read(graph_json)
-    doc["links"] = [link for link in doc["links"] if link.get("relation") in CALL_RELATIONS]
+    labels = {node["id"]: node.get("label") or "" for node in doc["nodes"]}
+    doc["links"] = [link for link in doc["links"] if keep(link, labels.get(link["target"], ""))]
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n", encoding="utf-8")

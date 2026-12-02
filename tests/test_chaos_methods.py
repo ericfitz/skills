@@ -48,11 +48,7 @@ EXPECTED_MODES = {
     "low_throughput": ["bandwidth_throttle", "rate_throttle"],
     "unreachable": ["block_traffic"],
     "unresolvable": ["break_name_resolution"],
-    "authentication_failed": [
-        "invalidate_credential",
-        "supply_invalid_credential",
-        "revoke_and_reissue_credential",
-    ],
+    "authentication_failed": ["supply_invalid_credential", "revoke_and_reissue_credential"],
     "authorization_denied": ["remove_permission"],
     "insufficient_resource": ["lower_resource_limit", "consume_resource"],
     "config_missing": ["unset_config"],
@@ -116,7 +112,9 @@ STATE_DEPENDENT = (
 def test_remove_permission_restore_names_where_the_grant_is_recorded():
     restore = load_methods()["classes"]["remove_permission"]["restore"]
     assert "reattach the grant from the definition recorded immediately before injecting" in restore
-    assert "baseline" not in restore  # the run protocol's baseline step captures nothing
+    # the record is the scenario's restore_state, filled at the baseline step before injecting; the text names the
+    # moment, not the step
+    assert "baseline" not in restore
 
 
 @pytest.mark.parametrize("name", STATE_DEPENDENT)
@@ -126,7 +124,7 @@ def test_state_dependent_restores_restore_from_a_record_made_before_injecting(na
     assert restore.endswith("if it was not recorded, stop and ask the user")
 
 
-def test_no_restore_text_cites_state_the_run_protocol_never_captures():
+def test_restore_texts_point_at_the_record_made_before_injecting_not_at_a_baseline_capture():
     for name, entry in load_methods()["classes"].items():
         text = entry["restore"].lower()
         assert "baseline" not in text and "captured" not in text, name

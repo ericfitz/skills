@@ -421,3 +421,16 @@ def test_warning_still_fires_when_no_condition_can_receive_a_journey(paths, caps
     capsys.readouterr()
     assert cli(["enrich", str(exposure), str(synthesis)]) == 0
     assert "warning" in capsys.readouterr().err
+
+
+def test_enrich_refuses_a_case_variant_synthesis_dir(tmp_path, paths, capsys):
+    root = tmp_path / "scan"
+    root.mkdir()
+    exposure, synthesis = retarget(paths, root)
+    flipped = Path(str(root).swapcase())
+    if flipped == root or not flipped.exists():
+        pytest.skip("case-sensitive filesystem")
+    moved = flipped / "synthesis.json"
+    moved.write_text(synthesis.read_text(encoding="utf-8"), encoding="utf-8")
+    assert "inside the scan root" in fails(capsys, ["enrich", str(exposure), str(moved)])
+    assert not (root / ENRICHED).exists()

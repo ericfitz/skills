@@ -40,11 +40,6 @@
       "reversible": true,
       "restore": "restore the resolver setting or record to the value recorded immediately before injecting; if it was not recorded, stop and ask the user"
     },
-    "invalidate_credential": {
-      "description": "make the dependent component present a credential the target rejects, without deleting the original",
-      "reversible": true,
-      "restore": "point it back at the original credential"
-    },
     "supply_invalid_credential": {
       "description": "substitute an invalid credential in the dependent component's configuration so authentication fails; never print or record a credential value",
       "reversible": true,
@@ -103,7 +98,6 @@
       "break_name_resolution"
     ],
     "authentication_failed": [
-      "invalidate_credential",
       "supply_invalid_credential",
       "revoke_and_reissue_credential"
     ],

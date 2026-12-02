@@ -101,7 +101,7 @@ Files considered: `git ls-files` in `--repo`, minus `docs/superpowers/**`, `uv.l
 
 In this table `\|` is Markdown escaping for the regex alternation `|`. R4, R5, R6 and R10 run in stage 2 only (stage 3 writes the merged manifest, `PLUGINS` entry and doc sections by hand). R9 never runs for `cats`, `openapi` or `dependency-model`. In `--expect-none` mode every rule is evaluated for every row it can apply to, whatever its stage (the R9 exclusions still hold; the `dev` row has no NEW, so its path-scoped rules are skipped). **F9** (post-rename paths): `README.md`, `docs/ARCHITECTURE.md`, `CLAUDE.md`, `test-integration/references/test-design.md`, `environment/references/writing-declarations.md`, `environment/skills/check/SKILL.md`; stage 3 adds `test-integration/skills/*/SKILL.md` and `tests/test_itest_coupling.py`. Everywhere else a backticked `` `github` ``, `` `env` ``, `` `cats` `` or `` `deps` `` is an adapter name, a config mechanism, the binary, or an issue label, and stays.
 
-**Stage `outside`** (other repos; all must-match flags off, `--expect-none` used after): `(?<![\w.-])cats:(analyze|fp|init|report|run|\*)`→`test-api-fuzzing:\1`; `cats@efitz-skills`→`test-api-fuzzing@estack`; `cache/efitz-skills/cats/`→`cache/estack/test-api-fuzzing/`; `Projects/skills/cats\b`→`Projects/skills/test-api-fuzzing`; `(?<![\w.-])cats plugin\b`→`test-api-fuzzing plugin`; `(?<![\w.-])deps:bump\b`→`dependencies:bump`.
+**Stage `outside`** (other repos; all must-match flags off, `--expect-none` used after): `(?<![\w.-])cats:(analyze|fp|init|report|run|\*)`→`test-api-fuzzing:\1`; `cats@efitz-skills`→`test-api-fuzzing@estack`; `cache/efitz-skills/cats/`→`cache/estack/test-api-fuzzing/`; `<repo-root>/cats\b`→`<repo-root>/test-api-fuzzing`; `(?<![\w.-])cats plugin\b`→`test-api-fuzzing plugin`; `(?<![\w.-])deps:bump\b`→`dependencies:bump`.
 
 **Self-test cases** (each is input → expected; "same" means unchanged)
 
@@ -116,22 +116,22 @@ In this table `\|` is Markdown escaping for the regex alternation `|`. R4, R5, R
 
 ### Task 1: Stage 1a — bring `dev` into `old-skills` as `sem`
 
-**Files** (all in `/Users/efitz/Projects/old-skills`, branch `feat/sem-plugin`):
+**Files** (all in `~/Projects/old-skills`, branch `feat/sem-plugin`):
 - Create (from filtered history): `sem/**` (13 files), `tests/test_sem_annotate.py`, `tests/test_sem_db.py`, `tests/test_sem_scope.py`, `tests/test_dedupe.py`
 - Modify: `sem/.claude-plugin/plugin.json`, `sem/requirements.json`, `sem/skills/sem-annotate/SKILL.md:60,87`, `sem/skills/dedupe/SKILL.md:68`, `.claude-plugin/marketplace.json`, `scripts/verify-marketplace.sh`, `pyproject.toml`, `tests/__init__.py`, `README.md`; regenerated `.agents/plugins/marketplace.json`, `sem/.codex-plugin/plugin.json`
 
 **Interfaces:**
-- Consumes: `/Users/efitz/Projects/skills` `main` still containing `dev/` (read-only here).
+- Consumes: `<repo-root>` `main` still containing `dev/` (read-only here).
 - Produces: `old-skills` `main` with plugin `sem` (skills `dedupe`, `sem-annotate`, `sem-auto`), which Task 2 relies on before deleting `dev`.
 
 The dev-only test set is exactly those four files: they import only `sem_annotate`, `sem_db`, `sem_scope`, `dedupe` and the stdlib, use no fixtures directory, and carry no `sys.path.insert` lines.
 
-- [ ] **Step 1: Write `$SCRATCH/checks.sh`** (Conventions) and record baselines: `bash "$SCRATCH/checks.sh" /Users/efitz/Projects/old-skills` → `All checks passed!`, `116 passed, 9 subtests passed`, `OK: 5 Codex manifests in sync`, `PASS: 15`, `FAIL: 0`. In `skills`: `uv run pytest -q tests/test_sem_annotate.py tests/test_sem_db.py tests/test_sem_scope.py tests/test_dedupe.py` → `97 passed`.
+- [ ] **Step 1: Write `$SCRATCH/checks.sh`** (Conventions) and record baselines: `bash "$SCRATCH/checks.sh" ~/Projects/old-skills` → `All checks passed!`, `116 passed, 9 subtests passed`, `OK: 5 Codex manifests in sync`, `PASS: 15`, `FAIL: 0`. In `skills`: `uv run pytest -q tests/test_sem_annotate.py tests/test_sem_db.py tests/test_sem_scope.py tests/test_dedupe.py` → `97 passed`.
 
 - [ ] **Step 2: Filter a fresh clone**
 
 ```bash
-git clone --no-local --branch main /Users/efitz/Projects/skills "$SCRATCH/dev-extract"
+git clone --no-local --branch main <repo-root> "$SCRATCH/dev-extract"
 git -C "$SCRATCH/dev-extract" filter-repo --path dev --path tests/test_sem_annotate.py \
   --path tests/test_sem_db.py --path tests/test_sem_scope.py --path tests/test_dedupe.py \
   --path-rename dev/:sem/
@@ -141,12 +141,12 @@ If `$SCRATCH/dev-extract` already exists from a failed run, delete it and start 
 
 - [ ] **Step 3: Prove nothing was lost, before any edit**
 
-`git -C /Users/efitz/Projects/skills rev-parse main:dev` must equal `git -C "$SCRATCH/dev-extract" rev-parse HEAD:sem` (tree `412c40bd31a320abf55a2fbb708a6828d014891b` at `154c156`); each of the four `main:tests/<file>` blob hashes must equal `HEAD:tests/<file>` in the clone; `git -C "$SCRATCH/dev-extract" ls-files | wc -l` is `17`. Stop on any mismatch.
+`git -C <repo-root> rev-parse main:dev` must equal `git -C "$SCRATCH/dev-extract" rev-parse HEAD:sem` (tree `412c40bd31a320abf55a2fbb708a6828d014891b` at `154c156`); each of the four `main:tests/<file>` blob hashes must equal `HEAD:tests/<file>` in the clone; `git -C "$SCRATCH/dev-extract" ls-files | wc -l` is `17`. Stop on any mismatch.
 
 - [ ] **Step 4: Merge into `old-skills` without committing**
 
 ```bash
-cd /Users/efitz/Projects/old-skills && git checkout -b feat/sem-plugin
+cd ~/Projects/old-skills && git checkout -b feat/sem-plugin
 git remote add dev-extract "$SCRATCH/dev-extract" && git fetch dev-extract
 git merge --allow-unrelated-histories --no-commit dev-extract/main
 git remote remove dev-extract
@@ -165,15 +165,15 @@ git remote remove dev-extract
 
 - [ ] **Step 6: Verify, commit**
 
-`bash "$SCRATCH/checks.sh" /Users/efitz/Projects/old-skills` → `All checks passed!`, `213 passed, 9 subtests passed`, `OK: 6 Codex manifests in sync`, `PASS: 24`, `FAIL: 0`. The four dev test files alone → `97 passed` (identical to Step 1). If ruff reports import sorting in `sem/scripts`, add the named modules to `known-first-party` and rerun. Commit the merge: `feat(sem): import the dev plugin from estack as sem, history preserved`.
+`bash "$SCRATCH/checks.sh" ~/Projects/old-skills` → `All checks passed!`, `213 passed, 9 subtests passed`, `OK: 6 Codex manifests in sync`, `PASS: 24`, `FAIL: 0`. The four dev test files alone → `97 passed` (identical to Step 1). If ruff reports import sorting in `sem/scripts`, add the named modules to `known-first-party` and rerun. Commit the merge: `feat(sem): import the dev plugin from estack as sem, history preserved`.
 
 - [ ] **Step 7: Merge locally** — `git checkout main && git merge --no-ff feat/sem-plugin`, rerun checks (same output), `git branch -d feat/sem-plugin`.
 
-- [ ] **Step 8: PUSH GATE** — stop and ask: `Approve: git push origin main in /Users/efitz/Projects/old-skills`. Push only after approval. If declined, continue; Task 7 repeats the gate.
+- [ ] **Step 8: PUSH GATE** — stop and ask: `Approve: git push origin main in ~/Projects/old-skills`. Push only after approval. If declined, continue; Task 7 repeats the gate.
 
 ### Task 2: Stage 1b — remove `dev` from `estack`
 
-**Files** (`/Users/efitz/Projects/skills`, new branch `chore/plugin-renaming` from `main`):
+**Files** (`<repo-root>`, new branch `chore/plugin-renaming` from `main`):
 - Delete: `dev/**`, `tests/test_sem_annotate.py`, `tests/test_sem_db.py`, `tests/test_sem_scope.py`, `tests/test_dedupe.py`
 - Modify: `.claude-plugin/marketplace.json:10`, `scripts/verify-marketplace.sh:46,121-122,139-156`, `pyproject.toml:54,61,77`, `tests/__init__.py:4,37`, `tests/test_env_declarations.py:14,38`, `tests/test_dependency_model_coupling.py:289`, `env/references/writing-declarations.md:73`, `README.md:3,39-40,65-71`, `docs/ARCHITECTURE.md:64-68,121-122,147,252-258,281`; regenerated `.agents/plugins/marketplace.json`
 
@@ -184,7 +184,7 @@ git remote remove dev-extract
 - [ ] **Step 1:** `git checkout -b chore/plugin-renaming`; `git rm -r dev` plus the four test files; `rm -rf dev`.
 - [ ] **Step 2: Edit the listed files.** Remove the marketplace entry, the `PLUGINS` line, both `dev/scripts/*` `SCRIPTS` lines, and the whole `dev worker agents` section. Drop `"dev/scripts"` from both `pyproject.toml` lists and the `_rel` tuple; drop `sem_*` from the `tests/__init__.py` docstring and the `sa.sem_blame` example from the ty-override comment. `EXEMPLAR_PLUGINS = ["env", "github"]` and rename `test_three_exemplar_declarations_exist` → `test_exemplar_declarations_exist`. `"Twelve plugins"` → `"Eleven plugins"` in the test and in `README.md:3`. `env/references/writing-declarations.md:73`: the minimal single-hard-tool example `dev/requirements.json` → `env/requirements.json` (one required tool, `uv`). README: delete the `### dev` section and the `dev:dedupe` clause of the Architecture paragraph. ARCHITECTURE: delete the `dev` subgraph, the two `d_*` edges, `envchk ... .-> dev`, the `### dev` catalog section and the "Find dead code and duplication" entry-point row. `docs/upstream/sem-orphaned-anchor-staleness.md` stays (a retracted upstream report about this repo's issue #30).
 - [ ] **Step 3:** `uv run scripts/gen_codex_manifests.py`; re-render Mermaid (Conventions).
-- [ ] **Step 4: Verify** — `bash "$SCRATCH/checks.sh" /Users/efitz/Projects/skills` → `All checks passed!`, `1293 passed` (1390 − 97), `OK: 12 Codex manifests in sync`, `PASS: 30`, `FAIL: 0`.
+- [ ] **Step 4: Verify** — `bash "$SCRATCH/checks.sh" <repo-root>` → `All checks passed!`, `1293 passed` (1390 − 97), `OK: 12 Codex manifests in sync`, `PASS: 30`, `FAIL: 0`.
 - [ ] **Step 5: Commit** — `chore!: move dev to old-skills as sem`.
 
 ### Task 3: Stage 2 — eight mechanical renames and `integration-test-plan`
@@ -217,7 +217,7 @@ Run `uv run pytest -q tests/test_install_sh.py` → 1 failed (the path still say
 
 - [ ] **Step 4: Dry run, then apply**
 
-`uv run python "$SCRATCH/rename_plugins.py" --repo /Users/efitz/Projects/skills --stage 2` → exit 0, every must-match rule non-zero (approximate counts measured at `154c156`: R1 cats 32, itest 29 incl. R0, openapi 11, github 20, env 6, deps 1, loc 1; R7 itest 10, openapi 4, github 3, env 2; a count far from these is a reason to stop and look). Then the same command with `--apply` → `replacements: M in K files`.
+`uv run python "$SCRATCH/rename_plugins.py" --repo <repo-root> --stage 2` → exit 0, every must-match rule non-zero (approximate counts measured at `154c156`: R1 cats 32, itest 29 incl. R0, openapi 11, github 20, env 6, deps 1, loc 1; R7 itest 10, openapi 4, github 3, env 2; a count far from these is a reason to stop and look). Then the same command with `--apply` → `replacements: M in K files`.
 
 - [ ] **Step 5: Hand edits** (anchors given; none is covered by a rule)
 
@@ -232,9 +232,9 @@ Run `uv run pytest -q tests/test_install_sh.py` → 1 failed (the path still say
 - `docs/ARCHITECTURE.md:44,51,56`: subgraph labels → `test-integration — integration test design`, `test-api-workflows`, `test-api-fuzzing — API fuzzing` (IDs unchanged).
 - Leave alone: `profile/scripts/inventorylib/testfiles.py:10,14` (`"itest"` is a directory-name heuristic); `tests/test_env_check.py` fixture plugin names (`"env"`, `"ui"`, `"github"`, `"dev"` are synthetic temp-dir fixtures; only its line 12 path changes, via R7); `session/scripts/repo-state.sh:125` `== github` (a GitHub-state section).
 
-- [ ] **Step 6: Regenerate and check idempotence** — `uv run scripts/gen_codex_manifests.py`; re-render Mermaid; `uv run python "$SCRATCH/rename_plugins.py" --repo /Users/efitz/Projects/skills --stage 2 --expect-none` → `expect-none: 0 matches`; the same command with `--apply` instead → exit 1, no file changed (`git status --short` identical before and after).
+- [ ] **Step 6: Regenerate and check idempotence** — `uv run scripts/gen_codex_manifests.py`; re-render Mermaid; `uv run python "$SCRATCH/rename_plugins.py" --repo <repo-root> --stage 2 --expect-none` → `expect-none: 0 matches`; the same command with `--apply` instead → exit 1, no file changed (`git status --short` identical before and after).
 
-- [ ] **Step 7: Verify** — `bash "$SCRATCH/checks.sh" /Users/efitz/Projects/skills` → `All checks passed!`, `1294 passed`, `OK: 12 Codex manifests in sync`, `PASS: 30`, `FAIL: 0`. Also `rg -n 'test-integration:design|skills/design' . -g '!docs/superpowers/**'` → no output.
+- [ ] **Step 7: Verify** — `bash "$SCRATCH/checks.sh" <repo-root>` → `All checks passed!`, `1294 passed`, `OK: 12 Codex manifests in sync`, `PASS: 30`, `FAIL: 0`. Also `rg -n 'test-integration:design|skills/design' . -g '!docs/superpowers/**'` → no output.
 
 - [ ] **Step 8: Commit** — review `git status --short` for stray untracked files, stage the renamed trees and modified files by path, `chore!: rename eight plugins to descriptive names`.
 
@@ -442,9 +442,9 @@ Every body also states: a `## Usage` line with the namespaced form, plus a note 
 ### Task 6: Outside-repo references (local commits only; pushes are in Task 7)
 
 **Files:**
-- `/Users/efitz/Projects/tmi`: `Makefile:524,526,534,535,543`, `.claude/CLAUDE.md:48`, `.claude/skills/cats-tmi/SKILL.md:8,10,11,17`, `.claude/skills/test/SKILL.md:111,112,120,161`, `.claude/skills/test-oci/SKILL.md:107,108,116,154`, `scripts/README.md:48`, `.github/workflows/deps-bump.yml:312`
-- `/Users/efitz/Projects/agentmesh`: `scripts/cats-precommit.sh:219`, `docs/cats.md:59-69`
-- `/Users/efitz/Projects/renamer/CLAUDE.md:51`, `/Users/efitz/Projects/scan-namer/CLAUDE.md:61`
+- `~/Projects/tmi`: `Makefile:524,526,534,535,543`, `.claude/CLAUDE.md:48`, `.claude/skills/cats-tmi/SKILL.md:8,10,11,17`, `.claude/skills/test/SKILL.md:111,112,120,161`, `.claude/skills/test-oci/SKILL.md:107,108,116,154`, `scripts/README.md:48`, `.github/workflows/deps-bump.yml:312`
+- `~/Projects/agentmesh`: `scripts/cats-precommit.sh:219`, `docs/cats.md:59-69`
+- `~/Projects/renamer/CLAUDE.md:51`, `~/Projects/scan-namer/CLAUDE.md:61`
 - `~/.claude/commands/bump.md:2,6` (not a repo)
 
 **Interfaces:**
@@ -457,9 +457,9 @@ The spec lists fewer lines than exist (it predates this `rg`); the list above is
 
 - [ ] **Step 2: Apply and review.** `--stage outside --apply` in each repo, then `git -C <repo> --no-pager diff --no-ext-diff --stat`. Must not change: `tmi/.github/workflows/deps-bump.yml:243-250` (it vendors `deps/skills/bump` from a pinned `SKILL_SHA` that predates the rename; changing the path without moving the pin breaks tmi CI). Add one comment line above `SKILL_SHA`: "When this SHA moves past the estack plugin rename, change `deps/skills/bump` below to `dependencies/skills/bump`."
 
-- [ ] **Step 3: Verify.** `--stage outside --expect-none` → `expect-none: 0 matches` in each repo. In `tmi`: `make -n cats-fuzz 2>&1 | rg -m1 'uv run .*cats_tool.py'` shows `~/Projects/skills/test-api-fuzzing/scripts/cats_tool.py` (the checkout fallback, which exists while `skills` has the renamed tree checked out; today it resolves to the stale `cache/efitz-skills/cats/0.1.2/`; the new cache path appears after Task 7's reinstall). Run each repo's own done gate if its `CLAUDE.md` declares one that covers docs or Makefile edits, and report it.
+- [ ] **Step 3: Verify.** `--stage outside --expect-none` → `expect-none: 0 matches` in each repo. In `tmi`: `make -n cats-fuzz 2>&1 | rg -m1 'uv run .*cats_tool.py'` shows `<repo-root>/test-api-fuzzing/scripts/cats_tool.py` (the checkout fallback, which exists while `skills` has the renamed tree checked out; today it resolves to the stale `cache/efitz-skills/cats/0.1.2/`; the new cache path appears after Task 7's reinstall). Run each repo's own done gate if its `CLAUDE.md` declares one that covers docs or Makefile edits, and report it.
 
-- [ ] **Step 4: Exit checks.** No estack file changes in this task: `bash "$SCRATCH/checks.sh" /Users/efitz/Projects/skills` must still print Task 5's output (`All checks passed!`, `1301 passed`, `OK: 11 Codex manifests in sync`, `PASS: 29`, `FAIL: 0`).
+- [ ] **Step 4: Exit checks.** No estack file changes in this task: `bash "$SCRATCH/checks.sh" <repo-root>` must still print Task 5's output (`All checks passed!`, `1301 passed`, `OK: 11 Codex manifests in sync`, `PASS: 29`, `FAIL: 0`).
 
 - [ ] **Step 5: Commit per repo**, on the branch that is checked out, staging only the edited files: `docs: follow estack plugin renames` (`tmi`: `chore: follow estack plugin renames`).
 
@@ -473,9 +473,9 @@ The spec lists fewer lines than exist (it predates this `rg`); the list above is
 - Consumes: everything above.
 - Produces: `main` in both marketplace repos with the work merged; pushes only as approved.
 
-- [ ] **Step 1: Full exit criteria, both repos.** `bash "$SCRATCH/checks.sh" /Users/efitz/Projects/skills` → `All checks passed!`, `1301 passed`, `OK: 11 Codex manifests in sync`, `PASS: 29`, `FAIL: 0`. `bash "$SCRATCH/checks.sh" /Users/efitz/Projects/old-skills` → `213 passed`, `OK: 6 Codex manifests in sync`, `PASS: 24`, `FAIL: 0`.
+- [ ] **Step 1: Full exit criteria, both repos.** `bash "$SCRATCH/checks.sh" <repo-root>` → `All checks passed!`, `1301 passed`, `OK: 11 Codex manifests in sync`, `PASS: 29`, `FAIL: 0`. `bash "$SCRATCH/checks.sh" ~/Projects/old-skills` → `213 passed`, `OK: 6 Codex manifests in sync`, `PASS: 24`, `FAIL: 0`.
 
-- [ ] **Step 2: Precise sweep.** `uv run python "$SCRATCH/rename_plugins.py" --repo /Users/efitz/Projects/skills --stage all --expect-none` → `expect-none: 0 matches`.
+- [ ] **Step 2: Precise sweep.** `uv run python "$SCRATCH/rename_plugins.py" --repo <repo-root> --stage all --expect-none` → `expect-none: 0 matches`.
 
 - [ ] **Step 3: The spec's broad sweep, with its exceptions.** Write `$SCRATCH/sweep-allow.txt` with exactly these eight lines (one regex per line):
 
@@ -495,21 +495,21 @@ In order, these are: the per-repo config folders (decision 4); CATS results and 
 ```bash
 rg -n --hidden -g '!.git/**' -g '!docs/superpowers/**' -g '!uv.lock' \
   -e '(^|[^\w-])(cats|itest|ui|openapi|github|deps|loc|env|profile|dependency-model|dev)[:/]' \
-  /Users/efitz/Projects/skills | rg -v -f "$SCRATCH/sweep-allow.txt"
+  <repo-root> | rg -v -f "$SCRATCH/sweep-allow.txt"
 ```
 
 The leading `(^|[^\w-])` (not `\b`) keeps the new name `test-ui:` from matching as `ui:`. Expected: no output. Any line printed is either a missed plugin reference (fix it, rerun the checks, amend into a `fix:` commit) or a new non-plugin use (add a regex with its reason and report it); never silence a line without classifying it.
 
 - [ ] **Step 4: Mermaid.** Re-render `docs/ARCHITECTURE.md` (Conventions) → exit 0; confirm the SVG contains `discover`, `test-integration`, `test-api-workflows`, `test-api-fuzzing` and none of the eleven old names as a subgraph label (`rg -c 'profile —|dependency-model —|itest —|cats —' "$SCRATCH/arch.svg"` → 0).
 
-- [ ] **Step 5: Merge locally.** `git -C /Users/efitz/Projects/skills checkout main && git merge --no-ff chore/plugin-renaming`; rerun Step 1 for `skills` on `main` (same output). Keep the branch until the push is done.
+- [ ] **Step 5: Merge locally.** `git -C <repo-root> checkout main && git merge --no-ff chore/plugin-renaming`; rerun Step 1 for `skills` on `main` (same output). Keep the branch until the push is done.
 
-- [ ] **Step 6: PUSH GATE (old-skills)**, if not approved in Task 1 — `Approve: git push origin main in /Users/efitz/Projects/old-skills`.
-- [ ] **Step 7: PUSH GATE (skills)** — `Approve: git push origin main in /Users/efitz/Projects/skills`. After a successful push and an empty `git log origin/main..chore/plugin-renaming`, delete the branch.
-- [ ] **Step 8: PUSH GATE (tmi)** — `Approve: git push origin <current branch> in /Users/efitz/Projects/tmi` (name the branch recorded in Task 6).
-- [ ] **Step 9: PUSH GATE (agentmesh)** — `Approve: git push origin main in /Users/efitz/Projects/agentmesh`.
-- [ ] **Step 10: PUSH GATE (renamer)** — `Approve: git push origin main in /Users/efitz/Projects/renamer` (only if Task 6 produced a commit there).
-- [ ] **Step 11: PUSH GATE (scan-namer)** — `Approve: git push origin main in /Users/efitz/Projects/scan-namer`.
+- [ ] **Step 6: PUSH GATE (old-skills)**, if not approved in Task 1 — `Approve: git push origin main in ~/Projects/old-skills`.
+- [ ] **Step 7: PUSH GATE (skills)** — `Approve: git push origin main in <repo-root>`. After a successful push and an empty `git log origin/main..chore/plugin-renaming`, delete the branch.
+- [ ] **Step 8: PUSH GATE (tmi)** — `Approve: git push origin <current branch> in ~/Projects/tmi` (name the branch recorded in Task 6).
+- [ ] **Step 9: PUSH GATE (agentmesh)** — `Approve: git push origin main in ~/Projects/agentmesh`.
+- [ ] **Step 10: PUSH GATE (renamer)** — `Approve: git push origin main in ~/Projects/renamer` (only if Task 6 produced a commit there).
+- [ ] **Step 11: PUSH GATE (scan-namer)** — `Approve: git push origin main in ~/Projects/scan-namer`.
 
 Each gate is separate: one approval never covers another repo. The outside repos come after `skills` so that their new names exist upstream first.
 

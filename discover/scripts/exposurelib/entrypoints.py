@@ -31,17 +31,26 @@ def _outcome(ids: Sequence[str]) -> EntryResolution | None:
     return None
 
 
-def _lines(root: Path, file: str) -> list[str] | None:
-    try:
-        return (root / file).read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return None
+class LineCache:
+    """Source lines by repo-relative file, each file read at most once; an unreadable file is remembered as None."""
+
+    def __init__(self, root: Path) -> None:
+        self._root = Path(root)
+        self._files: dict[str, list[str] | None] = {}
+
+    def lines(self, file: str) -> list[str] | None:
+        if file not in self._files:
+            try:
+                self._files[file] = (self._root / file).read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                self._files[file] = None
+        return self._files[file]
 
 
-def _anchor_nodes(graph: CodeGraph, root: Path, file: str, line: int) -> list[str]:
+def _anchor_nodes(graph: CodeGraph, cache: LineCache, file: str, line: int) -> list[str]:
     """Nodes an anchor at `file:line` names. The enclosing function of a registration line is never used."""
     functions = graph.functions_in(file)
-    lines = _lines(root, file)
+    lines = cache.lines(file)
     if not functions or lines is None or not 1 <= line <= len(lines):
         return []
     starting = [n.id for n in functions if n.line == line]  # (a)
@@ -80,8 +89,10 @@ def _literal(entry_point: str) -> str:
     return max(slashed, key=len) if slashed else entry_point
 
 
-def resolve_entry(graph: CodeGraph, root: Path, entry_point: str, evidence: Sequence[str]) -> EntryResolution:
-    root = Path(root)
+def resolve_entry(
+    graph: CodeGraph, root: Path, entry_point: str, evidence: Sequence[str], cache: LineCache | None = None
+) -> EntryResolution:
+    cache = cache or LineCache(root)
     if entry_point in graph.nodes:  # rule 1
         return EntryResolution(entry_point, "heuristic", None, ())
     found = _outcome(_rule_path(graph, entry_point))  # rule 2
@@ -91,15 +102,15 @@ def resolve_entry(graph: CodeGraph, root: Path, entry_point: str, evidence: Sequ
     for item in evidence:
         match = _ANCHOR.match(item)
         if match:
-            anchors.extend(_anchor_nodes(graph, root, match["file"], int(match["line"])))
+            anchors.extend(_anchor_nodes(graph, cache, match["file"], int(match["line"])))
     found = _outcome(anchors)
     if found:
         return found
     needle = re.compile(r"""(["'])""" + re.escape(_literal(entry_point)) + r"\1")  # rule 4
     hits: list[str] = []
     for file in sorted({n.file for n in graph.nodes.values() if n.function_like}):
-        lines = _lines(root, file)
+        lines = cache.lines(file)
         for number, text in enumerate(lines or (), 1):
             if needle.search(text):
-                hits.extend(_anchor_nodes(graph, root, file, number))
+                hits.extend(_anchor_nodes(graph, cache, file, number))
     return _outcome(hits) or EntryResolution(None, None, "no_match", ())

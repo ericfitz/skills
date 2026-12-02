@@ -72,7 +72,7 @@ if __name__ == "__main__":
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_sem_annotate -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_sem_annotate -v`
 Expected: FAIL — `ModuleNotFoundError: No module named 'sem_annotate'`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -105,7 +105,7 @@ def comment_prefix(path):
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_sem_annotate -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_sem_annotate -v`
 Expected: PASS (3 tests).
 
 - [ ] **Step 5: Commit**
@@ -171,7 +171,7 @@ Replace the last test with:
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_sem_annotate -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_sem_annotate -v`
 Expected: FAIL — `AttributeError: module 'sem_annotate' has no attribute 'parse_markers'`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -200,7 +200,7 @@ def find_marker_above(lines, start_line):
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_sem_annotate -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_sem_annotate -v`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -253,7 +253,7 @@ class TestApplyMarker(unittest.TestCase):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_sem_annotate -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_sem_annotate -v`
 Expected: FAIL — no attribute `build_marker`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -283,7 +283,7 @@ def apply_marker(lines, start_line, prefix, sha, desc):
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_sem_annotate -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_sem_annotate -v`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -325,7 +325,7 @@ class TestClassify(unittest.TestCase):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_sem_annotate -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_sem_annotate -v`
 Expected: FAIL — no attribute `classify`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -342,7 +342,7 @@ def classify(existing_sha, blame_commit, logic_changed):
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_sem_annotate -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_sem_annotate -v`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -415,7 +415,7 @@ class TestScan(unittest.TestCase):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_sem_annotate -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_sem_annotate -v`
 Expected: FAIL — no attribute `scan` / `_read_text`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -509,17 +509,17 @@ def scan(paths, cwd=None, rebuild=False):
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_sem_annotate -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_sem_annotate -v`
 Expected: PASS.
 
 - [ ] **Step 5: Integration check against tmi (real sem CLI)**
 
 Run:
 ```bash
-cd /Users/efitz/Projects/skills && python3 -c "
+cd <repo-root> && python3 -c "
 import sys; sys.dont_write_bytecode=True
 sys.path.insert(0,'dev/scripts'); import sem_annotate as sa
-w = sa.scan(['auth/provider.go'], cwd='/Users/efitz/Projects/tmi')
+w = sa.scan(['auth/provider.go'], cwd='~/Projects/tmi')
 print(len(w), 'entities need descriptions')
 for x in w[:3]: print(x['status'], x['name'], x['blame_sha'][:7])
 "
@@ -589,7 +589,7 @@ class TestArgs(unittest.TestCase):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_sem_annotate -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_sem_annotate -v`
 Expected: FAIL — no attribute `write` / `parse_args`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -658,7 +658,7 @@ if __name__ == "__main__":
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_sem_annotate -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_sem_annotate -v`
 Expected: PASS (all tests across tasks 1–6).
 
 - [ ] **Step 5: Commit**
@@ -866,7 +866,7 @@ In `.claude-plugin/marketplace.json`, set the `dev` plugin's `description` to th
 
 - [ ] **Step 3: Run the full unit suite**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_sem_annotate -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_sem_annotate -v`
 Expected: PASS (all tests, tasks 1–6).
 
 - [ ] **Step 4: End-to-end dry run against a tmi copy**
@@ -874,22 +874,22 @@ Expected: PASS (all tests, tasks 1–6).
 Work on a throwaway copy so we never mutate tmi during verification:
 
 ```bash
-rm -rf /tmp/tmi-annotate && cp -R /Users/efitz/Projects/tmi/auth /tmp/tmi-annotate-auth-src
-mkdir -p /tmp/tmi-annotate && cp -R /Users/efitz/Projects/tmi /tmp/tmi-annotate/repo 2>/dev/null || true
+rm -rf /tmp/tmi-annotate && cp -R ~/Projects/tmi/auth /tmp/tmi-annotate-auth-src
+mkdir -p /tmp/tmi-annotate && cp -R ~/Projects/tmi /tmp/tmi-annotate/repo 2>/dev/null || true
 # Scan one real file:
-cd /Users/efitz/Projects/skills
-python3 dev/scripts/sem_annotate.py scan auth/provider.go -C /Users/efitz/Projects/tmi | python3 -c "import sys,json;d=json.load(sys.stdin);print('work items:',len(d))"
+cd <repo-root>
+python3 dev/scripts/sem_annotate.py scan auth/provider.go -C ~/Projects/tmi | python3 -c "import sys,json;d=json.load(sys.stdin);print('work items:',len(d))"
 ```
 Expected: prints `work items: N` with N > 0.
 
 Then verify the write path on a COPY (not tmi itself):
 ```bash
-cp /Users/efitz/Projects/tmi/auth/provider.go /tmp/provider.go
-cd /Users/efitz/Projects/skills
+cp ~/Projects/tmi/auth/provider.go /tmp/provider.go
+cd <repo-root>
 # Hand-build a tiny updates file from the first scanned entity and apply it to the copy dir:
 python3 -c "
 import sys,json; sys.dont_write_bytecode=True; sys.path.insert(0,'dev/scripts'); import sem_annotate as sa
-w = sa.scan(['auth/provider.go'], cwd='/Users/efitz/Projects/tmi')[:1]
+w = sa.scan(['auth/provider.go'], cwd='~/Projects/tmi')[:1]
 u=[{'file':'provider.go','start_line':x['start_line'],'sha':x['blame_sha'][:7],'desc':'TEST marker'} for x in w]
 print(sa.write(u, cwd='/tmp'))
 "

@@ -28,6 +28,12 @@ _STATUSES = (("covered", "Covered"), ("partial", "Partial"), ("gap", "Gap"), ("n
 _STATUS_LABEL = dict(_STATUSES)
 
 
+CHECKED_LINE = "Checked against the worklist and the scan index (the resilience_check.py rules): passed."
+UNCHECKED_LINE = (
+    "Validated against the schema only, not against the worklist. Run resilience_check.py before relying on it."
+)
+
+
 def _plural(count: int, singular: str, plural: str | None = None) -> str:
     return f"{count} {singular if count == 1 else (plural or singular + 's')}"
 
@@ -35,6 +41,10 @@ def _plural(count: int, singular: str, plural: str | None = None) -> str:
 def _badge(status: str) -> str:
     label = _STATUS_LABEL.get(status, status)
     return f'<span class="status status-{e(status)}">{e(label)}</span>'
+
+
+def _proposed_note(count: int) -> str:
+    return f" (plus {count} in proposed modes)" if count else ""
 
 
 def _banner(data: dict) -> str:
@@ -70,13 +80,20 @@ def _banner(data: dict) -> str:
             f"{_plural(unassessable, 'finding')} not assessable: the evidence needed to decide was out of reach. "
             "These are not gaps and not clean."
         )
-    low = sum(f["confidence"] == "low" for f in findings)
-    if low:
-        items.append(f"{_plural(low, 'finding')} with low confidence; read the cited evidence before acting.")
-    swept = sum(any(h["source"] == "llm" for h in f["handling"]) for f in findings)
-    if swept:
+    proposed = [f for f in findings if f["proposed"]]
+    low = sum(f["confidence"] == "low" for f in scored)
+    low_proposed = sum(f["confidence"] == "low" for f in proposed)
+    if low or low_proposed:
         items.append(
-            f"{_plural(swept, 'finding')} cite handling read by the analysis (llm) that no scan pattern matched."
+            f"{_plural(low, 'finding')} with low confidence{_proposed_note(low_proposed)}; "
+            "read the cited evidence before acting."
+        )
+    swept = sum(any(h["source"] == "llm" for h in f["handling"]) for f in scored)
+    swept_proposed = sum(any(h["source"] == "llm" for h in f["handling"]) for f in proposed)
+    if swept or swept_proposed:
+        items.append(
+            f"{_plural(swept, 'finding')}{_proposed_note(swept_proposed)} cite handling read by the analysis (llm) "
+            "that no scan pattern matched."
         )
     for entry in coverage["sweep"]["swept"]:
         if not entry["files"]:
@@ -165,7 +182,7 @@ def _dependencies(data: dict) -> str:
     return "".join(blocks)
 
 
-def _remediation_item(f: dict, r: dict, *, note: str = "") -> str:
+def _remediation_item(f: dict, r: dict) -> str:
     where = r["where"]
     place = e(where["path"]) + (f":{where['line']}" if where["line"] is not None else "")
     new = ' <span class="badge">new file</span>' if where["new_file"] else ""
@@ -175,7 +192,7 @@ def _remediation_item(f: dict, r: dict, *, note: str = "") -> str:
     )
     conventions_html = f"<p>Conventions to follow:</p><ul>{conventions}</ul>" if conventions else ""
     return (
-        f'<div class="remediation-item"><p><code>{place}</code>{new} {note}'
+        f'<div class="remediation-item"><p><code>{place}</code>{new} '
         f'<span class="muted">for {e(f["id"])}</span></p>'
         f"<p><strong>Action:</strong> {e(r['action'])}</p>"
         f"<p><strong>Expected signal ({e(signal['kind'])}):</strong> {e(signal['description'])}</p>"
@@ -276,7 +293,7 @@ def _contract(artifact: Artifact) -> str:
     )
 
 
-def render_resilience(artifact: Artifact, modes: list[dict], title: str | None = None) -> str:
+def render_resilience(artifact: Artifact, modes: list[dict], title: str | None = None, *, checked: bool = False) -> str:
     data = artifact.data
     target = PurePosixPath(str(data["target"]).replace("\\", "/")).name or str(data["target"])
     sections = [
@@ -295,6 +312,7 @@ def render_resilience(artifact: Artifact, modes: list[dict], title: str | None =
         intro=[
             "A gap means no handling was found in the scanned code, not that none exists.",
             f"Contract version {data['contract_version']}.",
+            CHECKED_LINE if checked else UNCHECKED_LINE,
         ],
         sections=sections,
         footer=f"Generated offline from {artifact.name} (SHA-256 {artifact.sha256}).",

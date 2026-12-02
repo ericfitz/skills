@@ -7,11 +7,12 @@ import os
 
 from chaoslib.generate import (
     CONTRACT_VERSION,
+    JOURNEY_BASELINE_SKIPPED_NOTE,
     category_limitation,
+    journey_baseline_for,
     pass_description_for,
     proven_rank,
     rationale_for,
-    rollup,
     sort_key,
     verify_steps_for,
 )
@@ -149,13 +150,8 @@ def _check_identity(sc: dict, path: str, plan: dict, out: _Errors) -> None:
     sid = sc["id"]
     if sid != f"{sc['dependency_id']}/{sc['failure_mode']}":
         out.add(sid, "id", f"{path}.id", "must be dependency_id/failure_mode")
-    found_ids: set[str] = set()
-    for i, found in enumerate(sc["findings"]):
-        if found["id"] != sid:
-            out.add(sid, "id", f"{path}.findings[{i}].id", f"{_show(found['id'])} must equal the scenario id")
-        if found["id"] in found_ids:
-            out.add(sid, "id", f"{path}.findings[{i}].id", f"duplicate finding id {_show(found['id'])}")
-        found_ids.add(found["id"])
+    if sc["finding"]["id"] != sid:
+        out.add(sid, "id", f"{path}.finding.id", f"{_show(sc['finding']['id'])} must equal the scenario id")
     prefix = sc["dependency_id"].split(":", 1)[0]
     if prefix != sc["category"]:
         out.add(
@@ -175,9 +171,13 @@ def _check_identity(sc: dict, path: str, plan: dict, out: _Errors) -> None:
             f"category {sc['category']} has coverage {state}; only a discovered category yields scenarios",
         )
 
-    status = rollup(f["status"] for f in sc["findings"])
-    if sc["status"] != status:
-        out.add(sid, "status", f"{path}.status", f"must be the worst finding status {status}, got {sc['status']}")
+    if sc["status"] != sc["finding"]["status"]:
+        out.add(
+            sid,
+            "status",
+            f"{path}.status",
+            f"must equal the finding status {sc['finding']['status']}, got {sc['status']}",
+        )
     if sc["limited"] != (sc["status"] == "not_assessable"):
         out.add(sid, "limited", f"{path}.limited", "must be true exactly when status is not_assessable")
     covered = sc["status"] == "covered"
@@ -216,20 +216,15 @@ def _check_identity(sc: dict, path: str, plan: dict, out: _Errors) -> None:
 
 def _check_signals(sc: dict, path: str, out: _Errors) -> None:
     sid = sc["id"]
-    finding_ids = {f["id"] for f in sc["findings"]}
+    finding_id = sc["finding"]["id"]
     for i, sig in enumerate(sc["expected_signals"]):
         where = f"{path}.expected_signals[{i}]"
         if sig["source"] == "handling" and not (isinstance(sig["evidence"], str) and is_file_line(sig["evidence"])):
             out.add(sid, "signals", f"{where}.evidence", "a handling signal needs file:line evidence")
         if sig["source"] == "remediation" and sig["evidence"] is not None:
             out.add(sid, "signals", f"{where}.evidence", "a remediation signal has no evidence (it is target state)")
-        if sig["finding_id"] not in finding_ids:
-            out.add(
-                sid,
-                "signals",
-                f"{where}.finding_id",
-                f"{_show(sig['finding_id'])} is not one of the scenario's findings",
-            )
+        if sig["finding_id"] != finding_id:
+            out.add(sid, "signals", f"{where}.finding_id", f"{_show(sig['finding_id'])} is not the scenario's finding")
         if not _nonempty(sig["check"]):
             out.add(sid, "signals", f"{where}.check", "must not be empty")
         for j, conv in enumerate(sig["conventions"]):
@@ -388,6 +383,36 @@ def _check_exposure(sc: dict, path: str, plan: dict, out: _Errors) -> None:
         )
 
 
+def _check_baseline_and_restore(sc: dict, path: str, out: _Errors) -> None:
+    sid = sc["id"]
+    if sc["journey_baseline"] != journey_baseline_for(bool(sc["exposed_journeys"])):
+        want = "skipped true with the standard note" if not sc["exposed_journeys"] else "skipped false with a null note"
+        out.add(
+            sid,
+            "baseline",
+            f"{path}.journey_baseline",
+            f"must be the standard value for whether the scenario has exposed journeys ({want}; "
+            f"the note is {JOURNEY_BASELINE_SKIPPED_NOTE!r} when skipped)",
+        )
+    restore = sc["restore_state"]
+    if restore is None:
+        if sc["result"] is not None:
+            out.add(sid, "restore", f"{path}.restore_state", "a result needs the restore record; fill in restore_state")
+        return
+    where = f"{path}.restore_state"
+    for field in ("method", "return_to_baseline"):
+        if not _nonempty(restore[field]):
+            out.add(sid, "restore", f"{where}.{field}", "must not be empty")
+    classes = {m["class"] for m in sc["injection_methods"]}
+    if _nonempty(restore["method"]) and classes and restore["method"] not in classes:
+        out.add(
+            sid,
+            "restore",
+            f"{where}.method",
+            f"{_show(restore['method'])} is not one of the scenario's injection methods ({', '.join(sorted(classes))})",
+        )
+
+
 def _check_result(sc: dict, path: str, out: _Errors) -> None:
     result = sc["result"]
     if result is None:
@@ -464,6 +489,7 @@ def _rules(plan: dict, table: dict) -> list[str]:
         _check_targets(sc, path, assumed, out)
         _check_methods(sc, path, table, out)
         _check_exposure(sc, path, plan, out)
+        _check_baseline_and_restore(sc, path, out)
         _check_result(sc, path, out)
     _check_priority(scenarios, plan, out)
     return out.lines

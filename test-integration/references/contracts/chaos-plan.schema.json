@@ -367,7 +367,7 @@
           "limited",
           "no_injection_method",
           "all_methods_irreversible",
-          "findings",
+          "finding",
           "status",
           "targets",
           "injection_methods",
@@ -376,7 +376,9 @@
           "expected_signals",
           "pass_criterion",
           "verify_steps",
+          "journey_baseline",
           "priority",
+          "restore_state",
           "result"
         ],
         "properties": {
@@ -418,39 +420,36 @@
             "type": "boolean",
             "description": "true when there are injection methods and none is reversible; the confirm_irreversible protocol step applies before any is used."
           },
-          "findings": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "id",
-                "status",
-                "confidence"
-              ],
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "status": {
-                  "type": "string",
-                  "enum": [
-                    "covered",
-                    "partial",
-                    "gap",
-                    "not_assessable"
-                  ]
-                },
-                "confidence": {
-                  "type": "string",
-                  "enum": [
-                    "high",
-                    "low"
-                  ]
-                }
+          "finding": {
+            "type": "object",
+            "required": [
+              "id",
+              "status",
+              "confidence"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
               },
-              "additionalProperties": false
+              "status": {
+                "type": "string",
+                "enum": [
+                  "covered",
+                  "partial",
+                  "gap",
+                  "not_assessable"
+                ]
+              },
+              "confidence": {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "low"
+                ]
+              }
             },
-            "minItems": 1
+            "additionalProperties": false,
+            "description": "The resilience finding this scenario was generated from. Its id equals the scenario id and its status equals the scenario status."
           },
           "status": {
             "type": "string",
@@ -715,6 +714,26 @@
             },
             "minItems": 1
           },
+          "journey_baseline": {
+            "type": "object",
+            "required": [
+              "skipped",
+              "note"
+            ],
+            "properties": {
+              "skipped": {
+                "type": "boolean"
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "description": "Whether the journey run is skipped for this scenario (true exactly when exposed_journeys is empty) and, when it is, the note that says so."
+          },
           "priority": {
             "type": "object",
             "description": "Position in the plan and why. The scenarios array sort key is stated on scenarios.",
@@ -747,6 +766,26 @@
               }
             },
             "additionalProperties": false
+          },
+          "restore_state": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "method",
+              "return_to_baseline"
+            ],
+            "properties": {
+              "method": {
+                "type": "string"
+              },
+              "return_to_baseline": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "description": "null when generated; filled in place by the executing agent during the baseline step, before the fault is injected: the injection method chosen and how to return to baseline after the fault (the value, definition or state the method changes, or where that is recorded). Never a credential or secret value."
           },
           "result": {
             "type": [

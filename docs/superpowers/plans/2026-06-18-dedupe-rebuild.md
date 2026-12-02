@@ -84,7 +84,7 @@ if __name__ == "__main__":
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_dedupe -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_dedupe -v`
 Expected: FAIL — `ModuleNotFoundError: No module named 'dedupe'`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -130,7 +130,7 @@ def init_db(conn):
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_dedupe -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_dedupe -v`
 Expected: PASS (2 tests).
 
 - [ ] **Step 5: Commit**
@@ -184,7 +184,7 @@ class TestClassifiers(unittest.TestCase):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_dedupe -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_dedupe -v`
 Expected: FAIL — no attribute `is_unexported`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -219,7 +219,7 @@ def is_test(file_path):
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_dedupe -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_dedupe -v`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -320,7 +320,7 @@ class TestFilterGraph(unittest.TestCase):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_dedupe -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_dedupe -v`
 Expected: FAIL — no attribute `_filter_graph`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -404,18 +404,18 @@ def load_graph(conn, scope_paths, exts=None, cwd=None):
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_dedupe -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_dedupe -v`
 Expected: PASS.
 
 - [ ] **Step 5: Integration check against tmi (real sem CLI)**
 
 Run:
 ```bash
-cd /Users/efitz/Projects/skills && python3 -c "
+cd <repo-root> && python3 -c "
 import sqlite3, sys; sys.dont_write_bytecode=True
 sys.path.insert(0,'dev/scripts'); import dedupe as dd
 c=sqlite3.connect(':memory:'); dd.init_db(c)
-print(dd.load_graph(c, ['api/'], exts=['.go'], cwd='/Users/efitz/Projects/tmi'))
+print(dd.load_graph(c, ['api/'], exts=['.go'], cwd='~/Projects/tmi'))
 "
 ```
 Expected: prints `{'entities': <thousands>, 'edges': <thousands>}` scoped to `api/` Go files.
@@ -475,7 +475,7 @@ class TestIngestDescriptions(unittest.TestCase):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_dedupe -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_dedupe -v`
 Expected: FAIL — no attribute `ingest_descriptions`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -516,7 +516,7 @@ def ingest_descriptions(conn, cwd=None):
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_dedupe -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_dedupe -v`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -602,7 +602,7 @@ class TestDeadCandidates(unittest.TestCase):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_dedupe -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_dedupe -v`
 Expected: FAIL — no attribute `find_dead_candidates`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -685,20 +685,20 @@ def refute_dead_by_usage(conn, cwd=None, exts=CODE_FILE_EXTS):
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_dedupe -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_dedupe -v`
 Expected: PASS.
 
 - [ ] **Step 5: Integration check against tmi (the refutation's real impact)**
 
 Run:
 ```bash
-cd /Users/efitz/Projects/skills && python3 -c "
+cd <repo-root> && python3 -c "
 import sqlite3, sys; sys.dont_write_bytecode=True
 sys.path.insert(0,'dev/scripts'); import dedupe as dd
 c=sqlite3.connect(':memory:'); dd.init_db(c)
-dd.load_graph(c, ['api/'], exts=['.go'], cwd='/Users/efitz/Projects/tmi')
+dd.load_graph(c, ['api/'], exts=['.go'], cwd='~/Projects/tmi')
 raw=dd.find_dead_candidates(c)
-removed=dd.refute_dead_by_usage(c, cwd='/Users/efitz/Projects/tmi')
+removed=dd.refute_dead_by_usage(c, cwd='~/Projects/tmi')
 print(f'raw candidates: {raw}; refuted by usage: {removed}; residual: {raw-removed}')
 "
 ```
@@ -762,7 +762,7 @@ class TestDupCandidates(unittest.TestCase):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_dedupe -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_dedupe -v`
 Expected: FAIL — no attribute `normalize_name`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -818,7 +818,7 @@ def find_dup_candidates(conn):
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_dedupe -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_dedupe -v`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -901,7 +901,7 @@ class TestFindingsAndReport(unittest.TestCase):
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_dedupe -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_dedupe -v`
 Expected: FAIL — no attribute `record_finding`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -1095,7 +1095,7 @@ if __name__ == "__main__":
     raise SystemExit(main())
 ```
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_dedupe -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_dedupe -v`
 Expected: PASS (all tasks 1–7).
 
 - [ ] **Step 5: Commit**
@@ -1360,7 +1360,7 @@ git commit -m "feat(dedupe): rewrite SKILL.md orchestration for sem-based flow"
 - [ ] **Step 1: Delete the obsolete worker agents + old report script**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 git rm dev/agents/dedupe-analyzer.md dev/agents/dedupe-grouper.md \
        dev/agents/dedupe-deduplicator.md dev/scripts/dedupe-report.py
 ```
@@ -1377,16 +1377,16 @@ Bumping the version is what lets a `claude` plugin update pick up sem-annotate +
 
 - [ ] **Step 3: Run the full unit suite**
 
-Run: `cd /Users/efitz/Projects/skills && python3 -m unittest tests.test_dedupe tests.test_sem_annotate -v`
+Run: `cd <repo-root> && python3 -m unittest tests.test_dedupe tests.test_sem_annotate -v`
 Expected: PASS (dedupe + sem-annotate suites).
 
 - [ ] **Step 4: End-to-end run against tmi (read-only)**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 rm -rf /tmp/dedupe-e2e && mkdir -p /tmp/dedupe-e2e
-python3 dev/scripts/dedupe.py --db /tmp/dedupe-e2e/dedupe.db load api/ --exts .go -C /Users/efitz/Projects/tmi
-python3 dev/scripts/dedupe.py --db /tmp/dedupe-e2e/dedupe.db candidates -C /Users/efitz/Projects/tmi | python3 -c "import sys,json;d=json.load(sys.stdin);print('dead:',len(d['dead']),'dup clusters:',len(d['dup_clusters']))"
+python3 dev/scripts/dedupe.py --db /tmp/dedupe-e2e/dedupe.db load api/ --exts .go -C ~/Projects/tmi
+python3 dev/scripts/dedupe.py --db /tmp/dedupe-e2e/dedupe.db candidates -C ~/Projects/tmi | python3 -c "import sys,json;d=json.load(sys.stdin);print('dead:',len(d['dead']),'dup clusters:',len(d['dup_clusters']))"
 ```
 Expected: the `load` summary prints non-zero entities/edges and a tractable dead-candidate count (tens); `candidates` prints dead + dup counts. tmi is never mutated (read-only graph + report to /tmp).
 

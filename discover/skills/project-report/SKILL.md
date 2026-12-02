@@ -21,7 +21,8 @@ text, not rendered HTML or verified source excerpts.
 Use already-approved, secret-safe artifacts. `/project-profile` may pass the
 artifacts it has just produced in the same run. The renderer does not redact secrets. Do not scan for extra files, follow source references, retrieve URLs,
 inspect environments or credentials, execute the target, or invoke discovery to
-fill gaps. Missing or invalid contracts are an error to report.
+fill gaps. Missing or invalid contracts are an error to report: a failure prints one
+`{"error": ...}` JSON object on stderr and exits 2.
 
 ## Generate and open
 

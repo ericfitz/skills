@@ -1,6 +1,7 @@
 """CLI destination and browser behavior, using public saved contracts only."""
 
 import importlib
+import json
 import os
 import shutil
 import sys
@@ -127,7 +128,7 @@ def test_atomic_write_failure_preserves_output(cli, artifacts, tmp_path, monkeyp
         assert Path(source).read_text(encoding="utf-8").startswith("<!doctype html>")
         raise PermissionError("replacement denied")
 
-    monkeypatch.setattr(cli.os, "replace", reject_replace)
+    monkeypatch.setattr("reportlib.output.os.replace", reject_replace)
     assert cli.main([str(artifacts), "--out", str(output), "--open"]) == 2
     opener.assert_not_called()
     assert "replacement denied" in capsys.readouterr().err
@@ -177,3 +178,16 @@ def test_support_arguments_are_forwarded(cli, artifacts, tmp_path):
     assert "recorded text sentinel" in html
     assert "recorded markdown sentinel" in html
     assert "recorded JSON sentinel" in html
+
+
+def test_failure_is_one_json_error_object(cli, tmp_path, capsys):
+    assert cli.main([str(tmp_path / "missing")]) == 2
+    lines = capsys.readouterr().err.strip().splitlines()
+    assert len(lines) == 1 and list(json.loads(lines[0])) == ["error"]
+
+
+def test_usage_error_is_one_json_error_object(cli, capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--no-such-flag"])
+    assert exc.value.code == 2
+    assert json.loads(capsys.readouterr().err)["error"].startswith("usage: ")

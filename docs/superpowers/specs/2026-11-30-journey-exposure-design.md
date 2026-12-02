@@ -195,3 +195,11 @@ e. **The resolution file records the scan root.** `exposure.resolution.json` car
 f. **`required_for` description wording.** The synthesis schema's `required_for` description
    says "static call-graph analysis found a path" instead of "reachable", because the layer-1
    schema tests ban the word "reachable" in the synthesis contract.
+g. **The relation set is chosen by measurement (Eric's decision, 2026-12-01, issue #134).** The relations the path
+   search follows are the candidate that passes every threshold on three gates (the base fixture, the wide fixture
+   and this repository), selected by the rule fixed before measurement: fewest false `reachable` pairs, then most
+   truly reachable pairs reached, then fewest tokens. The set chosen is `calls`, `indirect_call`, `inherits` and
+   `method:constructor` (a `method` link followed only into a constructor), with 0/13, 0/33 and 0/98 false
+   `reachable` pairs and overall recall 5/7, 7/7 and 9/12; the earlier set over-reached on the wide fixture
+   (8/33 false). "`CALL_RELATIONS`" in Amendment a now means this set. Numbers and results:
+   `docs/superpowers/decisions/2026-12-01-journey-exposure-feasibility.md`, Addendum.

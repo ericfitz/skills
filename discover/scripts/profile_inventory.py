@@ -14,16 +14,16 @@ Exit codes:
     2  PATH is not a usable directory
 """
 
-import argparse
 import json
 import sys
 from pathlib import Path
 
 from inventorylib.report import build_inventory
+from jsonargs import JsonErrorParser
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(
+    parser = JsonErrorParser(
         prog="profile_inventory.py", description="Emit a deterministic JSON inventory of a repository."
     )
     parser.add_argument("path", nargs="?", default=".", help="repo root to inventory (default: current directory)")

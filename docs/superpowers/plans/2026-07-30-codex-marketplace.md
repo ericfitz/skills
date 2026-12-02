@@ -443,7 +443,7 @@ This machine requires a physical key touch for SSH; if the push fails because th
 - [ ] **Step 3: Add the marketplace and install a plugin**
 
 Discover exact syntax with `codex --help` / `codex plugin --help` (expected shape, from Codex docs: `/plugin marketplace add`, `/plugin install`, `/reload-plugins`; a non-interactive `codex plugin ...` form may exist). Then:
-1. Add marketplace from `ericfitz/skills` (URL form) — or from `/Users/efitz/Projects/skills` (local path) if the push is pending.
+1. Add marketplace from `ericfitz/skills` (URL form) — or from `<repo-root>` (local path) if the push is pending.
 2. Install the `loc` plugin.
 3. Verify install landed under `~/.codex/plugins/cache/` and the plugin is enabled in `~/.codex/config.toml`.
 4. List skills (`/skills` in a Codex session, or inspect the installed tree) and confirm the 7 loc skills appear.

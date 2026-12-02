@@ -46,7 +46,7 @@ def _plural(count: int, singular: str, plural: str | None = None) -> str:
 
 
 def _choice(table: dict, value: object, field: str) -> str:
-    if value not in table:
+    if not isinstance(value, str) or value not in table:
         raise ValueError(f"unrecognized {field} {value!r}; expected one of {', '.join(table)}")
     return value  # type: ignore[return-value]
 

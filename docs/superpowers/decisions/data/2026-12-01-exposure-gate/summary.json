@@ -1,0 +1,248 @@
+{
+ "candidates": {
+  "calls_only": [
+   "calls",
+   "indirect_call"
+  ],
+  "constructor": [
+   "calls",
+   "indirect_call",
+   "inherits",
+   "method:constructor"
+  ],
+  "current": [
+   "calls",
+   "indirect_call",
+   "inherits",
+   "method",
+   "references",
+   "uses"
+  ]
+ },
+ "chosen": "constructor",
+ "graphify_version": "0.9.123",
+ "table": {
+  "calls_only": {
+   "base": {
+    "entries": [
+     5,
+     5
+    ],
+    "false_reachable": [
+     0,
+     13
+    ],
+    "overall_recall": [
+     5,
+     7
+    ],
+    "pass": true,
+    "sites": [
+     4,
+     4
+    ],
+    "static_recall": [
+     5,
+     5
+    ],
+    "wrong_entries": 0
+   },
+   "repo": {
+    "entries": [
+     10,
+     10
+    ],
+    "false_reachable": [
+     0,
+     98
+    ],
+    "overall_recall": [
+     9,
+     12
+    ],
+    "pass": true,
+    "sites": [
+     11,
+     11
+    ],
+    "static_recall": [
+     9,
+     9
+    ],
+    "wrong_entries": 0
+   },
+   "wide": {
+    "entries": [
+     8,
+     8
+    ],
+    "false_reachable": [
+     0,
+     33
+    ],
+    "overall_recall": [
+     2,
+     7
+    ],
+    "pass": false,
+    "sites": [
+     5,
+     5
+    ],
+    "static_recall": [
+     2,
+     7
+    ],
+    "wrong_entries": 0
+   }
+  },
+  "constructor": {
+   "base": {
+    "entries": [
+     5,
+     5
+    ],
+    "false_reachable": [
+     0,
+     13
+    ],
+    "overall_recall": [
+     5,
+     7
+    ],
+    "pass": true,
+    "sites": [
+     4,
+     4
+    ],
+    "static_recall": [
+     5,
+     5
+    ],
+    "wrong_entries": 0
+   },
+   "repo": {
+    "entries": [
+     10,
+     10
+    ],
+    "false_reachable": [
+     0,
+     98
+    ],
+    "overall_recall": [
+     9,
+     12
+    ],
+    "pass": true,
+    "sites": [
+     11,
+     11
+    ],
+    "static_recall": [
+     9,
+     9
+    ],
+    "wrong_entries": 0
+   },
+   "wide": {
+    "entries": [
+     8,
+     8
+    ],
+    "false_reachable": [
+     0,
+     33
+    ],
+    "overall_recall": [
+     7,
+     7
+    ],
+    "pass": true,
+    "sites": [
+     5,
+     5
+    ],
+    "static_recall": [
+     7,
+     7
+    ],
+    "wrong_entries": 0
+   }
+  },
+  "current": {
+   "base": {
+    "entries": [
+     5,
+     5
+    ],
+    "false_reachable": [
+     0,
+     13
+    ],
+    "overall_recall": [
+     5,
+     7
+    ],
+    "pass": true,
+    "sites": [
+     4,
+     4
+    ],
+    "static_recall": [
+     5,
+     5
+    ],
+    "wrong_entries": 0
+   },
+   "repo": {
+    "entries": [
+     10,
+     10
+    ],
+    "false_reachable": [
+     0,
+     98
+    ],
+    "overall_recall": [
+     9,
+     12
+    ],
+    "pass": true,
+    "sites": [
+     11,
+     11
+    ],
+    "static_recall": [
+     9,
+     9
+    ],
+    "wrong_entries": 0
+   },
+   "wide": {
+    "entries": [
+     8,
+     8
+    ],
+    "false_reachable": [
+     8,
+     33
+    ],
+    "overall_recall": [
+     7,
+     7
+    ],
+    "pass": false,
+    "sites": [
+     5,
+     5
+    ],
+    "static_recall": [
+     7,
+     7
+    ],
+    "wrong_entries": 0
+   }
+  }
+ }
+}

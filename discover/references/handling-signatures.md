@@ -94,3 +94,12 @@ Each gives zero records while `compose-healthcheck` still appears in
 `coverage.alarm_formats`. The miss is on the safe side: no record means no floor
 evidence, so the sweep reads the file. Treat an absent record as unconfirmed,
 never as proof that no health check exists.
+
+## Known over-matches
+
+Matching has no import or usage context, so it over-reports on the safe side
+(a record is evidence to read, never proof of handling). A bare `new Counter(`
+and a `fallback_function=` parameter declaration both match without any import
+or call that uses them. A match inside a string literal or a comment is
+recorded too. Only the callee name is recorded, so the argument text that would
+tell the cases apart is never kept.

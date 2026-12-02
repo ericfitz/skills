@@ -88,7 +88,7 @@
    "id": "profile-report",
    "entry_point": "/discover:project-report",
    "evidence": [
-    "discover/scripts/profile_report.py:52",
+    "discover/scripts/profile_report.py:20",
     "README.md:88"
    ],
    "expect_resolved": true,

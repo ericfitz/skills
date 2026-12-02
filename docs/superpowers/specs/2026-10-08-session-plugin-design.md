@@ -55,7 +55,7 @@ session/
   `/continue` report heading "Waiting on Eric" change together to `WAITING ON USER:` /
   "Waiting on the user", so `/continue` still recognizes what `/handoff` wrote. `/continue`
   also accepts the legacy `WAITING ON ERIC:` heading in existing handoff files.
-- The private examples (a `terraform apply` path, a `/Users/...` push command, PR numbers) are
+- The private examples (a `terraform apply` path, a `~ push command, PR numbers) are
   replaced with generic ones.
 - Agentbus: `/continue` step 4 and the `/handoff` routing row "agentbus `memory/<project>`"
   apply only when an agentbus MCP server is available. Without one, situational facts route to

@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
 from exposure_fixture import FIXTURE_FILES, bfs_runner, fake_build, fixture_gate, fixture_journeys, fixture_synthesis
+from exposurelib.codegraph import CALL_RELATIONS
 from schema_check import validate
 
 CONTRACTS = Path(__file__).resolve().parents[1] / "discover" / "references" / "contracts"
@@ -297,6 +298,20 @@ def test_hostile_resolution_exits_2_with_one_json_error(name, res_path, exposure
         res_path.write_text(json.dumps(doc), encoding="utf-8")
     assert fails(capsys, ["link", str(res_path)])
     assert not exposure_path.exists()
+
+
+@pytest.mark.parametrize("relations", [["anything"], ["calls", "indirect_call", "inherits"], []])
+def test_link_refuses_a_resolution_with_other_engine_relations(relations, res_path, exposure_path, capsys):
+    edit_resolution(res_path, lambda d: d["engine"].update(relations=relations))
+    error = fails(capsys, ["link", str(res_path)])
+    assert "rerun resolve" in error
+    assert not exposure_path.exists()
+
+
+def test_link_accepts_a_resolution_with_the_current_engine_relations(res_path, exposure_path):
+    assert load(res_path)["engine"]["relations"] == list(CALL_RELATIONS)
+    assert cli(["link", str(res_path)]) == 0
+    assert load(exposure_path)["engine"]["relations"] == list(CALL_RELATIONS)
 
 
 @pytest.mark.parametrize("text", ["", "{", "null", "\udcff", "[" * 200000])
@@ -696,3 +711,17 @@ def test_review_error_names_the_review_file(linked, res_path, exposure_path, cap
     write_review(review_file, [("J1", "service:postgres", "maybe", "n")])
     err = fails(capsys, ["review", str(exposure_path), str(review_file)])
     assert str(review_file) in err and str(exposure_path) in err
+
+
+def test_link_refuses_out_inside_the_target_of_a_ref_run(res_path, repo, tmp_path, capsys):
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+
+    def retarget(doc):
+        doc["root"] = str(snapshot)
+        doc["target"] = str(repo)
+
+    edit_resolution(res_path, retarget)
+    before = listing(repo)
+    assert "inside the scan root" in fails(capsys, ["link", str(res_path), "--out", str(repo / "exposure.json")])
+    assert listing(repo) == before

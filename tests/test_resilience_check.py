@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scrip
 
 import resilience_fixtures as fixtures
 from depscanlib.report import build_scan
-from resiliencelib.check import check_contract, resolve_citation
+from resiliencelib.check import ScanRootMissing, check_contract, check_documents, resolve_citation
 from resiliencelib.evidence import _split as evidence_split
 from resiliencelib.evidence import build_worklist
 from resiliencelib.modes import load_modes
@@ -650,6 +650,21 @@ class TestIssue130(Base):
             {"claim": "other.go wraps the pool", "why_unconfirmed": "import not traced", "finding_ids": [finding["id"]]}
         )
         self.assertEqual(self.w.check(), [])
+
+
+class TestCheckDocuments(Base):
+    def test_matches_the_worklist_and_contract_chain(self):
+        synth = fixtures.synthesis(self.w.root)
+        self.assertEqual(
+            check_documents(self.w.contract, synth, self.w.scan, MODES),
+            self.w.check(),
+        )
+
+    def test_missing_scan_root_raises(self):
+        synth = fixtures.synthesis(self.w.root)
+        scan = {**self.w.scan, "scan_root": str(self.w.root / "gone")}
+        with self.assertRaises(ScanRootMissing):
+            check_documents(self.w.contract, synth, scan, MODES)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,9 @@ coverage.skipped so the gap lands in the contract instead of vanishing.
 dynamic_loads has its own language set (those four plus Java, Kotlin, C and
 C++): it records only the callee name and its location, never the arguments.
 Java, Kotlin, C and C++ files are matched for it alone and stay in skipped.
+
+instrumentation_calls and fallback_calls are scanned by depscanlib/handling.py
+in the same pass.
 """
 
 import re

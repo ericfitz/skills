@@ -3,7 +3,9 @@
 import copy
 import hashlib
 import importlib
+import inspect
 import json
+import re
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
@@ -15,8 +17,10 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "discover" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import resilience_fixtures as fixtures
+from depscanlib.report import build_scan
 from reportlib.inputs import Artifact
 from resiliencelib.modes import load_modes
+from resiliencelib.render import CHECKED_LINE, UNCHECKED_LINE
 
 
 class Element:
@@ -240,12 +244,17 @@ def test_hostile_strings_are_inert(data):
     evil = "<script>alert(1)</script></pre><img src=x>"
     data["findings"][1]["remediation"][0]["action"] = evil
     data["findings"][1]["requirement"]["description"] = evil
-    data["findings"][1]["dependency_name"] = evil
     data["findings"][1]["remediation"][0]["expected_signal"]["conventions"][0]["description"] = evil
     data["findings"][1]["remediation"][0]["expected_signal"]["conventions"][0]["evidence"] = evil
+    data["findings"][0]["handling"][0]["evidence"] = evil
+    data["findings"][0]["handling"][0]["description"] = evil
+    data["findings"][2]["id"] = evil
+    data["findings"][2]["category"] = evil
+    first_of_group = next(f for f in data["findings"] if not f["proposed"])
+    first_of_group["dependency_name"] = evil
     data["findings"][8]["proposed_reason"] = evil
     data["assumptions"][0]["claim"] = evil
-    html = render(data)
+    html = render(data, evil)
     document = Document(html)
     assert len(document.root.all("script")) == 1  # the shell's own
     assert document.root.all("img") == []
@@ -350,3 +359,126 @@ def test_open_is_only_requested_after_a_successful_write(cli, contract_file, tmp
     mock.reset_mock()
     assert cli.main([str(contract_file), "--out", str(tmp_path / "bad.txt"), "--open"]) == 2
     mock.assert_not_called()
+
+
+def test_report_says_it_was_not_checked_by_default(data):
+    assert UNCHECKED_LINE in Document(render(data)).root.text
+
+
+def test_banner_counts_scored_findings_and_names_proposed_ones_apart(data):
+    proposed = next(f for f in data["findings"] if f["proposed"])
+    scored_low = sum(f["confidence"] == "low" for f in data["findings"] if not f["proposed"])
+    proposed["confidence"] = "low"
+    banner = Document(render(data)).section("summary").text
+    found = re.search(r"(\d+) findings? with low confidence \(plus 1 in proposed modes\)", banner)
+    assert found and int(found.group(1)) == scored_low
+
+
+def test_remediation_item_has_no_unescaped_parameter():
+    module = importlib.import_module("resiliencelib.render")
+    assert list(inspect.signature(module._remediation_item).parameters) == ["f", "r"]
+
+
+# Checked runs
+
+
+@pytest.fixture
+def world(tmp_path):
+    root = fixtures.build_fixture(tmp_path / "repo")
+    work = tmp_path / "work"
+    work.mkdir()
+    paths = (work / "synthesis.json", work / "depscan.json", work / "resilience.json")
+    for path, doc in zip(paths, (fixtures.synthesis(root), build_scan(root), fixtures.contract(root)), strict=True):
+        path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    return paths
+
+
+def _args(world, *extra):
+    synthesis, depscan, contract = world
+    return [str(contract), "--synthesis", str(synthesis), "--depscan", str(depscan), *extra]
+
+
+def test_checked_run_states_it_passed(cli, world, tmp_path):
+    out = tmp_path / "checked.html"
+    assert cli.main(_args(world, "--out", str(out))) == 0
+    assert CHECKED_LINE in Document(out.read_text(encoding="utf-8")).root.text
+
+
+def test_checked_run_refuses_a_contract_that_fails_the_checker(cli, world, capsys):
+    contract = world[2]
+    doc = json.loads(contract.read_text(encoding="utf-8"))
+    covered = next(f for f in doc["findings"] if f["status"] == "covered")
+    covered["status"] = "gap"
+    contract.write_text(json.dumps(doc), encoding="utf-8")
+    out = contract.parent / "keep.html"
+    out.write_bytes(b"previous report")
+    assert cli.main(_args(world, "--out", str(out))) == 2
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert "fails resilience_check.py" in error
+    assert out.read_bytes() == b"previous report"
+    fresh = contract.parent / "fresh.html"
+    assert cli.main(_args(world, "--out", str(fresh))) == 2
+    assert not fresh.exists()
+
+
+def test_checked_run_with_files_from_another_analysis_exits_2(cli, world, capsys):
+    synthesis = world[0]
+    doc = json.loads(synthesis.read_text(encoding="utf-8"))
+    doc["target"] = "/somewhere/else"
+    synthesis.write_text(json.dumps(doc), encoding="utf-8")
+    assert cli.main(_args(world)) == 2
+    assert "target mismatch" in json.loads(capsys.readouterr().err)["error"]
+
+
+def _mismatched_target(synthesis, scan):
+    synthesis["target"] = "/somewhere/else"
+
+
+def _stale_index(synthesis, scan):
+    del scan["findings"]["alarm_defs"]
+
+
+def _scan_root_gone(synthesis, scan):
+    scan["scan_root"] = scan["scan_root"] + "-gone"
+
+
+@pytest.mark.parametrize(
+    ("break_input", "expected"),
+    [
+        (_mismatched_target, "target mismatch"),
+        (_stale_index, "predates the resilience scans"),
+        (_scan_root_gone, "no longer exists"),
+    ],
+)
+def test_refused_checked_input_keeps_the_previous_report_and_writes_nothing(break_input, expected, cli, world, capsys):
+    synthesis_path, scan_path, contract = world
+    synthesis = json.loads(synthesis_path.read_text(encoding="utf-8"))
+    scan = json.loads(scan_path.read_text(encoding="utf-8"))
+    break_input(synthesis, scan)
+    synthesis_path.write_text(json.dumps(synthesis), encoding="utf-8")
+    scan_path.write_text(json.dumps(scan), encoding="utf-8")
+    kept = contract.parent / "keep.html"
+    kept.write_bytes(b"previous report")
+    before = sorted(p.name for p in contract.parent.iterdir())
+    assert cli.main(_args(world, "--out", str(kept))) == 2
+    assert expected in json.loads(capsys.readouterr().err)["error"]
+    assert kept.read_bytes() == b"previous report"
+    assert sorted(p.name for p in contract.parent.iterdir()) == before
+    default = contract.parent / "resilience.html"
+    assert cli.main(_args(world)) == 2
+    assert not default.exists()
+    assert sorted(p.name for p in contract.parent.iterdir()) == before
+
+
+def test_synthesis_without_depscan_is_a_usage_error(cli, world, capsys):
+    with pytest.raises(SystemExit) as stop:
+        cli.main([str(world[2]), "--synthesis", str(world[0])])
+    assert stop.value.code == 2
+    assert json.loads(capsys.readouterr().err)["error"].startswith("usage: ")
+
+
+def test_exposure_without_the_checker_inputs_is_a_usage_error(cli, world, capsys):
+    with pytest.raises(SystemExit) as stop:
+        cli.main([str(world[2]), "--exposure", str(world[0])])
+    assert stop.value.code == 2
+    assert json.loads(capsys.readouterr().err)["error"].startswith("usage: ")

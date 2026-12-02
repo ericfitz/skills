@@ -165,7 +165,17 @@ class TestRunningDiscovery(unittest.TestCase):
         for key in ("alarm_defs", "health_checks", "instrumentation_calls", "fallback_calls", "alarm_formats"):
             self.assertIn(key, text)
         self.assertIn("alarm formats outside", text.split("What depscan does not extract", 1)[1])
-        self.assertIn("do not assume absence", text)
+        section = text.split("## Alarm and health-check evidence", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("A missing record means unconfirmed, never confirmed absence.", " ".join(section.split()))
+
+
+class TestHandlingKnownOverMatches(unittest.TestCase):
+    def test_known_over_matches_section_names_the_false_positives(self):
+        text = (REFERENCES / "handling-signatures.md").read_text(encoding="utf-8")
+        self.assertIn("## Known over-matches", text)
+        section = text.split("## Known over-matches", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("new Counter(", section)
+        self.assertIn("fallback_function=", section)
 
 
 if __name__ == "__main__":

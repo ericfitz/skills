@@ -42,7 +42,7 @@ exposed).
    it emits. Never invoke the discovery skills yourself and never run another
    plugin's scripts by path. Validate it with `validate.py synthesis`.
 
-2. Scripted scan: `depscan.py <path> [--ref <ref>] --write`; it prints the run
+2. Scripted scan: `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py <path> [--ref <ref>] --write`; it prints the run
    dir. A saved index without `findings.alarm_defs` predates this skill: run
    the scan again, never read the gap as "none".
 
@@ -75,7 +75,10 @@ exposed).
 
 5. Bounded sweep for every item with `needs_sweep`: read only the item's
    `sites` and their direct callers, within `sweep_limits`, and record the
-   files read in `coverage.sweep.swept`. Anything found is `source: llm`,
+   files read in `coverage.sweep.swept`. It holds one entry per dependency
+   that needed a sweep, exactly once, even when no file was read:
+   `{"dependency_id": ..., "files": [...], "truncated": true|false}`.
+   Anything found is `source: llm`,
    makes the finding `confidence: low`, and gets an assumption naming the
    finding id. Nothing found: `not_assessable` when `unscanned_language` is
    true, else `gap`. A dependency cut off by the run limit is recorded
@@ -104,11 +107,15 @@ exposed).
    (`1.0.0`), and `target` and `ref` (the worklist's `target` and `ref`; the
    checker rejects any other value). Write
    `<run_dir>/resilience.json`, and run
-   `resilience_check.py <resilience.json> <synthesis> <run_dir>/depscan.json [--exposure <file>]`.
+   `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_check.py <resilience.json> <synthesis> <run_dir>/depscan.json [--exposure <file>]`.
    Fix the document until it exits 0. Never change a status only to satisfy
-   the checker without re-reading the evidence.
+   the checker without re-reading the evidence. Exit 2 is not a contract
+   error: the scan index is stale or its `scan_root` is gone. Re-run steps 2
+   and 3, then check again. When the document cannot pass without changing a
+   status against the evidence, stop and report the checker's lines.
 
-9. `resilience_report.py <resilience.json> --out <path>`. Default path: a
+9. `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_report.py <resilience.json> --synthesis <synthesis> --depscan <run_dir>/depscan.json [--exposure <file>] --out <path>`.
+   The page then states that the contract passed the checker. Default path: a
    working-tree run writes `docs/resilience.html` in the target when `docs/`
    exists, otherwise `<run_dir>/resilience.html`; a `--ref` run always writes
    `<run_dir>/resilience.html`; `--out` overrides both. Then emit the contract

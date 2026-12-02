@@ -52,6 +52,11 @@ def _render_value(item: object) -> str:
     return e(item)
 
 
-def details(summary: str, body: str, identifier: str | None = None) -> str:
-    attribute = f' id="{identifier}"' if identifier else ""
-    return f'<details{attribute}><summary>{summary}</summary><div class="detail-body">{body}</div></details>'
+def details(summary_html: str, body_html: str, identifier: str | None = None) -> str:
+    """Build a <details> element.
+
+    summary_html and body_html are trusted HTML: the caller escapes anything
+    untrusted. identifier is plain text and is escaped here.
+    """
+    attribute = f' id="{e(identifier)}"' if identifier else ""
+    return f'<details{attribute}><summary>{summary_html}</summary><div class="detail-body">{body_html}</div></details>'

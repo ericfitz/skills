@@ -1,0 +1,757 @@
+{
+ "directed": false,
+ "graph": {
+  "graphify_version": "0.9.123",
+  "schema_version": 1
+ },
+ "hyperedges": [],
+ "links": [
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "shop_handlers",
+   "source_file": "shop/handlers.py",
+   "source_location": "L19",
+   "target": "shop_handlers_describe"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "shop_handlers",
+   "source_file": "shop/handlers.py",
+   "source_location": "L14",
+   "target": "shop_handlers_dump"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "shop_handlers",
+   "source_file": "shop/handlers.py",
+   "source_location": "L9",
+   "target": "shop_handlers_save"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "shop_handlers",
+   "source_file": "shop/handlers.py",
+   "source_location": "L4",
+   "target": "shop_handlers_show"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports_from",
+   "source": "shop_handlers",
+   "source_file": "shop/handlers.py",
+   "source_location": "L1",
+   "target": "shop_store"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports",
+   "source": "shop_handlers",
+   "source_file": "shop/handlers.py",
+   "source_location": "L1",
+   "target": "shop_store_store"
+  },
+  {
+   "confidence": "INFERRED",
+   "relation": "uses",
+   "source": "shop_handlers_describe",
+   "source_file": "shop/handlers.py",
+   "source_location": "L19",
+   "target": "shop_store_store"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "shop_handlers_dump",
+   "source_file": "shop/handlers.py",
+   "source_location": "L15",
+   "target": "shop_store_store"
+  },
+  {
+   "confidence": "INFERRED",
+   "relation": "calls",
+   "source": "shop_handlers_dump",
+   "source_file": "shop/handlers.py",
+   "source_location": "L16",
+   "target": "shop_store_store_export"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "shop_handlers_save",
+   "source_file": "shop/handlers.py",
+   "source_location": "L10",
+   "target": "shop_store_store"
+  },
+  {
+   "confidence": "INFERRED",
+   "relation": "calls",
+   "source": "shop_handlers_save",
+   "source_file": "shop/handlers.py",
+   "source_location": "L11",
+   "target": "shop_store_store_write"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "shop_handlers_show",
+   "source_file": "shop/handlers.py",
+   "source_location": "L5",
+   "target": "shop_store_store"
+  },
+  {
+   "confidence": "INFERRED",
+   "relation": "calls",
+   "source": "shop_handlers_show",
+   "source_file": "shop/handlers.py",
+   "source_location": "L6",
+   "target": "shop_store_store_read"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports",
+   "source": "shop_store",
+   "source_file": "shop/store.py",
+   "source_location": "L3",
+   "target": "redis"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "shop_store",
+   "source_file": "shop/store.py",
+   "source_location": "L7",
+   "target": "shop_store_base"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "shop_store",
+   "source_file": "shop/store.py",
+   "source_location": "L15",
+   "target": "shop_store_store"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports",
+   "source": "shop_store",
+   "source_file": "shop/store.py",
+   "source_location": "L4",
+   "target": "statsd"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports",
+   "source": "shop_store",
+   "source_file": "shop/store.py",
+   "source_location": "L1",
+   "target": "subprocess"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "method",
+   "source": "shop_store_base",
+   "source_file": "shop/store.py",
+   "source_location": "L11",
+   "target": "shop_store_base_backend"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "method",
+   "source": "shop_store_base",
+   "source_file": "shop/store.py",
+   "source_location": "L8",
+   "target": "shop_store_base_ping"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "shop_store_base_ping",
+   "source_file": "shop/store.py",
+   "source_location": "L9",
+   "target": "shop_store_base_backend"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "inherits",
+   "source": "shop_store_store",
+   "source_file": "shop/store.py",
+   "source_location": "L15",
+   "target": "shop_store_base"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "method",
+   "source": "shop_store_store",
+   "source_file": "shop/store.py",
+   "source_location": "L25",
+   "target": "shop_store_store_export"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "method",
+   "source": "shop_store_store",
+   "source_file": "shop/store.py",
+   "source_location": "L16",
+   "target": "shop_store_store_init"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "method",
+   "source": "shop_store_store",
+   "source_file": "shop/store.py",
+   "source_location": "L19",
+   "target": "shop_store_store_read"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "method",
+   "source": "shop_store_store",
+   "source_file": "shop/store.py",
+   "source_location": "L22",
+   "target": "shop_store_store_write"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports_from",
+   "source": "svc_main",
+   "source_file": "svc/main.go",
+   "source_location": "L4",
+   "target": "go_pkg_net_http"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports_from",
+   "source": "svc_main",
+   "source_file": "svc/main.go",
+   "source_location": "L5",
+   "target": "go_pkg_os_exec"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "svc_main",
+   "source_file": "svc/main.go",
+   "source_location": "L12",
+   "target": "svc_main_exportdata"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "svc_main",
+   "source_file": "svc/main.go",
+   "source_location": "L17",
+   "target": "svc_main_health"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "svc_main",
+   "source_file": "svc/main.go",
+   "source_location": "L21",
+   "target": "svc_main_main"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "svc_main",
+   "source_file": "svc/main.go",
+   "source_location": "L8",
+   "target": "svc_main_rundump"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "references",
+   "source": "svc_main_exportdata",
+   "source_file": "svc/main.go",
+   "source_location": "L12",
+   "target": "go_type_net_http_request"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "references",
+   "source": "svc_main_exportdata",
+   "source_file": "svc/main.go",
+   "source_location": "L12",
+   "target": "go_type_net_http_responsewriter"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "svc_main_exportdata",
+   "source_file": "svc/main.go",
+   "source_location": "L13",
+   "target": "svc_main_rundump"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "references",
+   "source": "svc_main_health",
+   "source_file": "svc/main.go",
+   "source_location": "L17",
+   "target": "go_type_net_http_request"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "references",
+   "source": "svc_main_health",
+   "source_file": "svc/main.go",
+   "source_location": "L17",
+   "target": "go_type_net_http_responsewriter"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports_from",
+   "source": "web_server",
+   "source_file": "web/server.js",
+   "source_location": "L1",
+   "target": "ref_express"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "web_server",
+   "source_file": "web/server.js",
+   "source_location": "L4",
+   "target": "web_server_app"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "web_server",
+   "source_file": "web/server.js",
+   "source_location": "L1",
+   "target": "web_server_express"
+  },
+  {
+   "confidence": "INFERRED",
+   "relation": "indirect_call",
+   "source": "web_server",
+   "source_file": "web/server.js",
+   "source_location": "L17",
+   "target": "web_server_saveitem"
+  },
+  {
+   "confidence": "INFERRED",
+   "relation": "indirect_call",
+   "source": "web_server",
+   "source_file": "web/server.js",
+   "source_location": "L16",
+   "target": "web_server_showitem"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports_from",
+   "source": "web_server",
+   "source_file": "web/server.js",
+   "source_location": "L2",
+   "target": "web_store"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports",
+   "source": "web_server",
+   "source_file": "web/server.js",
+   "source_location": "L2",
+   "target": "web_store_store"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "web_server_saveitem",
+   "source_file": "web/server.js",
+   "source_location": "L12",
+   "target": "web_store_store"
+  },
+  {
+   "confidence": "INFERRED",
+   "relation": "calls",
+   "source": "web_server_saveitem",
+   "source_file": "web/server.js",
+   "source_location": "L13",
+   "target": "web_store_store_write"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "calls",
+   "source": "web_server_showitem",
+   "source_file": "web/server.js",
+   "source_location": "L7",
+   "target": "web_store_store"
+  },
+  {
+   "confidence": "INFERRED",
+   "relation": "calls",
+   "source": "web_server_showitem",
+   "source_file": "web/server.js",
+   "source_location": "L8",
+   "target": "web_store_store_read"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "imports_from",
+   "source": "web_store",
+   "source_file": "web/store.js",
+   "source_location": "L1",
+   "target": "ref_redis"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "web_store",
+   "source_file": "web/store.js",
+   "source_location": "L1",
+   "target": "web_store_createclient"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "contains",
+   "source": "web_store",
+   "source_file": "web/store.js",
+   "source_location": "L3",
+   "target": "web_store_store"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "method",
+   "source": "web_store_store",
+   "source_file": "web/store.js",
+   "source_location": "L4",
+   "target": "web_store_store_constructor"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "method",
+   "source": "web_store_store",
+   "source_file": "web/store.js",
+   "source_location": "L8",
+   "target": "web_store_store_read"
+  },
+  {
+   "confidence": "EXTRACTED",
+   "relation": "method",
+   "source": "web_store_store",
+   "source_file": "web/store.js",
+   "source_location": "L12",
+   "target": "web_store_store_write"
+  }
+ ],
+ "multigraph": false,
+ "nodes": [
+  {
+   "_callable": null,
+   "file_type": "concept",
+   "id": "go_pkg_net_http",
+   "label": "go_pkg_net_http",
+   "source_file": "",
+   "source_location": null
+  },
+  {
+   "_callable": null,
+   "file_type": "concept",
+   "id": "go_pkg_os_exec",
+   "label": "go_pkg_os_exec",
+   "source_file": "",
+   "source_location": null
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "go_type_net_http_request",
+   "label": "net/http.Request",
+   "source_file": "",
+   "source_location": ""
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "go_type_net_http_responsewriter",
+   "label": "net/http.ResponseWriter",
+   "source_file": "",
+   "source_location": ""
+  },
+  {
+   "_callable": null,
+   "file_type": "concept",
+   "id": "redis",
+   "label": "redis",
+   "source_file": "",
+   "source_location": null
+  },
+  {
+   "_callable": null,
+   "file_type": "concept",
+   "id": "ref_express",
+   "label": "ref_express",
+   "source_file": "",
+   "source_location": null
+  },
+  {
+   "_callable": null,
+   "file_type": "concept",
+   "id": "ref_redis",
+   "label": "ref_redis",
+   "source_file": "",
+   "source_location": null
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "shop_handlers",
+   "label": "handlers.py",
+   "source_file": "shop/handlers.py",
+   "source_location": "L1"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "shop_handlers_describe",
+   "label": "describe()",
+   "source_file": "shop/handlers.py",
+   "source_location": "L19"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "shop_handlers_dump",
+   "label": "dump()",
+   "source_file": "shop/handlers.py",
+   "source_location": "L14"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "shop_handlers_save",
+   "label": "save()",
+   "source_file": "shop/handlers.py",
+   "source_location": "L9"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "shop_handlers_show",
+   "label": "show()",
+   "source_file": "shop/handlers.py",
+   "source_location": "L4"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "shop_store",
+   "label": "store.py",
+   "source_file": "shop/store.py",
+   "source_location": "L1"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "shop_store_base",
+   "label": "Base",
+   "source_file": "shop/store.py",
+   "source_location": "L7"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "shop_store_base_backend",
+   "label": ".backend()",
+   "source_file": "shop/store.py",
+   "source_location": "L11"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "shop_store_base_ping",
+   "label": ".ping()",
+   "source_file": "shop/store.py",
+   "source_location": "L8"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "shop_store_store",
+   "label": "Store",
+   "source_file": "shop/store.py",
+   "source_location": "L15"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "shop_store_store_export",
+   "label": ".export()",
+   "source_file": "shop/store.py",
+   "source_location": "L25"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "shop_store_store_init",
+   "label": ".__init__()",
+   "source_file": "shop/store.py",
+   "source_location": "L16"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "shop_store_store_read",
+   "label": ".read()",
+   "source_file": "shop/store.py",
+   "source_location": "L19"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "shop_store_store_write",
+   "label": ".write()",
+   "source_file": "shop/store.py",
+   "source_location": "L22"
+  },
+  {
+   "_callable": null,
+   "file_type": "concept",
+   "id": "statsd",
+   "label": "statsd",
+   "source_file": "",
+   "source_location": null
+  },
+  {
+   "_callable": null,
+   "file_type": "concept",
+   "id": "subprocess",
+   "label": "subprocess",
+   "source_file": "",
+   "source_location": null
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "svc_main",
+   "label": "main.go",
+   "source_file": "svc/main.go",
+   "source_location": "L1"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "svc_main_exportdata",
+   "label": "exportData()",
+   "source_file": "svc/main.go",
+   "source_location": "L12"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "svc_main_health",
+   "label": "health()",
+   "source_file": "svc/main.go",
+   "source_location": "L17"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "svc_main_main",
+   "label": "main()",
+   "source_file": "svc/main.go",
+   "source_location": "L21"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "svc_main_rundump",
+   "label": "runDump()",
+   "source_file": "svc/main.go",
+   "source_location": "L8"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "web_server",
+   "label": "server.js",
+   "source_file": "web/server.js",
+   "source_location": "L1"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "web_server_app",
+   "label": "app",
+   "source_file": "web/server.js",
+   "source_location": "L4"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "web_server_express",
+   "label": "express",
+   "source_file": "web/server.js",
+   "source_location": "L1"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "web_server_saveitem",
+   "label": "saveItem()",
+   "source_file": "web/server.js",
+   "source_location": "L11"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "web_server_showitem",
+   "label": "showItem()",
+   "source_file": "web/server.js",
+   "source_location": "L6"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "web_store",
+   "label": "store.js",
+   "source_file": "web/store.js",
+   "source_location": "L1"
+  },
+  {
+   "_callable": null,
+   "file_type": "code",
+   "id": "web_store_createclient",
+   "label": "{ createClient }",
+   "source_file": "web/store.js",
+   "source_location": "L1"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "web_store_store",
+   "label": "Store",
+   "source_file": "web/store.js",
+   "source_location": "L3"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "web_store_store_constructor",
+   "label": ".constructor()",
+   "source_file": "web/store.js",
+   "source_location": "L4"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "web_store_store_read",
+   "label": ".read()",
+   "source_file": "web/store.js",
+   "source_location": "L8"
+  },
+  {
+   "_callable": true,
+   "file_type": "code",
+   "id": "web_store_store_write",
+   "label": ".write()",
+   "source_file": "web/store.js",
+   "source_location": "L12"
+  }
+ ]
+}

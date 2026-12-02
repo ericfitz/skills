@@ -3,6 +3,8 @@
 import hashlib
 import json
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -18,7 +20,7 @@ from reportlib.inputs import Artifact
 from resiliencelib.check import check_contract
 from resiliencelib.evidence import build_worklist
 from resiliencelib.modes import load_modes
-from resiliencelib.render import render_resilience
+from resiliencelib.render import CHECKED_LINE, render_resilience
 
 REPO = Path(__file__).resolve().parents[1]
 SKILL = REPO / "discover" / "skills" / "resilience" / "SKILL.md"
@@ -62,6 +64,13 @@ class TestSkillProse(unittest.TestCase):
         for phrase in PHRASES:
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
+
+    def test_report_command_passes_the_checker_inputs(self):
+        text = re.sub(r"\s+", " ", SKILL.read_text(encoding="utf-8"))
+        self.assertIn(
+            "resilience_report.py <resilience.json> --synthesis <synthesis> --depscan <run_dir>/depscan.json",
+            text,
+        )
 
     def test_worklist_command_redirects_into_the_work_dir(self):
         text = SKILL.read_text(encoding="utf-8")
@@ -122,6 +131,18 @@ class TestSkillProse(unittest.TestCase):
             with self.subTest(ref=ref):
                 self.assertTrue((REPO / "discover" / ref.lstrip("/")).exists(), ref)
 
+    def test_every_script_step_shows_the_full_command(self):
+        text = SKILL.read_text(encoding="utf-8")
+        for script in ("depscan.py", "resilience_evidence.py", "resilience_check.py", "resilience_report.py"):
+            self.assertIn(f"uv run --script ${{CLAUDE_PLUGIN_ROOT}}/scripts/{script} ", text, script)
+
+    def test_sweep_entry_shape_and_checker_recovery_are_stated(self):
+        flat = " ".join(SKILL.read_text(encoding="utf-8").split())
+        self.assertIn('{"dependency_id": ..., "files": [...], "truncated": true|false}', flat)
+        self.assertIn("exactly once, even when no file was read", flat)
+        self.assertIn("Exit 2 is not a contract error", flat)
+        self.assertIn("stop and report the checker's lines", flat)
+
     def test_never_says_subagent(self):
         self.assertNotIn("subagent", _text())
 
@@ -148,6 +169,38 @@ class TestPipeline(unittest.TestCase):
             for finding in doc["findings"]:
                 with self.subTest(finding=finding["id"]):
                     self.assertIn(finding["id"], html)
+
+    def test_cli_scripts_in_skill_order(self):
+        scripts = REPO / "discover" / "scripts"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp).resolve()
+            root = fixtures.build_fixture(tmp / "repo")
+            synthesis = tmp / "synthesis.json"
+            synthesis.write_text(json.dumps(fixtures.synthesis(root)), encoding="utf-8")
+
+            def run(name, *args):
+                return subprocess.run(
+                    [sys.executable, str(scripts / name), *map(str, args)], capture_output=True, text=True
+                )
+
+            scan = run("depscan.py", root, "--write")
+            self.assertEqual(scan.returncode, 0, scan.stderr)
+            run_dir = Path(scan.stdout.strip().splitlines()[-1])
+            self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
+            depscan = run_dir / "depscan.json"
+            worklist = run("resilience_evidence.py", synthesis, depscan)
+            self.assertEqual(worklist.returncode, 0, worklist.stderr)
+            (tmp / "worklist.json").write_text(worklist.stdout, encoding="utf-8")
+            resilience = tmp / "resilience.json"
+            resilience.write_text(json.dumps(fixtures.contract(root)), encoding="utf-8")
+            check = run("resilience_check.py", resilience, synthesis, depscan)
+            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+            out = tmp / "r.html"
+            report = run(
+                "resilience_report.py", resilience, "--synthesis", synthesis, "--depscan", depscan, "--out", out
+            )
+            self.assertEqual(report.returncode, 0, report.stdout + report.stderr)
+            self.assertIn(CHECKED_LINE, out.read_text(encoding="utf-8"))
 
 
 class TestRegistration(unittest.TestCase):

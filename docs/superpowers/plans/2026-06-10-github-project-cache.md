@@ -31,7 +31,7 @@
 - `github/.claude-plugin/plugin.json` — description references `create-issue`/`update-project-cache`.
 - `.claude-plugin/marketplace.json` — github plugin description references `create-issue`.
 - `~/.claude/CLAUDE.md` — add the `.local/` convention section (global, outside repo).
-- `~/.claude/projects/-Users-efitz/memory/` — add a memory file + `MEMORY.md` pointer for the `.local/` convention.
+- `~/.claude/projects/-<encoded-home>/memory/` — add a memory file + `MEMORY.md` pointer for the `.local/` convention.
 
 **Generated at runtime in each target repo (not in this repo):**
 - `.local/projects.json` — association config.
@@ -1533,7 +1533,7 @@ Expected: a populated `project-cache.json` with `project`, `fields` (incl. a `St
 
 ```bash
 rm -rf /tmp/upc-it
-cd /Users/efitz/.claude/plugins/marketplaces/efitz-skills
+cd ~/.claude/plugins/marketplaces/efitz-skills
 ```
 
 - [ ] **Step 5: Commit any parser/fixture fixes**
@@ -1931,8 +1931,8 @@ This step writes to `~/.claude/`, outside the plugin repo (no commit in this rep
 
 **Files:**
 - Modify (or create): `~/.claude/CLAUDE.md`
-- Create: `~/.claude/projects/-Users-efitz/memory/local-dir-convention.md`
-- Modify: `~/.claude/projects/-Users-efitz/memory/MEMORY.md`
+- Create: `~/.claude/projects/-<encoded-home>/memory/local-dir-convention.md`
+- Modify: `~/.claude/projects/-<encoded-home>/memory/MEMORY.md`
 
 - [ ] **Step 1: Add the convention section to `~/.claude/CLAUDE.md`**
 
@@ -1949,7 +1949,7 @@ artifacts like logs or test output. Tools that generate local config/cache shoul
 
 - [ ] **Step 2: Write the memory file**
 
-Create `~/.claude/projects/-Users-efitz/memory/local-dir-convention.md`:
+Create `~/.claude/projects/-<encoded-home>/memory/local-dir-convention.md`:
 
 ```markdown
 ---
@@ -1971,7 +1971,7 @@ and ensure `.local/` is in `.gitignore`. Established for the github plugin's pro
 
 - [ ] **Step 3: Add the MEMORY.md pointer**
 
-Append to `~/.claude/projects/-Users-efitz/memory/MEMORY.md`:
+Append to `~/.claude/projects/-<encoded-home>/memory/MEMORY.md`:
 
 ```markdown
 - [.local/ convention](local-dir-convention.md) — non-tracked per-project config/cache dir
@@ -1979,7 +1979,7 @@ Append to `~/.claude/projects/-Users-efitz/memory/MEMORY.md`:
 
 - [ ] **Step 4: Verify**
 
-Run: `ls ~/.claude/projects/-Users-efitz/memory/local-dir-convention.md && grep -q ".local/" ~/.claude/CLAUDE.md && echo OK`
+Run: `ls ~/.claude/projects/-<encoded-home>/memory/local-dir-convention.md && grep -q ".local/" ~/.claude/CLAUDE.md && echo OK`
 Expected: the path prints and `OK`.
 
 (No repo commit — these files live in `~/.claude/`.)
@@ -1997,7 +1997,7 @@ Expected: all tests PASS, 0 failures/errors.
 
 - [ ] **Step 2: Confirm the branch state**
 
-Run: `cd /Users/efitz/.claude/plugins/marketplaces/efitz-skills && git status && git log --oneline -15`
+Run: `cd ~/.claude/plugins/marketplaces/efitz-skills && git status && git log --oneline -15`
 Expected: clean working tree; commits for each task present on `feat/github-project-cache`.
 
 ---

@@ -64,6 +64,20 @@ class TestCli(unittest.TestCase):
             code, _, _ = run([str(root / "a.py")])
         self.assertEqual(code, 2)
 
+    def test_failure_is_one_json_error_object(self):
+        code, _, err = run(["/nonexistent/path/xyz"])
+        lines = err.strip().splitlines()
+        self.assertEqual(code, 2)
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(list(json.loads(lines[0])), ["error"])
+
+    def test_usage_error_is_one_json_error_object(self):
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as exc:
+            profile_inventory.main(["--no-such-flag"])
+        self.assertEqual(exc.exception.code, 2)
+        self.assertTrue(json.loads(err.getvalue())["error"].startswith("usage: "))
+
 
 if __name__ == "__main__":
     unittest.main()

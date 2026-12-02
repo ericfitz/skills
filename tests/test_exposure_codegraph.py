@@ -9,7 +9,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
-from exposure_fixture import RECORDED_GRAPH, line_of
+from exposure_fixture import RECORDED_GRAPH, RECORDED_WIDE_GRAPH, fixture_gate, line_of
+from exposure_gate import CANDIDATES
 from exposurelib.codegraph import (
     CALL_RELATIONS,
     GraphBuildError,
@@ -99,7 +100,40 @@ def test_functions_named_and_file_node_lookups():
 
 def test_calls_graph_keeps_only_call_relations(tmp_path):
     doc = json.loads(write_calls_graph(RECORDED_GRAPH, tmp_path / "c.json").read_text())
-    assert {link["relation"] for link in doc["links"]} <= set(CALL_RELATIONS) and doc["nodes"]
+    allowed = {token.split(":")[0] for token in CALL_RELATIONS}  # graphify relation names behind the tokens
+    assert {link["relation"] for link in doc["links"]} <= allowed and doc["nodes"]
+
+
+@pytest.mark.parametrize("name", sorted(CANDIDATES))
+def test_calls_graph_keeps_exactly_the_relations_asked_for(name, tmp_path):
+    out = write_calls_graph(RECORDED_WIDE_GRAPH, tmp_path / "calls.json", CANDIDATES[name])
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    labels = {n["id"]: n["label"] for n in doc["nodes"]}
+    kept = {link["relation"] for link in doc["links"]}
+    method_targets = {labels[link["target"]] for link in doc["links"] if link["relation"] == "method"}
+    if name == "calls_only":
+        assert kept <= {"calls", "indirect_call"} and "calls" in kept
+    elif name == "constructor":
+        assert kept <= {"calls", "indirect_call", "inherits", "method"}
+        assert method_targets == {".__init__()", ".constructor()"}
+    else:
+        assert ".read()" in method_targets and "uses" in kept
+
+
+def test_unknown_relation_token_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="method:destructor"):
+        write_calls_graph(RECORDED_WIDE_GRAPH, tmp_path / "calls.json", ("calls", "method:destructor"))
+    assert not (tmp_path / "calls.json").exists()
+
+
+@pytest.mark.parametrize("name", sorted(CANDIDATES))
+def test_site_classification_does_not_depend_on_the_relations_followed(name, tmp_path):
+    full = load_graph(RECORDED_GRAPH)
+    narrowed = load_graph(write_calls_graph(RECORDED_GRAPH, tmp_path / "c.json", CANDIDATES[name]))
+    sites = [s["site"] for dep in fixture_gate()["dependencies"] for s in dep["sites"]]
+    assert sites
+    for site in sites:
+        assert narrowed.site_node(site) == full.site_node(site)
 
 
 def _fake_run(record, returncode=0, write=True):

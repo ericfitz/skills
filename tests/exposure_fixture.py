@@ -9,6 +9,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
 RECORDED_GRAPH = Path(__file__).resolve().parent / "fixtures" / "exposure" / "fixture_graph.json"
+RECORDED_WIDE_GRAPH = Path(__file__).resolve().parent / "fixtures" / "exposure" / "wide_graph.json"
 
 FIXTURE_FILES: dict[str, str] = {
     "app/__init__.py": "",
@@ -148,9 +149,131 @@ services:
 }
 
 
-def line_of(rel: str, needle: str) -> int:
-    """1-based line of the only line in FIXTURE_FILES[rel] containing needle."""
-    hits = [i for i, text in enumerate(FIXTURE_FILES[rel].splitlines(), 1) if needle in text]
+WIDE_FILES: dict[str, str] = {
+    "shop/store.py": """\
+import subprocess
+
+import redis
+import statsd
+
+
+class Base:
+    def ping(self):
+        return self.backend()
+
+    def backend(self):
+        return statsd.StatsClient("statsd", 8125).incr("ping")
+
+
+class Store(Base):
+    def __init__(self, url):
+        self.client = redis.Redis.from_url(url)
+
+    def read(self, key):
+        return key.upper()
+
+    def write(self, key, value):
+        return self.client.set(key, value)
+
+    def export(self):
+        return subprocess.run(["pg_dump"], check=True)
+""",
+    "shop/handlers.py": """\
+from shop.store import Store
+
+
+def show(key):
+    store = Store("redis://cache")
+    return store.read(key)
+
+
+def save(key, value):
+    store = Store("redis://cache")
+    return store.write(key, value)
+
+
+def dump():
+    store = Store("redis://cache")
+    return store.export()
+
+
+def describe(store: Store):
+    return "store"
+""",
+    "web/store.js": """\
+const { createClient } = require("redis");
+
+class Store {
+  constructor(url) {
+    this.client = createClient({ url });
+  }
+
+  read(key) {
+    return key.toUpperCase();
+  }
+
+  write(key, value) {
+    return this.client.set(key, value);
+  }
+}
+
+module.exports = { Store };
+""",
+    "web/server.js": """\
+const express = require("express");
+const { Store } = require("./store");
+
+const app = express();
+
+function showItem(req, res) {
+  const store = new Store("redis://sessions");
+  res.send(store.read(req.params.key));
+}
+
+function saveItem(req, res) {
+  const store = new Store("redis://sessions");
+  res.send(store.write(req.body.key, req.body.value));
+}
+
+app.get("/items/:key", showItem);
+app.post("/items", saveItem);
+
+module.exports = { app };
+""",
+    "svc/main.go": """\
+package main
+
+import (
+\t"net/http"
+\t"os/exec"
+)
+
+func runDump() ([]byte, error) {
+\treturn exec.Command("pg_dump").Output()
+}
+
+func exportData(w http.ResponseWriter, r *http.Request) {
+\tout, _ := runDump()
+\tw.Write(out)
+}
+
+func health(w http.ResponseWriter, r *http.Request) {
+\tw.Write([]byte("ok"))
+}
+
+func main() {
+\thttp.HandleFunc("/export", exportData)
+\thttp.HandleFunc("/healthz", health)
+\thttp.ListenAndServe(":8080", nil)
+}
+""",
+}
+
+
+def line_of(rel: str, needle: str, files: dict[str, str] | None = None) -> int:
+    """1-based line of the only line in files[rel] (FIXTURE_FILES by default) containing needle."""
+    files = FIXTURE_FILES if files is None else files
+    hits = [i for i, text in enumerate(files[rel].splitlines(), 1) if needle in text]
     if len(hits) != 1:
         raise ValueError(f"{rel}: {needle!r} matches {len(hits)} lines, expected exactly 1")
     return hits[0]
@@ -225,6 +348,55 @@ def fixture_gate() -> dict:
             {"journey": "J4", "dependency": "service:postgres", "blind_spot": None},
             {"journey": "J5", "dependency": "service:postgres", "blind_spot": None},
         ],
+    }
+
+
+def wide_gate() -> dict:
+    """Labeled gate input for WIDE_FILES, same shape as fixture_gate(); labels are read off the source, not a graph."""
+
+    def journey(jid, entry, file, name):
+        return {
+            "id": jid,
+            "entry_point": entry,
+            "evidence": [],
+            "expect_resolved": True,
+            "expect_node": {"file": file, "name": name},
+            "expect_text": None,
+        }
+
+    def dep(dep_id, file, needle, name):
+        node = {"file": file, "name": name}
+        site = f"{file}:{line_of(file, needle, WIDE_FILES)}"
+        return {"id": dep_id, "sites": [{"site": site, "expect_node": node, "expect_text": None}]}
+
+    reachable = [
+        ("W1", "service:redis"),
+        ("W2", "service:redis"),
+        ("W3", "service:redis"),
+        ("W3", "service:pg-dump"),
+        ("W5", "service:session-cache"),
+        ("W6", "service:session-cache"),
+        ("W7", "service:report-db"),
+    ]
+    return {
+        "journeys": [
+            journey("W1", "shop/handlers.py::show", "shop/handlers.py", "show"),
+            journey("W2", "shop/handlers.py::save", "shop/handlers.py", "save"),
+            journey("W3", "shop/handlers.py::dump", "shop/handlers.py", "dump"),
+            journey("W4", "shop/handlers.py::describe", "shop/handlers.py", "describe"),
+            journey("W5", "GET /items/:key", "web/server.js", "showItem"),
+            journey("W6", "POST /items", "web/server.js", "saveItem"),
+            journey("W7", "GET /export", "svc/main.go", "exportData"),
+            journey("W8", "GET /healthz", "svc/main.go", "health"),
+        ],
+        "dependencies": [
+            dep("service:redis", "shop/store.py", "redis.Redis.from_url", "__init__"),
+            dep("service:pg-dump", "shop/store.py", "subprocess.run", "export"),
+            dep("service:statsd", "shop/store.py", "statsd.StatsClient", "backend"),
+            dep("service:session-cache", "web/store.js", "createClient({", "constructor"),
+            dep("service:report-db", "svc/main.go", "exec.Command", "runDump"),
+        ],
+        "reachable": [{"journey": j, "dependency": d, "blind_spot": None} for j, d in reachable],
     }
 
 
@@ -396,6 +568,14 @@ def fake_build(root: Path, out_dir: Path, run=None) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     dest = out_dir / "graph.json"
     shutil.copyfile(RECORDED_GRAPH, dest)
+    return dest
+
+
+def fake_build_wide(root: Path, out_dir: Path, run=None) -> Path:
+    """Stand-in for build_graph: copies the recorded wide graph to out_dir/graph.json."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dest = out_dir / "graph.json"
+    shutil.copyfile(RECORDED_WIDE_GRAPH, dest)
     return dest
 
 

@@ -116,25 +116,25 @@
     },
     {
       "id": "baseline",
-      "instruction": "Before each injection, observe normal behavior and confirm that the scenario's expected signals are currently quiet. If one is not quiet, do not inject; tell the user.",
+      "instruction": "Before each injection, observe normal behavior: run the scenario's exposed journeys and confirm that they succeed and that the scenario's expected signals are currently quiet. A scenario whose journey_baseline.skipped is true lists no exposed journeys: skip the journey run, as its note says, and confirm only that the signals are quiet. If a journey fails or a signal is not quiet, do not inject; tell the user. Then choose the injection method (for a scenario whose no_injection_method is true, the method the user confirms under step 3) and fill in the scenario's restore_state: the method, and how to return to this baseline after the fault (the value, definition or state the method changes, or where that is recorded; never a credential or secret value). Do not inject until restore_state is filled in.",
       "step": 2,
       "title": "Baseline"
     },
     {
       "id": "one_fault_at_a_time",
-      "instruction": "Inject the fault of one scenario only, using one of its injection_methods and preferring one whose reversible is true. Never touch a resource listed in environment_profile.do_not_touch. A scenario whose no_injection_method is true lists no method; ask the user how to produce the failure, or skip it.",
+      "instruction": "Inject the fault of one scenario only, using one of its injection_methods and preferring one whose reversible is true. Never touch a resource listed in environment_profile.do_not_touch. A scenario whose no_injection_method is true lists no method and has no restore procedure: propose a method (including how it will be restored) and get the user's explicit confirmation before injecting, or skip the scenario.",
       "step": 3,
       "title": "One fault at a time"
     },
     {
       "id": "observe_and_judge",
-      "instruction": "While the fault is active, run the scenario's exposed journeys and compare what you observe with its expected_signals. Judge by pass_criterion: basis target means every expected signal must be observed; basis current means record what is observed, because signals whose source is remediation are target state. Fill in the scenario's result.",
+      "instruction": "While the fault is active, run the scenario's exposed journeys and compare what you observe with its expected_signals. A scenario whose journey_baseline.skipped is true lists no exposed journeys: skip the journey run and judge by expected_signals alone. Judge by pass_criterion: basis target means every expected signal must be observed; basis current means record what is observed, because signals whose source is remediation are target state. Fill in the scenario's result.",
       "step": 4,
       "title": "Observe and judge"
     },
     {
       "id": "restore_and_verify",
-      "instruction": "Reverse the fault with the method's restore step, then follow verify_steps and confirm recovery before starting the next scenario. If recovery cannot be verified, stop and tell the user.",
+      "instruction": "Reverse the fault with the method's restore step, using what the scenario's restore_state records, then follow verify_steps and confirm recovery before starting the next scenario. If recovery cannot be verified, stop and tell the user.",
       "step": 5,
       "title": "Restore and verify"
     },
@@ -170,13 +170,11 @@
       "exposed_journeys": [],
       "exposure_basis": "not_analyzed",
       "failure_mode": "low_throughput",
-      "findings": [
-        {
-          "confidence": "low",
-          "id": "network:postgres-5432/low_throughput",
-          "status": "gap"
-        }
-      ],
+      "finding": {
+        "confidence": "low",
+        "id": "network:postgres-5432/low_throughput",
+        "status": "gap"
+      },
       "id": "network:postgres-5432/low_throughput",
       "injection_methods": [
         {
@@ -192,6 +190,10 @@
           "reversible": true
         }
       ],
+      "journey_baseline": {
+        "note": "No exposed journeys are listed for this scenario, so the journey run is skipped at baseline and under the fault; judge by the expected signals alone.",
+        "skipped": true
+      },
       "limited": false,
       "no_injection_method": false,
       "pass_criterion": {
@@ -204,6 +206,7 @@
         "rationale": "criticality critical, only possible (no reachable link at that criticality); status gap; possibly exposed to every journey (no exposure link for this dependency)."
       },
       "proposed": false,
+      "restore_state": null,
       "result": null,
       "status": "gap",
       "targets": [
@@ -292,13 +295,11 @@
       "exposed_journeys": [],
       "exposure_basis": "not_analyzed",
       "failure_mode": "unreachable",
-      "findings": [
-        {
-          "confidence": "low",
-          "id": "network:postgres-5432/unreachable",
-          "status": "gap"
-        }
-      ],
+      "finding": {
+        "confidence": "low",
+        "id": "network:postgres-5432/unreachable",
+        "status": "gap"
+      },
       "id": "network:postgres-5432/unreachable",
       "injection_methods": [
         {
@@ -308,6 +309,10 @@
           "reversible": true
         }
       ],
+      "journey_baseline": {
+        "note": "No exposed journeys are listed for this scenario, so the journey run is skipped at baseline and under the fault; judge by the expected signals alone.",
+        "skipped": true
+      },
       "limited": false,
       "no_injection_method": false,
       "pass_criterion": {
@@ -320,6 +325,7 @@
         "rationale": "criticality critical, only possible (no reachable link at that criticality); status gap; possibly exposed to every journey (no exposure link for this dependency)."
       },
       "proposed": false,
+      "restore_state": null,
       "result": null,
       "status": "gap",
       "targets": [
@@ -408,13 +414,11 @@
       "exposed_journeys": [],
       "exposure_basis": "not_analyzed",
       "failure_mode": "unresolvable",
-      "findings": [
-        {
-          "confidence": "low",
-          "id": "network:postgres-5432/unresolvable",
-          "status": "gap"
-        }
-      ],
+      "finding": {
+        "confidence": "low",
+        "id": "network:postgres-5432/unresolvable",
+        "status": "gap"
+      },
       "id": "network:postgres-5432/unresolvable",
       "injection_methods": [
         {
@@ -424,6 +428,10 @@
           "reversible": true
         }
       ],
+      "journey_baseline": {
+        "note": "No exposed journeys are listed for this scenario, so the journey run is skipped at baseline and under the fault; judge by the expected signals alone.",
+        "skipped": true
+      },
       "limited": false,
       "no_injection_method": false,
       "pass_criterion": {
@@ -436,6 +444,7 @@
         "rationale": "criticality critical, only possible (no reachable link at that criticality); status gap; possibly exposed to every journey (no exposure link for this dependency)."
       },
       "proposed": false,
+      "restore_state": null,
       "result": null,
       "status": "gap",
       "targets": [
@@ -549,13 +558,11 @@
       ],
       "exposure_basis": "links",
       "failure_mode": "error_response",
-      "findings": [
-        {
-          "confidence": "high",
-          "id": "service:postgres-primary/error_response",
-          "status": "partial"
-        }
-      ],
+      "finding": {
+        "confidence": "high",
+        "id": "service:postgres-primary/error_response",
+        "status": "partial"
+      },
       "id": "service:postgres-primary/error_response",
       "injection_methods": [
         {
@@ -565,6 +572,10 @@
           "reversible": true
         }
       ],
+      "journey_baseline": {
+        "note": null,
+        "skipped": false
+      },
       "limited": false,
       "no_injection_method": false,
       "pass_criterion": {
@@ -577,6 +588,7 @@
         "rationale": "criticality critical, proven by a reachable link; status partial."
       },
       "proposed": false,
+      "restore_state": null,
       "result": null,
       "status": "partial",
       "targets": [
@@ -695,13 +707,11 @@
       ],
       "exposure_basis": "links",
       "failure_mode": "low_throughput",
-      "findings": [
-        {
-          "confidence": "high",
-          "id": "service:postgres-primary/low_throughput",
-          "status": "partial"
-        }
-      ],
+      "finding": {
+        "confidence": "high",
+        "id": "service:postgres-primary/low_throughput",
+        "status": "partial"
+      },
       "id": "service:postgres-primary/low_throughput",
       "injection_methods": [
         {
@@ -717,6 +727,10 @@
           "reversible": true
         }
       ],
+      "journey_baseline": {
+        "note": null,
+        "skipped": false
+      },
       "limited": false,
       "no_injection_method": false,
       "pass_criterion": {
@@ -729,6 +743,7 @@
         "rationale": "criticality critical, proven by a reachable link; status partial."
       },
       "proposed": false,
+      "restore_state": null,
       "result": null,
       "status": "partial",
       "targets": [
@@ -836,13 +851,11 @@
       "exposed_journeys": [],
       "exposure_basis": "not_analyzed",
       "failure_mode": "high_latency",
-      "findings": [
-        {
-          "confidence": "low",
-          "id": "network:postgres-5432/high_latency",
-          "status": "partial"
-        }
-      ],
+      "finding": {
+        "confidence": "low",
+        "id": "network:postgres-5432/high_latency",
+        "status": "partial"
+      },
       "id": "network:postgres-5432/high_latency",
       "injection_methods": [
         {
@@ -852,6 +865,10 @@
           "reversible": true
         }
       ],
+      "journey_baseline": {
+        "note": "No exposed journeys are listed for this scenario, so the journey run is skipped at baseline and under the fault; judge by the expected signals alone.",
+        "skipped": true
+      },
       "limited": false,
       "no_injection_method": false,
       "pass_criterion": {
@@ -864,6 +881,7 @@
         "rationale": "criticality critical, only possible (no reachable link at that criticality); status partial; possibly exposed to every journey (no exposure link for this dependency)."
       },
       "proposed": false,
+      "restore_state": null,
       "result": null,
       "status": "partial",
       "targets": [
@@ -963,13 +981,11 @@
       ],
       "exposure_basis": "links",
       "failure_mode": "high_latency",
-      "findings": [
-        {
-          "confidence": "high",
-          "id": "service:postgres-primary/high_latency",
-          "status": "covered"
-        }
-      ],
+      "finding": {
+        "confidence": "high",
+        "id": "service:postgres-primary/high_latency",
+        "status": "covered"
+      },
       "id": "service:postgres-primary/high_latency",
       "injection_methods": [
         {
@@ -979,6 +995,10 @@
           "reversible": true
         }
       ],
+      "journey_baseline": {
+        "note": null,
+        "skipped": false
+      },
       "limited": false,
       "no_injection_method": false,
       "pass_criterion": {
@@ -991,6 +1011,7 @@
         "rationale": "criticality critical, proven by a reachable link; status covered."
       },
       "proposed": false,
+      "restore_state": null,
       "result": null,
       "status": "covered",
       "targets": [
@@ -1118,13 +1139,11 @@
       ],
       "exposure_basis": "links",
       "failure_mode": "unavailable",
-      "findings": [
-        {
-          "confidence": "high",
-          "id": "service:postgres-primary/unavailable",
-          "status": "covered"
-        }
-      ],
+      "finding": {
+        "confidence": "high",
+        "id": "service:postgres-primary/unavailable",
+        "status": "covered"
+      },
       "id": "service:postgres-primary/unavailable",
       "injection_methods": [
         {
@@ -1140,6 +1159,10 @@
           "reversible": true
         }
       ],
+      "journey_baseline": {
+        "note": null,
+        "skipped": false
+      },
       "limited": false,
       "no_injection_method": false,
       "pass_criterion": {
@@ -1152,6 +1175,7 @@
         "rationale": "criticality critical, proven by a reachable link; status covered."
       },
       "proposed": false,
+      "restore_state": null,
       "result": null,
       "status": "covered",
       "targets": [

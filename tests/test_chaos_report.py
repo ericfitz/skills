@@ -23,12 +23,13 @@ from chaos_fixtures import (
     saturated_plan,
     synthesis_doc,
 )
-from chaoslib.generate import build_plan
+from chaoslib.generate import JOURNEY_BASELINE_SKIPPED_NOTE, build_plan
 from chaoslib.inputs import read_exposure, read_resilience, read_synthesis
 from chaoslib.cli import ChaosError
 from chaoslib.markup import e, page, plural
 from chaoslib.methods import load_methods
 from chaoslib.render import render_plan
+from chaoslib.schema import load_schema
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "test-integration" / "scripts" / "chaos_report.py"
@@ -432,6 +433,13 @@ def test_hostile_strings_are_inert_in_every_free_text_field():
     text = document.root.text
     missing = [seen[n] for n in seen if marker(n) not in text]
     assert missing == []
+    visited = set(seen.values())
+    assert {
+        "$.scenarios[].restore_state.method",
+        "$.scenarios[].restore_state.return_to_baseline",
+        "$.scenarios[].journey_baseline.note",
+        "$.scenarios[].finding.id",
+    } <= visited
     for element in document.root.all():
         if element.tag == "meta":
             continue
@@ -457,6 +465,8 @@ def test_saturated_plan_fills_every_nullable_and_empty_array():
     assert plan["ref"] and plan["journey_ordering"]["reason"] and plan["inputs"]["exposure_contract_version"]
     for sc in plan["scenarios"]:
         assert sc["result"] and sc["result"]["observed_signals"][0]["note"]
+        assert sc["restore_state"]["method"] and sc["restore_state"]["return_to_baseline"]
+        assert sc["journey_baseline"]["note"]
         for target in sc["targets"]:
             assert target["name"] and target["reason"] and target["evidence"] and target["descriptor"]
         assert sc["exposed_journeys"] and sc["injection_methods"]
@@ -525,7 +535,7 @@ def test_hostile_free_text_never_reaches_an_attribute_or_creates_an_element():
         lambda p: p["scenarios"][0]["pass_criterion"].update(basis="hope"),
         lambda p: p["scenarios"][0].update(exposure_basis="assumed"),
         lambda p: p["scenarios"][0]["targets"][0].update(role="boss"),
-        lambda p: p["scenarios"][0]["findings"][0].update(confidence="medium"),
+        lambda p: p["scenarios"][0]["finding"].update(confidence="medium"),
         lambda p: p["coverage"]["categories"]["config"].update(status="skipped"),
         lambda p: p["inputs"].update(journey_source="rumor"),
         lambda p: p["run_protocol"][0].update(id="anything"),
@@ -769,11 +779,11 @@ def test_scenario_summary_shows_the_right_rank_and_status_label(plan):
         assert css in row.with_class("status")[0].attrs["class"].split()
 
 
-def test_findings_referenced_show_their_own_status_and_confidence(plan):
+def test_the_finding_line_shows_its_own_status_and_confidence(plan):
     plan["scenarios"][0]["status"] = "gap"
-    plan["scenarios"][0]["findings"][0].update(status="covered", confidence="low")
+    plan["scenarios"][0]["finding"].update(status="covered", confidence="low")
     row = rows(doc_of(plan))[plan["scenarios"][0]["id"]]
-    assert row_text(row, "finding") == [f"{plan['scenarios'][0]['findings'][0]['id']}: Covered, confidence low"]
+    assert row_text(row, "finding") == [f"{plan['scenarios'][0]['finding']['id']}: Covered, confidence low"]
 
 
 def test_pass_criterion_basis_labels_are_not_swapped(plan):
@@ -972,6 +982,57 @@ def test_nothing_was_executed_is_not_shown_beside_recorded_results(plan):
     assert "The generator executed nothing; the results shown were recorded by the executing agent" in filled.banner
 
 
+def test_a_skipped_journey_baseline_shows_its_note(plan):
+    skipped = next(sc for sc in plan["scenarios"] if sc["journey_baseline"]["skipped"])
+    kept = next(sc for sc in plan["scenarios"] if not sc["journey_baseline"]["skipped"])
+    found = rows(doc_of(plan))
+    assert JOURNEY_BASELINE_SKIPPED_NOTE in found[skipped["id"]].text
+    assert JOURNEY_BASELINE_SKIPPED_NOTE not in found[kept["id"]].text
+
+
+def test_restore_state_is_shown_or_said_to_be_unrecorded(plan):
+    first, second = plan["scenarios"][0], plan["scenarios"][1]
+    first["restore_state"] = {"method": "stop_service", "return_to_baseline": "<b>scale</b> back to 3"}
+    found = rows(doc_of(plan))
+    text = found[first["id"]].text
+    assert "Restore state" in text and "stop_service" in text and "<b>scale</b> back to 3" in text
+    assert "<b>" not in render_plan(plan)
+    assert "Restore state" in found[second["id"]].text and "not recorded" in found[second["id"]].text
+
+
+def test_a_restore_record_without_a_result_warns_that_a_fault_may_be_active(plan):
+    warning = "a restore record but no result: a fault may still be active; restore and verify before anything else."
+    assert warning not in doc_of(plan).banner
+    plan["scenarios"][0]["restore_state"] = {"method": "stop_service", "return_to_baseline": "x"}
+    assert f"1 scenario has {warning}" in doc_of(plan).banner
+    plan["scenarios"][1]["restore_state"] = {"method": "stop_service", "return_to_baseline": "x"}
+    assert f"2 scenarios have {warning}" in doc_of(plan).banner
+    plan["scenarios"][0]["result"] = {"outcome": "fail", "observed_signals": []}
+    assert f"1 scenario has {warning}" in doc_of(plan).banner
+
+
+def test_a_restore_record_counts_as_execution_for_the_generated_note(plan):
+    assert "Nothing was executed" in doc_of(plan).root.text
+    plan["scenarios"][0]["restore_state"] = {"method": "stop_service", "return_to_baseline": "x"}
+    assert "Nothing was executed" not in doc_of(plan).root.text
+
+
+def _plan_from_before_the_change(tmp_path):
+    plan = plan_example()
+    for scenario in plan["scenarios"]:
+        del scenario["journey_baseline"], scenario["restore_state"]
+        scenario["findings"] = [scenario.pop("finding")]
+    old = tmp_path / "old.json"
+    old.write_text(json.dumps(plan), encoding="utf-8")
+    return old
+
+
+def test_a_plan_from_before_the_contract_change_is_refused_by_the_report(tmp_path):
+    proc = run(_plan_from_before_the_change(tmp_path), "--out", tmp_path / "old.html")
+    assert proc.returncode == 2 and list(json.loads(proc.stderr)) == ["error"] and "Traceback" not in proc.stderr
+    assert not (tmp_path / "old.html").exists()
+
+
 def test_zero_journeys_with_ordering_available_is_not_labelled_as_unavailable():
     document = doc_of(generated(exposure=exposure_with([], [])))
     label = document.section("scenarios").all("summary")[0].text
@@ -1011,3 +1072,14 @@ def test_cli_bounds_a_hostile_enum_value_in_its_error(tmp_path):
     proc = run(path, "--out", tmp_path / "r.html")
     assert len(proc.stderr) < 10_000
     error_of(proc)
+
+
+def test_the_report_states_the_ordering_rule(plan):
+    rule = load_schema()["properties"]["scenarios"]["description"]
+    assert " ".join(rule.split()) in " ".join(doc_of(plan).section("scenarios").text.split())
+
+
+def test_the_ordering_rule_is_stated_even_with_no_scenarios():
+    rule = load_schema()["properties"]["scenarios"]["description"]
+    text = doc_of(generated([])).section("scenarios").text
+    assert " ".join(rule.split()) in " ".join(text.split())

@@ -1,7 +1,6 @@
 """Build a chaos plan from the reader outputs. Pure: no file access, no repository access, no credential values."""
 
 import copy
-from collections.abc import Iterable
 
 from chaoslib.cli import ChaosError
 from chaoslib.inputs import CATEGORIES, CRITICALITIES, STATUSES, is_file_line
@@ -12,6 +11,10 @@ CONTRACT_VERSION = "1.0.0"
 NO_EXPOSURE_REASON = "No exposure contract was supplied; scenarios are ordered by status alone."
 UNRESOLVED_MISSING = "not in the synthesis inventory; its category may not have been discovered"
 UNRESOLVED_NO_EVIDENCE = "the synthesis inventory cites no file:line for it"
+JOURNEY_BASELINE_SKIPPED_NOTE = (
+    "No exposed journeys are listed for this scenario, so the journey run is skipped at baseline and under "
+    "the fault; judge by the expected signals alone."
+)
 _UNAVAILABLE_STATES = ("failed", "not-run")
 _NO_NAMES: list[str] = []  # read-only default; never mutated
 _CHECKS = {
@@ -46,14 +49,6 @@ def _status_index(status: object) -> int:
     if not isinstance(status, str) or status not in STATUSES:
         raise ChaosError(f"generate: status {_quote(status)} is not one of {', '.join(STATUSES)}")
     return STATUSES.index(status)
-
-
-def rollup(statuses: Iterable[str]) -> str:
-    """The worst status, in STATUSES order (gap, partial, not_assessable, covered)."""
-    indexes = [_status_index(s) for s in statuses]
-    if not indexes:
-        raise ChaosError("generate: cannot roll up an empty set of statuses")
-    return STATUSES[min(indexes)]
 
 
 def basis_for(status: str) -> str:
@@ -106,35 +101,34 @@ def _check_accept(accept: object, table: dict, findings: list[dict]) -> list[str
     return sorted(set(accept))
 
 
-def _signals(group: list[dict], mode: str) -> list[dict]:
+def _signals(found: dict, mode: str) -> list[dict]:
     signals = []
-    for found in group:
-        for item in found["handling"]:
-            kind = item["kind"] if item["kind"] in ("metric", "log", "alarm") else "behavior"
-            signals.append(
-                {
-                    "kind": kind,
-                    "description": item["description"]
-                    or f"The existing {item['kind']} handling takes effect under {mode}.",
-                    "check": _CHECKS[kind],
-                    "conventions": [],
-                    "source": "handling",
-                    "evidence": item["evidence"],
-                    "finding_id": found["id"],
-                }
-            )
-        for sig in found["signals"]:
-            signals.append(
-                {
-                    "kind": sig["kind"],
-                    "description": sig["description"],
-                    "check": _CHECKS[sig["kind"]],
-                    "conventions": copy.deepcopy(sig["conventions"]),
-                    "source": "remediation",
-                    "evidence": None,
-                    "finding_id": found["id"],
-                }
-            )
+    for item in found["handling"]:
+        kind = item["kind"] if item["kind"] in ("metric", "log", "alarm") else "behavior"
+        signals.append(
+            {
+                "kind": kind,
+                "description": item["description"]
+                or f"The existing {item['kind']} handling takes effect under {mode}.",
+                "check": _CHECKS[kind],
+                "conventions": [],
+                "source": "handling",
+                "evidence": item["evidence"],
+                "finding_id": found["id"],
+            }
+        )
+    for sig in found["signals"]:
+        signals.append(
+            {
+                "kind": sig["kind"],
+                "description": sig["description"],
+                "check": _CHECKS[sig["kind"]],
+                "conventions": copy.deepcopy(sig["conventions"]),
+                "source": "remediation",
+                "evidence": None,
+                "finding_id": found["id"],
+            }
+        )
     return signals
 
 
@@ -160,10 +154,9 @@ def _target(role: str, dep_id: str, dep: dict | None, fallback: dict | None) -> 
     }
 
 
-def _targets(group: list[dict], dependencies: dict[str, dict]) -> list[dict]:
-    first = group[0]
-    dep_id = first["dependency_id"]
-    fallback = {"category": first["category"], "name": first["dependency_name"]}
+def _targets(found: dict, dependencies: dict[str, dict]) -> list[dict]:
+    dep_id = found["dependency_id"]
+    fallback = {"category": found["category"], "name": found["dependency_name"]}
     targets = [_target("primary", dep_id, dependencies.get(dep_id), fallback)]
     seen = {dep_id}
     primary = dependencies.get(dep_id)
@@ -234,6 +227,13 @@ def verify_steps_for(has_exposed_journeys: bool) -> list[str]:
     ]
 
 
+def journey_baseline_for(has_exposed_journeys: bool) -> dict:
+    """{"skipped": False, "note": None} or {"skipped": True, "note": JOURNEY_BASELINE_SKIPPED_NOTE}"""
+    if has_exposed_journeys:
+        return {"skipped": False, "note": None}
+    return {"skipped": True, "note": JOURNEY_BASELINE_SKIPPED_NOTE}
+
+
 def category_limitation(category: str, state: str) -> dict:
     """The assumption recorded for a failed or not-run category; the checker requires it."""
     return {
@@ -248,37 +248,39 @@ def category_limitation(category: str, state: str) -> dict:
     }
 
 
-def _scenario(group: list[dict], dependencies: dict, exposure: dict | None, table: dict) -> dict:
-    first = group[0]
-    mode = first["failure_mode"]
-    proposed = first["proposed"]
+def _scenario(found: dict, dependencies: dict, exposure: dict | None, table: dict) -> dict:
+    mode = found["failure_mode"]
+    proposed = found["proposed"]
     methods = [] if proposed else methods_for(table, mode)
-    status = rollup(f["status"] for f in group)
+    status = found["status"]
+    _status_index(status)
     limited = status == "not_assessable"
-    signals = _signals(group, mode)
+    signals = _signals(found, mode)
     basis = basis_for(status)
     description = pass_description_for(basis, limited)
-    exposure_basis, exposed, criticality = _exposure(first["dependency_id"], exposure)
+    exposure_basis, exposed, criticality = _exposure(found["dependency_id"], exposure)
     scenario = {
-        "id": f"{first['dependency_id']}/{mode}",
-        "dependency_id": first["dependency_id"],
-        "dependency_name": first["dependency_name"],
+        "id": f"{found['dependency_id']}/{mode}",
+        "dependency_id": found["dependency_id"],
+        "dependency_name": found["dependency_name"],
         "failure_mode": mode,
-        "category": first["category"],
+        "category": found["category"],
         "proposed": proposed,
         "limited": limited,
         "no_injection_method": not methods,
         "all_methods_irreversible": bool(methods) and not any(m["reversible"] for m in methods),
-        "findings": [{"id": f["id"], "status": f["status"], "confidence": f["confidence"]} for f in group],
+        "finding": {"id": found["id"], "status": found["status"], "confidence": found["confidence"]},
         "status": status,
-        "targets": _targets(group, dependencies),
+        "targets": _targets(found, dependencies),
         "injection_methods": copy.deepcopy(methods),
         "exposure_basis": exposure_basis,
         "exposed_journeys": exposed,
         "expected_signals": signals,
         "pass_criterion": {"basis": basis, "description": description},
         "verify_steps": verify_steps_for(bool(exposed)),
+        "journey_baseline": journey_baseline_for(bool(exposed)),
         "priority": {"rank": 0, "criticality": criticality, "rationale": ""},
+        "restore_state": None,
         "result": None,
     }
     unlinked = len(exposure["journeys"]) - len(exposed) if exposure is not None else 0
@@ -360,7 +362,7 @@ def build_plan(
             raise ChaosError(
                 f"generate: failure mode {mode!r} (finding {dep_id}/{mode}) is not in the injection-method table"
             )
-        scenarios.append(_scenario([found], synthesis["dependencies"], exposure, table))
+        scenarios.append(_scenario(found, synthesis["dependencies"], exposure, table))
     scenarios.sort(key=sort_key)
     for rank, sc in enumerate(scenarios, start=1):
         sc["priority"]["rank"] = rank

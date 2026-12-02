@@ -296,6 +296,22 @@ def test_write_json_atomic_failure_keeps_old_file_and_cleans_temp(tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["out.json"]
 
 
+def test_write_json_atomic_replace_failure_keeps_old_file_and_cleans_temp(tmp_path, monkeypatch):
+    from exposurelib.jsonio import write_json_atomic
+
+    path = tmp_path / "out.json"
+    write_json_atomic(path, {"ok": True})
+
+    def deny(source, destination):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr("exposurelib.jsonio.os.replace", deny)
+    with pytest.raises(PermissionError):
+        write_json_atomic(path, {"ok": False})
+    assert json.loads(path.read_text(encoding="utf-8")) == {"ok": True}
+    assert [p.name for p in tmp_path.iterdir()] == ["out.json"]
+
+
 def test_read_json_names_the_path(tmp_path):
     from exposurelib.jsonio import read_json
 
@@ -328,14 +344,17 @@ def _drop(key, where):
 
 
 BAD_GRAPHS = {
-    "node_without_id": (_graph_with(_drop("id", "nodes")), "node"),
-    "node_id_not_string": (_graph_with(lambda d: d["nodes"][0].update(id=5)), "node"),
-    "node_label_not_string": (_graph_with(lambda d: d["nodes"][0].update(label=["x"])), "label"),
-    "non_object_node": (_graph_with(lambda d: d["nodes"].append("loose")), "node"),
-    "non_object_link": (_graph_with(lambda d: d["links"].append(7)), "link"),
-    "link_without_source": (_graph_with(_drop("source", "links")), "link"),
-    "link_without_target": (_graph_with(_drop("target", "links")), "link"),
-    "deep_nesting": ("[" * 100000 + "]" * 100000, "graph"),
+    "node_without_id": (_graph_with(_drop("id", "nodes")), "is not a graphify graph: node"),
+    "node_id_not_string": (_graph_with(lambda d: d["nodes"][0].update(id=5)), "is not a graphify graph: node"),
+    "node_label_not_string": (
+        _graph_with(lambda d: d["nodes"][0].update(label=["x"])),
+        "is not a graphify graph: node",
+    ),
+    "non_object_node": (_graph_with(lambda d: d["nodes"].append("loose")), "is not a graphify graph: node"),
+    "non_object_link": (_graph_with(lambda d: d["links"].append(7)), "is not a graphify graph: link"),
+    "link_without_source": (_graph_with(_drop("source", "links")), "is not a graphify graph: link"),
+    "link_without_target": (_graph_with(_drop("target", "links")), "is not a graphify graph: link"),
+    "deep_nesting": ("[" * 100000 + "]" * 100000, "RecursionError"),
 }
 
 
@@ -418,3 +437,27 @@ def test_failed_force_rerun_after_the_build_leaves_no_stale_resolution(repo, inp
     assert cli(args_for(repo, inputs, run_dir, "--force"), build=broken) == 2
     assert not path.exists()  # the old resolution must not sit beside the new graph.json
     assert cli(args_for(repo, inputs, run_dir)) == 0  # and the next plain run needs no --force
+
+
+def test_resolve_refuses_a_case_variant_run_dir(repo, inputs, tmp_path, capsys):
+    flipped = Path(str(repo).swapcase())
+    if flipped == repo or not flipped.exists():
+        pytest.skip("case-sensitive filesystem")
+    before = listing(repo)
+    assert cli(args_for(repo, inputs, flipped / "run")) == 2
+    assert "inside the scan root" in json.loads(capsys.readouterr().err)["error"]
+    assert listing(repo) == before
+
+
+def test_resolve_refuses_a_run_dir_inside_the_synthesis_target(repo, inputs, tmp_path, capsys):
+    # a ref run: --root is a snapshot, the synthesis target is the real repository
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    synthesis_path = inputs[0]
+    doc = json.loads(synthesis_path.read_text(encoding="utf-8"))
+    doc["target"] = str(repo)
+    synthesis_path.write_text(json.dumps(doc), encoding="utf-8")
+    before = listing(repo)
+    assert cli(args_for(snapshot, inputs, repo / "run")) == 2
+    assert "inside the scan root" in json.loads(capsys.readouterr().err)["error"]
+    assert listing(repo) == before

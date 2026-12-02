@@ -23,11 +23,10 @@ Exit codes:
 
 import json
 import sys
-from pathlib import Path
 
 from jsonargs import JsonErrorParser
-from resiliencelib.check import check_contract
-from resiliencelib.evidence import EvidenceError, build_worklist
+from resiliencelib.check import ScanRootMissing, check_documents
+from resiliencelib.evidence import EvidenceError
 from resiliencelib.modes import load_modes
 
 
@@ -60,20 +59,11 @@ def main(argv=None):
         except (OSError, ValueError) as exc:  # ValueError covers JSONDecodeError and UnicodeDecodeError
             return _fail(f"unreadable {label} document: {path}: {exc}")
     try:
-        modes = load_modes()
-        worklist = build_worklist(docs["synthesis"], docs["scan"], modes, docs.get("exposure"))
-    except EvidenceError as exc:
+        errors = check_documents(docs["contract"], docs["synthesis"], docs["scan"], load_modes(), docs.get("exposure"))
+    except (ScanRootMissing, EvidenceError) as exc:
         return _fail(str(exc))
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         return _fail(f"malformed input: {exc!r}")
-
-    scan_root = Path(worklist["scan_root"])
-    if not scan_root.is_dir():
-        return _fail(f"scan_root {str(scan_root)!r} no longer exists; re-run depscan.py --write to rebuild the index")
-    try:
-        errors = check_contract(docs["contract"], worklist, docs["scan"], scan_root, modes)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        return _fail(f"malformed contract: {exc!r}")
     for error in errors:
         print(" ".join(error.split()))
     return 1 if errors else 0

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Convert `~/.claude/commands/{bump,dedupe,backlog-next}.md`, the `dedupe-*` worker agents, and the in-repo `commands/localization-backfill.md` into four Claude Code plugins; reshape the 12 existing skill directories into plugins; turn `~/Projects/skills/` into a marketplace listing all 16 plugins.
+**Goal:** Convert `~/.claude/commands/{bump,dedupe,backlog-next}.md`, the `dedupe-*` worker agents, and the in-repo `commands/localization-backfill.md` into four Claude Code plugins; reshape the 12 existing skill directories into plugins; turn `<repo-root>/` into a marketplace listing all 16 plugins.
 
 **Architecture:** Each plugin is a self-contained directory with `.claude-plugin/plugin.json` plus `skills/<name>/SKILL.md`. The 4 command→skill plugins also include a thin `commands/<name>.md` wrapper that forwards `$ARGUMENTS` to the Skill tool. The dedupe plugin additionally bundles 3 worker agents under `agents/`. Scripts referenced by skill bodies are bundled in the plugin and addressed via `${CLAUDE_PLUGIN_ROOT}`. A single `.claude-plugin/marketplace.json` at the repo root advertises all 16 plugins via local-path `source` entries.
 
@@ -14,16 +14,16 @@
 
 ### Source artifacts (read-only inputs)
 
-- `/Users/efitz/.claude/commands/bump.md` (819 lines)
-- `/Users/efitz/.claude/commands/dedupe.md` (966 lines)
-- `/Users/efitz/.claude/commands/backlog-next.md` (128 lines)
-- `/Users/efitz/.claude/agents/dedupe-analyzer.md`
-- `/Users/efitz/.claude/agents/dedupe-deduplicator.md`
-- `/Users/efitz/.claude/agents/dedupe-grouper.md`
-- `/Users/efitz/.claude/scripts/gh-issues.py`
-- `/Users/efitz/.claude/scripts/dedupe-report.py`
-- `/Users/efitz/Projects/skills/commands/localization-backfill.md` (214 lines)
-- `/Users/efitz/Projects/skills/commands/localization-backfill.scripts/find_duplicate_localizations.py`
+- `~/.claude/commands/bump.md` (819 lines)
+- `~/.claude/commands/dedupe.md` (966 lines)
+- `~/.claude/commands/backlog-next.md` (128 lines)
+- `~/.claude/agents/dedupe-analyzer.md`
+- `~/.claude/agents/dedupe-deduplicator.md`
+- `~/.claude/agents/dedupe-grouper.md`
+- `~/.claude/scripts/gh-issues.py`
+- `~/.claude/scripts/dedupe-report.py`
+- `<repo-root>/commands/localization-backfill.md` (214 lines)
+- `<repo-root>/commands/localization-backfill.scripts/find_duplicate_localizations.py`
 
 ### Plugin format references
 
@@ -86,7 +86,7 @@ These are existing references that will break unless rewritten:
 
 ---
 
-## File Structure (end-state at `~/Projects/skills/`)
+## File Structure (end-state at `<repo-root>/`)
 
 Per the spec. Sixteen plugin directories at the repo root, each with `.claude-plugin/plugin.json` and a `skills/<name>/SKILL.md`. Four also have `commands/<name>.md` wrappers and `scripts/` (and `dedupe` has `agents/`). One `.claude-plugin/marketplace.json` at the repo root.
 
@@ -108,19 +108,19 @@ Each task is independently committable. No test framework is involved — verifi
 ## Task 1: Initialize marketplace metadata
 
 **Files:**
-- Create: `/Users/efitz/Projects/skills/.claude-plugin/marketplace.json`
+- Create: `<repo-root>/.claude-plugin/marketplace.json`
 
 This task creates the marketplace shell with an empty `plugins: []` array. Subsequent reshape and build tasks append their plugin to this array. We initialize empty so each per-plugin task can be verified independently.
 
 - [ ] **Step 1: Create the .claude-plugin directory**
 
 ```bash
-mkdir -p /Users/efitz/Projects/skills/.claude-plugin
+mkdir -p <repo-root>/.claude-plugin
 ```
 
 - [ ] **Step 2: Write marketplace.json with empty plugin list**
 
-Write `/Users/efitz/Projects/skills/.claude-plugin/marketplace.json`:
+Write `<repo-root>/.claude-plugin/marketplace.json`:
 
 ```json
 {
@@ -134,13 +134,13 @@ Write `/Users/efitz/Projects/skills/.claude-plugin/marketplace.json`:
 
 - [ ] **Step 3: Verify JSON parses**
 
-Run: `python3 -c "import json; json.load(open('/Users/efitz/Projects/skills/.claude-plugin/marketplace.json'))"`
+Run: `python3 -c "import json; json.load(open('<repo-root>/.claude-plugin/marketplace.json'))"`
 Expected: exits cleanly with no output.
 
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 git add .claude-plugin/marketplace.json
 git commit -m "feat(marketplace): initialize empty marketplace.json"
 ```
@@ -195,29 +195,29 @@ No checkbox steps for this task — it's a reference for tasks below.
 ## Task 3: Reshape `plugin-vetter`
 
 **Files:**
-- Modify: `/Users/efitz/Projects/skills/plugin-vetter/` (move SKILL.md into `skills/plugin-vetter/`)
-- Create: `/Users/efitz/Projects/skills/plugin-vetter/.claude-plugin/plugin.json`
-- Modify: `/Users/efitz/Projects/skills/.claude-plugin/marketplace.json`
+- Modify: `<repo-root>/plugin-vetter/` (move SKILL.md into `skills/plugin-vetter/`)
+- Create: `<repo-root>/plugin-vetter/.claude-plugin/plugin.json`
+- Modify: `<repo-root>/.claude-plugin/marketplace.json`
 
 Simplest case — `plugin-vetter/` contains only `SKILL.md`.
 
 - [ ] **Step 1: Make new directories**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p plugin-vetter/.claude-plugin plugin-vetter/skills/plugin-vetter
 ```
 
 - [ ] **Step 2: Move SKILL.md**
 
 ```bash
-cd /Users/efitz/Projects/skills/plugin-vetter
+cd <repo-root>/plugin-vetter
 git mv SKILL.md skills/plugin-vetter/SKILL.md
 ```
 
 - [ ] **Step 3: Write plugin.json**
 
-Write `/Users/efitz/Projects/skills/plugin-vetter/.claude-plugin/plugin.json`:
+Write `<repo-root>/plugin-vetter/.claude-plugin/plugin.json`:
 
 ```json
 {
@@ -230,7 +230,7 @@ Write `/Users/efitz/Projects/skills/plugin-vetter/.claude-plugin/plugin.json`:
 
 - [ ] **Step 4: Append to marketplace.json**
 
-Edit `/Users/efitz/Projects/skills/.claude-plugin/marketplace.json` — replace `"plugins": []` with:
+Edit `<repo-root>/.claude-plugin/marketplace.json` — replace `"plugins": []` with:
 
 ```json
 "plugins": [
@@ -241,7 +241,7 @@ Edit `/Users/efitz/Projects/skills/.claude-plugin/marketplace.json` — replace 
 - [ ] **Step 5: Verify**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 test -f plugin-vetter/.claude-plugin/plugin.json && test -f plugin-vetter/skills/plugin-vetter/SKILL.md && echo OK
 python3 -c "import json; json.load(open('plugin-vetter/.claude-plugin/plugin.json'))"
 python3 -c "import json; json.load(open('.claude-plugin/marketplace.json'))"
@@ -252,7 +252,7 @@ Expected: `OK` printed, both python commands exit with no output.
 - [ ] **Step 6: Commit**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 git add plugin-vetter/ .claude-plugin/marketplace.json
 git commit -m "feat(plugin-vetter): reshape to plugin layout"
 ```
@@ -262,35 +262,35 @@ git commit -m "feat(plugin-vetter): reshape to plugin layout"
 ## Task 4: Reshape `race-condition-audit`
 
 **Files:**
-- Modify: `/Users/efitz/Projects/skills/race-condition-audit/` (move SKILL.md and references/ into `skills/race-condition-audit/`)
-- Create: `/Users/efitz/Projects/skills/race-condition-audit/.claude-plugin/plugin.json`
-- Modify: `/Users/efitz/Projects/skills/.claude-plugin/marketplace.json`
+- Modify: `<repo-root>/race-condition-audit/` (move SKILL.md and references/ into `skills/race-condition-audit/`)
+- Create: `<repo-root>/race-condition-audit/.claude-plugin/plugin.json`
+- Modify: `<repo-root>/.claude-plugin/marketplace.json`
 
 Same pattern as Task 3, but also moves the `references/` subdir.
 
 - [ ] **Step 1: Make new directories**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p race-condition-audit/.claude-plugin race-condition-audit/skills/race-condition-audit
 ```
 
 - [ ] **Step 2: Move SKILL.md and references/**
 
 ```bash
-cd /Users/efitz/Projects/skills/race-condition-audit
+cd <repo-root>/race-condition-audit
 git mv SKILL.md skills/race-condition-audit/SKILL.md
 git mv references skills/race-condition-audit/references
 ```
 
 - [ ] **Step 3: Verify references/ links still resolve**
 
-Run: `grep -n "references/" /Users/efitz/Projects/skills/race-condition-audit/skills/race-condition-audit/SKILL.md`
+Run: `grep -n "references/" <repo-root>/race-condition-audit/skills/race-condition-audit/SKILL.md`
 Expected: lines reference `references/<lang>.md` — these are relative to SKILL.md and remain valid since references/ moved with it.
 
 - [ ] **Step 4: Write plugin.json**
 
-Write `/Users/efitz/Projects/skills/race-condition-audit/.claude-plugin/plugin.json`:
+Write `<repo-root>/race-condition-audit/.claude-plugin/plugin.json`:
 
 ```json
 {
@@ -303,7 +303,7 @@ Write `/Users/efitz/Projects/skills/race-condition-audit/.claude-plugin/plugin.j
 
 - [ ] **Step 5: Append to marketplace.json**
 
-Edit `/Users/efitz/Projects/skills/.claude-plugin/marketplace.json` — append a new entry to the `plugins` array (after the `plugin-vetter` entry, comma-separated):
+Edit `<repo-root>/.claude-plugin/marketplace.json` — append a new entry to the `plugins` array (after the `plugin-vetter` entry, comma-separated):
 
 ```json
 { "name": "race-condition-audit", "description": "Systematic identification of race conditions, concurrency bugs, and thread-safety issues across codebases. Use when asked to find race conditions, audit concurrent code, debug non-deterministic behavior, review thread safety, find data races, or analyze async/parallel code. Supports TypeScript, JavaScript, Python, Go, Rust, C++, Java, and Kotlin.", "source": "./race-condition-audit", "category": "security" }
@@ -312,7 +312,7 @@ Edit `/Users/efitz/Projects/skills/.claude-plugin/marketplace.json` — append a
 - [ ] **Step 6: Verify**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 test -f race-condition-audit/.claude-plugin/plugin.json && test -f race-condition-audit/skills/race-condition-audit/SKILL.md && test -d race-condition-audit/skills/race-condition-audit/references && echo OK
 python3 -c "import json; json.load(open('race-condition-audit/.claude-plugin/plugin.json'))"
 python3 -c "import json; json.load(open('.claude-plugin/marketplace.json'))"
@@ -323,7 +323,7 @@ Expected: `OK` printed, both python commands exit cleanly.
 - [ ] **Step 7: Commit**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 git add race-condition-audit/ .claude-plugin/marketplace.json
 git commit -m "feat(race-condition-audit): reshape to plugin layout"
 ```
@@ -333,17 +333,17 @@ git commit -m "feat(race-condition-audit): reshape to plugin layout"
 ## Task 5: Reshape `analyze-localization-files` (includes path rewrite)
 
 **Files:**
-- Modify: `/Users/efitz/Projects/skills/analyze-localization-files/` (move SKILL.md and scripts/ into `skills/analyze-localization-files/`)
-- Modify: `/Users/efitz/Projects/skills/analyze-localization-files/skills/analyze-localization-files/SKILL.md` (path rewrite)
-- Create: `/Users/efitz/Projects/skills/analyze-localization-files/.claude-plugin/plugin.json`
-- Modify: `/Users/efitz/Projects/skills/.claude-plugin/marketplace.json`
+- Modify: `<repo-root>/analyze-localization-files/` (move SKILL.md and scripts/ into `skills/analyze-localization-files/`)
+- Modify: `<repo-root>/analyze-localization-files/skills/analyze-localization-files/SKILL.md` (path rewrite)
+- Create: `<repo-root>/analyze-localization-files/.claude-plugin/plugin.json`
+- Modify: `<repo-root>/.claude-plugin/marketplace.json`
 
 Reshape PLUS rewrite the `$SKILL_DIR` reference to `${CLAUDE_PLUGIN_ROOT}/skills/analyze-localization-files`.
 
 - [ ] **Step 1: Make new directories and move files**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p analyze-localization-files/.claude-plugin analyze-localization-files/skills/analyze-localization-files
 cd analyze-localization-files
 git mv SKILL.md skills/analyze-localization-files/SKILL.md
@@ -352,7 +352,7 @@ git mv scripts skills/analyze-localization-files/scripts
 
 - [ ] **Step 2: Rewrite `$SKILL_DIR` references in SKILL.md**
 
-In `/Users/efitz/Projects/skills/analyze-localization-files/skills/analyze-localization-files/SKILL.md`, replace every occurrence of:
+In `<repo-root>/analyze-localization-files/skills/analyze-localization-files/SKILL.md`, replace every occurrence of:
 ```
 $SKILL_DIR
 ```
@@ -361,11 +361,11 @@ with:
 ${CLAUDE_PLUGIN_ROOT}/skills/analyze-localization-files
 ```
 
-Verify: `grep -n "SKILL_DIR\|CLAUDE_PLUGIN_ROOT" /Users/efitz/Projects/skills/analyze-localization-files/skills/analyze-localization-files/SKILL.md` should show only `CLAUDE_PLUGIN_ROOT` lines, no `$SKILL_DIR` remaining.
+Verify: `grep -n "SKILL_DIR\|CLAUDE_PLUGIN_ROOT" <repo-root>/analyze-localization-files/skills/analyze-localization-files/SKILL.md` should show only `CLAUDE_PLUGIN_ROOT` lines, no `$SKILL_DIR` remaining.
 
 - [ ] **Step 3: Write plugin.json**
 
-Write `/Users/efitz/Projects/skills/analyze-localization-files/.claude-plugin/plugin.json`:
+Write `<repo-root>/analyze-localization-files/.claude-plugin/plugin.json`:
 
 ```json
 {
@@ -387,7 +387,7 @@ Append to the `plugins` array:
 - [ ] **Step 5: Verify**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 test -f analyze-localization-files/skills/analyze-localization-files/scripts/check-i18n.py && echo OK
 python3 -c "import json; json.load(open('analyze-localization-files/.claude-plugin/plugin.json'))"
 python3 -c "import json; json.load(open('.claude-plugin/marketplace.json'))"
@@ -396,7 +396,7 @@ python3 -c "import json; json.load(open('.claude-plugin/marketplace.json'))"
 - [ ] **Step 6: Commit**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 git add analyze-localization-files/ .claude-plugin/marketplace.json
 git commit -m "feat(analyze-localization-files): reshape to plugin layout, rewrite \$SKILL_DIR to \${CLAUDE_PLUGIN_ROOT}"
 ```
@@ -406,16 +406,16 @@ git commit -m "feat(analyze-localization-files): reshape to plugin layout, rewri
 ## Task 6: Reshape `validate-localization-coverage` (includes path rewrite)
 
 **Files:**
-- Modify: `/Users/efitz/Projects/skills/validate-localization-coverage/`
-- Create: `/Users/efitz/Projects/skills/validate-localization-coverage/.claude-plugin/plugin.json`
-- Modify: `/Users/efitz/Projects/skills/.claude-plugin/marketplace.json`
+- Modify: `<repo-root>/validate-localization-coverage/`
+- Create: `<repo-root>/validate-localization-coverage/.claude-plugin/plugin.json`
+- Modify: `<repo-root>/.claude-plugin/marketplace.json`
 
 Same shape as Task 5 (reshape + `$SKILL_DIR` rewrite).
 
 - [ ] **Step 1: Move files**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p validate-localization-coverage/.claude-plugin validate-localization-coverage/skills/validate-localization-coverage
 cd validate-localization-coverage
 git mv SKILL.md skills/validate-localization-coverage/SKILL.md
@@ -424,9 +424,9 @@ git mv scripts skills/validate-localization-coverage/scripts
 
 - [ ] **Step 2: Rewrite `$SKILL_DIR` references**
 
-In `/Users/efitz/Projects/skills/validate-localization-coverage/skills/validate-localization-coverage/SKILL.md`, replace every occurrence of `$SKILL_DIR` with `${CLAUDE_PLUGIN_ROOT}/skills/validate-localization-coverage`.
+In `<repo-root>/validate-localization-coverage/skills/validate-localization-coverage/SKILL.md`, replace every occurrence of `$SKILL_DIR` with `${CLAUDE_PLUGIN_ROOT}/skills/validate-localization-coverage`.
 
-Verify: `grep -n "SKILL_DIR" /Users/efitz/Projects/skills/validate-localization-coverage/skills/validate-localization-coverage/SKILL.md` returns no matches.
+Verify: `grep -n "SKILL_DIR" <repo-root>/validate-localization-coverage/skills/validate-localization-coverage/SKILL.md` returns no matches.
 
 - [ ] **Step 3: Write plugin.json**
 
@@ -448,7 +448,7 @@ Verify: `grep -n "SKILL_DIR" /Users/efitz/Projects/skills/validate-localization-
 - [ ] **Step 5: Verify + commit**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 python3 -c "import json; json.load(open('validate-localization-coverage/.claude-plugin/plugin.json'))"
 python3 -c "import json; json.load(open('.claude-plugin/marketplace.json'))"
 git add validate-localization-coverage/ .claude-plugin/marketplace.json
@@ -464,7 +464,7 @@ Simple reshape, no path rewrites.
 - [ ] **Step 1: Move files**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p detect-non-localizable/.claude-plugin detect-non-localizable/skills/detect-non-localizable
 cd detect-non-localizable
 git mv SKILL.md skills/detect-non-localizable/SKILL.md
@@ -494,7 +494,7 @@ done
 - [ ] **Step 4: Verify + commit**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 python3 -c "import json; json.load(open('detect-non-localizable/.claude-plugin/plugin.json'))"
 python3 -c "import json; json.load(open('.claude-plugin/marketplace.json'))"
 git add detect-non-localizable/ .claude-plugin/marketplace.json
@@ -513,7 +513,7 @@ Same pattern as Task 7.
 - [ ] **Step 4: Verify + commit** with message `feat(translate-to-language): reshape to plugin layout`
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p translate-to-language/.claude-plugin translate-to-language/skills/translate-to-language
 cd translate-to-language
 git mv SKILL.md skills/translate-to-language/SKILL.md
@@ -542,7 +542,7 @@ marketplace entry:
 ## Task 9: Reshape `update-json-localization-file`
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p update-json-localization-file/.claude-plugin update-json-localization-file/skills/update-json-localization-file
 cd update-json-localization-file
 git mv SKILL.md skills/update-json-localization-file/SKILL.md
@@ -572,7 +572,7 @@ marketplace entry (category `localization`):
 - [ ] **Step 4: Verify + commit**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 python3 -c "import json; json.load(open('update-json-localization-file/.claude-plugin/plugin.json'))"
 python3 -c "import json; json.load(open('.claude-plugin/marketplace.json'))"
 git add update-json-localization-file/ .claude-plugin/marketplace.json
@@ -584,7 +584,7 @@ git commit -m "feat(update-json-localization-file): reshape to plugin layout"
 ## Task 10: Reshape `validate-translation`
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p validate-translation/.claude-plugin validate-translation/skills/validate-translation
 cd validate-translation
 git mv SKILL.md skills/validate-translation/SKILL.md
@@ -614,7 +614,7 @@ marketplace entry (category `localization`):
 - [ ] **Step 4: Verify + commit**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 python3 -c "import json; json.load(open('validate-translation/.claude-plugin/plugin.json'))"
 python3 -c "import json; json.load(open('.claude-plugin/marketplace.json'))"
 git add validate-translation/ .claude-plugin/marketplace.json
@@ -626,7 +626,7 @@ git commit -m "feat(validate-translation): reshape to plugin layout"
 ## Task 11: Reshape `file-github-bug`
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p file-github-bug/.claude-plugin file-github-bug/skills/file-github-bug
 cd file-github-bug
 git mv SKILL.md skills/file-github-bug/SKILL.md
@@ -656,7 +656,7 @@ marketplace entry (category `misc`):
 - [ ] **Step 4: Verify + commit**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 python3 -c "import json; json.load(open('file-github-bug/.claude-plugin/plugin.json'))"
 python3 -c "import json; json.load(open('.claude-plugin/marketplace.json'))"
 git add file-github-bug/ .claude-plugin/marketplace.json
@@ -668,7 +668,7 @@ git commit -m "feat(file-github-bug): reshape to plugin layout"
 ## Task 12: Reshape `verify-migrate-doc`
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p verify-migrate-doc/.claude-plugin verify-migrate-doc/skills/verify-migrate-doc
 cd verify-migrate-doc
 git mv SKILL.md skills/verify-migrate-doc/SKILL.md
@@ -698,7 +698,7 @@ marketplace entry (category `misc`):
 - [ ] **Step 4: Verify + commit**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 python3 -c "import json; json.load(open('verify-migrate-doc/.claude-plugin/plugin.json'))"
 python3 -c "import json; json.load(open('.claude-plugin/marketplace.json'))"
 git add verify-migrate-doc/ .claude-plugin/marketplace.json
@@ -710,7 +710,7 @@ git commit -m "feat(verify-migrate-doc): reshape to plugin layout"
 ## Task 13: Reshape `visual-regression-triage`
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p visual-regression-triage/.claude-plugin visual-regression-triage/skills/visual-regression-triage
 cd visual-regression-triage
 git mv SKILL.md skills/visual-regression-triage/SKILL.md
@@ -740,7 +740,7 @@ marketplace entry (category `misc`):
 - [ ] **Step 4: Verify + commit**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 python3 -c "import json; json.load(open('visual-regression-triage/.claude-plugin/plugin.json'))"
 python3 -c "import json; json.load(open('.claude-plugin/marketplace.json'))"
 git add visual-regression-triage/ .claude-plugin/marketplace.json
@@ -752,24 +752,24 @@ git commit -m "feat(visual-regression-triage): reshape to plugin layout"
 ## Task 14: Reshape `boring` (non-standard layout)
 
 **Files:**
-- Modify: `/Users/efitz/Projects/skills/boring/` (move src/SKILL.md to skills/boring/SKILL.md; move tools/, samples/, docs/, dist/ under skills/boring/; remove now-empty src/)
-- Modify: `/Users/efitz/Projects/skills/boring/skills/boring/SKILL.md` (rewrite stale self-references at lines 279, 298)
-- Create: `/Users/efitz/Projects/skills/boring/.claude-plugin/plugin.json`
-- Modify: `/Users/efitz/Projects/skills/.claude-plugin/marketplace.json`
+- Modify: `<repo-root>/boring/` (move src/SKILL.md to skills/boring/SKILL.md; move tools/, samples/, docs/, dist/ under skills/boring/; remove now-empty src/)
+- Modify: `<repo-root>/boring/skills/boring/SKILL.md` (rewrite stale self-references at lines 279, 298)
+- Create: `<repo-root>/boring/.claude-plugin/plugin.json`
+- Modify: `<repo-root>/.claude-plugin/marketplace.json`
 
 The boring skill currently has SKILL.md at `boring/src/SKILL.md` and bundles `tools/`, `samples/`, `docs/`, `dist/` at the boring root level.
 
 - [ ] **Step 1: Make new directories**
 
 ```bash
-cd /Users/efitz/Projects/skills/boring
+cd <repo-root>/boring
 mkdir -p .claude-plugin skills/boring
 ```
 
 - [ ] **Step 2: Move SKILL.md and supporting subdirs**
 
 ```bash
-cd /Users/efitz/Projects/skills/boring
+cd <repo-root>/boring
 git mv src/SKILL.md skills/boring/SKILL.md
 for d in tools calibration samples docs dist; do
   if [ -d "$d" ]; then git mv "$d" "skills/boring/$d"; fi
@@ -783,7 +783,7 @@ ls src/ 2>/dev/null
 If `ls src/` showed other files (e.g., `calibration.toml`, `pyproject.toml`, `uv.lock`, `rubrics/`, `scripts/`), move them into `skills/boring/`:
 
 ```bash
-cd /Users/efitz/Projects/skills/boring
+cd <repo-root>/boring
 for f in src/*; do
   [ -e "$f" ] && git mv "$f" "skills/boring/$(basename "$f")"
 done
@@ -792,24 +792,24 @@ rmdir src
 
 - [ ] **Step 4: Rewrite stale self-references in SKILL.md**
 
-Open `/Users/efitz/Projects/skills/boring/skills/boring/SKILL.md`. Around line 279 there is a directory tree comment `boring/ ← (this file lives in src/; tree shows shipped layout)`. Around line 298 there is text `In the development repo this skill is built from boring/src/.` Either:
+Open `<repo-root>/boring/skills/boring/SKILL.md`. Around line 279 there is a directory tree comment `boring/ ← (this file lives in src/; tree shows shipped layout)`. Around line 298 there is text `In the development repo this skill is built from boring/src/.` Either:
 
 (a) Update both to reflect the new `skills/boring/` layout, OR
 (b) Delete both — they are dev-only documentation that becomes stale.
 
 Choose (b) (delete the stale comments) — simpler and these comments don't add user value.
 
-Verify: `grep -n "boring/src\|src/SKILL" /Users/efitz/Projects/skills/boring/skills/boring/SKILL.md` should return no matches.
+Verify: `grep -n "boring/src\|src/SKILL" <repo-root>/boring/skills/boring/SKILL.md` should return no matches.
 
 - [ ] **Step 5: Check any other relative-path references**
 
-Run: `grep -n "scripts/\|tools/\|samples/" /Users/efitz/Projects/skills/boring/skills/boring/SKILL.md | head -20`
+Run: `grep -n "scripts/\|tools/\|samples/" <repo-root>/boring/skills/boring/SKILL.md | head -20`
 
 For each match, confirm the path is relative to the SKILL.md location (e.g., `scripts/analyzer/`) — these are still valid because the subdirs moved alongside SKILL.md. If any reference points to a path that's been broken, rewrite it.
 
 - [ ] **Step 6: Write plugin.json**
 
-Write `/Users/efitz/Projects/skills/boring/.claude-plugin/plugin.json`:
+Write `<repo-root>/boring/.claude-plugin/plugin.json`:
 
 ```json
 {
@@ -829,7 +829,7 @@ Write `/Users/efitz/Projects/skills/boring/.claude-plugin/plugin.json`:
 - [ ] **Step 8: Verify**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 test -f boring/.claude-plugin/plugin.json && test -f boring/skills/boring/SKILL.md && echo OK
 test ! -d boring/src && echo "src/ removed"
 python3 -c "import json; json.load(open('boring/.claude-plugin/plugin.json'))"
@@ -839,7 +839,7 @@ python3 -c "import json; json.load(open('.claude-plugin/marketplace.json'))"
 - [ ] **Step 9: Commit**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 git add boring/ .claude-plugin/marketplace.json
 git commit -m "feat(boring): reshape to plugin layout, remove stale src/ comments"
 ```
@@ -849,27 +849,27 @@ git commit -m "feat(boring): reshape to plugin layout, remove stale src/ comment
 ## Task 15: Build `bump` plugin (command → skill + wrapper)
 
 **Files:**
-- Create: `/Users/efitz/Projects/skills/bump/.claude-plugin/plugin.json`
-- Create: `/Users/efitz/Projects/skills/bump/skills/bump/SKILL.md`
-- Create: `/Users/efitz/Projects/skills/bump/commands/bump.md`
-- Modify: `/Users/efitz/Projects/skills/.claude-plugin/marketplace.json`
+- Create: `<repo-root>/bump/.claude-plugin/plugin.json`
+- Create: `<repo-root>/bump/skills/bump/SKILL.md`
+- Create: `<repo-root>/bump/commands/bump.md`
+- Modify: `<repo-root>/.claude-plugin/marketplace.json`
 
 - [ ] **Step 1: Make directory structure**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p bump/.claude-plugin bump/skills/bump bump/commands
 ```
 
 - [ ] **Step 2: Copy command body to skill**
 
 ```bash
-cp /Users/efitz/.claude/commands/bump.md /Users/efitz/Projects/skills/bump/skills/bump/SKILL.md
+cp ~/.claude/commands/bump.md <repo-root>/bump/skills/bump/SKILL.md
 ```
 
 - [ ] **Step 3: Add skill frontmatter**
 
-Open `/Users/efitz/Projects/skills/bump/skills/bump/SKILL.md`. Prepend (as the very first lines, before the existing `# Bump Command` heading):
+Open `<repo-root>/bump/skills/bump/SKILL.md`. Prepend (as the very first lines, before the existing `# Bump Command` heading):
 
 ```markdown
 ---
@@ -882,7 +882,7 @@ description: Update dependencies safely across Go/Python/Node ecosystems. Use wh
 
 - [ ] **Step 4: Rewrite `$ARGUMENTS` parsing to natural-language parsing**
 
-In `/Users/efitz/Projects/skills/bump/skills/bump/SKILL.md`, find the section "Phase 0: Parse Arguments and Detect Ecosystems" (around line 38 of the original) and replace the `$ARGUMENTS` parsing instructions. The original says:
+In `<repo-root>/bump/skills/bump/SKILL.md`, find the section "Phase 0: Parse Arguments and Detect Ecosystems" (around line 38 of the original) and replace the `$ARGUMENTS` parsing instructions. The original says:
 
 ```
 1. Parse `$ARGUMENTS`:
@@ -903,7 +903,7 @@ Replace with:
 
 - [ ] **Step 5: No bundled scripts for bump**
 
-The bump command does not reference any scripts in `~/.claude/scripts/`. Verify: `grep -n "~/.claude/scripts\|\.claude/scripts" /Users/efitz/Projects/skills/bump/skills/bump/SKILL.md` returns nothing.
+The bump command does not reference any scripts in `~/.claude/scripts/`. Verify: `grep -n "~/.claude/scripts\|\.claude/scripts" <repo-root>/bump/skills/bump/SKILL.md` returns nothing.
 
 - [ ] **Step 6: Write plugin.json**
 
@@ -918,7 +918,7 @@ The bump command does not reference any scripts in `~/.claude/scripts/`. Verify:
 
 - [ ] **Step 7: Write the command wrapper**
 
-Write `/Users/efitz/Projects/skills/bump/commands/bump.md`:
+Write `<repo-root>/bump/commands/bump.md`:
 
 ```markdown
 ---
@@ -937,7 +937,7 @@ Invoke the `bump:bump` skill with these arguments: $ARGUMENTS
 - [ ] **Step 9: Verify**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 test -f bump/.claude-plugin/plugin.json && test -f bump/skills/bump/SKILL.md && test -f bump/commands/bump.md && echo OK
 python3 -c "import json; json.load(open('bump/.claude-plugin/plugin.json'))"
 python3 -c "import json; json.load(open('.claude-plugin/marketplace.json'))"
@@ -947,7 +947,7 @@ head -6 bump/skills/bump/SKILL.md  # should show frontmatter
 - [ ] **Step 10: Commit**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 git add bump/ .claude-plugin/marketplace.json
 git commit -m "feat(bump): convert /bump command to plugin with skill and wrapper"
 ```
@@ -957,34 +957,34 @@ git commit -m "feat(bump): convert /bump command to plugin with skill and wrappe
 ## Task 16: Build `backlog-next` plugin
 
 **Files:**
-- Create: `/Users/efitz/Projects/skills/backlog-next/.claude-plugin/plugin.json`
-- Create: `/Users/efitz/Projects/skills/backlog-next/skills/backlog-next/SKILL.md`
-- Create: `/Users/efitz/Projects/skills/backlog-next/commands/backlog-next.md`
-- Create: `/Users/efitz/Projects/skills/backlog-next/scripts/gh-issues.py` (copy of `~/.claude/scripts/gh-issues.py`)
-- Modify: `/Users/efitz/Projects/skills/.claude-plugin/marketplace.json`
+- Create: `<repo-root>/backlog-next/.claude-plugin/plugin.json`
+- Create: `<repo-root>/backlog-next/skills/backlog-next/SKILL.md`
+- Create: `<repo-root>/backlog-next/commands/backlog-next.md`
+- Create: `<repo-root>/backlog-next/scripts/gh-issues.py` (copy of `~/.claude/scripts/gh-issues.py`)
+- Modify: `<repo-root>/.claude-plugin/marketplace.json`
 
 - [ ] **Step 1: Make directory structure**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p backlog-next/.claude-plugin backlog-next/skills/backlog-next backlog-next/commands backlog-next/scripts
 ```
 
 - [ ] **Step 2: Copy script**
 
 ```bash
-cp /Users/efitz/.claude/scripts/gh-issues.py /Users/efitz/Projects/skills/backlog-next/scripts/gh-issues.py
+cp ~/.claude/scripts/gh-issues.py <repo-root>/backlog-next/scripts/gh-issues.py
 ```
 
 - [ ] **Step 3: Copy command body to skill**
 
 ```bash
-cp /Users/efitz/.claude/commands/backlog-next.md /Users/efitz/Projects/skills/backlog-next/skills/backlog-next/SKILL.md
+cp ~/.claude/commands/backlog-next.md <repo-root>/backlog-next/skills/backlog-next/SKILL.md
 ```
 
 - [ ] **Step 4: Add skill frontmatter**
 
-Prepend to `/Users/efitz/Projects/skills/backlog-next/skills/backlog-next/SKILL.md`:
+Prepend to `<repo-root>/backlog-next/skills/backlog-next/SKILL.md`:
 
 ```markdown
 ---
@@ -999,11 +999,11 @@ description: Pick the next GitHub issue to work on. Use when the user asks what 
 
 In the SKILL.md, replace both occurrences of `python3 ~/.claude/scripts/gh-issues.py` with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gh-issues.py`.
 
-Verify: `grep -n "gh-issues.py" /Users/efitz/Projects/skills/backlog-next/skills/backlog-next/SKILL.md` shows only `${CLAUDE_PLUGIN_ROOT}` references, no `~/.claude/scripts/` references.
+Verify: `grep -n "gh-issues.py" <repo-root>/backlog-next/skills/backlog-next/SKILL.md` shows only `${CLAUDE_PLUGIN_ROOT}` references, no `~/.claude/scripts/` references.
 
 - [ ] **Step 6: No `$ARGUMENTS` to rewrite**
 
-The backlog-next command does not branch on `$ARGUMENTS`. Verify: `grep -n "ARGUMENTS" /Users/efitz/Projects/skills/backlog-next/skills/backlog-next/SKILL.md` returns nothing.
+The backlog-next command does not branch on `$ARGUMENTS`. Verify: `grep -n "ARGUMENTS" <repo-root>/backlog-next/skills/backlog-next/SKILL.md` returns nothing.
 
 - [ ] **Step 7: Write plugin.json**
 
@@ -1018,7 +1018,7 @@ The backlog-next command does not branch on `$ARGUMENTS`. Verify: `grep -n "ARGU
 
 - [ ] **Step 8: Write command wrapper**
 
-Write `/Users/efitz/Projects/skills/backlog-next/commands/backlog-next.md`:
+Write `<repo-root>/backlog-next/commands/backlog-next.md`:
 
 ```markdown
 ---
@@ -1037,7 +1037,7 @@ Invoke the `backlog-next:backlog-next` skill with these arguments: $ARGUMENTS
 - [ ] **Step 10: Verify**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 test -f backlog-next/scripts/gh-issues.py && echo OK
 python3 -c "import json; json.load(open('backlog-next/.claude-plugin/plugin.json'))"
 python3 -c "import json; json.load(open('.claude-plugin/marketplace.json'))"
@@ -1046,7 +1046,7 @@ python3 -c "import json; json.load(open('.claude-plugin/marketplace.json'))"
 - [ ] **Step 11: Commit**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 git add backlog-next/ .claude-plugin/marketplace.json
 git commit -m "feat(backlog-next): convert /backlog-next command to plugin with bundled gh-issues.py"
 ```
@@ -1056,42 +1056,42 @@ git commit -m "feat(backlog-next): convert /backlog-next command to plugin with 
 ## Task 17: Build `dedupe` plugin (command + 3 worker agents)
 
 **Files:**
-- Create: `/Users/efitz/Projects/skills/dedupe/.claude-plugin/plugin.json`
-- Create: `/Users/efitz/Projects/skills/dedupe/skills/dedupe/SKILL.md`
-- Create: `/Users/efitz/Projects/skills/dedupe/commands/dedupe.md`
-- Create: `/Users/efitz/Projects/skills/dedupe/scripts/dedupe-report.py`
-- Create: `/Users/efitz/Projects/skills/dedupe/agents/dedupe-analyzer.md`
-- Create: `/Users/efitz/Projects/skills/dedupe/agents/dedupe-grouper.md`
-- Create: `/Users/efitz/Projects/skills/dedupe/agents/dedupe-deduplicator.md`
-- Modify: `/Users/efitz/Projects/skills/.claude-plugin/marketplace.json`
+- Create: `<repo-root>/dedupe/.claude-plugin/plugin.json`
+- Create: `<repo-root>/dedupe/skills/dedupe/SKILL.md`
+- Create: `<repo-root>/dedupe/commands/dedupe.md`
+- Create: `<repo-root>/dedupe/scripts/dedupe-report.py`
+- Create: `<repo-root>/dedupe/agents/dedupe-analyzer.md`
+- Create: `<repo-root>/dedupe/agents/dedupe-grouper.md`
+- Create: `<repo-root>/dedupe/agents/dedupe-deduplicator.md`
+- Modify: `<repo-root>/.claude-plugin/marketplace.json`
 
 Largest of the new plugins.
 
 - [ ] **Step 1: Make directory structure**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p dedupe/.claude-plugin dedupe/skills/dedupe dedupe/commands dedupe/scripts dedupe/agents
 ```
 
 - [ ] **Step 2: Copy script and agent files**
 
 ```bash
-cp /Users/efitz/.claude/scripts/dedupe-report.py /Users/efitz/Projects/skills/dedupe/scripts/dedupe-report.py
-cp /Users/efitz/.claude/agents/dedupe-analyzer.md /Users/efitz/Projects/skills/dedupe/agents/dedupe-analyzer.md
-cp /Users/efitz/.claude/agents/dedupe-grouper.md /Users/efitz/Projects/skills/dedupe/agents/dedupe-grouper.md
-cp /Users/efitz/.claude/agents/dedupe-deduplicator.md /Users/efitz/Projects/skills/dedupe/agents/dedupe-deduplicator.md
+cp ~/.claude/scripts/dedupe-report.py <repo-root>/dedupe/scripts/dedupe-report.py
+cp ~/.claude/agents/dedupe-analyzer.md <repo-root>/dedupe/agents/dedupe-analyzer.md
+cp ~/.claude/agents/dedupe-grouper.md <repo-root>/dedupe/agents/dedupe-grouper.md
+cp ~/.claude/agents/dedupe-deduplicator.md <repo-root>/dedupe/agents/dedupe-deduplicator.md
 ```
 
 - [ ] **Step 3: Copy command body to skill**
 
 ```bash
-cp /Users/efitz/.claude/commands/dedupe.md /Users/efitz/Projects/skills/dedupe/skills/dedupe/SKILL.md
+cp ~/.claude/commands/dedupe.md <repo-root>/dedupe/skills/dedupe/SKILL.md
 ```
 
 - [ ] **Step 4: Add skill frontmatter**
 
-Prepend to `/Users/efitz/Projects/skills/dedupe/skills/dedupe/SKILL.md`:
+Prepend to `<repo-root>/dedupe/skills/dedupe/SKILL.md`:
 
 ```markdown
 ---
@@ -1104,7 +1104,7 @@ description: Find and analyze duplicate or overlapping functionality across a co
 
 - [ ] **Step 5: Rewrite `$ARGUMENTS` parsing**
 
-In `/Users/efitz/Projects/skills/dedupe/skills/dedupe/SKILL.md`, find "Phase 0: Parse Arguments and Detect Language" (around line 37) and replace the `$ARGUMENTS` parsing block:
+In `<repo-root>/dedupe/skills/dedupe/SKILL.md`, find "Phase 0: Parse Arguments and Detect Language" (around line 37) and replace the `$ARGUMENTS` parsing block:
 
 Original:
 ```
@@ -1127,7 +1127,7 @@ Replace with:
 
 - [ ] **Step 6: Rewrite any `~/.claude/scripts/` references**
 
-Run: `grep -n "~/.claude/scripts\|\.claude/scripts/dedupe-report" /Users/efitz/Projects/skills/dedupe/skills/dedupe/SKILL.md`
+Run: `grep -n "~/.claude/scripts\|\.claude/scripts/dedupe-report" <repo-root>/dedupe/skills/dedupe/SKILL.md`
 
 For each match, replace the `~/.claude/scripts/` prefix with `${CLAUDE_PLUGIN_ROOT}/scripts/`. Re-verify with grep that no `~/.claude/scripts` references remain.
 
@@ -1136,7 +1136,7 @@ For each match, replace the `~/.claude/scripts/` prefix with `${CLAUDE_PLUGIN_RO
 The dedupe skill body dispatches workers by name (e.g., `subagent_type: "Duplicate Candidate Grouper"`). Verify the names match the `name:` field in each agent file:
 
 ```bash
-for f in /Users/efitz/Projects/skills/dedupe/agents/*.md; do
+for f in <repo-root>/dedupe/agents/*.md; do
   echo "=== $(basename $f) ==="
   awk '/^---$/{c++; next} c==1 && /^name:/' "$f"
 done
@@ -1144,7 +1144,7 @@ done
 
 Then grep for these names in SKILL.md:
 ```bash
-grep -n "Code Analyzer\|Code Deduplicator\|Duplicate Candidate Grouper" /Users/efitz/Projects/skills/dedupe/skills/dedupe/SKILL.md
+grep -n "Code Analyzer\|Code Deduplicator\|Duplicate Candidate Grouper" <repo-root>/dedupe/skills/dedupe/SKILL.md
 ```
 
 Expected: every name referenced in SKILL.md matches a `name:` field in the agents/. If anything's off, list the mismatches and stop — names must match for the Agent tool to dispatch.
@@ -1162,7 +1162,7 @@ Expected: every name referenced in SKILL.md matches a `name:` field in the agent
 
 - [ ] **Step 9: Write command wrapper**
 
-Write `/Users/efitz/Projects/skills/dedupe/commands/dedupe.md`:
+Write `<repo-root>/dedupe/commands/dedupe.md`:
 
 ```markdown
 ---
@@ -1181,7 +1181,7 @@ Invoke the `dedupe:dedupe` skill with these arguments: $ARGUMENTS
 - [ ] **Step 11: Verify**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 test -f dedupe/skills/dedupe/SKILL.md && test -f dedupe/scripts/dedupe-report.py && echo OK
 ls dedupe/agents/  # should list 3 files
 python3 -c "import json; json.load(open('dedupe/.claude-plugin/plugin.json'))"
@@ -1192,7 +1192,7 @@ grep -c "CLAUDE_PLUGIN_ROOT" dedupe/skills/dedupe/SKILL.md  # should be ≥1 if 
 - [ ] **Step 12: Commit**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 git add dedupe/ .claude-plugin/marketplace.json
 git commit -m "feat(dedupe): convert /dedupe command + worker agents to plugin"
 ```
@@ -1202,24 +1202,24 @@ git commit -m "feat(dedupe): convert /dedupe command + worker agents to plugin"
 ## Task 18: Build `localization-backfill` plugin
 
 **Files:**
-- Create: `/Users/efitz/Projects/skills/localization-backfill/.claude-plugin/plugin.json`
-- Create: `/Users/efitz/Projects/skills/localization-backfill/skills/localization-backfill/SKILL.md`
-- Create: `/Users/efitz/Projects/skills/localization-backfill/commands/localization-backfill.md`
-- Create: `/Users/efitz/Projects/skills/localization-backfill/scripts/find_duplicate_localizations.py`
-- Delete: `/Users/efitz/Projects/skills/commands/localization-backfill.md` and `/Users/efitz/Projects/skills/commands/localization-backfill.scripts/` (after migration)
-- Modify: `/Users/efitz/Projects/skills/.claude-plugin/marketplace.json`
+- Create: `<repo-root>/localization-backfill/.claude-plugin/plugin.json`
+- Create: `<repo-root>/localization-backfill/skills/localization-backfill/SKILL.md`
+- Create: `<repo-root>/localization-backfill/commands/localization-backfill.md`
+- Create: `<repo-root>/localization-backfill/scripts/find_duplicate_localizations.py`
+- Delete: `<repo-root>/commands/localization-backfill.md` and `<repo-root>/commands/localization-backfill.scripts/` (after migration)
+- Modify: `<repo-root>/.claude-plugin/marketplace.json`
 
 - [ ] **Step 1: Make directory structure**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p localization-backfill/.claude-plugin localization-backfill/skills/localization-backfill localization-backfill/commands localization-backfill/scripts
 ```
 
 - [ ] **Step 2: Move the bundled script using git mv**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 git mv commands/localization-backfill.scripts/find_duplicate_localizations.py localization-backfill/scripts/find_duplicate_localizations.py
 rmdir commands/localization-backfill.scripts 2>/dev/null
 ```
@@ -1227,13 +1227,13 @@ rmdir commands/localization-backfill.scripts 2>/dev/null
 - [ ] **Step 3: Move the command body to the skill**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 git mv commands/localization-backfill.md localization-backfill/skills/localization-backfill/SKILL.md
 ```
 
 - [ ] **Step 4: Update frontmatter — change `name:` if needed and add `version:`**
 
-Open `/Users/efitz/Projects/skills/localization-backfill/skills/localization-backfill/SKILL.md`. The existing frontmatter has `name: localization-backfill` and `description:` already set. Verify those values; add `version: 1.0.0` on its own line under `name:`. Final frontmatter should look like:
+Open `<repo-root>/localization-backfill/skills/localization-backfill/SKILL.md`. The existing frontmatter has `name: localization-backfill` and `description:` already set. Verify those values; add `version: 1.0.0` on its own line under `name:`. Final frontmatter should look like:
 
 ```markdown
 ---
@@ -1247,13 +1247,13 @@ description: Translate every missing or untranslated key across all i18n locale 
 
 - [ ] **Step 5: Rewrite `$COMMAND_DIR` references and descriptive paths**
 
-In `/Users/efitz/Projects/skills/localization-backfill/skills/localization-backfill/SKILL.md`:
+In `<repo-root>/localization-backfill/skills/localization-backfill/SKILL.md`:
 
 a. Around line 14, the descriptive text says `localization-backfill.scripts/find_duplicate_localizations.py — bundled dedupe analyzer used in Step 1 of this command.` Replace with `scripts/find_duplicate_localizations.py — bundled dedupe analyzer used in Step 1 of this skill.`
 
 b. Around line 43, the command is `uv run "$COMMAND_DIR/localization-backfill.scripts/find_duplicate_localizations.py" \`. Replace with `uv run "${CLAUDE_PLUGIN_ROOT}/scripts/find_duplicate_localizations.py" \`.
 
-c. Search for any other `$COMMAND_DIR` references and rewrite them to `${CLAUDE_PLUGIN_ROOT}`. Run: `grep -n "COMMAND_DIR\|localization-backfill.scripts" /Users/efitz/Projects/skills/localization-backfill/skills/localization-backfill/SKILL.md` — should return nothing after rewrite.
+c. Search for any other `$COMMAND_DIR` references and rewrite them to `${CLAUDE_PLUGIN_ROOT}`. Run: `grep -n "COMMAND_DIR\|localization-backfill.scripts" <repo-root>/localization-backfill/skills/localization-backfill/SKILL.md` — should return nothing after rewrite.
 
 - [ ] **Step 6: Write plugin.json**
 
@@ -1268,7 +1268,7 @@ c. Search for any other `$COMMAND_DIR` references and rewrite them to `${CLAUDE_
 
 - [ ] **Step 7: Write command wrapper**
 
-Write `/Users/efitz/Projects/skills/localization-backfill/commands/localization-backfill.md`:
+Write `<repo-root>/localization-backfill/commands/localization-backfill.md`:
 
 ```markdown
 ---
@@ -1287,7 +1287,7 @@ Invoke the `localization-backfill:localization-backfill` skill with these argume
 - [ ] **Step 9: Verify and clean up the empty commands/ directory**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 test -f localization-backfill/scripts/find_duplicate_localizations.py && test -f localization-backfill/skills/localization-backfill/SKILL.md && echo OK
 python3 -c "import json; json.load(open('localization-backfill/.claude-plugin/plugin.json'))"
 python3 -c "import json; json.load(open('.claude-plugin/marketplace.json'))"
@@ -1299,7 +1299,7 @@ rmdir commands 2>/dev/null && echo "commands/ removed" || echo "commands/ still 
 - [ ] **Step 10: Commit**
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 git add localization-backfill/ .claude-plugin/marketplace.json
 git add -A commands/ 2>/dev/null  # capture the rmdir
 git commit -m "feat(localization-backfill): convert from repo-root commands/ to plugin"
@@ -1315,7 +1315,7 @@ git commit -m "feat(localization-backfill): convert from repo-root commands/ to 
 
 In a Claude Code session, run the slash command:
 ```
-/plugin marketplace add /Users/efitz/Projects/skills
+/plugin marketplace add <repo-root>
 ```
 
 Expected: Claude Code reports the marketplace `efitz-skills` was added.
@@ -1329,7 +1329,7 @@ Run:
 
 Or, from the Bash tool:
 ```bash
-cat /Users/efitz/Projects/skills/.claude-plugin/marketplace.json | python3 -c "import sys, json; d = json.load(sys.stdin); print(f'{len(d[\"plugins\"])} plugins:'); [print(f'  {p[\"name\"]} ({p[\"category\"]})') for p in d['plugins']]"
+cat <repo-root>/.claude-plugin/marketplace.json | python3 -c "import sys, json; d = json.load(sys.stdin); print(f'{len(d[\"plugins\"])} plugins:'); [print(f'  {p[\"name\"]} ({p[\"category\"]})') for p in d['plugins']]"
 ```
 
 Expected output:
@@ -1478,19 +1478,19 @@ For each plugin that uses `${CLAUDE_PLUGIN_ROOT}` (analyze-localization-files, v
 Only after Tasks 20–22 all pass.
 
 **Files to delete:**
-- `/Users/efitz/.claude/commands/bump.md`
-- `/Users/efitz/.claude/commands/dedupe.md`
-- `/Users/efitz/.claude/commands/backlog-next.md`
-- `/Users/efitz/.claude/agents/dedupe-analyzer.md`
-- `/Users/efitz/.claude/agents/dedupe-deduplicator.md`
-- `/Users/efitz/.claude/agents/dedupe-grouper.md`
-- `/Users/efitz/.claude/scripts/gh-issues.py`
-- `/Users/efitz/.claude/scripts/dedupe-report.py`
+- `~/.claude/commands/bump.md`
+- `~/.claude/commands/dedupe.md`
+- `~/.claude/commands/backlog-next.md`
+- `~/.claude/agents/dedupe-analyzer.md`
+- `~/.claude/agents/dedupe-deduplicator.md`
+- `~/.claude/agents/dedupe-grouper.md`
+- `~/.claude/scripts/gh-issues.py`
+- `~/.claude/scripts/dedupe-report.py`
 
 - [ ] **Step 1: Determine whether `~/.claude/` is a git repo**
 
 ```bash
-cd /Users/efitz/.claude && git rev-parse --is-inside-work-tree 2>/dev/null
+cd ~/.claude && git rev-parse --is-inside-work-tree 2>/dev/null
 ```
 
 If yes (output is `true`), use `git rm` for deletions and commit. If no, use plain `rm` and skip the commit step.
@@ -1498,7 +1498,7 @@ If yes (output is `true`), use `git rm` for deletions and commit. If no, use pla
 - [ ] **Step 2: Delete the original command files**
 
 ```bash
-cd /Users/efitz/.claude
+cd ~/.claude
 # If git repo:
 git rm commands/bump.md commands/dedupe.md commands/backlog-next.md
 # Else:
@@ -1508,7 +1508,7 @@ git rm commands/bump.md commands/dedupe.md commands/backlog-next.md
 - [ ] **Step 3: Delete the original agent files**
 
 ```bash
-cd /Users/efitz/.claude
+cd ~/.claude
 # If git repo:
 git rm agents/dedupe-analyzer.md agents/dedupe-deduplicator.md agents/dedupe-grouper.md
 # Else:
@@ -1518,7 +1518,7 @@ git rm agents/dedupe-analyzer.md agents/dedupe-deduplicator.md agents/dedupe-gro
 - [ ] **Step 4: Delete the original script files**
 
 ```bash
-cd /Users/efitz/.claude
+cd ~/.claude
 # If git repo:
 git rm scripts/gh-issues.py scripts/dedupe-report.py
 # Else:
@@ -1532,7 +1532,7 @@ In a fresh session, run `/bump --help` or simply `/bump` and confirm it works (s
 - [ ] **Step 6: Commit the cutover (if git repo)**
 
 ```bash
-cd /Users/efitz/.claude
+cd ~/.claude
 git commit -m "chore: remove commands/agents/scripts now served by efitz-skills marketplace plugins"
 ```
 
@@ -1545,9 +1545,9 @@ The 12 existing skills may also be present in `~/.claude/skills/` from manual co
 - [ ] **Step 1: List skills present in both locations**
 
 ```bash
-for d in /Users/efitz/.claude/skills/*/; do
+for d in ~/.claude/skills/*/; do
   name=$(basename "$d")
-  if [ -d "/Users/efitz/Projects/skills/$name/skills/$name" ]; then
+  if [ -d "<repo-root>/$name/skills/$name" ]; then
     echo "DUPLICATE: $name (in ~/.claude/skills/ AND in efitz-skills plugin)"
   fi
 done
@@ -1561,7 +1561,7 @@ This step is interactive. Do not auto-delete. For each listed duplicate, ask: "P
 
 ```bash
 # For each approved name:
-rm -rf "/Users/efitz/.claude/skills/$name"
+rm -rf "~/.claude/skills/$name"
 ```
 
 Skip this task entirely if no duplicates exist.
@@ -1573,7 +1573,7 @@ Skip this task entirely if no duplicates exist.
 After Task 23, run a sanity check across the whole refactor:
 
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 echo "Plugins in marketplace:"
 python3 -c "import json; d=json.load(open('.claude-plugin/marketplace.json')); print(len(d['plugins']))"
 

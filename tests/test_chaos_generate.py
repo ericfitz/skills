@@ -19,7 +19,7 @@ from chaos_fixtures import (
     synthesis_doc,
 )
 from chaoslib.cli import ChaosError
-from chaoslib.generate import basis_for, build_plan, rollup, sort_key
+from chaoslib.generate import JOURNEY_BASELINE_SKIPPED_NOTE, basis_for, build_plan, sort_key
 from chaoslib.inputs import STATUSES, read_exposure, read_profile, read_resilience, read_synthesis
 from chaoslib.methods import load_methods
 from chaoslib.protocol import RUN_PROTOCOL
@@ -202,7 +202,7 @@ def test_conventions_and_confidence_are_copied_into_the_scenario():
     found["confidence"] = "low"
     sc = scenario(plan(res([found])), f"{SVC}/unavailable")
     assert sc["expected_signals"][0]["conventions"] == [conv]
-    assert sc["findings"] == [{"id": f"{SVC}/unavailable", "status": "gap", "confidence": "low"}]
+    assert sc["finding"] == {"id": f"{SVC}/unavailable", "status": "gap", "confidence": "low"} and "findings" not in sc
 
 
 def test_resilience_assumption_scenario_ids_are_limited_to_generated_scenarios():
@@ -218,25 +218,49 @@ def test_resilience_assumption_scenario_ids_are_limited_to_generated_scenarios()
     assert carried["scenario_ids"] == [f"{SVC}/unavailable"]
 
 
-@pytest.mark.parametrize(
-    "statuses, expected",
-    [
-        (["covered", "gap"], "gap"),
-        (["covered", "not_assessable"], "not_assessable"),
-        (["partial", "not_assessable"], "partial"),
-        (["covered", "covered"], "covered"),
-        (["gap", "partial"], "gap"),
-    ],
-)
-def test_rollup_is_worst_first(statuses, expected):
-    assert rollup(statuses) == expected
-    assert rollup(reversed(statuses)) == expected
+def test_rollup_is_gone():
+    import chaoslib.generate
+
+    assert not hasattr(chaoslib.generate, "rollup")
 
 
-@pytest.mark.parametrize("bad", [[], ["bogus"], ["gap", "bogus"]])
-def test_rollup_rejects_empty_and_unknown(bad):
-    with pytest.raises(ChaosError):
-        rollup(bad)
+def test_step_3_uses_the_propose_and_confirm_wording():
+    text = {p["id"]: p["instruction"] for p in RUN_PROTOCOL}["one_fault_at_a_time"]
+    assert (
+        "propose a method (including how it will be restored) and get the user's explicit confirmation before injecting, or skip the scenario"
+        in text
+    )
+    assert "ask the user how" not in text
+
+
+def test_protocol_names_the_two_scenario_fields_where_they_are_used():
+    text = {p["id"]: p["instruction"] for p in RUN_PROTOCOL}
+    assert "journey_baseline.skipped is true" in text["baseline"] and "currently quiet" in text["baseline"]
+    assert (
+        "fill in the scenario's restore_state" in text["baseline"]
+        and "never a credential or secret value" in text["baseline"]
+    )
+    assert "journey_baseline.skipped is true" in text["observe_and_judge"]
+    assert "restore_state" in text["restore_and_verify"] and "stop and tell the user" in text["restore_and_verify"]
+
+
+def test_a_scenario_without_exposed_journeys_skips_the_journey_baseline_with_a_note():
+    doc = plan(exposure=None)
+    assert all(
+        s["journey_baseline"] == {"skipped": True, "note": JOURNEY_BASELINE_SKIPPED_NOTE} for s in doc["scenarios"]
+    )
+
+
+def test_a_scenario_with_exposed_journeys_keeps_the_journey_baseline():
+    linked = [s for s in plan()["scenarios"] if s["exposed_journeys"]]
+    unlinked = [s for s in plan()["scenarios"] if not s["exposed_journeys"]]
+    assert linked and unlinked
+    assert all(s["journey_baseline"] == {"skipped": False, "note": None} for s in linked)
+    assert all(s["journey_baseline"]["skipped"] for s in unlinked)  # exposure_basis not_analyzed
+
+
+def test_restore_state_is_null_when_generated():
+    assert all(s["restore_state"] is None for s in plan()["scenarios"])
 
 
 def test_basis_for_rejects_unknown_status():

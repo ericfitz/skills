@@ -9,8 +9,9 @@ Usage:
     uv run --script exposure_report.py EXPOSURE.json [--out FILE.html] [--title TEXT] [--open]
 
 The default output is exposure.html beside the input. The contract is validated against exposure.schema.json
-first. The report is never written under the contract's scan root (its `target`). Exit 0 on success, 2 on any
-failure, reported as one {"error": ...} JSON object on stderr; an existing output is then left untouched.
+and the exposure contract check (cross-field consistency) first. The report is never written under the
+contract's scan root (its `target`). Exit 0 on success, 2 on any failure, reported as one
+{"error": ...} JSON object on stderr; an existing output is then left untouched.
 """
 
 import json
@@ -18,19 +19,21 @@ import sys
 import webbrowser
 from pathlib import Path
 
-from profile_report import _destination, write_report
+from pathguard import inside
 from reportlib.exposure import render_exposure
 from reportlib.inputs import ReportInputError, read_artifact
+from reportlib.output import resolve_destination, write_report
 from validate import CONTRACTS, resolve_refs, validate
 
+from exposurelib.contract import check_contract
 from jsonargs import JsonErrorParser
 
 
 def _outside_scan_root(output: Path, target: object) -> None:
     root = Path(str(target))
     if not root.is_absolute():
-        return
-    if output.is_relative_to(root.resolve()):
+        raise ReportInputError(f"target must be an absolute path to check the output against it, got {target!r}")
+    if inside(output, root):
         raise ReportInputError(f"{output}: output is inside the scan root {root}; the report never writes there")
 
 
@@ -49,7 +52,10 @@ def main(argv: list[str] | None = None) -> int:
         if errors:
             shown = "; ".join(errors[:5]) + (f"; and {len(errors) - 5} more" if len(errors) > 5 else "")
             raise ReportInputError(f"{source}: does not match the exposure schema: {shown}")
-        output = _destination(args.out if args.out is not None else source.parent / "exposure.html", [source])
+        problems = check_contract(artifact.data)
+        if problems:
+            raise ReportInputError(f"{source}: fails the exposure contract check: " + "; ".join(problems[:5]))
+        output = resolve_destination(args.out if args.out is not None else source.parent / "exposure.html", [source])
         _outside_scan_root(output, artifact.data["target"])
         html = render_exposure(artifact.data, args.title)
         write_report(output, html, [source])

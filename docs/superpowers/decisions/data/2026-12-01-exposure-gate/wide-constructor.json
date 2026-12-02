@@ -1,0 +1,439 @@
+{
+ "calls": {
+  "false_reachable": [
+   0,
+   33
+  ],
+  "overall_recall": [
+   7,
+   7
+  ],
+  "static_recall": [
+   7,
+   7
+  ]
+ },
+ "entries": [
+  8,
+  8
+ ],
+ "graphify_version": "0.9.123",
+ "links_kept": {
+  "calls": {
+   "EXTRACTED": 7,
+   "INFERRED": 5
+  },
+  "indirect_call": {
+   "INFERRED": 2
+  },
+  "inherits": {
+   "EXTRACTED": 1
+  },
+  "method": {
+   "EXTRACTED": 2
+  }
+ },
+ "pairs": [
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "EXTRACTED",
+   "dependency": "service:redis",
+   "journey": "W1",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:pg-dump",
+   "journey": "W1",
+   "raw": "path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:statsd",
+   "journey": "W1",
+   "raw": "path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:session-cache",
+   "journey": "W1",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:report-db",
+   "journey": "W1",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "EXTRACTED",
+   "dependency": "service:redis",
+   "journey": "W2",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:pg-dump",
+   "journey": "W2",
+   "raw": "path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:statsd",
+   "journey": "W2",
+   "raw": "path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:session-cache",
+   "journey": "W2",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:report-db",
+   "journey": "W2",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "EXTRACTED",
+   "dependency": "service:redis",
+   "journey": "W3",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "INFERRED",
+   "dependency": "service:pg-dump",
+   "journey": "W3",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:statsd",
+   "journey": "W3",
+   "raw": "path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:session-cache",
+   "journey": "W3",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:report-db",
+   "journey": "W3",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:redis",
+   "journey": "W4",
+   "raw": "path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:pg-dump",
+   "journey": "W4",
+   "raw": "path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:statsd",
+   "journey": "W4",
+   "raw": "path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:session-cache",
+   "journey": "W4",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:report-db",
+   "journey": "W4",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:redis",
+   "journey": "W5",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:pg-dump",
+   "journey": "W5",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:statsd",
+   "journey": "W5",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "EXTRACTED",
+   "dependency": "service:session-cache",
+   "journey": "W5",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:report-db",
+   "journey": "W5",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:redis",
+   "journey": "W6",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:pg-dump",
+   "journey": "W6",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:statsd",
+   "journey": "W6",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "EXTRACTED",
+   "dependency": "service:session-cache",
+   "journey": "W6",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:report-db",
+   "journey": "W6",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:redis",
+   "journey": "W7",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:pg-dump",
+   "journey": "W7",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:statsd",
+   "journey": "W7",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:session-cache",
+   "journey": "W7",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "EXTRACTED",
+   "dependency": "service:report-db",
+   "journey": "W7",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:redis",
+   "journey": "W8",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:pg-dump",
+   "journey": "W8",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:statsd",
+   "journey": "W8",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:session-cache",
+   "journey": "W8",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:report-db",
+   "journey": "W8",
+   "raw": "path",
+   "truly_reachable": false
+  }
+ ],
+ "raw": {
+  "false_reachable": [
+   9,
+   33
+  ],
+  "overall_recall": [
+   7,
+   7
+  ],
+  "static_recall": [
+   7,
+   7
+  ]
+ },
+ "relations": [
+  "calls",
+  "indirect_call",
+  "inherits",
+  "method:constructor"
+ ],
+ "repo": "repo",
+ "seconds_per_query": 0.1228,
+ "sem": {
+  "disagreements": 1,
+  "measured": true,
+  "sites": 5
+ },
+ "sem_status": "measured",
+ "sites": [
+  5,
+  5
+ ],
+ "verdict": {
+  "pass": true,
+  "threshold_1": true,
+  "threshold_2": true,
+  "threshold_3": true,
+  "threshold_4": true,
+  "threshold_5": true
+ },
+ "wrong_entries": 0
+}

@@ -1,6 +1,7 @@
 """The shared report page shell and HTML helpers, plus a byte-identity pin on the profile report."""
 
 import hashlib
+import inspect
 import json
 import re
 import sys
@@ -8,7 +9,7 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "discover" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
-from reportlib.assets import STYLE
+from reportlib.assets import SCRIPT, STYLE
 from reportlib.inputs import Artifact, ProfileBundle
 from reportlib.render import render_report
 
@@ -88,3 +89,24 @@ def test_section_key_and_heading_are_escaped():
     assert '"><x' not in page
     assert "&lt;img src=x onerror=1&gt;" in page
     assert "k&quot;&gt;&lt;x" in page
+
+
+def test_details_names_its_trusted_arguments_and_escapes_the_identifier():
+    from reportlib.html import details
+
+    assert list(inspect.signature(details).parameters) == ["summary_html", "body_html", "identifier"]
+    assert details("<b>s</b>", "<p>b</p>", 'x"><y').startswith(
+        '<details id="x&quot;&gt;&lt;y"><summary><b>s</b></summary>'
+    )
+
+
+def test_csp_hashes_follow_the_script_passed():
+    default, custom = _page(), _page(script=SCRIPT + "//x")
+    pattern = r"script-src &#x27;sha256-([^&]+)&#x27;"
+    assert re.search(pattern, default).group(1) != re.search(pattern, custom).group(1)
+    assert f"<script>{SCRIPT}//x</script>" in custom
+
+
+def test_navigation_links_sit_in_the_nav_in_section_order():
+    nav = re.search(r'<nav aria-label="Report sections">(.*?)</nav>', _page()).group(1)
+    assert nav == '<a href="#a">Alpha</a><a href="#b">Beta</a>'

@@ -32,6 +32,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from pathguard import inside
+
 from exposurelib.codegraph import (
     CALL_RELATIONS,
     GraphBuildError,
@@ -49,7 +51,7 @@ from exposurelib.contract import (
     validate_resolution,
 )
 from exposurelib.enrich import EnrichError, delivered, enrich
-from exposurelib.entrypoints import resolve_entry
+from exposurelib.entrypoints import LineCache, resolve_entry
 from exposurelib.journeys import JourneyInputError, load_journeys
 from exposurelib.jsonio import read_json, write_json_atomic
 from exposurelib.pathquery import PathQueryError, graphify_path
@@ -91,27 +93,37 @@ def _candidate(graph, node_id: str) -> dict:
     return {"node_id": node.id, "label": node.label, "location": location}
 
 
-def _check_dirs(root: Path, run_dir: Path) -> None:
-    if not root.is_dir():
-        raise ExposureError(f"--root {root} is not a directory")
-    if run_dir.exists() and not run_dir.is_dir():
-        raise ExposureError(f"--run-dir {run_dir} exists and is not a directory")
-    real_root = root.resolve()
-    for written in (run_dir, run_dir / "graphify-out", run_dir / "graph.calls.json", run_dir / RESOLUTION_FILE):
-        if written.resolve().is_relative_to(real_root):  # resolve() follows symlinks planted in the run dir
+def _scan_roots(*roots: object) -> list[Path]:
+    """The scan roots a writer must stay out of: each existing directory among `roots` (a target may be a URL)."""
+    return [r for r in (Path(str(x)) for x in roots if isinstance(x, str) and x.strip()) if r.is_dir()]
+
+
+def _refuse_inside(written: Path, roots: list[Path], flag: str) -> None:
+    for scan_root in roots:
+        if inside(written, scan_root):  # resolves symlinks, and asks the filesystem about case variants
             raise ExposureError(
-                f"{written} is inside the scan root {root} (resolves to {written.resolve()}); "
+                f"{flag} {written} is inside the scan root {scan_root} (resolves to {written.resolve()}); "
                 "the scan root is never written"
             )
 
 
+def _check_dirs(root: Path, run_dir: Path, target: object) -> None:
+    if not root.is_dir():
+        raise ExposureError(f"--root {root} is not a directory")
+    if run_dir.exists() and not run_dir.is_dir():
+        raise ExposureError(f"--run-dir {run_dir} exists and is not a directory")
+    roots = _scan_roots(str(root), target)
+    for written in (run_dir, run_dir / "graphify-out", run_dir / "graph.calls.json", run_dir / RESOLUTION_FILE):
+        _refuse_inside(written, roots, "--run-dir output")
+
+
 def resolve(args, build, version) -> int:
     root, run_dir = Path(args.root), Path(args.run_dir)
-    _check_dirs(root, run_dir)
+    synthesis = _synthesis(Path(args.synthesis))
+    _check_dirs(root, run_dir, synthesis["target"])
     out = run_dir / RESOLUTION_FILE
     if out.exists() and not args.force:
         raise ExposureError(f"{out} already exists and may hold edits; pass --force to replace it")
-    synthesis = _synthesis(Path(args.synthesis))
     source, journeys = load_journeys(root, Path(args.journeys) if args.journeys else None)
     sites = dependency_sites(synthesis)
     tool_version = version()
@@ -124,8 +136,9 @@ def resolve(args, build, version) -> int:
     graph = load_graph(graph_json)
 
     resolved_journeys = []
+    cache = LineCache(root)
     for journey in journeys:
-        found = resolve_entry(graph, root, journey["entry_point"], journey["evidence"])
+        found = resolve_entry(graph, root, journey["entry_point"], journey["evidence"], cache)
         resolved_journeys.append(
             {
                 **journey,
@@ -189,11 +202,7 @@ def link(args, runner) -> int:
         for key, path in paths.items():
             if real_out == path.resolve():
                 raise ExposureError(f"--out {out} is the {key} file the resolution points at; it would be overwritten")
-        root = resolution.get("root")
-        if isinstance(root, str) and root.strip() and real_out.is_relative_to(Path(root).resolve()):
-            raise ExposureError(
-                f"--out {out} (resolves to {real_out}) is inside the scan root {root}; it is never written"
-            )
+        _refuse_inside(out, _scan_roots(resolution.get("root"), resolution.get("target")), "--out")
         resolution = {**resolution, "graph": str(paths["graph"]), "calls_graph": str(paths["calls_graph"])}
         with tempfile.TemporaryDirectory(prefix="exposure-calls-") as tmp:
             # calls_graph in the resolution file is not trusted: queries run on a call-only copy derived from `graph`
@@ -231,12 +240,7 @@ def enrich_synthesis(args) -> int:
             raise ExposureError(f"{out} is the {label} file; it would be overwritten")
     exposure_doc = read_json(exposure_path)
     synthesis_doc = _synthesis(synthesis_path)
-    target = Path(synthesis_doc["target"])
-    if target.is_dir() and out.parent.resolve().is_relative_to(target.resolve()):
-        raise ExposureError(
-            f"{out} (resolves to {out.parent.resolve() / ENRICHED_FILE}) is inside the scan root {target}; "
-            "the scan root is never written"
-        )
+    _refuse_inside(out, _scan_roots(synthesis_doc["target"]), "output")
     try:
         enriched = enrich(synthesis_doc, exposure_doc)
     except EnrichError as exc:

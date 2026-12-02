@@ -49,6 +49,21 @@ def inputs(tmp_path: Path, *, target: str | None = None) -> dict[str, Path]:
     return paths
 
 
+def _plan_from_before_the_change(tmp_path):
+    plan = json.loads(PLAN_EXAMPLE.read_text(encoding="utf-8"))
+    for scenario in plan["scenarios"]:
+        del scenario["journey_baseline"], scenario["restore_state"]
+        scenario["findings"] = [scenario.pop("finding")]
+    old = tmp_path / "old.json"
+    old.write_text(json.dumps(plan), encoding="utf-8")
+    return old
+
+
+def test_a_plan_from_before_the_contract_change_fails_check_by_name(tmp_path):
+    proc = run("check", _plan_from_before_the_change(tmp_path))
+    assert proc.returncode == 1 and "missing required property 'journey_baseline'" in proc.stdout
+
+
 def generate(paths: dict, out: Path | None, *extra) -> subprocess.CompletedProcess:
     args = ["generate"]
     for key in ("resilience", "synthesis", "exposure", "profile"):

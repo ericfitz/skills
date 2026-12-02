@@ -11,7 +11,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from resiliencelib import modes as modes_mod
 from resiliencelib.modes import (
-    HANDLING_KINDS,
     MODES_PATH,
     SCAN_KINDS,
     applicable_modes,
@@ -69,34 +68,65 @@ class ModesTest(unittest.TestCase):
         self.assertEqual(applicable_modes(self.modes, "platform", {}), [])
 
     def test_every_floor_kind_is_a_scanned_kind(self):
-        scanned = {k for kinds in SCAN_KINDS.values() for k in kinds} | set(HANDLING_KINDS)
+        scanned = {k for kinds in SCAN_KINDS.values() for k in kinds}
         for m in self.modes:
             self.assertTrue(set(m["floor_kinds"]) <= scanned, m["mode"])
 
+    def _broken_document(self, document):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "m.json"
+            p.write_text(json.dumps(document), encoding="utf-8")
+            with self.assertRaises(ValueError) as ctx:
+                load_modes(p)
+        return str(ctx.exception)
+
+    def _broken(self, mutate):
+        data = json.loads(MODES_PATH.read_text(encoding="utf-8"))
+        mutate(data)
+        return self._broken_document(data)
+
     def test_malformed_table_is_rejected(self):
-        base = json.loads(MODES_PATH.read_text(encoding="utf-8"))
-
-        def broken(mutate):
-            data = json.loads(json.dumps(base))
-            mutate(data)
-            with tempfile.TemporaryDirectory() as tmp:
-                p = Path(tmp) / "m.json"
-                p.write_text(json.dumps(data), encoding="utf-8")
-                with self.assertRaises(ValueError) as ctx:
-                    load_modes(p)
-            return str(ctx.exception)
-
-        msg = broken(lambda d: d["modes"].append(dict(d["modes"][0])))
+        msg = self._broken(lambda d: d["modes"].append(dict(d["modes"][0])))
         self.assertIn("unavailable", msg)
-        msg = broken(lambda d: d["modes"][0].__setitem__("categories", ["nope"]))
+        msg = self._broken(lambda d: d["modes"][0].__setitem__("categories", ["nope"]))
         self.assertIn("unavailable", msg)
         self.assertIn("nope", msg)
-        msg = broken(lambda d: d["modes"][2].__setitem__("condition_kinds", ["wat"]))
+        msg = self._broken(lambda d: d["modes"][2].__setitem__("condition_kinds", ["wat"]))
         self.assertIn("high_latency", msg)
         self.assertIn("wat", msg)
-        msg = broken(lambda d: d["modes"][3].__setitem__("floor_kinds", ["zzz"]))
+        msg = self._broken(lambda d: d["modes"][3].__setitem__("floor_kinds", ["zzz"]))
         self.assertIn("low_throughput", msg)
         self.assertIn("zzz", msg)
+
+    def test_malformed_rows_are_named_value_errors(self):
+        cases = [
+            (lambda d: d.__setitem__("modes", "x"), "mode table: 'modes' must be a list"),
+            (lambda d: d["modes"].__setitem__(1, "row"), "mode table: modes[1] is not an object"),
+            (lambda d: d["modes"][0].pop("categories"), "mode 'unavailable': missing 'categories'"),
+            (lambda d: d["modes"][0].pop("mode"), "mode table: modes[0] has no 'mode' name"),
+            (
+                lambda d: d["modes"][0].__setitem__("floor_kinds", "metric"),
+                "mode 'unavailable': 'floor_kinds' must be a list of strings",
+            ),
+            (
+                lambda d: d["modes"][8].__setitem__("details_kinds", ["bogus"]),
+                "mode 'insufficient_resource': unknown details kind 'bogus'",
+            ),
+            (
+                lambda d: d["modes"][0].__setitem__("details_kinds", ["cpu"]),
+                "mode 'unavailable': details_kinds applies only to a platform mode",
+            ),
+            (
+                lambda d: d["modes"][3].__setitem__("floor_kinds", ["validation"]),
+                "mode 'low_throughput': unknown floor kind 'validation'",
+            ),
+        ]
+        for mutate, message in cases:
+            with self.subTest(message):
+                self.assertIn(message, self._broken(mutate))
+
+    def test_a_table_that_is_not_an_object_is_a_value_error(self):
+        self.assertIn("mode table: expected an object", self._broken_document([]))
 
     def test_spec_mapping(self):
         bound = [m["mode"] for m in self.modes if "bound" in m["condition_kinds"]]

@@ -110,7 +110,7 @@ Same method used on 2026-11-21 for the other four plugins:
   --path-rename dev/:sem/` and the corresponding test renames if needed.
 - Prove nothing was lost before deleting: tree hashes of the moved directory match (`HEAD:dev`
   in skills equals the pre-rename tree), and dev's test count is identical in both repos.
-- Pull the filtered history into `/Users/efitz/Projects/old-skills` (for example, add the
+- Pull the filtered history into `~/Projects/old-skills` (for example, add the
   filtered clone as a remote and merge with `--allow-unrelated-histories`), then rename the
   plugin to `sem`: `sem/.claude-plugin/plugin.json` `name`, `old-skills` marketplace entry,
   `PLUGINS` array in its `verify-marketplace.sh` (category `development`), regenerated Codex
@@ -162,7 +162,7 @@ For `cats`, `itest`, `ui`, `openapi`, `github`, `deps`, `loc`, `env` (session is
   approved by Eric):
   - `tmi/Makefile:534-535`: the `cats_tool.py` lookup becomes
     `~/.claude/plugins/cache/estack/test-api-fuzzing/*/scripts/` with fallback
-    `~/Projects/skills/test-api-fuzzing/scripts/` (the old cache path still names `efitz-skills`).
+    `<repo-root>/test-api-fuzzing/scripts/` (the old cache path still names `efitz-skills`).
   - `/cats:*` text references: `tmi/.claude/CLAUDE.md:48`, `tmi/.claude/skills/cats-tmi/SKILL.md:8`,
     `tmi/scripts/README.md:48`, `agentmesh/scripts/cats-precommit.sh:219`.
   - `deps:bump`: `renamer/CLAUDE.md`, `scan-namer/CLAUDE.md`, and the user-level

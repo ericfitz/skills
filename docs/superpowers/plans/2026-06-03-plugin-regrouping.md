@@ -28,7 +28,7 @@ writing/deps: unchanged.
 
 - [ ] **Step 1: Move the 7 skill dirs**
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p loc/skills loc/scripts
 mv analyze-localization-files/skills/analyze-localization-files loc/skills/analyze
 mv validate-localization-coverage/skills/validate-localization-coverage loc/skills/coverage
@@ -88,7 +88,7 @@ Return a summary of files moved/edited and any anomalies.
 
 - [ ] **Step 1: Move skills, remove old dirs**
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p security/skills
 mv plugin-vetter/skills/plugin-vetter security/skills/vet-plugin
 mv race-condition-audit/skills/race-condition-audit security/skills/race-cond
@@ -115,7 +115,7 @@ rm -rf plugin-vetter race-condition-audit
 
 - [ ] **Step 1: Move skills + backlog script, drop wrapper, remove old dirs**
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p github/skills github/scripts
 mv backlog-next/skills/backlog-next github/skills/backlog
 mv backlog-next/scripts/gh-issues.py github/scripts/gh-issues.py
@@ -143,7 +143,7 @@ rm -rf backlog-next file-github-bug
 
 - [ ] **Step 1**
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p ui/skills
 mv visual-regression-triage/skills/visual-regression-triage ui/skills/vrt
 rm -rf visual-regression-triage
@@ -169,7 +169,7 @@ rm -rf visual-regression-triage
 
 - [ ] **Step 1**
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p wiki/skills
 mv verify-migrate-doc/skills/verify-migrate-doc wiki/skills/verify-doc
 rm -rf verify-migrate-doc
@@ -195,7 +195,7 @@ rm -rf verify-migrate-doc
 
 - [ ] **Step 1: Move skill, script, agents; drop wrapper; remove old dir**
 ```bash
-cd /Users/efitz/Projects/skills
+cd <repo-root>
 mkdir -p dev/skills dev/scripts dev/agents
 mv dedupe/skills/dedupe dev/skills/dedupe
 mv dedupe/scripts/dedupe-report.py dev/scripts/dedupe-report.py

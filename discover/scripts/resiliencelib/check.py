@@ -15,6 +15,7 @@ from pathlib import Path
 import validate
 from repowalk import is_unsafe_link, read_text
 
+from resiliencelib.evidence import build_worklist
 from resiliencelib.modes import SCAN_KINDS
 
 SCHEMA_PATH = validate.CONTRACTS / "resilience.schema.json"
@@ -331,3 +332,23 @@ def check_contract(contract: dict, worklist: dict, scan: dict, scan_root: Path, 
             errors.append(f"{f['id']}: journeys: differ from the worklist's {want_journeys!r}")
     _coverage(contract, worklist, scan_root, errors)
     return errors
+
+
+class ScanRootMissing(ValueError):
+    """The scan index names a scan_root that no longer exists."""
+
+
+def check_documents(
+    contract: dict, synthesis: dict, scan: dict, modes: list[dict], exposure: dict | None = None
+) -> list[str]:
+    """Rebuild the worklist and run check_contract.
+
+    Raises EvidenceError (stale or mismatched input) or ScanRootMissing.
+    """
+    worklist = build_worklist(synthesis, scan, modes, exposure)
+    scan_root = Path(worklist["scan_root"])
+    if not scan_root.is_dir():
+        raise ScanRootMissing(
+            f"scan_root {str(scan_root)!r} no longer exists; re-run depscan.py --write to rebuild the index"
+        )
+    return check_contract(contract, worklist, scan, scan_root, modes)

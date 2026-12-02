@@ -63,6 +63,8 @@ def test_skill_states_read_only_and_not_proof():
         "`not_reached` is never proof",
         "never rewritten to `reachable`",
         "cross-service paths are not followed",
+        "`method:constructor` links only, so reaching a class reaches its constructor",
+        "such a link is `not_reached`, with a structural hint",
         "never a secret value",
     ):
         assert phrase in text, phrase

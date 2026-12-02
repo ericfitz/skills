@@ -71,10 +71,25 @@ class TestResilienceSchema(unittest.TestCase):
             "remediation without expected_signal": lambda d: d["findings"][1]["remediation"][0].pop("expected_signal"),
             "handling without source": lambda d: d["findings"][0]["handling"][0].pop("source"),
             "missing coverage": lambda d: d.pop("coverage"),
+            "category missing package": lambda d: d["coverage"]["categories"].pop("package"),
+            "category status fine": lambda d: d["coverage"]["categories"]["config"].update(status="fine"),
+            "stray where key": lambda d: d["findings"][1]["remediation"][0]["where"].update(extra=1),
+            "stray condition key": lambda d: d["findings"][0]["requirement"]["conditions"][0].update(extra=1),
+            "stray convention key": lambda d: d["findings"][1]["remediation"][0]["expected_signal"]["conventions"][
+                0
+            ].update(extra=1),
+            "stray swept key": lambda d: d["coverage"]["sweep"]["swept"][0].update(extra=1),
         }
         for label, fn in cases.items():
             with self.subTest(label):
                 self.assertNotEqual(_errors(mutate(fn)), [])
+
+    def test_category_blocks_are_identical(self):
+        blocks = SCHEMA["properties"]["coverage"]["properties"]["categories"]["properties"]
+        self.assertEqual(len(blocks), 6)
+        first = blocks["config"]
+        for name, block in blocks.items():
+            self.assertEqual(block, first, name)
 
 
 class TestResilienceExample(unittest.TestCase):

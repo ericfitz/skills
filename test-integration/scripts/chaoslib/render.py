@@ -7,8 +7,8 @@ against the schema first, so an unknown enum value raises ValueError instead of 
 
 from pathlib import PurePath
 
-from .markup import details, e, page, plural
-from .schema import load_schema, validate
+from chaoslib.markup import details, e, page, plural
+from chaoslib.schema import load_schema, validate
 
 STATUS_LABEL = {"gap": "Gap", "partial": "Partial", "not_assessable": "Not assessable", "covered": "Covered"}
 STATUS_CLASS = {"gap": "bad", "partial": "warn", "not_assessable": "muted", "covered": "ok"}
@@ -69,8 +69,8 @@ def _scenarios(plan: dict) -> list[dict]:
 
 
 def _executed_note(plan: dict, sentence: str, scope: str = "") -> str:
-    """The generator executed nothing; results, when present, were recorded by the executing agent."""
-    if any(s["result"] is not None for s in _scenarios(plan)):
+    """The generator executed nothing; results and restore records, when present, come from the executing agent."""
+    if any(s["result"] is not None or s["restore_state"] is not None for s in _scenarios(plan)):
         return (
             f"{sentence} The generator executed nothing; the results shown were recorded by the executing agent "
             "in the plan."
@@ -101,6 +101,13 @@ def _banner(plan: dict) -> str:
                 f"{name}: {entry['status']}. No scenarios exist for this category; that is not a statement "
                 "that nothing needs testing."
             )
+    pending = sum(1 for s in scenarios if s["restore_state"] is not None and s["result"] is None)
+    if pending:
+        verb = "has" if pending == 1 else "have"
+        items.append(
+            f"{plural(pending, 'scenario')} {verb} a restore record but no result: a fault may still be active; "
+            "restore and verify before anything else."
+        )
     limited = sum(1 for s in scenarios if s["limited"])
     if limited:
         items.append(
@@ -306,6 +313,20 @@ def _exposure(sc: dict, names: dict[str, str]) -> str:
     return note + (_ul(lines, "journey") or _none("no exposed journeys recorded"))
 
 
+def _baseline(sc: dict) -> str:
+    note = sc["journey_baseline"]["note"]
+    return f'<p class="journey-baseline">{e(note)}</p>' if note is not None else ""
+
+
+def _restore(sc: dict) -> str:
+    state = sc["restore_state"]
+    if state is None:
+        return _none("not recorded")
+    return (
+        f"<p>Method <code>{e(state['method'])}</code>.</p><p>Return to baseline: {e(state['return_to_baseline'])}</p>"
+    )
+
+
 def _result(sc: dict) -> str:
     result = sc["result"]
     if result is None:
@@ -343,28 +364,35 @@ def _scenario(sc: dict, names: dict[str, str], plan: dict) -> str:
     methods = _ul([_method(m) for m in sc["injection_methods"]])
     if not methods:
         methods = _none(f"none: the executing agent {NO_METHOD_ACTION}")
-    findings = [
-        f"<code>{e(f['id'])}</code>: {STATUS_LABEL.get(f['status'], 'Unknown')}, confidence {e(f['confidence'])}"
-        for f in sc["findings"]
-    ]
+    found = sc["finding"]
+    finding = (
+        f"<code>{e(found['id'])}</code>: {STATUS_LABEL.get(found['status'], 'Unknown')}, "
+        f"confidence {e(found['confidence'])}"
+    )
     body = (
         f"<p>{e(priority['rationale'])}</p>"
         f"<p>Dependency <code>{e(sc['dependency_id'])}</code> ({e(sc['dependency_name'])}), "
         f"failure mode <code>{e(sc['failure_mode'])}</code>, category {e(sc['category'])}.</p>"
         f"<h4>Targets</h4>{_ul([_target(t) for t in sc['targets']])}"
         f"<h4>Injection methods</h4>{methods}"
-        f"<h4>Exposed journeys</h4>{_exposure(sc, names)}"
+        f"<h4>Exposed journeys</h4>{_exposure(sc, names)}{_baseline(sc)}"
         f"<h4>Expected signals</h4>{_ul([_signal(s) for s in sc['expected_signals']]) or _none('none')}"
         f'<h4>Pass criterion</h4><p class="basis">Basis {BASIS_LABEL.get(sc["pass_criterion"]["basis"], "unknown")}. '
         f"{e(sc['pass_criterion']['description'])}</p>"
         f"<h4>Verify steps</h4><ol>{''.join(f'<li>{e(s)}</li>' for s in sc['verify_steps'])}</ol>"
-        f"<h4>Findings referenced</h4>{_ul(findings, 'finding')}"
+        f'<h4>Finding</h4><p class="finding">{finding}</p>'
+        f"<h4>Restore state</h4>{_restore(sc)}"
         f"{_result(sc)}"
     )
     return details(summary, body)
 
 
 def _scenario_section(plan: dict) -> str:
+    rule = f"<p>{e(load_schema()['properties']['scenarios']['description'])}</p>"
+    return rule + _scenario_body(plan)
+
+
+def _scenario_body(plan: dict) -> str:
     names = {j["id"]: j["name"] for j in plan["journeys"]}
     scenarios = _scenarios(plan)
     if not scenarios:

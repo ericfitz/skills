@@ -6,7 +6,10 @@
     "tool": "graphify",
     "version": "0.4.0",
     "relations": [
-      "calls"
+      "calls",
+      "indirect_call",
+      "inherits",
+      "method:constructor"
     ]
   },
   "journeys": [

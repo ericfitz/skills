@@ -14,7 +14,7 @@ from validate import CONTRACTS, validate
 
 from depscanlib.source import SOURCE_LANGUAGES
 
-from .codegraph import CodeGraph
+from .codegraph import CALL_RELATIONS, CodeGraph
 from .pathquery import PathResult
 
 CONTRACT_VERSION = "1.0.0"
@@ -150,6 +150,11 @@ def validate_resolution(resolution, graph: CodeGraph | None = None) -> None:
         and all(_text(r) for r in engine["relations"])
     ):
         problems.append("'engine' must be {tool: 'graphify', version: string, relations: [string]}")
+    elif engine["relations"] != list(CALL_RELATIONS):
+        problems.append(
+            f"engine relations {engine['relations']!r} are not the relations this tool searches "
+            f"{list(CALL_RELATIONS)!r}; the resolution is stale, rerun resolve (--force) to rebuild it"
+        )
     for key in ("root", "graph", "calls_graph"):
         if not _text(resolution.get(key)):
             problems.append(f"'{key}' must be a path string")

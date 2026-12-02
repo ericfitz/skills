@@ -27,6 +27,7 @@ SUPPORTED = {
     "title",
     "$schema",
 }
+SCENARIO_REQUIRED = SCHEMA["properties"]["scenarios"]["items"]["required"]
 SCENARIO = SCHEMA["properties"]["scenarios"]["items"]["properties"]
 CRITICALITY = ["critical", "high", "medium", "low"]
 CATEGORIES = ["config", "network", "platform", "security", "service"]
@@ -68,10 +69,34 @@ class TestChaosPlanSchema(unittest.TestCase):
         self.assertIs(result["additionalProperties"], False)
         self.assertEqual(sorted(result["required"]), sorted(result["properties"]))
 
+    def test_a_scenario_carries_one_finding_object(self):
+        self.assertNotIn("findings", SCENARIO)
+        self.assertIn("finding", SCENARIO_REQUIRED)
+        self.assertNotIn("findings", SCENARIO_REQUIRED)
+        self.assertEqual(SCENARIO["finding"]["type"], "object")
+        self.assertEqual(SCENARIO["finding"]["required"], ["id", "status", "confidence"])
+        self.assertIs(SCENARIO["finding"]["additionalProperties"], False)
+        self.assertEqual(SCENARIO["finding"]["properties"]["status"]["enum"], FINDING_STATUSES)
+        self.assertEqual(SCENARIO["finding"]["properties"]["confidence"]["enum"], ["high", "low"])
+
+    def test_journey_baseline_and_restore_state_are_required_scenario_keys(self):
+        self.assertIn("journey_baseline", SCENARIO_REQUIRED)
+        self.assertIn("restore_state", SCENARIO_REQUIRED)
+        self.assertEqual(SCENARIO["journey_baseline"]["required"], ["skipped", "note"])
+        self.assertIs(SCENARIO["journey_baseline"]["additionalProperties"], False)
+
+    def test_restore_state_object_is_closed_and_fully_required(self):
+        restore = SCENARIO["restore_state"]
+        self.assertEqual(restore["type"], ["object", "null"])
+        self.assertIs(restore["additionalProperties"], False)
+        self.assertEqual(restore["required"], ["method", "return_to_baseline"])
+        self.assertEqual(sorted(restore["required"]), sorted(restore["properties"]))
+        self.assertIn("never a credential or secret value", restore["description"].lower())
+
     def test_enums_are_the_pinned_values(self):
         self.assertEqual(SCENARIO["status"]["enum"], FINDING_STATUSES)
-        self.assertEqual(SCENARIO["findings"]["items"]["properties"]["status"]["enum"], FINDING_STATUSES)
-        self.assertEqual(SCENARIO["findings"]["items"]["properties"]["confidence"]["enum"], ["high", "low"])
+        self.assertEqual(SCENARIO["finding"]["properties"]["status"]["enum"], FINDING_STATUSES)
+        self.assertEqual(SCENARIO["finding"]["properties"]["confidence"]["enum"], ["high", "low"])
         self.assertEqual(SCENARIO["category"]["enum"], CATEGORIES)
         self.assertEqual(SCENARIO["pass_criterion"]["properties"]["basis"]["enum"], ["target", "current"])
         self.assertEqual(SCENARIO["exposure_basis"]["enum"], ["links", "not_analyzed", "no_exposure_input"])

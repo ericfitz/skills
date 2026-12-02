@@ -9,6 +9,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from depscanlib import alarms, resources
 from depscanlib.alarms import TERRAFORM_ALARM_TYPES
 from depscanlib.report import build_scan
 from repobuilder import build_repo
@@ -131,3 +132,8 @@ class AlarmScanTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSharedPatterns(unittest.TestCase):
+    def test_service_re_is_the_one_in_resources(self):
+        self.assertIs(alarms.SERVICE_RE, resources.SERVICE_RE)

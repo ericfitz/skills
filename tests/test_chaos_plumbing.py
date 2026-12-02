@@ -3,6 +3,7 @@ import copy
 import errno
 import json
 import os
+import re
 import stat
 import sys
 import threading
@@ -66,12 +67,12 @@ def _protocol_steps(count):
     return mutate
 
 
-def _empty_findings(doc):
-    doc["scenarios"][0]["findings"] = []
+def _empty_protocol(doc):
+    doc["run_protocol"] = []
 
 
 def _string_for_array(doc):
-    doc["scenarios"][0]["findings"] = "x"
+    doc["run_protocol"] = "x"
 
 
 @pytest.mark.parametrize(
@@ -84,7 +85,7 @@ def _string_for_array(doc):
         _null,
         _protocol_steps(5),
         _protocol_steps(7),
-        _empty_findings,
+        _empty_protocol,
         _string_for_array,
         lambda doc: doc.clear(),
     ],
@@ -555,3 +556,8 @@ def test_destination_names_a_nul_in_a_path(tmp_path, which):
         target = str(repo) + "\0x"
     with pytest.raises(ChaosError, match="NUL"):
         destination(out, suffixes=(".json",), target=target, inputs=[])
+
+
+def test_chaoslib_modules_use_absolute_imports():
+    for path in sorted((REPO / "test-integration" / "scripts" / "chaoslib").glob("*.py")):
+        assert not re.search(r"^from \.", path.read_text(encoding="utf-8"), re.MULTILINE), path.name

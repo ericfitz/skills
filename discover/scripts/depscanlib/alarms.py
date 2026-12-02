@@ -12,6 +12,7 @@ import re
 from repowalk import read_text
 
 from depscanlib.k8s import doc_kind_and_name, split_docs
+from depscanlib.resources import SERVICE_RE
 
 TERRAFORM_ALARM_TYPES = (
     "aws_cloudwatch_metric_alarm",
@@ -26,7 +27,6 @@ HEALTH_CHECK_FORMATS = ("compose-healthcheck",)
 TF_RESOURCE_RE = re.compile(r'^\s*resource\s+"([^"]+)"\s+"([^"]+)"')
 ALERT_RE = re.compile(r'^\s*-\s+alert:\s*["\']?([^"\'\s#]+)')
 SERVICES_RE = re.compile(r"^services:\s*(?:#.*)?$")
-SERVICE_RE = re.compile(r"^  ([\w][\w.\-]*):\s*(?:#.*)?$")
 HEALTHCHECK_RE = re.compile(r"^(\s+)healthcheck:\s*(?:#.*)?$")
 DISABLE_RE = re.compile(r"^\s+disable:\s*[\"']?true[\"']?\s*(?:#.*)?$", re.IGNORECASE)
 

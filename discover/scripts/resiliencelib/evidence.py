@@ -11,7 +11,7 @@ import re
 
 from depgraphlib.ids import slug
 from depscanlib.source import OTHER_LANGUAGES, SOURCE_LANGUAGES
-from resiliencelib.modes import CATEGORIES, applicable_modes
+from resiliencelib.modes import CATEGORIES, PLATFORM_KINDS, applicable_modes
 
 SWEEP_FILES_PER_DEPENDENCY = 20
 SWEEP_FILES_TOTAL = 200
@@ -20,7 +20,6 @@ SOURCE_KEYS = ("resilience_calls", "instrumentation_calls", "fallback_calls")
 REQUIRED_FINDINGS = (*SOURCE_KEYS, "alarm_defs", "health_checks")
 CATEGORY_STATUSES = ("discovered", "not-applicable", "failed", "not-run")
 LIFECYCLES = ("build", "run")
-PLATFORM_KINDS = ("cpu", "memory", "disk", "gpu", "arch", "os", "runtime-version", "cloud-service")
 MIN_NAME_SLUG = 3
 LINE_RE = re.compile(r"(.*):([0-9]{1,9})")
 STALE = "the scan index predates the resilience scans (missing {what}); re-run depscan.py to rebuild it"
@@ -82,6 +81,16 @@ def _without_journeys(doc: dict) -> dict:
     return out
 
 
+def _check_health(health: object, label: str) -> None:
+    if not isinstance(health, list):
+        raise EvidenceError(f"{label} is not a synthesis document: missing 'health'")
+    for i, entry in enumerate(health):
+        if not isinstance(entry, dict):
+            raise EvidenceError(f"{label} health[{i}]: not an object")
+        if not isinstance(entry.get("service_id"), str):
+            raise EvidenceError(f"{label} health[{i}]: missing 'service_id'")
+
+
 def _check_inputs(synthesis: dict, scan: dict, exposure: dict | None) -> None:
     try:
         categories = synthesis["inventory"]["categories"]
@@ -94,6 +103,7 @@ def _check_inputs(synthesis: dict, scan: dict, exposure: dict | None) -> None:
     for name, cat in categories.items():
         if name not in (*CATEGORIES, "package") or cat.get("status") not in CATEGORY_STATUSES:
             raise EvidenceError(f"synthesis category {name!r} has an unrecognized name or status")
+    _check_health(synthesis["health"], "synthesis")
     try:
         findings, coverage = scan["findings"], scan["coverage"]
         scan["target"], scan["scan_version"], scan["scan_root"]
@@ -116,8 +126,7 @@ def _check_inputs(synthesis: dict, scan: dict, exposure: dict | None) -> None:
             raise EvidenceError(
                 f"exposure ref {exposure.get('ref')!r} differs from synthesis ref {synthesis.get('ref')!r}"
             )
-        if not isinstance(exposure.get("health"), list):
-            raise EvidenceError("exposure is not a synthesis document: missing 'health'")
+        _check_health(exposure.get("health"), "exposure")
         if _without_journeys(exposure) != _without_journeys(synthesis):
             raise EvidenceError(
                 "exposure is stale: it is not an enriched copy of this synthesis (synthesis was rerun or changed "
@@ -227,18 +236,18 @@ def build_worklist(synthesis: dict, scan: dict, modes: list[dict], exposure: dic
         for dep in cat.get("dependencies", []):
             if dep["lifecycle"] not in LIFECYCLES:
                 raise EvidenceError(f"{dep['id']}: lifecycle {dep['lifecycle']!r} is not one of {list(LIFECYCLES)}")
-            if category == "package":
-                coverage["excluded"]["package"] += 1
-                continue
-            if dep["lifecycle"] != "run":
-                coverage["excluded"]["build"] += 1
-                continue
             if category == "platform":
                 kind = (dep.get("details") or {}).get("kind")
                 if kind not in PLATFORM_KINDS:
                     raise EvidenceError(
                         f"{dep['id']}: platform details.kind {kind!r} is not one of {list(PLATFORM_KINDS)}"
                     )
+            if category == "package":
+                coverage["excluded"]["package"] += 1
+                continue
+            if dep["lifecycle"] != "run":
+                coverage["excluded"]["build"] += 1
+                continue
             applicable = applicable_modes(modes, category, dep.get("details") or {})
             if not applicable:
                 coverage["excluded"]["not_applicable"] += 1
@@ -251,7 +260,8 @@ def build_worklist(synthesis: dict, scan: dict, modes: list[dict], exposure: dic
     items.sort(key=lambda i: i["id"])
 
     def loose(key):
-        return [r for r in scan["findings"][key] if r.get("path_class") == "first-party" and id(r) not in seen]
+        rows = [r for r in scan["findings"][key] if r.get("path_class") == "first-party" and id(r) not in seen]
+        return sorted(rows, key=lambda r: (r["file"], r["line"]))
 
     return {
         "target": synthesis["target"],

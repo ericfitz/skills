@@ -1,0 +1,1061 @@
+{
+ "calls": {
+  "false_reachable": [
+   0,
+   98
+  ],
+  "overall_recall": [
+   9,
+   12
+  ],
+  "static_recall": [
+   9,
+   9
+  ]
+ },
+ "entries": [
+  10,
+  10
+ ],
+ "graphify_version": "0.9.123",
+ "links_kept": {
+  "calls": {
+   "EXTRACTED": 5128,
+   "INFERRED": 74
+  },
+  "indirect_call": {
+   "INFERRED": 273
+  }
+ },
+ "pairs": [
+  {
+   "blind_spot": "dynamic-import",
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-codehost",
+   "journey": "bump",
+   "raw": "no_path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": "dynamic-import",
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-tracker",
+   "journey": "bump",
+   "raw": "no_path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": "dynamic-import",
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:go-toolchain",
+   "journey": "bump",
+   "raw": "no_path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:cats",
+   "journey": "bump",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:cats-token-hook",
+   "journey": "bump",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-issues",
+   "journey": "bump",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-projects",
+   "journey": "bump",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:probe",
+   "journey": "bump",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:git-ls-files",
+   "journey": "bump",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:git-rev-parse",
+   "journey": "bump",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:rg",
+   "journey": "bump",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-codehost",
+   "journey": "cats",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-tracker",
+   "journey": "cats",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:go-toolchain",
+   "journey": "cats",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "INFERRED",
+   "dependency": "service:cats",
+   "journey": "cats",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "INFERRED",
+   "dependency": "service:cats-token-hook",
+   "journey": "cats",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-issues",
+   "journey": "cats",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-projects",
+   "journey": "cats",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:probe",
+   "journey": "cats",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:git-ls-files",
+   "journey": "cats",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:git-rev-parse",
+   "journey": "cats",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:rg",
+   "journey": "cats",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-codehost",
+   "journey": "gh-issues",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-tracker",
+   "journey": "gh-issues",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:go-toolchain",
+   "journey": "gh-issues",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:cats",
+   "journey": "gh-issues",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:cats-token-hook",
+   "journey": "gh-issues",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "EXTRACTED",
+   "dependency": "service:github-issues",
+   "journey": "gh-issues",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-projects",
+   "journey": "gh-issues",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:probe",
+   "journey": "gh-issues",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:git-ls-files",
+   "journey": "gh-issues",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:git-rev-parse",
+   "journey": "gh-issues",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:rg",
+   "journey": "gh-issues",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-codehost",
+   "journey": "refresh-gh",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-tracker",
+   "journey": "refresh-gh",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:go-toolchain",
+   "journey": "refresh-gh",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:cats",
+   "journey": "refresh-gh",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:cats-token-hook",
+   "journey": "refresh-gh",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-issues",
+   "journey": "refresh-gh",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "EXTRACTED",
+   "dependency": "service:github-projects",
+   "journey": "refresh-gh",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:probe",
+   "journey": "refresh-gh",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:git-ls-files",
+   "journey": "refresh-gh",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:git-rev-parse",
+   "journey": "refresh-gh",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:rg",
+   "journey": "refresh-gh",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-codehost",
+   "journey": "env-check",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-tracker",
+   "journey": "env-check",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:go-toolchain",
+   "journey": "env-check",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:cats",
+   "journey": "env-check",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:cats-token-hook",
+   "journey": "env-check",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-issues",
+   "journey": "env-check",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-projects",
+   "journey": "env-check",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "EXTRACTED",
+   "dependency": "service:probe",
+   "journey": "env-check",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:git-ls-files",
+   "journey": "env-check",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:git-rev-parse",
+   "journey": "env-check",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:rg",
+   "journey": "env-check",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-codehost",
+   "journey": "depscan",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-tracker",
+   "journey": "depscan",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:go-toolchain",
+   "journey": "depscan",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:cats",
+   "journey": "depscan",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:cats-token-hook",
+   "journey": "depscan",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-issues",
+   "journey": "depscan",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-projects",
+   "journey": "depscan",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:probe",
+   "journey": "depscan",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "EXTRACTED",
+   "dependency": "service:git-ls-files",
+   "journey": "depscan",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "EXTRACTED",
+   "dependency": "service:git-rev-parse",
+   "journey": "depscan",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:rg",
+   "journey": "depscan",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-codehost",
+   "journey": "profile-report",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-tracker",
+   "journey": "profile-report",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:go-toolchain",
+   "journey": "profile-report",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:cats",
+   "journey": "profile-report",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:cats-token-hook",
+   "journey": "profile-report",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-issues",
+   "journey": "profile-report",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-projects",
+   "journey": "profile-report",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:probe",
+   "journey": "profile-report",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:git-ls-files",
+   "journey": "profile-report",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:git-rev-parse",
+   "journey": "profile-report",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:rg",
+   "journey": "profile-report",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-codehost",
+   "journey": "find-specs",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-tracker",
+   "journey": "find-specs",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:go-toolchain",
+   "journey": "find-specs",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:cats",
+   "journey": "find-specs",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:cats-token-hook",
+   "journey": "find-specs",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-issues",
+   "journey": "find-specs",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-projects",
+   "journey": "find-specs",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:probe",
+   "journey": "find-specs",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:git-ls-files",
+   "journey": "find-specs",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:git-rev-parse",
+   "journey": "find-specs",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "EXTRACTED",
+   "dependency": "service:rg",
+   "journey": "find-specs",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-codehost",
+   "journey": "depgraph",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-tracker",
+   "journey": "depgraph",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:go-toolchain",
+   "journey": "depgraph",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:cats",
+   "journey": "depgraph",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:cats-token-hook",
+   "journey": "depgraph",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-issues",
+   "journey": "depgraph",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-projects",
+   "journey": "depgraph",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:probe",
+   "journey": "depgraph",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:git-ls-files",
+   "journey": "depgraph",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:git-rev-parse",
+   "journey": "depgraph",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:rg",
+   "journey": "depgraph",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-codehost",
+   "journey": "pkglifecycle",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-tracker",
+   "journey": "pkglifecycle",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:go-toolchain",
+   "journey": "pkglifecycle",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:cats",
+   "journey": "pkglifecycle",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:cats-token-hook",
+   "journey": "pkglifecycle",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-issues",
+   "journey": "pkglifecycle",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:github-projects",
+   "journey": "pkglifecycle",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:probe",
+   "journey": "pkglifecycle",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "path",
+   "confidence": "EXTRACTED",
+   "dependency": "service:git-ls-files",
+   "journey": "pkglifecycle",
+   "raw": "path",
+   "truly_reachable": true
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:git-rev-parse",
+   "journey": "pkglifecycle",
+   "raw": "no_path",
+   "truly_reachable": false
+  },
+  {
+   "blind_spot": null,
+   "calls": "no_path",
+   "confidence": null,
+   "dependency": "service:rg",
+   "journey": "pkglifecycle",
+   "raw": "no_path",
+   "truly_reachable": false
+  }
+ ],
+ "raw": {
+  "false_reachable": [
+   0,
+   98
+  ],
+  "overall_recall": [
+   9,
+   12
+  ],
+  "static_recall": [
+   9,
+   9
+  ]
+ },
+ "relations": [
+  "calls",
+  "indirect_call"
+ ],
+ "repo": "skills",
+ "seconds_per_query": 0.1908,
+ "sem": {
+  "disagreements": 0,
+  "measured": true,
+  "sites": 11
+ },
+ "sem_status": "measured",
+ "sites": [
+  11,
+  11
+ ],
+ "verdict": {
+  "pass": true,
+  "threshold_1": true,
+  "threshold_2": true,
+  "threshold_3": true,
+  "threshold_4": true,
+  "threshold_5": true
+ },
+ "wrong_entries": 0
+}

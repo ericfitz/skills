@@ -18,7 +18,7 @@ from chaos_fixtures import (
     synthesis_doc,
 )
 from chaoslib.check import check_plan
-from chaoslib.generate import build_plan
+from chaoslib.generate import JOURNEY_BASELINE_SKIPPED_NOTE, build_plan
 from chaoslib.inputs import STATUSES, read_exposure, read_profile, read_resilience, read_synthesis
 from chaoslib.methods import load_methods
 from chaoslib.protocol import RUN_PROTOCOL
@@ -144,11 +144,7 @@ def m_target_without_signals(plan):
 
 
 def m_status_rollup(plan):
-    scenario = _covered(plan)
-    scenario["findings"] = [
-        {"id": scenario["id"], "status": "covered", "confidence": "high"},
-        {"id": scenario["id"] + "x", "status": "gap", "confidence": "high"},
-    ]
+    _covered(plan)["finding"]["status"] = "gap"
 
 
 def m_limited(plan):
@@ -157,7 +153,7 @@ def m_limited(plan):
 
 def m_limited_missing(plan):
     sc(plan, f"{NET}/unreachable")["status"] = "not_assessable"
-    _gap(plan)["findings"][0]["status"] = "not_assessable"
+    _gap(plan)["finding"]["status"] = "not_assessable"
 
 
 def m_id_mismatch(plan):
@@ -165,16 +161,11 @@ def m_id_mismatch(plan):
 
 
 def m_finding_id(plan):
-    _gap(plan)["findings"][0]["id"] = "network:postgres-5432/other"
+    _gap(plan)["finding"]["id"] = _covered(plan)["id"]
 
 
 def m_dup_scenario_id(plan):
     plan["scenarios"][1]["id"] = plan["scenarios"][0]["id"]
-
-
-def m_dup_finding_id(plan):
-    scenario = _gap(plan)
-    scenario["findings"].append(copy.deepcopy(scenario["findings"][0]))
 
 
 def m_handling_no_evidence(plan):
@@ -295,7 +286,7 @@ def m_mode_not_in_table(plan):
     scenario = _gap(plan)
     scenario["failure_mode"] = "brand_new"
     scenario["id"] = f"{NET}/brand_new"
-    scenario["findings"][0]["id"] = scenario["id"]
+    scenario["finding"]["id"] = scenario["id"]
     for s in scenario["expected_signals"]:
         s["finding_id"] = scenario["id"]
 
@@ -523,6 +514,50 @@ def m_description_empty(plan):
     _gap(plan)["pass_criterion"]["description"] = ""
 
 
+def _linked(plan):
+    return next(s for s in plan["scenarios"] if s["exposed_journeys"])
+
+
+def _unlinked(plan):
+    return next(s for s in plan["scenarios"] if not s["exposed_journeys"])
+
+
+def _restore(scenario, method=None):
+    scenario["restore_state"] = {
+        "method": method or (scenario["injection_methods"][0]["class"] if scenario["injection_methods"] else "manual"),
+        "return_to_baseline": "scale back to 3",
+    }
+
+
+def m_baseline_skipped_with_journeys(plan):
+    _linked(plan)["journey_baseline"] = {"skipped": True, "note": JOURNEY_BASELINE_SKIPPED_NOTE}
+
+
+def m_baseline_note_changed(plan):
+    _unlinked(plan)["journey_baseline"]["note"] = "Skip everything."
+
+
+def m_restore_method_empty(plan):
+    _restore(_gap(plan))
+    _gap(plan)["restore_state"]["method"] = ""
+
+
+def m_restore_return_blank(plan):
+    _restore(_gap(plan))
+    _gap(plan)["restore_state"]["return_to_baseline"] = " "
+
+
+def m_restore_method_foreign(plan):
+    scenario = _gap(plan)
+    assert scenario["injection_methods"]
+    _restore(scenario)
+    scenario["restore_state"]["method"] = "format_disk"
+
+
+def m_result_without_restore(plan):
+    _gap(plan)["result"] = _result("not_observed", [(0, False)])
+
+
 def _result(outcome, entries):
     return {"outcome": outcome, "observed_signals": [{"signal": i, "observed": o, "note": None} for i, o in entries]}
 
@@ -575,6 +610,12 @@ def m_swap(plan):
 
 RULES = [
     ("version", "$.contract_version", m_version),
+    ("baseline", ".journey_baseline", m_baseline_skipped_with_journeys),
+    ("baseline", ".journey_baseline", m_baseline_note_changed),
+    ("restore", ".restore_state.method", m_restore_method_empty),
+    ("restore", ".restore_state.return_to_baseline", m_restore_return_blank),
+    ("restore", ".restore_state.method", m_restore_method_foreign),
+    ("restore", ".restore_state", m_result_without_restore),
     ("target", "$.target", m_target_relative),
     ("basis", ".pass_criterion.basis", m_covered_current),
     ("basis", ".pass_criterion.basis", m_gap_target),
@@ -584,9 +625,8 @@ RULES = [
     ("limited", ".limited", m_limited),
     ("limited", ".limited", m_limited_missing),
     ("id", ".id: must be dependency_id/failure_mode", m_id_mismatch),
-    ("id", ".findings[0].id", m_finding_id),
+    ("id", ".finding.id", m_finding_id),
     ("id", "duplicate scenario id", m_dup_scenario_id),
-    ("id", ".findings[1].id", m_dup_finding_id),
     ("category", ".category", m_category_prefix),
     ("category", ".targets", m_category_primary),
     ("category", ".dependency_name", m_dependency_name_empty),
@@ -698,7 +738,46 @@ def test_every_rule_in_the_checker_has_a_mutation():
         "profile",
         "assumptions",
         "result",
+        "baseline",
+        "restore",
     }
+
+
+DETAILS = {
+    m_baseline_skipped_with_journeys: "standard value",
+    m_baseline_note_changed: "standard value",
+    m_restore_method_empty: "must not be empty",
+    m_restore_return_blank: "must not be empty",
+    m_restore_method_foreign: "is not one of the scenario's injection methods",
+    m_result_without_restore: "a result needs the restore record",
+    m_status_rollup: "must equal the finding status",
+    m_finding_id: "must equal the scenario id",
+    m_signal_finding: "is not the scenario's finding",
+}
+
+
+@pytest.mark.parametrize("mutate, detail", DETAILS.items(), ids=[m.__name__ for m in DETAILS])
+def test_rule_detail_says_what_is_wrong(mutate, detail):
+    plan = base()
+    mutate(plan)
+    assert any(detail in line for line in check_plan(plan, load_methods())), detail
+
+
+def test_a_filled_restore_state_passes_with_and_without_a_result():
+    plan = base()
+    scenario = _gap(plan)
+    _restore(scenario)
+    assert check_plan(plan, load_methods()) == []
+    scenario["result"] = _result("not_observed", [(0, False)])
+    assert check_plan(plan, load_methods()) == []
+
+
+def test_a_scenario_without_a_method_accepts_any_non_empty_restore_method():
+    plan = base()
+    scenario = sc(plan, f"{SVC}/replica_lag")
+    assert scenario["no_injection_method"]
+    scenario["restore_state"] = {"method": "pause the replica by hand", "return_to_baseline": "resume it"}
+    assert check_plan(plan, load_methods()) == []
 
 
 def test_errors_are_one_line_with_a_json_path():
@@ -725,6 +804,7 @@ def test_valid_results_pass():
     covered = _covered(plan)
     count = len(covered["expected_signals"])
     assert count >= 2
+    _restore(covered)
     covered["result"] = _result("pass", [(i, True) for i in range(count)])
     assert check_plan(plan, load_methods()) == []
     covered["result"] = _result("not_observed", [(0, False)])
@@ -735,6 +815,7 @@ def test_valid_results_pass():
     assert check_plan(plan, load_methods()) == []
     gap = _gap(plan)
     gap["expected_signals"] = []
+    _restore(gap)
     gap["result"] = _result("not_observed", [])
     assert check_plan(plan, load_methods()) == []
 
@@ -820,7 +901,7 @@ def test_ids_over_sixty_characters_are_named_in_full_in_check_errors():
     assert len(long_id) > 60
     plan = base()
     scenario = _covered(plan)
-    scenario["findings"][0]["id"] = long_id  # must equal the scenario id: the detail names the finding id
+    scenario["finding"]["id"] = long_id  # must equal the scenario id: the detail names the finding id
     errors = check_plan(plan, load_methods())
     assert any(repr(long_id) in line and "must equal the scenario id" in line for line in errors), errors
     plan = base()
@@ -886,6 +967,7 @@ def test_variants_cover_what_the_published_inputs_cannot_produce():
     assert any(s["limited"] and s["status"] == "not_assessable" for s in scenarios)
     assert any(e["link_status"] == "not_reached" for s in scenarios for e in s["exposed_journeys"])
     target = next(s for s in scenarios if s["expected_signals"])
+    _restore(target)
     target["result"] = _result("fail", [(0, False)])
     assert check_plan(plan, load_methods()) == []
 
@@ -944,6 +1026,7 @@ def test_signal_index_equal_to_the_signal_count_is_out_of_range():
     count = len(scenario["expected_signals"])
     scenario["result"] = _result("fail", [(count, True)])
     assert any("outside expected_signals" in e for e in check_plan(plan, load_methods()))
+    _restore(scenario)
     scenario["result"] = _result("fail", [(count - 1, True)])
     assert check_plan(plan, load_methods()) == []
 
@@ -1002,9 +1085,7 @@ def test_a_scenario_wrongly_gap_is_named():
     plan = base()
     scenario = _covered(plan)
     scenario["status"] = "gap"
-    assert any(
-        ".status: must be the worst finding status covered, got gap" in e for e in check_plan(plan, load_methods())
-    )
+    assert any(".status: must equal the finding status covered, got gap" in e for e in check_plan(plan, load_methods()))
 
 
 def test_whitespace_only_reason_for_unavailable_ordering_is_rejected():

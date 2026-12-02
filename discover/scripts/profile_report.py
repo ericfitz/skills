@@ -5,52 +5,20 @@
 # ///
 """Render saved profile contracts as one offline HTML report."""
 
-import argparse
-import os
+import json
 import sys
-import tempfile
 import webbrowser
 from pathlib import Path
 
-from reportlib.inputs import ReportInputError, load_profile
+from reportlib.inputs import load_profile
+from reportlib.output import resolve_destination, write_report
 from reportlib.render import render_report
 
-
-def _destination(output: Path, input_paths: list[Path]) -> Path:
-    """Resolve caller paths and reject unsafe destinations without changing files."""
-    output = output.expanduser()
-    if output.suffix.lower() not in {".html", ".htm"}:
-        raise ReportInputError(f"{output}: output must have an .html or .htm suffix")
-    resolved = output.resolve()
-    if not resolved.parent.is_dir():
-        raise ReportInputError(f"{output}: output parent directory must already exist")
-    if resolved.exists() and not resolved.is_file():
-        raise ReportInputError(f"{output}: output must be a regular file")
-    for path in input_paths:
-        source = path.expanduser().resolve()
-        if resolved == source or (resolved.exists() and source.exists() and resolved.samefile(source)):
-            raise ReportInputError(f"{output}: output collides with input {path}")
-    return resolved
-
-
-def write_report(output: Path, html: str, input_paths: list[Path]) -> None:
-    """Atomically replace the requested report, preserving inputs and old output."""
-    output = _destination(output, input_paths)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=output.parent, prefix=f".{output.name}.", suffix=".tmp", delete=False
-        ) as stream:
-            temporary = Path(stream.name)
-            stream.write(html)
-        os.replace(temporary, output)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+from jsonargs import JsonErrorParser
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = JsonErrorParser(description=__doc__)
     parser.add_argument("artifact_dir", type=Path, help="directory containing the four saved profile contracts")
     parser.add_argument(
         "--support", type=Path, action="append", default=[], help="explicit JSON, text or Markdown file"
@@ -64,12 +32,13 @@ def main(argv: list[str] | None = None) -> int:
         support = [path.expanduser() for path in args.support]
         inputs = [artifact_dir / f"{name}.json" for name in ("stack", "docs", "journeys", "topology")]
         inputs.extend(support)
-        output = _destination(args.out if args.out is not None else artifact_dir / "project-report.html", inputs)
+        output = resolve_destination(args.out if args.out is not None else artifact_dir / "project-report.html", inputs)
         bundle = load_profile(artifact_dir, support)
         html = render_report(bundle, args.title)
         write_report(output, html, inputs)
     except (OSError, ValueError, RuntimeError) as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        json.dump({"error": str(exc)}, sys.stderr)
+        sys.stderr.write("\n")
         return 2
     print(f"Report saved: {output}")
     if not args.open:

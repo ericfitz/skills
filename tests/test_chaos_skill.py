@@ -109,8 +109,8 @@ def test_plugin_root_references_exist_and_stay_inside():
 
 
 PHRASES = (
-    "One scenario per dependency and failure mode; its id is `<dependency-id>/<mode>` and its status is the worst of "
-    "its findings: `gap`, then `partial`, then `not_assessable`, then `covered`.",
+    "One scenario per dependency and failure mode; its id is `<dependency-id>/<mode>`, and it carries the one finding "
+    "it was generated from in `finding`, whose status is the scenario's status.",
     "`covered` scenarios have `basis: target`: the handling exists today, so every expected signal must be observed.",
     "`partial`, `gap` and `not_assessable` scenarios have `basis: current`: record what is observed; signals whose "
     "`source` is `remediation` are target state, and the scenario is run again after remediation.",
@@ -175,6 +175,11 @@ def test_protocol_steps_in_the_skill_are_the_ones_in_the_plan():
     last = step_text["Irreversible actions need confirmation"].lower()
     assert "drop" in last and "confirmation" in last and "`reversible` is false" in last
     assert "one scenario only" in step_text["One fault at a time"].lower()
+    assert (
+        "proposes a method" in step_text["One fault at a time"] and "propose a method" in RUN_PROTOCOL[2]["instruction"]
+    )
+    assert "restore_state" in step_text["Baseline"] and "restore_state" in RUN_PROTOCOL[1]["instruction"]
+    assert "restore_state" in step_text["Restore and verify"] and "restore_state" in RUN_PROTOCOL[4]["instruction"]
     assert "baseline" in raw().lower()
 
 
@@ -231,14 +236,18 @@ def test_flags_in_the_skill_are_the_ones_the_parsers_accept():
 
 def test_semantics_in_the_skill_match_the_generator():
     flat = text()
-    order = re.search(r"worst of its findings: ((?:`\w+`(?:, then )?)+)", flat)
-    assert order and re.findall(r"`(\w+)`", order.group(1)) == list(STATUSES)
+    assert "worst of its findings" not in flat and "`finding`, whose status is the scenario's status" in flat
+    order = re.search(r"by status \(`(\w+)` first, `(\w+)` last\)", flat)
+    assert order and order.groups() == (STATUSES[0], STATUSES[-1])
     stated = {}
     for names, basis in re.findall(r"((?:`\w+`(?:,| and)? ?)+) scenarios have `basis: (\w+)`", flat):
         for status in re.findall(r"`(\w+)`", names):
             stated[status] = basis
     assert stated == {status: basis_for(status) for status in STATUSES}
     assert basis_for("covered") == "target" and basis_for("gap") == "current"
+
+
+RESTORE = {"method": "inject_error_response", "return_to_baseline": "remove the injected error response"}
 
 
 def _two_signal_index(plan) -> int:
@@ -254,6 +263,7 @@ def test_outcome_sentence_agrees_with_the_checker():
 
     def judged(outcome, observed):
         doc = copy.deepcopy(plan)
+        doc["scenarios"][at]["restore_state"] = RESTORE
         doc["scenarios"][at]["result"] = {
             "outcome": outcome,
             "observed_signals": [{"signal": i, "observed": v, "note": None} for i, v in enumerate(observed)],
@@ -549,6 +559,7 @@ def test_result_record_rules_in_the_skill_match_the_checker():
 
     def errors(outcome, entries):
         doc = copy.deepcopy(plan)
+        doc["scenarios"][at]["restore_state"] = RESTORE
         doc["scenarios"][at]["result"] = {
             "outcome": outcome,
             "observed_signals": [{"signal": i, "observed": v, "note": None} for i, v in entries],
@@ -683,13 +694,22 @@ def test_no_injection_method_scenarios_need_a_proposed_method_and_confirmation()
     ) in flat
 
 
-def test_the_record_before_injecting_instruction_is_outside_the_protocol_steps():
+def test_the_restore_record_is_filled_during_the_baseline_step_before_any_injection():
     flat = text()
-    assert "immediately before injecting, the executing agent records the original value, definition or state" in flat
-    assert "if it was not recorded, it stops and asks the user" in flat
-    body = section("The run protocol")
-    steps = body.split("Beyond the six steps")[0]
-    assert "recorded" not in squash(steps)  # the owner's six steps are described unchanged
+    assert "Filling the restore record" in flat and "Beyond the six steps" not in flat
+    assert "During step 2, before any injection, the executing agent sets it to" in flat
+    assert '`{"method": ..., "return_to_baseline": ...}`' in flat
+    assert "Never a credential or secret value" in flat
+    assert "if it was not recorded, the executing agent stops and asks the user" in flat
+    assert "A result needs the restore record" in flat
+    assert "edit a plan only to fill `restore_state` and `result`" in flat
+
+
+def test_the_old_plan_consequence_is_stated():
+    flat = text()
+    assert "fails `check` (exit 1, naming `journey_baseline`, `restore_state` and `finding`)" in flat
+    assert "refused by the report (exit 2)" in flat and "`generate ... --force`" in flat
+    assert "keep it as a record" in flat
 
 
 def test_unresolved_means_an_end_could_not_be_found_in_the_graph():

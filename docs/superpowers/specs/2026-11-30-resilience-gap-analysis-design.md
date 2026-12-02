@@ -198,3 +198,17 @@ condition maps to "requires" for each status; fixture repositories.
 status and (when available) journey criticality, with the expected signal as the pass
 criterion. It must not generate scenarios from `proposed` modes unless the dev owner
 accepts them.
+
+## Amendments (Eric's ruling 8 of 2026-12-01)
+
+This is a decision by Eric (2026-12-01), not a controller call. It adds an option the
+text above does not describe.
+
+- **`resilience_report.py` can state that the contract was checked.** It accepts optional
+  `--synthesis` and `--depscan`, which must be given together (one without the other is an
+  argument error), and an optional `--exposure`, which needs both. With the pair, the
+  contract is run through the `resilience_check.py` rules (`check_documents`, with the
+  exposure document when given) before the page is rendered, and the page says the check
+  passed. Without them the page says the contract was validated against the schema only.
+  A failed check, an unreadable document, or a scan root that no longer exists exits 2 with
+  one `{"error": ...}` JSON object on stderr, and an existing output file is left untouched.

@@ -33,7 +33,7 @@
 
 **Global (uncommitted):**
 - `~/.claude/CLAUDE.md` — add a `.local/` convention section.
-- `/Users/efitz/.claude/projects/-Users-efitz-Projects-skills/memory/local-config-conventions.md` + `MEMORY.md` pointer.
+- `~/.claude/projects/-<encoded-repo-root>/memory/local-config-conventions.md` + `MEMORY.md` pointer.
 
 ---
 
@@ -49,7 +49,7 @@
 - [ ] **Step 1: Copy the reference script as the starting point**
 
 ```bash
-cp /Users/efitz/Projects/skills/github/scripts/update_project_cache.py ~/Scripts/provision-repo-config.py
+cp <repo-root>/github/scripts/update_project_cache.py ~/Scripts/provision-repo-config.py
 ```
 
 - [ ] **Step 2: Replace the constants block**
@@ -135,7 +135,7 @@ if __name__ == "__main__":
 
 - [ ] **Step 5: Port the still-valid pure-function tests**
 
-From `/Users/efitz/Projects/skills/tests/test_update_project_cache.py`, copy these test classes **verbatim** into `~/Scripts/test_provision_repo_config.py` (above the `if __name__` block), replacing every `upc.` with `prc.`:
+From `<repo-root>/tests/test_update_project_cache.py`, copy these test classes **verbatim** into `~/Scripts/test_provision_repo_config.py` (above the `if __name__` block), replacing every `upc.` with `prc.`:
 `TestBuildCacheEntry`, `TestParseRepoMetadata`, `TestParseFields`, `TestSelectProject`, `TestParseLinkedProjects`, `TestParseGitRemote`, `TestEnumeration`, and from `TestLocationAndIO` keep only `test_ensure_gitignore_adds_when_missing`, `test_ensure_gitignore_idempotent`, `test_ensure_gitignore_adds_trailing_newline`, `test_write_and_read_json_roundtrip`, and `TestUpdateCache`.
 Do **not** copy `TestScaffold`, `TestConfigHelpers`, `TestProcessEntry`, `TestMain`, or the `find_config` tests — those cover functions being changed in Tasks 2–4.
 
@@ -1126,8 +1126,8 @@ git commit -m "refactor(vrt): read keyed .local/repos.json"
 
 **Files:**
 - Modify: `~/.claude/CLAUDE.md`
-- Create: `/Users/efitz/.claude/projects/-Users-efitz-Projects-skills/memory/local-config-conventions.md`
-- Modify/Create: `/Users/efitz/.claude/projects/-Users-efitz-Projects-skills/memory/MEMORY.md`
+- Create: `~/.claude/projects/-<encoded-repo-root>/memory/local-config-conventions.md`
+- Modify/Create: `~/.claude/projects/-<encoded-repo-root>/memory/MEMORY.md`
 
 - [ ] **Step 1: Add a `.local/` convention section to `~/.claude/CLAUDE.md`**
 
@@ -1150,7 +1150,7 @@ the sole writer/migrator. Skills read these files and never write them.
 
 - [ ] **Step 2: Create the memory file**
 
-Create `/Users/efitz/.claude/projects/-Users-efitz-Projects-skills/memory/local-config-conventions.md`:
+Create `~/.claude/projects/-<encoded-repo-root>/memory/local-config-conventions.md`:
 
 ```markdown
 ---
@@ -1175,7 +1175,7 @@ Spec: `docs/superpowers/specs/2026-07-04-local-config-conventions-design.md`.
 
 - [ ] **Step 3: Add the MEMORY.md pointer**
 
-Append to `/Users/efitz/.claude/projects/-Users-efitz-Projects-skills/memory/MEMORY.md` (create the file if absent):
+Append to `~/.claude/projects/-<encoded-repo-root>/memory/MEMORY.md` (create the file if absent):
 
 ```markdown
 - [Local config conventions](local-config-conventions.md) — .local/repos.json + .local/gh-projects.json, provisioned by ~/Scripts/provision-repo-config.py
@@ -1184,7 +1184,7 @@ Append to `/Users/efitz/.claude/projects/-Users-efitz-Projects-skills/memory/MEM
 - [ ] **Step 4: Verify the docs are consistent**
 
 ```bash
-rg -n 'repos\.json|gh-projects\.json|provision-repo-config' ~/.claude/CLAUDE.md /Users/efitz/.claude/projects/-Users-efitz-Projects-skills/memory/local-config-conventions.md
+rg -n 'repos\.json|gh-projects\.json|provision-repo-config' ~/.claude/CLAUDE.md ~/.claude/projects/-<encoded-repo-root>/memory/local-config-conventions.md
 ```
 Expected: matches in both files. (No commit — these are outside the repo.)
 

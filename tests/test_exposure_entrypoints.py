@@ -1,4 +1,5 @@
 # tests/test_exposure_entrypoints.py
+import collections
 import sys
 from pathlib import Path
 
@@ -10,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scrip
 
 from exposure_fixture import FIXTURE_FILES, RECORDED_GRAPH, line_of
 from exposurelib.codegraph import load_graph
-from exposurelib.entrypoints import resolve_entry
+from exposurelib.entrypoints import LineCache, resolve_entry
 from repobuilder import build_repo
 
 G = load_graph(RECORDED_GRAPH)
@@ -75,3 +76,19 @@ def test_evidence_is_tried_before_the_text_search(repo):
 def test_evidence_in_a_file_without_code_nodes_or_beyond_the_file_is_ignored(repo):
     r = resolve_entry(G, repo, "nothing here", ["docker-compose.yml:3", "app/db.py:999", "gone.py:1"])
     assert (r.node_id, r.reason) == (None, "no_match")
+
+
+def test_files_are_read_once_across_journeys(repo, monkeypatch):
+    reads = collections.Counter()
+    real = Path.read_text
+
+    def counting(self, *args, **kwargs):
+        reads[str(self)] += 1
+        return real(self, *args, **kwargs)
+
+    entries = ("POST /orders", "POST /orders/{id}/cancel", "GET /admin/report")
+    expected = [resolve_entry(G, repo, entry, []) for entry in entries]
+    monkeypatch.setattr(Path, "read_text", counting)
+    cache = LineCache(repo)
+    assert [resolve_entry(G, repo, entry, [], cache) for entry in entries] == expected
+    assert reads and max(reads.values()) == 1

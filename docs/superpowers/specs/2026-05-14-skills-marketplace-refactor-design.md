@@ -6,17 +6,17 @@
 
 ## Summary
 
-Convert `~/.claude/agents/` and `~/.claude/commands/` artifacts into Claude Code skills, and reshape `~/Projects/skills/` from a flat collection of skill directories into a **Claude Code plugin marketplace**. Each existing skill becomes its own plugin; the three commands (`bump`, `dedupe`, `backlog-next`) plus the legacy `commands/localization-backfill.md` become four new plugins, each containing a skill, a thin command wrapper, and (for `dedupe`) bundled worker agents.
+Convert `~/.claude/agents/` and `~/.claude/commands/` artifacts into Claude Code skills, and reshape `<repo-root>/` from a flat collection of skill directories into a **Claude Code plugin marketplace**. Each existing skill becomes its own plugin; the three commands (`bump`, `dedupe`, `backlog-next`) plus the legacy `commands/localization-backfill.md` become four new plugins, each containing a skill, a thin command wrapper, and (for `dedupe`) bundled worker agents.
 
 After the refactor:
-- `~/Projects/skills/` is a marketplace listing every plugin via `.claude-plugin/marketplace.json`.
+- `<repo-root>/` is a marketplace listing every plugin via `.claude-plugin/marketplace.json`.
 - Every artifact at the repo root is a plugin: `<plugin>/.claude-plugin/plugin.json` + `<plugin>/skills/<name>/SKILL.md`.
 - Users install with `/plugin install <name>@efitz-skills`.
 - The original `~/.claude/commands/*.md`, `~/.claude/agents/dedupe-*.md`, and `~/.claude/scripts/{gh-issues,dedupe-report}.py` are deleted after each new plugin passes smoke-test.
 
 ## Motivation
 
-The user maintains three flavors of Claude Code customization scattered across `~/.claude/`: commands, agents, and a separate `~/Projects/skills/` repo. The skills repo is a flat directory of `<name>/SKILL.md` files — not distributable via Claude Code's plugin system. Goals:
+The user maintains three flavors of Claude Code customization scattered across `~/.claude/`: commands, agents, and a separate `<repo-root>/` repo. The skills repo is a flat directory of `<name>/SKILL.md` files — not distributable via Claude Code's plugin system. Goals:
 
 1. Unify everything as plugins so each artifact is installable via `/plugin install`.
 2. Preserve the slash-command UX (e.g., `/bump python` continues to work).
@@ -50,7 +50,7 @@ Supporting scripts referenced by commands:
 - `gh-issues.py` — used by `backlog-next`
 - `dedupe-report.py` — used by `dedupe`
 
-### `~/Projects/skills/`
+### `<repo-root>/`
 Flat layout, 12 existing skills:
 - `boring/` — non-standard, SKILL.md at `src/SKILL.md`, plus `tools/`, `samples/`, `docs/`, `dist/`
 - `plugin-vetter/`, `race-condition-audit/` — flat with `<name>/SKILL.md` and optional `references/` or `scripts/`
@@ -60,7 +60,7 @@ Flat layout, 12 existing skills:
 ## End-State Repository Layout
 
 ```
-~/Projects/skills/                                    # marketplace root
+<repo-root>/                                    # marketplace root
 ├── .claude-plugin/
 │   └── marketplace.json                              # NEW: lists ALL plugins
 ├── README.md                                         # updated
@@ -140,7 +140,7 @@ The `description` field is copied verbatim from the existing skill's frontmatter
 
 ### `marketplace.json`
 
-At `~/Projects/skills/.claude-plugin/marketplace.json`:
+At `<repo-root>/.claude-plugin/marketplace.json`:
 
 ```json
 {
@@ -250,7 +250,7 @@ The cutover is per-plugin and reversible until originals are deleted:
    - Commit.
 
 3. **Phase C — install and smoke-test:**
-   - `/plugin marketplace add /Users/efitz/Projects/skills`
+   - `/plugin marketplace add <repo-root>`
    - For each new plugin: `/plugin install <name>@efitz-skills`, then smoke-test (`/bump python`, `/dedupe`, `/backlog-next`, `/localization-backfill` if applicable).
    - For the 12 existing plugins: `/plugin install <name>@efitz-skills` and verify the skill auto-triggers as before.
 

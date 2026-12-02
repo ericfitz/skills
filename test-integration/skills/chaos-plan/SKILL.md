@@ -125,15 +125,22 @@ The checker enforces the structural rules among these (identity, status, basis, 
 methods and result consistency); the meaning of `fail` and of the exposure statuses is guidance for the
 executing agent, not a checked rule. A plan that breaks a checked rule exits 1. The checker also compares each
 scenario's rationale, pass criterion description and verify steps with the generator's text, and requires a
-limitation assumption for every `failed` or `not-run` category, so edit a plan only to fill `result`.
+limitation assumption for every `failed` or `not-run` category, so edit a plan only to fill
+`restore_state` and `result`.
 
-- One scenario per dependency and failure mode; its id is `<dependency-id>/<mode>` and its status is the worst of its findings: `gap`, then `partial`, then `not_assessable`, then `covered`.
+- One scenario per dependency and failure mode; its id is `<dependency-id>/<mode>`, and it carries the one finding it was generated from in `finding`, whose status is the scenario's status.
 - `covered` scenarios have `basis: target`: the handling exists today, so every expected signal must be observed.
 - `partial`, `gap` and `not_assessable` scenarios have `basis: current`: record what is observed; signals whose `source` is `remediation` are target state, and the scenario is run again after remediation.
 - Scenarios are ordered by journey criticality, then by status (`gap` first, `covered` last), then by whether a `reachable` link exists at that criticality (proven first), then id. A journey with no link for a dependency, a `not_reached` link and an `unresolved` link all count as possibly exposed and never lower a scenario's criticality, but none counts as proven, so at equal criticality and status a scenario with a `reachable` link ranks before one with only possible links; a dependency outside the exposure analysis counts as possibly exposed to every journey and is never proven.
 - A target has `file:line` evidence, or `unresolved: true` with a reason and null evidence; every unresolved target is named in `assumptions[]`.
 - Each injection method has a `reversible` flag; `false` means the action cannot be undone and needs the user's explicit confirmation.
 - `result.outcome` is `pass` when every expected signal was observed, `not_observed` when at least one was not seen, and `fail` when behavior contradicted an expected signal.
+
+A plan generated before the `journey_baseline`, `restore_state` and `finding` fields were added fails `check` (exit
+1, naming `journey_baseline`, `restore_state` and `finding`) and is refused by the report (exit 2), because
+`contract_version` is unchanged and nothing in a file tells an old plan from a new one. Regenerate it with
+`generate ... --force`; a plan that already holds results cannot be regenerated without losing them, so keep it as a
+record.
 
 Exposure statuses: `reachable` means a path from the journey to the dependency was found. `not_reached` is
 never proof of absence and `unresolved` means an end of the pair (the journey's entry or the dependency) could
@@ -151,30 +158,42 @@ it hands them on. The executing agent does not start any fault until step 1 is c
    user beside `environment_profile`. Ask for every profile field that is null or empty. The executing agent
    does not start any fault until the user has explicitly stated that this is a test environment and has seen
    that identification. The plan does not detect production; the user's statement is the only check.
-2. **Baseline** (`baseline`). Before each injection, observe normal behavior and confirm the scenario's expected
-   signals are currently quiet. If one is not, do not inject; tell the user.
+2. **Baseline** (`baseline`). Before each injection, observe normal behavior: run the scenario's exposed journeys
+   and confirm that they succeed and that its expected signals are currently quiet. A scenario whose
+   `journey_baseline.skipped` is true lists no exposed journeys: skip the journey run, as its note says, and confirm
+   only that the signals are quiet. If a journey fails or a signal is not quiet, do not inject; tell the user. Then
+   choose the injection method (for a scenario with `no_injection_method`, the method the user confirms under step
+   3) and fill in the scenario's `restore_state` (see "Filling the restore record"). Do not inject until
+   `restore_state` is filled in.
 3. **One fault at a time** (`one_fault_at_a_time`). Inject the fault of one scenario only, using one of its
    `injection_methods` and preferring one whose `reversible` is true. Never touch a resource in
    `environment_profile.do_not_touch`. A scenario with `no_injection_method` lists none and has no restore procedure:
    the executing agent proposes a method (including how it will be restored) and gets the user's explicit
    confirmation before injecting, or skips the scenario.
 4. **Observe and judge** (`observe_and_judge`). While the fault is active, run the scenario's exposed journeys
-   and compare what is observed with `expected_signals`, judging by `pass_criterion.basis` as stated above.
-   Fill in the scenario's `result`.
-5. **Restore and verify** (`restore_and_verify`). Reverse the fault with the method's `restore` step, follow
-   `verify_steps` and confirm recovery before the next scenario. If recovery cannot be verified, stop and tell
+   and compare what is observed with `expected_signals`. A scenario whose `journey_baseline.skipped` is true lists
+   no exposed journeys: skip the journey run and judge by `expected_signals` alone. Judge by `pass_criterion.basis`
+   as stated above. Fill in the scenario's `result`.
+5. **Restore and verify** (`restore_and_verify`). Reverse the fault with the method's `restore` step, using what
+   the scenario's `restore_state` records, follow `verify_steps` and confirm recovery before the next scenario. If recovery cannot be verified, stop and tell
    the user.
 6. **Irreversible actions need confirmation** (`confirm_irreversible`). Before any action that looks
    irreversible (dropping a table, deleting objects from a bucket, deleting a resource), and before using any
    method whose `reversible` is false, get the user's explicit confirmation for that action.
 
-Beyond the six steps: immediately before injecting, the executing agent records the original value, definition
-or state that the chosen method changes (never a credential value), because each method's `restore` text restores
-from that record; if it was not recorded, it stops and asks the user.
+Filling the restore record: `restore_state` is null in a generated plan. During step 2, before any injection, the
+executing agent sets it to `{"method": ..., "return_to_baseline": ...}`. `method` is the injection method class
+chosen (for a scenario with `no_injection_method`, the method the user confirmed); `return_to_baseline` is how to
+return to this baseline after the fault: the value, definition or state the method changes, or where that is
+recorded. Both are required and neither may be empty; when the scenario lists injection methods, `method` is one
+of their `class` values. Never a credential or secret value. Each method's `restore` text restores from this
+record; if it was not recorded, the executing agent stops and asks the user.
 
 Filling a result: set the scenario's `result` to `{"outcome": ..., "observed_signals": [...]}` with one
 `{"signal": <zero-based index into expected_signals>, "observed": <true or false>, "note": <string or null>}`
-entry per expected signal. `pass` needs every signal observed and one entry for each; `not_observed` needs at
+entry per expected signal. A result needs the restore record: fill in `restore_state` first. A scenario that was
+never injected (skipped, a signal not quiet, the user declined) keeps `result` null.
+`pass` needs every signal observed and one entry for each; `not_observed` needs at
 least one `observed: false`. The result is filled in place in `chaos-plan.json` (`<plan_path>`). Then run
 `check` again; it must exit 0, and the report needs `--force` to be refreshed. Never write a secret value into a note.
 

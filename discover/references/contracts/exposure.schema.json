@@ -69,7 +69,7 @@
         },
         "relations": {
           "type": "array",
-          "description": "The edge relations the path search followed.",
+          "description": "The edge relations the path search followed. `method:constructor` means a class-to-method link is followed only into a constructor, so reaching a class does not reach its other methods.",
           "items": {
             "type": "string"
           }

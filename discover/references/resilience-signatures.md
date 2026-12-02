@@ -128,4 +128,5 @@ than silently read as "no resilience declared."
 `findings.dynamic_loads` is matched in its own language set, documented in
 `dynamic-loading-signatures.md`; this boundary does not apply to it.
 
-The handling-side counterpart, `findings.instrumentation_calls` and `findings.fallback_calls`, is documented in `handling-signatures.md`.
+The handling-side counterpart, `findings.instrumentation_calls` and
+`findings.fallback_calls`, is documented in `handling-signatures.md`.

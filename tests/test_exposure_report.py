@@ -486,3 +486,26 @@ def test_open_is_only_requested_after_a_successful_write(cli, contract_file, tmp
     mock.reset_mock()
     assert cli.main([str(contract_file), "--out", str(tmp_path / "bad.txt"), "--open"]) == 2
     mock.assert_not_called()
+
+
+def test_report_rejects_a_relative_target(cli, data, contract_file, capsys):
+    data["target"] = "repo"
+    contract_file.write_text(json.dumps(data), encoding="utf-8")
+    assert cli.main([str(contract_file)]) == 2
+    assert "target must be an absolute path" in failure(capsys)
+    assert not (contract_file.parent / "exposure.html").exists()
+
+
+def test_contract_that_fails_the_cross_field_check_is_refused(cli, data, contract_file, capsys):
+    data["statistics"]["links"]["total"] += 1  # schema-valid; the summary cards would disagree with the links
+    contract_file.write_text(json.dumps(data), encoding="utf-8")
+    assert cli.main([str(contract_file)]) == 2
+    message = failure(capsys)
+    assert "fails the exposure contract check" in message and "statistics.links" in message
+    assert not (contract_file.parent / "exposure.html").exists()
+
+
+def test_unhashable_enum_value_is_a_value_error(data):
+    data["links"][0]["status"] = ["reachable"]
+    with pytest.raises(ValueError, match="unrecognized status"):
+        render(data)
