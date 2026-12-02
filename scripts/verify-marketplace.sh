@@ -5,7 +5,7 @@
 
 set -uo pipefail
 
-REPO="${REPO:-/Users/efitz/Projects/skills}"
+REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 cd "$REPO" || { echo "FAIL: cannot cd to $REPO"; exit 1; }
 
 PASS=0

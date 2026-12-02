@@ -79,7 +79,7 @@ def build_repo(root: Path, plugins: dict[str, dict], market_entries: list[dict] 
 
 
 def manifest(name: str, **overrides) -> dict:
-    base = {"name": name, "version": "1.0.0", "description": "does things", "author": {"name": "efitz"}}
+    base = {"name": name, "version": "1.0.0", "description": "does things", "author": {"name": "<author>"}}
     base.update(overrides)
     return base
 
@@ -114,7 +114,7 @@ class TestGenerate(unittest.TestCase):
                 "name": "alpha",
                 "version": "1.0.0",
                 "description": "does things",
-                "author": {"name": "efitz"},
+                "author": {"name": "<author>"},
                 "skills": "./skills/",
             },
         )

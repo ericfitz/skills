@@ -68,7 +68,7 @@ rm -rf analyze-localization-files validate-localization-coverage detect-non-loca
   "name": "loc",
   "version": "1.0.0",
   "description": "Localization/i18n toolkit: analyze missing keys, measure coverage, detect non-localizable strings, translate, validate translations, update JSON locale files, and backfill every locale. Use for i18n auditing, translation, and locale-file maintenance.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 
@@ -102,7 +102,7 @@ rm -rf plugin-vetter race-condition-audit
   "name": "security",
   "version": "1.0.0",
   "description": "Security toolkit: vet plugins/skills before install (vet-plugin) and audit code for race conditions and concurrency bugs (race-cond). Use before installing third-party agent extensions or when reviewing concurrent code.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 - [ ] **Step 5: Report** files moved/edited.
@@ -130,7 +130,7 @@ rm -rf backlog-next file-github-bug
   "name": "github",
   "version": "1.0.0",
   "description": "GitHub workflow toolkit: pick the next issue to work on from a milestone/backlog (backlog) and file detailed bug reports into a repo/Project (file-bug). Use for issue triage and bug filing.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 - [ ] **Step 5: Report** files moved/edited.
@@ -156,7 +156,7 @@ rm -rf visual-regression-triage
   "name": "ui",
   "version": "1.0.0",
   "description": "UI testing toolkit: triage Playwright visual-regression (screenshot) failures — baseline vs actual vs diff, framed against task context, to decide bug vs expected change (vrt).",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 - [ ] **Step 5: Report**.
@@ -182,7 +182,7 @@ rm -rf verify-migrate-doc
   "name": "wiki",
   "version": "1.0.0",
   "description": "Documentation toolkit: verify a doc's accuracy against source code and external references, then migrate it into a project wiki (verify-doc).",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 - [ ] **Step 5: Report**.
@@ -212,7 +212,7 @@ rm -rf dedupe
   "name": "dev",
   "version": "1.0.0",
   "description": "Developer toolkit: find and analyze duplicate or overlapping functionality across a codebase (dedupe). Supports Go, Python, and TypeScript; orchestrates per-file analysis, grouping, and deep comparison via worker agents.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 - [ ] **Step 5: Report**.

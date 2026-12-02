@@ -74,7 +74,9 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
    records the scan `root`, the `graph` path (`<run_dir>/graphify-out/graph.json`),
    `journey_source`, the `journeys[]` and, per dependency, its `sites[]`. The file may
    hold your edits, so a re-run refuses to replace it and exits 2; add
-   `--force` only to discard them and start over.
+   `--force` only to discard them and start over. `--force` deletes the old
+   resolution before the graph is rebuilt, so if the rebuild then fails no
+   resolution file remains: copy it aside first if you may want it back.
 
 5. LLM resolution, edit `exposure.resolution.json` in place:
    - A journey with a null `node_id` lists its `candidates` (node id, label,
@@ -105,6 +107,9 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
 
    It re-validates the whole resolution file, so a `node_id` outside the graph
    or a bad `resolved_by` exits 2 naming the offender: fix the file and re-run.
+   It also exits 2 when the resolution's `engine.relations` are not the
+   relations this tool searches (a resolution from an older version): rerun
+   step 4 with `--force`.
    It writes `<run_dir>/exposure.json` (path printed) and replaces
    `exposure.json` and resets every review to `none` on each run, so after any
    re-run redo steps 8 through 11 (review, enrich, validate, report).

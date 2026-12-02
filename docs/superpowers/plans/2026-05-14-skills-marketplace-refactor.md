@@ -126,8 +126,8 @@ Write `<repo-root>/.claude-plugin/marketplace.json`:
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "efitz-skills",
-  "description": "efitz's personal Claude Code skills, commands, and tools",
-  "owner": { "name": "efitz" },
+  "description": "the owner's personal Claude Code skills, commands, and tools",
+  "owner": { "name": "<author>" },
   "plugins": []
 }
 ```
@@ -164,7 +164,7 @@ This task is documentation, not code. Future reshape tasks (Tasks 3–13) follow
      "name": "<NAME>",
      "version": "1.0.0",
      "description": "<DESCRIPTION from the table above>",
-     "author": { "name": "efitz" }
+     "author": { "name": "<author>" }
    }
    ```
 
@@ -224,7 +224,7 @@ Write `<repo-root>/plugin-vetter/.claude-plugin/plugin.json`:
   "name": "plugin-vetter",
   "version": "1.0.0",
   "description": "Security-first plugin vetting for AI agents. Use before installing any plugin (skill, plugin, command, etc.) from any Marketplace, GitHub, or other sources. Checks for red flags, permission scope, and suspicious patterns.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 
@@ -297,7 +297,7 @@ Write `<repo-root>/race-condition-audit/.claude-plugin/plugin.json`:
   "name": "race-condition-audit",
   "version": "1.0.0",
   "description": "Systematic identification of race conditions, concurrency bugs, and thread-safety issues across codebases. Use when asked to find race conditions, audit concurrent code, debug non-deterministic behavior, review thread safety, find data races, or analyze async/parallel code. Supports TypeScript, JavaScript, Python, Go, Rust, C++, Java, and Kotlin.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 
@@ -372,7 +372,7 @@ Write `<repo-root>/analyze-localization-files/.claude-plugin/plugin.json`:
   "name": "analyze-localization-files",
   "version": "1.0.0",
   "description": "Use when building a translation task manifest for an i18n project — produces per-language lists of missing keys with their source values by running the bundled check-i18n.py script.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 
@@ -435,7 +435,7 @@ Verify: `grep -n "SKILL_DIR" <repo-root>/validate-localization-coverage/skills/v
   "name": "validate-localization-coverage",
   "version": "1.0.0",
   "description": "Use when auditing i18n translation completeness across all target locales or identifying locales below a coverage threshold. Produces a per-locale and summary coverage report.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 
@@ -481,7 +481,7 @@ done
   "name": "detect-non-localizable",
   "version": "1.0.0",
   "description": "Use when filtering localization keys, validating translation files, or deciding whether a string value should be translated or left as-is. Returns a boolean and the matched pattern.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 
@@ -528,7 +528,7 @@ plugin.json:
   "name": "translate-to-language",
   "version": "1.0.0",
   "description": "Use when translating UI strings, i18n values, or short localized content into a specific target language while preserving placeholders, formatting, capitalization, and tone.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 
@@ -557,7 +557,7 @@ plugin.json:
   "name": "update-json-localization-file",
   "version": "1.0.0",
   "description": "Use when modifying a JSON i18n file with additions, updates, or deletions while preserving formatting and writing atomically.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 
@@ -599,7 +599,7 @@ plugin.json:
   "name": "validate-translation",
   "version": "1.0.0",
   "description": "Use when reviewing a translated string or validating an i18n file update, to verify placeholder preservation, length, encoding, and common translation errors.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 
@@ -641,7 +641,7 @@ plugin.json:
   "name": "file-github-bug",
   "version": "1.0.0",
   "description": "Use when filing a detailed bug report against a GitHub repo with evidence, optionally adding it to a GitHub Project (v2), setting milestone from current branch, and marking initial status. Reads repo/project metadata from .local-projects.json so the skill is repo-agnostic.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 
@@ -683,7 +683,7 @@ plugin.json:
   "name": "verify-migrate-doc",
   "version": "1.0.0",
   "description": "Use when asked to verify a documentation file's accuracy against source code and external references, then migrate it into a project wiki. Reads target repo and wiki path from .local-projects.json.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 
@@ -725,7 +725,7 @@ plugin.json:
   "name": "visual-regression-triage",
   "version": "1.0.0",
   "description": "Use when a Playwright visual regression test fails (screenshot mismatch) or a user mentions a screenshot test failure. Presents baseline, actual, and diff images framed against the current task context, then helps the user decide bug vs. expected change.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 
@@ -816,7 +816,7 @@ Write `<repo-root>/boring/.claude-plugin/plugin.json`:
   "name": "boring",
   "version": "1.0.0",
   "description": "Evaluate technical business writing for \"boringness\" across 20 sub-dimensions on four axes (Direction, Density, Texture, Surprise). Combines a mechanical analyzer (15 sub-dimensions, deterministic, runs as a Python script) with five LLM-judged sub-dimensions that require semantic judgment. Use when the user asks to review a document for engagement, clarity, or \"is this boring\", or for prose-mechanics issues in technical writing.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 
@@ -912,7 +912,7 @@ The bump command does not reference any scripts in `~/.claude/scripts/`. Verify:
   "name": "bump",
   "version": "1.0.0",
   "description": "Update dependencies safely across Go/Python/Node ecosystems. Use when the user asks to bump deps, update packages, fix Dependabot alerts, or run a dependency upgrade. Detects ecosystems, applies safe updates with build/test/lint validation, and surfaces a plan for packages that need manual review.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 
@@ -1012,7 +1012,7 @@ The backlog-next command does not branch on `$ARGUMENTS`. Verify: `grep -n "ARGU
   "name": "backlog-next",
   "version": "1.0.0",
   "description": "Pick the next GitHub issue to work on. Use when the user asks what to work on next, requests the next backlog item, or wants an issue prioritized for the current milestone. Fetches open issues, applies exclusion rules, prioritizes by status/security/dependencies, and recommends one.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 
@@ -1156,7 +1156,7 @@ Expected: every name referenced in SKILL.md matches a `name:` field in the agent
   "name": "dedupe",
   "version": "1.0.0",
   "description": "Find and analyze duplicate or overlapping functionality across a codebase. Use when the user asks to dedupe, find duplicate code, look for redundant functions, or audit for code duplication. Supports Go, Python, and TypeScript. Orchestrates per-file analysis, candidate grouping, and deep comparison through a shared SQLite database.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 
@@ -1262,7 +1262,7 @@ c. Search for any other `$COMMAND_DIR` references and rewrite them to `${CLAUDE_
   "name": "localization-backfill",
   "version": "1.0.0",
   "description": "Translate every missing or untranslated key across all i18n locale files using the master locale as the source. Tool-agnostic; reads project i18n configuration.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 
@@ -1561,7 +1561,7 @@ This step is interactive. Do not auto-delete. For each listed duplicate, ask: "P
 
 ```bash
 # For each approved name:
-rm -rf "~/.claude/skills/$name"
+rm -rf "$HOME/.claude/skills/$name"
 ```
 
 Skip this task entirely if no duplicates exist.

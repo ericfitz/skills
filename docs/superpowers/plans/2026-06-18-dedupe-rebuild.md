@@ -415,7 +415,7 @@ cd <repo-root> && python3 -c "
 import sqlite3, sys; sys.dont_write_bytecode=True
 sys.path.insert(0,'dev/scripts'); import dedupe as dd
 c=sqlite3.connect(':memory:'); dd.init_db(c)
-print(dd.load_graph(c, ['api/'], exts=['.go'], cwd='~/Projects/tmi'))
+print(dd.load_graph(c, ['api/'], exts=['.go'], cwd=__import__('os').path.expanduser('~/Projects/tmi')))
 "
 ```
 Expected: prints `{'entities': <thousands>, 'edges': <thousands>}` scoped to `api/` Go files.
@@ -696,9 +696,9 @@ cd <repo-root> && python3 -c "
 import sqlite3, sys; sys.dont_write_bytecode=True
 sys.path.insert(0,'dev/scripts'); import dedupe as dd
 c=sqlite3.connect(':memory:'); dd.init_db(c)
-dd.load_graph(c, ['api/'], exts=['.go'], cwd='~/Projects/tmi')
+dd.load_graph(c, ['api/'], exts=['.go'], cwd=__import__('os').path.expanduser('~/Projects/tmi'))
 raw=dd.find_dead_candidates(c)
-removed=dd.refute_dead_by_usage(c, cwd='~/Projects/tmi')
+removed=dd.refute_dead_by_usage(c, cwd=__import__('os').path.expanduser('~/Projects/tmi'))
 print(f'raw candidates: {raw}; refuted by usage: {removed}; residual: {raw-removed}')
 "
 ```

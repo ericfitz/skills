@@ -70,10 +70,16 @@ def _scenarios(plan: dict) -> list[dict]:
 
 def _executed_note(plan: dict, sentence: str, scope: str = "") -> str:
     """The generator executed nothing; results and restore records, when present, come from the executing agent."""
-    if any(s["result"] is not None or s["restore_state"] is not None for s in _scenarios(plan)):
+    scenarios = _scenarios(plan)
+    if any(s["result"] is not None for s in scenarios):
         return (
             f"{sentence} The generator executed nothing; the results shown were recorded by the executing agent "
             "in the plan."
+        )
+    if any(s["restore_state"] is not None for s in scenarios):
+        return (
+            f"{sentence} The generator executed nothing; the restore records shown were recorded by the "
+            "executing agent in the plan, and no results are recorded yet."
         )
     return f"{sentence} Nothing was executed{scope}."
 
@@ -106,7 +112,8 @@ def _banner(plan: dict) -> str:
         verb = "has" if pending == 1 else "have"
         items.append(
             f"{plural(pending, 'scenario')} {verb} a restore record but no result: a fault may still be active; "
-            "restore and verify before anything else."
+            "restore and verify before anything else. If the fault was never injected, nothing needs restoring: "
+            "set restore_state back to null, or run the scenario and record its result."
         )
     limited = sum(1 for s in scenarios if s["limited"])
     if limited:
@@ -315,7 +322,15 @@ def _exposure(sc: dict, names: dict[str, str]) -> str:
 
 def _baseline(sc: dict) -> str:
     note = sc["journey_baseline"]["note"]
-    return f'<p class="journey-baseline">{e(note)}</p>' if note is not None else ""
+    if note is None:
+        return ""
+    text = note
+    if sc["exposure_basis"] == "not_analyzed":
+        text += (
+            " The dependency is not in the exposure analysis, so no journeys are listed although it ranks as "
+            "possibly exposed to every journey; run the journeys you judge relevant."
+        )
+    return f'<p class="journey-baseline">{e(text)}</p>'
 
 
 def _restore(sc: dict) -> str:

@@ -2,7 +2,7 @@
 
 **Date:** 2026-05-14
 **Status:** Draft for review
-**Author:** efitz (with Claude)
+**Author:** the repository owner (with Claude)
 
 ## Summary
 
@@ -132,7 +132,7 @@ The leftover `commands/` dir at the repo root is removed once `localization-back
   "name": "<plugin-name>",
   "version": "1.0.0",
   "description": "<from existing SKILL.md frontmatter>",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 
@@ -146,8 +146,8 @@ At `<repo-root>/.claude-plugin/marketplace.json`:
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "efitz-skills",
-  "description": "efitz's personal Claude Code skills, commands, and tools",
-  "owner": { "name": "efitz" },
+  "description": "the owner's personal Claude Code skills, commands, and tools",
+  "owner": { "name": "<author>" },
   "plugins": [
     { "name": "bump",                          "description": "...", "source": "./bump",                          "category": "development" },
     { "name": "dedupe",                        "description": "...", "source": "./dedupe",                        "category": "development" },

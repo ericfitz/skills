@@ -519,7 +519,7 @@ Run:
 cd <repo-root> && python3 -c "
 import sys; sys.dont_write_bytecode=True
 sys.path.insert(0,'dev/scripts'); import sem_annotate as sa
-w = sa.scan(['auth/provider.go'], cwd='~/Projects/tmi')
+w = sa.scan(['auth/provider.go'], cwd=__import__('os').path.expanduser('~/Projects/tmi'))
 print(len(w), 'entities need descriptions')
 for x in w[:3]: print(x['status'], x['name'], x['blame_sha'][:7])
 "
@@ -889,7 +889,7 @@ cd <repo-root>
 # Hand-build a tiny updates file from the first scanned entity and apply it to the copy dir:
 python3 -c "
 import sys,json; sys.dont_write_bytecode=True; sys.path.insert(0,'dev/scripts'); import sem_annotate as sa
-w = sa.scan(['auth/provider.go'], cwd='~/Projects/tmi')[:1]
+w = sa.scan(['auth/provider.go'], cwd=__import__('os').path.expanduser('~/Projects/tmi'))[:1]
 u=[{'file':'provider.go','start_line':x['start_line'],'sha':x['blame_sha'][:7],'desc':'TEST marker'} for x in w]
 print(sa.write(u, cwd='/tmp'))
 "

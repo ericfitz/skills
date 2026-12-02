@@ -3463,7 +3463,7 @@ Expected: FAIL on `test_every_plugin_is_registered_in_the_marketplace` (profile 
   "name": "profile",
   "version": "1.0.0",
   "description": "Project discovery toolkit: identify what a codebase is built with (stack), what its documentation says it must do (docs), how it deploys and what it depends on (topology), and what workflows its users actually perform (journeys). Read-only; emits versioned JSON contracts for downstream consumers.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 

@@ -259,6 +259,13 @@ def test_a_scenario_with_exposed_journeys_keeps_the_journey_baseline():
     assert all(s["journey_baseline"]["skipped"] for s in unlinked)  # exposure_basis not_analyzed
 
 
+def test_restore_method_is_said_to_be_an_injection_method_class():
+    text = {s["id"]: s["instruction"] for s in plan()["run_protocol"]}
+    assert "class of one of the scenario's injection_methods" in text["baseline"]
+    desc = load_schema()["properties"]["scenarios"]["items"]["properties"]["restore_state"]["description"]
+    assert "class of one of the scenario's injection_methods" in desc
+
+
 def test_restore_state_is_null_when_generated():
     assert all(s["restore_state"] is None for s in plan()["scenarios"])
 

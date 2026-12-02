@@ -73,7 +73,7 @@ dev/requirements.json             # exemplar: single hard tool
 
 The checker auto-detects which of two layouts it is running in:
 
-- **Source repo** (`~/Projects/skills`): declarations at `<root>/*/requirements.json`, flat,
+- **Source repo** (a checkout of this repository): declarations at `<root>/*/requirements.json`, flat,
   one per plugin directory.
 - **Installed cache**: `${CLAUDE_PLUGIN_ROOT}` is
   `~/.claude/plugins/cache/efitz-skills/env/<version>/`, so siblings are at

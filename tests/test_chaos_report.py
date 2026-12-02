@@ -1083,3 +1083,27 @@ def test_the_ordering_rule_is_stated_even_with_no_scenarios():
     rule = load_schema()["properties"]["scenarios"]["description"]
     text = doc_of(generated([])).section("scenarios").text
     assert " ".join(rule.split()) in " ".join(text.split())
+
+
+def test_a_restore_only_plan_does_not_claim_results_were_recorded(plan):
+    plan["scenarios"][0]["restore_state"] = {"method": "stop_service", "return_to_baseline": "x"}
+    banner = doc_of(plan).banner
+    assert "the results shown were recorded" not in banner
+    assert "the restore records shown were recorded by the executing agent" in banner
+    assert "no results are recorded yet" in banner
+
+
+def test_the_pending_restore_warning_says_how_to_reset_when_nothing_was_injected(plan):
+    plan["scenarios"][0]["restore_state"] = {"method": "stop_service", "return_to_baseline": "x"}
+    assert "If the fault was never injected, nothing needs restoring: set restore_state back to null" in (
+        doc_of(plan).banner
+    )
+
+
+def test_a_not_analyzed_scenario_with_a_skipped_baseline_explains_why_no_journeys_are_listed(plan):
+    found = rows(doc_of(plan))
+    for sc in plan["scenarios"]:
+        text = found[sc["id"]].text
+        mentioned = "ranks as possibly exposed to every journey" in text
+        assert mentioned == (sc["exposure_basis"] == "not_analyzed" and sc["journey_baseline"]["skipped"])
+    assert any(sc["exposure_basis"] == "not_analyzed" and sc["journey_baseline"]["skipped"] for sc in plan["scenarios"])

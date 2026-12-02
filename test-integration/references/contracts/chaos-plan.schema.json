@@ -785,7 +785,7 @@
               }
             },
             "additionalProperties": false,
-            "description": "null when generated; filled in place by the executing agent during the baseline step, before the fault is injected: the injection method chosen and how to return to baseline after the fault (the value, definition or state the method changes, or where that is recorded). Never a credential or secret value."
+            "description": "null when generated; filled in place by the executing agent during the baseline step, before the fault is injected: the injection method chosen (method is the class of one of the scenario's injection_methods) and how to return to baseline after the fault (the value, definition or state the method changes, or where that is recorded). Never a credential or secret value."
           },
           "result": {
             "type": [

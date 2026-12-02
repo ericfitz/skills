@@ -24,7 +24,8 @@ RUN_PROTOCOL: list[dict] = [
             "says, and confirm only that the signals are quiet. If a journey fails or a signal is not quiet, "
             "do not inject; tell the user. Then choose the injection method (for a scenario whose "
             "no_injection_method is true, the method the user confirms under step 3) and fill in the "
-            "scenario's restore_state: the method, and how to return to this baseline after the fault (the "
+            "scenario's restore_state: the method (the class of one of the scenario's injection_methods), and "
+            "how to return to this baseline after the fault (the "
             "value, definition or state the method changes, or where that is recorded; never a credential or "
             "secret value). Do not inject until restore_state is filled in."
         ),

@@ -61,7 +61,9 @@ def _plan_from_before_the_change(tmp_path):
 
 def test_a_plan_from_before_the_contract_change_fails_check_by_name(tmp_path):
     proc = run("check", _plan_from_before_the_change(tmp_path))
-    assert proc.returncode == 1 and "missing required property 'journey_baseline'" in proc.stdout
+    assert proc.returncode == 1
+    for name in ("journey_baseline", "restore_state", "finding"):
+        assert f"missing required property '{name}'" in proc.stdout, name
 
 
 def generate(paths: dict, out: Path | None, *extra) -> subprocess.CompletedProcess:

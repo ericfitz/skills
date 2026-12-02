@@ -3060,7 +3060,7 @@ Expected: FAIL — `test_plugin_manifest_is_semver_and_named_for_its_directory` 
   "name": "dependency-model",
   "version": "0.1.0",
   "description": "Dependency discovery toolkit: enumerate what a system depends on across six categories — packages (package), out-of-project services (service), configuration (config), secrets and permissions (security), OS and cloud resources (platform), and network paths (network) — each with the timeout, retry, fallback, and health-check declarations that bear on how it fails. Static and read-only; nothing is executed, resolved, or probed. Emits one versioned JSON contract for downstream consumers.",
-  "author": { "name": "efitz" }
+  "author": { "name": "<author>" }
 }
 ```
 
