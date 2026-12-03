@@ -461,3 +461,21 @@ def test_resolve_refuses_a_run_dir_inside_the_synthesis_target(repo, inputs, tmp
     assert cli(args_for(snapshot, inputs, repo / "run")) == 2
     assert "inside the scan root" in json.loads(capsys.readouterr().err)["error"]
     assert listing(repo) == before
+
+
+def test_resolve_anchors_a_relative_target_at_the_synthesis_file_not_the_cwd(
+    repo, inputs, tmp_path, capsys, monkeypatch
+):
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    synthesis_path = inputs[0]
+    doc = json.loads(synthesis_path.read_text(encoding="utf-8"))
+    doc["target"] = os.path.relpath(repo, synthesis_path.parent)  # relative, and not what the cwd would give
+    synthesis_path.write_text(json.dumps(doc), encoding="utf-8")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    before = listing(repo)
+    assert cli(args_for(snapshot, inputs, repo / "run")) == 2
+    assert "inside the scan root" in json.loads(capsys.readouterr().err)["error"]
+    assert listing(repo) == before

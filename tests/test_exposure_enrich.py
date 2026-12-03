@@ -444,3 +444,23 @@ def test_enrich_refuses_a_hard_link_to_the_enriched_name_pointing_at_an_input(tm
     before = exposure.read_bytes()
     assert "would be overwritten" in fails(capsys, ["enrich", str(exposure), str(synthesis)])
     assert exposure.read_bytes() == before
+
+
+def test_enrich_anchors_a_relative_target_at_the_synthesis_file_not_the_cwd(tmp_path, paths, capsys, monkeypatch):
+    root = tmp_path / "scan"
+    root.mkdir()
+    exposure, synthesis = retarget(paths, root)
+    inside = root / "run"
+    inside.mkdir()
+    moved = inside / "synthesis.json"
+    doc = load(synthesis)
+    doc["target"] = ".."  # the scan root, relative to the synthesis file
+    moved.write_text(json.dumps(doc), encoding="utf-8")
+    exposure_doc = load(exposure)
+    exposure_doc["target"] = ".."
+    exposure.write_text(json.dumps(exposure_doc), encoding="utf-8")
+    elsewhere = tmp_path / "elsewhere" / "deeper"  # its parent does not contain the scan root
+    elsewhere.mkdir(parents=True)
+    monkeypatch.chdir(elsewhere)
+    assert "inside the scan root" in fails(capsys, ["enrich", str(exposure), str(moved)])
+    assert not (inside / ENRICHED).exists()

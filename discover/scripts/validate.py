@@ -4,7 +4,9 @@
 Usage: validate.py <contract-name> <file.json>
   <contract-name> is a schema basename under references/contracts/, e.g.
   `discovery` (any discovery skill's envelope) or `synthesis`. Relative $refs
-  between the contracts are resolved. Exit 0 valid, 1 invalid, 2 usage error.
+  between the contracts are resolved. Exit 0 valid; 1 invalid, with one
+  {"errors": ["<path>: <message>", ...]} object on stderr; 2 usage or read
+  error, with one {"error": ...} object on stderr. Nothing goes to stdout.
 
 Stdlib only. The functions are also imported by tests/schema_check.py.
 """
@@ -132,25 +134,30 @@ def validate(instance, schema, path="$", base_dir=None):
     return errors
 
 
+def _fail(message):
+    json.dump({"error": message}, sys.stderr)
+    sys.stderr.write("\n")
+    return 2
+
+
 def main(argv):
     if len(argv) != 3:
-        print(__doc__.split("\n\n")[1], file=sys.stderr)
-        return 2
+        return _fail("usage: validate.py <contract-name> <file.json>")
     schema_path = CONTRACTS / f"{argv[1]}.schema.json"
     if not schema_path.is_file():
         names = sorted(p.name.removesuffix(".schema.json") for p in CONTRACTS.glob("*.schema.json"))
-        print(f"unknown contract {argv[1]!r}; choose from: {', '.join(names)}", file=sys.stderr)
-        return 2
+        return _fail(f"unknown contract {argv[1]!r}; choose from: {', '.join(names)}")
     try:
         instance = json.loads(Path(argv[2]).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        print(f"cannot read {argv[2]}: {exc}", file=sys.stderr)
-        return 2
+        return _fail(f"cannot read {argv[2]}: {exc}")
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
     errors = validate(instance, schema, base_dir=CONTRACTS)
-    for error in errors:
-        print(error)
-    return 1 if errors else 0
+    if errors:
+        json.dump({"errors": errors}, sys.stderr)
+        sys.stderr.write("\n")
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

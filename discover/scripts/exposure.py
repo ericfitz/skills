@@ -23,6 +23,8 @@ enrich EXPOSURE.json SYNTHESIS.json writes synthesis.exposure.json beside SYNTHE
 health[].conditions[].required_for[] also carries journey:<id> for every reachable link. The synthesis file itself is
 never touched; a second run gives identical bytes. The output is never written inside the scan root (the
 synthesis target, when it is a directory). A failed rerun leaves the previous synthesis.exposure.json in place.
+A relative synthesis target is read from the synthesis file's directory, never from the cwd (the contract
+calls for an absolute path, and every producer writes one).
 
 Exit codes: 0 done; 2 any failure, reported as one {"error": ...} JSON object on stderr.
 """
@@ -93,9 +95,24 @@ def _candidate(graph, node_id: str) -> dict:
     return {"node_id": node.id, "label": node.label, "location": location}
 
 
-def _scan_roots(*roots: object) -> list[Path]:
-    """The scan roots a writer must stay out of: each existing directory among `roots` (a target may be a URL)."""
-    return [r for r in (Path(str(x)) for x in roots if isinstance(x, str) and x.strip()) if r.is_dir()]
+def _scan_roots(*roots: object, base: Path | None = None) -> list[Path]:
+    """The scan roots a writer must stay out of: each existing directory among `roots` (a target may be a URL).
+
+    A relative entry is taken from `base` (the synthesis file's directory) so the answer never depends on the cwd; with
+    no `base` a relative entry is skipped, because no directory can be named for it.
+    """
+    found = []
+    for x in roots:
+        if not isinstance(x, str) or not x.strip():
+            continue
+        path = Path(x)
+        if not path.is_absolute():
+            if base is None:
+                continue
+            path = base / path
+        if path.is_dir():
+            found.append(path)
+    return found
 
 
 def _refuse_inside(written: Path, roots: list[Path], flag: str) -> None:
@@ -107,12 +124,12 @@ def _refuse_inside(written: Path, roots: list[Path], flag: str) -> None:
             )
 
 
-def _check_dirs(root: Path, run_dir: Path, target: object) -> None:
+def _check_dirs(root: Path, run_dir: Path, target: object, base: Path) -> None:
     if not root.is_dir():
         raise ExposureError(f"--root {root} is not a directory")
     if run_dir.exists() and not run_dir.is_dir():
         raise ExposureError(f"--run-dir {run_dir} exists and is not a directory")
-    roots = _scan_roots(str(root), target)
+    roots = _scan_roots(str(root.resolve()), base=base) + _scan_roots(target, base=base)
     for written in (run_dir, run_dir / "graphify-out", run_dir / "graph.calls.json", run_dir / RESOLUTION_FILE):
         _refuse_inside(written, roots, "--run-dir output")
 
@@ -120,7 +137,7 @@ def _check_dirs(root: Path, run_dir: Path, target: object) -> None:
 def resolve(args, build, version) -> int:
     root, run_dir = Path(args.root), Path(args.run_dir)
     synthesis = _synthesis(Path(args.synthesis))
-    _check_dirs(root, run_dir, synthesis["target"])
+    _check_dirs(root, run_dir, synthesis["target"], Path(args.synthesis).parent)
     out = run_dir / RESOLUTION_FILE
     if out.exists() and not args.force:
         raise ExposureError(f"{out} already exists and may hold edits; pass --force to replace it")
@@ -239,7 +256,7 @@ def enrich_synthesis(args) -> int:
             raise ExposureError(f"{out} is the {label} file; it would be overwritten")
     exposure_doc = read_json(exposure_path)
     synthesis_doc = _synthesis(synthesis_path)
-    _refuse_inside(out, _scan_roots(synthesis_doc["target"]), "output")
+    _refuse_inside(out, _scan_roots(synthesis_doc["target"], base=synthesis_path.parent), "output")
     try:
         enriched = enrich(synthesis_doc, exposure_doc)
     except EnrichError as exc:
