@@ -1,9 +1,9 @@
 # Journey exposure feasibility gate (#54)
 
 Date: 2026-12-01. Plan: `docs/superpowers/plans/2026-11-30-journey-exposure.md`, Task 1.
-Tools: graphify 0.9.123, sem 0.30.1. Gate harness: `tests/exposure_gate.py`; gate inputs: `tests/fixtures/exposure/`.
-Reproduce: `uv run tests/exposure_gate.py fixture --out <f> --sem` and
-`uv run tests/exposure_gate.py run --root . --input tests/fixtures/exposure/gate_skills.json --out <f> --sem`.
+Tools: graphify 0.9.123. Gate harness: `tests/exposure_gate.py`; gate inputs: `tests/fixtures/exposure/`.
+Reproduce: `uv run tests/exposure_gate.py fixture --out <f>` and
+`uv run tests/exposure_gate.py run --root . --input tests/fixtures/exposure/gate_skills.json --out <f>`.
 
 All thresholds, labels and the fixture composition are the plan's, unchanged. Every `expect_text` in
 `gate_skills.json` matched the tree at the run commit (no line drifted after discover:resilience landed).
@@ -39,12 +39,6 @@ Run provenance: first run on the working tree at base f2c6c2d plus the then-unco
 committing, on a clean tree at a1b3103, with identical numbers (`git ls-files | wc -l` gives 423 tracked files, 181 of
 them `.py` or `.sh`; the graph is built from the working tree by `graphify update`, so graph size is not separately claimed).
 
-## sem (Step 10)
-
-sem was run with `HOME` pointed at a throwaway directory, so nothing was written to `~/.sem`.
-Disagreements between graphify's site attribution and sem's innermost function or class: fixture 0/4, this repository 0/11.
-Threshold for adoption is `disagreements / sites > 0.05` on either repository. Decision: sem is not adopted.
-
 ## Pairs that differ from their label
 
 | Repository | Journey | Dependency | Label | Call-only | Raw |
@@ -69,12 +63,11 @@ No pair came back `ambiguous` or `no_node`.
   node a function (`_run`, `execute`, `run_gh`, ...). Module-level, decorated and compose (not-code) cases appear only in
   the fixture (4 resolved sites plus one not-code site).
 - The fixture is Python only. Labels are hand-made: 12 truly reachable pairs among 110 here, 7 among 20 in the fixture.
-- sem was compared on 15 sites in total (0 of 4 on the fixture, 0 of 11 here), not on the 817-site planning pilot. No
-  `ambiguous` or `no_node` path outcome occurred in either live run, so those branches are covered by unit tests only.
+- No `ambiguous` or `no_node` path outcome occurred in either live run, so those branches are covered by unit tests only.
 
 ## Verdict
 
-PASS on both repositories; sem not adopted. Task 2 may proceed once Design Changes 1 to 4 are approved.
+PASS on both repositories. Task 2 may proceed once Design Changes 1 to 4 are approved.
 
 ## Addendum: wide fixture and call relations (#134, 2026-12-01)
 
@@ -86,7 +79,7 @@ the sets, and three candidate sets were measured on three gates. Selection rule,
 was seen (`choose` in `tests/exposure_gate.py`): a candidate must pass every threshold on all three gates; then the
 fewest false `reachable` pairs, then the most truly reachable pairs reached, then the fewest relation tokens.
 Graphify 0.9.123. Results: `docs/superpowers/decisions/data/2026-12-01-exposure-gate/` (nine `<gate>-<candidate>.json`
-files and `summary.json`), reproduced by `uv run tests/exposure_gate.py compare --out-dir <dir> --sem`.
+files and `summary.json`), reproduced by `uv run tests/exposure_gate.py compare --out-dir <dir>`.
 
 Candidates: `current` (the six relations above); `calls_only` (`calls`, `indirect_call`); `constructor` (`calls`,
 `indirect_call`, `inherits`, `method:constructor`, a `method` link followed only into `__init__`, `__new__` or
@@ -146,13 +139,6 @@ there are none. The seven truly reachable pairs under `constructor` are all `pat
 | repo | bump | go-toolchain | reachable, dynamic-import | no_path | no_path |
 
 None on the wide fixture. No false `reachable` on any gate.
-
-### sem
-
-Disagreements between graphify's site attribution and sem's innermost function or class: base 0/4, wide 1/5, repo 0/11.
-The wide disagreement is the JavaScript `constructor` site (`web/store.js:5`). The earlier decision not to adopt sem
-(disagreement above 0.05 on either repository) is not revisited here; 1 of 20 sites overall is 0.05, and the one
-disagreement is a JavaScript class-body naming difference.
 
 ### Limits that remain
 

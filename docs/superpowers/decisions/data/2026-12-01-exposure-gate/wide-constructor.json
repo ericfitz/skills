@@ -417,12 +417,6 @@
  ],
  "repo": "repo",
  "seconds_per_query": 0.1228,
- "sem": {
-  "disagreements": 1,
-  "measured": true,
-  "sites": 5
- },
- "sem_status": "measured",
  "sites": [
   5,
   5

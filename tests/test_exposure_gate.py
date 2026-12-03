@@ -1,9 +1,7 @@
 # tests/test_exposure_gate.py
 import json
-import os
 import shutil
 import sys
-import types
 from pathlib import Path
 
 import pytest
@@ -14,7 +12,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scrip
 
 from exposure_fixture import (
     FIXTURE_FILES,
-    RECORDED_GRAPH,
     WIDE_FILES,
     bfs_runner,
     fake_build,
@@ -29,17 +26,14 @@ from exposure_gate import (
     GateInputError,
     _check,
     _contains,
-    _summary,
     check_expect_text,
     choose,
     main,
     measure,
-    sem_site_disagreements,
-    sem_status,
     validate_gate,
     verdict,
 )
-from exposurelib.codegraph import CALL_RELATIONS, build_graph, load_graph
+from exposurelib.codegraph import CALL_RELATIONS, build_graph
 from exposurelib.pathquery import graphify_path
 from repobuilder import build_repo
 
@@ -119,47 +113,6 @@ def test_check_expect_text_covers_journey_evidence_and_sites(repo):
     assert check_expect_text(repo, gate) == ["app/cache.py:999 does not contain redis"]
 
 
-def _sem_run(entities):
-    def run(argv, **kwargs):
-        assert argv[:3] == ["sem", "graph", "--json"]
-        return type("R", (), {"returncode": 0, "stdout": json.dumps({"entities": entities}), "stderr": ""})()
-
-    return run
-
-
-def _entity(name, file, start, end, kind="function"):
-    return {"name": name, "entityType": kind, "filePath": file, "startLine": start, "endLine": end}
-
-
-def test_sem_module_level_site_agrees_with_the_file_node(repo):
-    graph = load_graph(RECORDED_GRAPH)
-    site = f"app/metrics.py:{line_of('app/metrics.py', 'StatsClient')}"
-    run = _sem_run([_entity("incr", "app/metrics.py", 6, 7)])
-    assert sem_site_disagreements(repo, graph, [site], run=run) == {"measured": True, "sites": 1, "disagreements": 0}
-
-
-def test_sem_different_enclosing_name_is_a_disagreement(repo):
-    graph = load_graph(RECORDED_GRAPH)
-    site = f"app/db.py:{line_of('app/db.py', 'psycopg.connect')}"
-    run = _sem_run([_entity("other", "app/db.py", 5, 8)])
-    assert sem_site_disagreements(repo, graph, [site], run=run) == {"measured": True, "sites": 1, "disagreements": 1}
-
-
-def test_sem_same_name_agrees_and_not_code_sites_are_skipped(repo):
-    graph = load_graph(RECORDED_GRAPH)
-    sites = [f"app/db.py:{line_of('app/db.py', 'psycopg.connect')}", "docker-compose.yml:3"]
-    run = _sem_run([_entity("connect", "app/db.py", 6, 7)])
-    assert sem_site_disagreements(repo, graph, sites, run=run) == {"measured": True, "sites": 1, "disagreements": 0}
-
-
-def test_sem_absent_is_not_measured(repo):
-    def run(*a, **k):
-        raise FileNotFoundError("sem")
-
-    graph = load_graph(RECORDED_GRAPH)
-    assert sem_site_disagreements(repo, graph, ["app/db.py:7"], run=run)["measured"] is False
-
-
 @pytest.mark.skipif(shutil.which("graphify") is None, reason="graphify not installed")
 def test_live_graphify_agrees_with_bfs_runner_on_the_fixture(repo, tmp_path):
     live = measure(repo, fixture_gate(), tmp_path / "live", build=build_graph, runner=graphify_path)
@@ -200,31 +153,6 @@ def test_expect_text_is_matched_on_word_boundaries(tmp_path):
     _check(tmp_path, "m.py:1", "def main", offenders)  # "def main_loop" is not "def main"
     _check(tmp_path, "m.py:2", "subprocess.", offenders)  # a needle ending in punctuation still matches
     assert offenders == ["m.py:1 does not contain def main"]
-
-
-def test_sem_runs_with_a_throwaway_home(repo):
-    seen = {}
-
-    def run(argv, **kwargs):
-        seen.update(kwargs["env"])
-        return types.SimpleNamespace(returncode=0, stdout='{"entities": []}')
-
-    sem_site_disagreements(repo, load_graph(RECORDED_GRAPH), [], run=run)
-    assert seen["HOME"] != os.environ["HOME"] and not Path(seen["HOME"]).exists()
-
-
-def test_sem_status_tells_the_four_cases_apart():
-    unmeasured = {"measured": False, "sites": 0, "disagreements": 0}
-    assert sem_status(False, True, unmeasured) == "not_requested"
-    assert sem_status(True, False, unmeasured) == "not_installed"
-    assert sem_status(True, True, {**unmeasured, "error": "sem exit 3"}) == "failed"
-    assert sem_status(True, True, {"measured": True, "sites": 4, "disagreements": 0}) == "measured"
-
-
-def test_summary_names_the_sem_status(repo, tmp_path):
-    r = measure(repo, fixture_gate(), tmp_path / "work", build=fake_build, runner=bfs_runner)
-    r["sem_status"] = "not_installed"
-    assert any(line.startswith("sem not_installed") for line in _summary(r, verdict(r)))
 
 
 def _drop(path, key):
@@ -292,40 +220,6 @@ def test_validate_gate_rejects_non_objects():
 
 def test_validate_gate_accepts_the_fixture_gate():
     validate_gate(fixture_gate())
-
-
-def _wired(monkeypatch, repo, which, sem_result):
-    import exposure_gate
-
-    monkeypatch.setattr(
-        exposure_gate,
-        "measure",
-        lambda root, gate, work: measure(root, gate, work, build=fake_build, runner=bfs_runner),
-    )
-    monkeypatch.setattr(exposure_gate.shutil, "which", lambda name: which)
-    monkeypatch.setattr(exposure_gate, "sem_site_disagreements", lambda *a, **k: sem_result)
-    return exposure_gate
-
-
-@pytest.mark.parametrize(
-    ("with_sem", "which", "sem_result", "status"),
-    [
-        (False, "/bin/sem", None, "not_requested"),
-        (True, None, None, "not_installed"),
-        (True, "/bin/sem", {"measured": False, "sites": 0, "disagreements": 0, "error": "sem exit 3"}, "failed"),
-        (True, "/bin/sem", {"measured": True, "sites": 4, "disagreements": 0}, "measured"),
-    ],
-)
-def test_run_gate_stores_and_prints_the_sem_status(
-    monkeypatch, repo, tmp_path, capsys, with_sem, which, sem_result, status
-):
-    gate_mod = _wired(monkeypatch, repo, which, sem_result)
-    out = tmp_path / "result.json"
-    assert gate_mod._run_gate(repo, fixture_gate(), out, with_sem) == 0
-    assert json.loads(out.read_text(encoding="utf-8"))["sem_status"] == status
-    assert f"sem {status} " in capsys.readouterr().out
-    if status == "failed":
-        assert "sem exit 3" in json.loads(out.read_text(encoding="utf-8"))["sem"]["error"]
 
 
 def _wide(tmp_path, name):

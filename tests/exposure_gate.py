@@ -2,18 +2,15 @@
 
 CLI:
     exposure_gate.py record [--set base|wide]
-    exposure_gate.py run --root R --input GATE.json --out RESULT.json [--sem]
-    exposure_gate.py fixture --out RESULT.json [--set base|wide] [--sem]
-    exposure_gate.py compare --out-dir DIR [--sem]
+    exposure_gate.py run --root R --input GATE.json --out RESULT.json
+    exposure_gate.py fixture --out RESULT.json [--set base|wide]
+    exposure_gate.py compare --out-dir DIR
 Exit 0 PASS, 1 FAIL, 2 error. compare exits 0 when a candidate relation set passes every gate, 1 when none does.
 """
 
 import argparse
 import json
-import os
 import re
-import shutil
-import subprocess
 import sys
 import tempfile
 import time
@@ -341,56 +338,7 @@ def measure(
         "raw": block("raw"),
         "seconds_per_query": round(spent / queries, 4) if queries else 0.0,
         "pairs": pairs,
-        "sem": {"measured": False},
     }
-
-
-def _innermost(entities: list[dict], file: str, line: int) -> dict | None:
-    inside = [
-        e
-        for e in entities
-        if e.get("filePath") == file
-        and e.get("entityType") in ("function", "class")
-        and e["startLine"] <= line <= e["endLine"]
-    ]
-    return min(inside, key=lambda e: e["endLine"] - e["startLine"]) if inside else None
-
-
-def sem_site_disagreements(root: Path, graph: CodeGraph, sites: list[str], run=subprocess.run) -> dict:
-    """Compare graphify's site attribution with sem's innermost function or class containing the line."""
-    with tempfile.TemporaryDirectory() as home:  # sem writes telemetry under $HOME/.sem; contain it
-        env = {**os.environ, "HOME": home}
-        try:
-            proc = run(["sem", "graph", "--json", str(root)], capture_output=True, text=True, env=env)
-        except FileNotFoundError:
-            return {"measured": False, "sites": 0, "disagreements": 0}
-    if proc.returncode != 0:
-        return {"measured": False, "sites": 0, "disagreements": 0, "error": f"sem exit {proc.returncode}"}
-    entities = json.loads(proc.stdout)["entities"]
-    total = bad = 0
-    for site in sites:
-        res = graph.site_node(site)
-        if res.node_id is None:
-            continue  # not code, malformed or unknown: graphify made no attribution to compare
-        match = _SITE.match(site)
-        file, line = match["file"], int(match["line"])
-        node = graph.nodes[res.node_id]
-        entity = _innermost(entities, file, line)
-        total += 1
-        if node.function_like:
-            agree = entity is not None and node.file == file and _bare(node.label) == entity["name"].rsplit(".", 1)[-1]
-        else:
-            agree = entity is None
-        bad += not agree
-    return {"measured": True, "sites": total, "disagreements": bad}
-
-
-def sem_status(requested: bool, installed: bool, sem: dict) -> str:
-    if not requested:
-        return "not_requested"
-    if not installed:
-        return "not_installed"
-    return "measured" if sem.get("measured") else "failed"
 
 
 def _summary(result: dict, v: dict) -> list[str]:
@@ -403,28 +351,16 @@ def _summary(result: dict, v: dict) -> list[str]:
         f"threshold_3 static_recall {c['static_recall']} (>= 0.90): {'ok' if v['threshold_3'] else 'FAIL'}",
         f"threshold_4 false_reachable {c['false_reachable']} (<= 0.05): {'ok' if v['threshold_4'] else 'FAIL'}",
         f"threshold_5 overall_recall {c['overall_recall']} (>= 0.60): {'ok' if v['threshold_5'] else 'FAIL'}",
-        f"sem {result['sem_status']} {result['sem']}",
         "PASS" if v["pass"] else "FAIL",
     ]
     return lines
 
 
-def _gate_sem(root: Path, gate: dict, work: Path, result: dict) -> None:
-    if shutil.which("sem") is None:
-        return
-    graph = load_graph(work / "graphify-out" / "graph.json")  # the full graph, as production resolves
-    sites = [s["site"] for dep in gate["dependencies"] for s in dep["sites"]]
-    result["sem"] = sem_site_disagreements(root, graph, sites)
-
-
-def _run_gate(root: Path, gate: dict, out: Path, with_sem: bool) -> int:
+def _run_gate(root: Path, gate: dict, out: Path) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         result = measure(root, gate, work)
         result["repo"] = root.name
-        if with_sem:
-            _gate_sem(root, gate, work, result)
-        result["sem_status"] = sem_status(with_sem, shutil.which("sem") is not None, result["sem"])
     v = verdict(result)
     result["verdict"] = v
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -484,7 +420,7 @@ def _gate_inputs(tmp: Path) -> dict[str, tuple[Path, dict]]:
     return inputs
 
 
-def compare(out_dir: Path, with_sem: bool = False) -> int:
+def compare(out_dir: Path) -> int:
     """Measure every candidate relation set on every gate, keep the nine results and summary.json."""
     results: dict[str, dict[str, dict]] = {name: {} for name in CANDIDATES}
     with tempfile.TemporaryDirectory() as tmp:
@@ -495,9 +431,6 @@ def compare(out_dir: Path, with_sem: bool = False) -> int:
                 work = Path(tmp) / gate_name / name
                 result = measure(root, gate, work, relations=relations)
                 result["repo"] = REPO_LABEL if gate_name == "repo" else root.name  # never the checkout's name
-                if with_sem:
-                    _gate_sem(root, gate, work, result)
-                result["sem_status"] = sem_status(with_sem, shutil.which("sem") is not None, result["sem"])
                 result["verdict"] = verdict(result)
                 results[name][gate_name] = result
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -529,23 +462,20 @@ def main(argv: list[str]) -> int:
     rec_p.add_argument("--set", dest="which", choices=("base", "wide"), default="base")
     cmp_p = sub.add_parser("compare")
     cmp_p.add_argument("--out-dir", required=True, type=Path)
-    cmp_p.add_argument("--sem", action="store_true")
     run_p = sub.add_parser("run")
     run_p.add_argument("--root", required=True, type=Path)
     run_p.add_argument("--input", required=True, type=Path)
     run_p.add_argument("--out", required=True, type=Path)
-    run_p.add_argument("--sem", action="store_true")
     fix_p = sub.add_parser("fixture")
     fix_p.add_argument("--out", required=True, type=Path)
     fix_p.add_argument("--set", dest="which", choices=("base", "wide"), default="base")
-    fix_p.add_argument("--sem", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.cmd == "record":
             print(record(which=args.which))
             return 0
         if args.cmd == "compare":
-            return compare(args.out_dir, args.sem)
+            return compare(args.out_dir)
         if args.cmd == "run":
             gate = json.loads(args.input.read_text(encoding="utf-8"))
             validate_gate(gate)
@@ -553,7 +483,7 @@ def main(argv: list[str]) -> int:
             if stale:
                 print(json.dumps({"error": "stale gate input", "offenders": stale}), file=sys.stderr)
                 return 2
-            return _run_gate(args.root.resolve(), gate, args.out, args.sem)
+            return _run_gate(args.root.resolve(), gate, args.out)
         from exposure_fixture import FIXTURE_FILES, WIDE_FILES, fixture_gate, wide_gate
         from repobuilder import build_repo
 
@@ -562,7 +492,7 @@ def main(argv: list[str]) -> int:
             repo = build_repo(Path(tmp) / "repo", files)
             gate = make_gate()
             validate_gate(gate)
-            return _run_gate(repo, gate, args.out, args.sem)
+            return _run_gate(repo, gate, args.out)
     except (GraphBuildError, PathQueryError, GateInputError, OSError, ValueError, KeyError) as exc:
         print(json.dumps({"error": f"{type(exc).__name__}: {exc}"}), file=sys.stderr)
         return 2

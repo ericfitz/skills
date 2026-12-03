@@ -1056,12 +1056,6 @@
  ],
  "repo": "skills",
  "seconds_per_query": 0.2092,
- "sem": {
-  "disagreements": 0,
-  "measured": true,
-  "sites": 11
- },
- "sem_status": "measured",
  "sites": [
   11,
   11
