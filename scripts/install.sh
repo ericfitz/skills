@@ -10,7 +10,7 @@
 #
 # A codex install also removes the user-level SessionStart entry that earlier
 # versions of this installer (the codex-hook target and --codex-session-hook
-# flag, both retired) wrote into ~/.codex/hooks.json. Codex 0.131+ (verified on
+# flag, both retired) wrote into ~/.codex/hooks.json. Codex 0.149+ (verified on
 # 0.172.0) runs the issues plugin's own SessionStart hook once you trust it in Codex ("Review
 # hooks"); see #122. No other part of ~/.codex/hooks.json is modified.
 #
@@ -128,7 +128,7 @@ sys.exit(0 if '$name@$MARKETPLACE_NAME' in ids else 1)
 }
 
 # Remove the user-level SessionStart entry earlier installer versions wrote
-# into ~/.codex/hooks.json. Codex 0.131+ (verified on 0.172.0) runs the issues
+# into ~/.codex/hooks.json. Codex 0.149+ (verified on 0.172.0) runs the issues
 # plugin's own SessionStart hook once trusted (#122), so the entry is redundant. Removes
 # every SessionStart handler whose command contains both refresh_gh_projects.py
 # and /.codex/plugins/cache/estack/ or /.codex/plugins/cache/efitz-skills/ (every form the installer ever wrote,

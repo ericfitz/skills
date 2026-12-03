@@ -64,7 +64,7 @@ lands in a dead or different process; re-firing every cycle; slowing every promp
 - Second run, overlap and leftovers follow the Claude adapter: a newer arm, cancel or end
   silences an older sleeper; state directories older than 7 days are pruned.
 
-## Amendments (2026-11-30, during implementation; not yet reviewed by Eric)
+## Amendments (2026-11-30, during implementation; ratified by Eric 2026-12-03)
 
 These changed the approved design above after review findings and orchestrator rulings. The
 approved text is left as written; where it differs, this section governs.
@@ -84,7 +84,9 @@ approved text is left as written; where it differs, this section governs.
    `2026-11-30-codex-plugin-hooks-design.md`.
 5. **Version floor.** The Docs bullet's "Codex 0.131+" is wrong for delivery: plugin hooks need
    0.131 but `codex queue` first shipped in `rust-v0.149.0`, so the trigger needs Codex 0.149+.
-   Delivery is verified on 0.172.0.
+   Delivery is verified on 0.172.0. Human decision (Eric, 2026-12-03, option B): 0.149+ is the
+   single Codex floor for the whole plugin set, not only the trigger; the README and installer
+   comments say 0.149+.
 6. **SessionEnd timeout.** The Codex `end` handler (and the Claude one) use `"timeout": 3`:
    Codex caps SessionEnd hook timeouts at 3 s and warns on any higher value.
 7. **Delivery race.** If the `delivered` write fails (the state directory was removed by `end`),
