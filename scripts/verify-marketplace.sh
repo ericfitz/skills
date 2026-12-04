@@ -45,7 +45,7 @@ declare -a PLUGINS=(
   "test-ui:development:vrt"
   "dependencies:development:bump"
   "test-api-fuzzing:testing:analyze,api-fuzz,fp,init,report,run"
-  "discover:development:config,dependency-model,dependency-report,docs,exposure,journeys,network,package,personas,platform,project-profile,project-report,resilience,security,service,stack,synthesize,topology"
+  "discover:development:access-matrix,config,dependency-model,dependency-report,docs,exposure,journeys,network,package,personas,platform,project-profile,project-report,resilience,security,service,stack,synthesize,topology"
   "test-integration:development:chaos-plan,conventions,critique,integration-test-plan,state"
   "test-api-workflows:development:api-workflows,arazzo,init"
   "environment:development:check"

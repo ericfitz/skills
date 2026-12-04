@@ -1,0 +1,76 @@
+---
+name: access-matrix
+description: Build an access-control matrix of personas against journeys, where each cell is allowed, denied, conditional or unknown with file:line evidence from role checks, authorization middleware, policy files and documented requirements, and cells where documentation and code disagree are flagged. Read-only. Use when reviewing who can do what in a system. Emits the discover:access-matrix contract.
+---
+
+# access-matrix
+
+Build the `access-matrix` contract: one cell for every persona and every kept journey,
+each saying whether that persona may perform that journey, with evidence.
+
+This phase records what the code and documents show. It does not decide who should have
+access.
+
+Reference: `${CLAUDE_PLUGIN_ROOT}/references/access-sources.md`
+Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/access-matrix.schema.json`
+Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/access-matrix.example.json`
+
+## Usage
+
+    /discover:access-matrix [path]
+
+## Input
+
+You are normally handed the `personas` and `journeys` contracts (or paths to them),
+plus the `stack` and `docs` contracts. The `docs` contract's `requirements[]` state who
+may do what in the project's own words.
+
+**Standalone invocation:** if you were not handed them, invoke `discover:stack`,
+`discover:docs`, `discover:personas` and `discover:journeys`, in that order, and use
+their output.
+
+## Output location
+
+Handed a run dir, save the contract as `<run_dir>/access-matrix.json` and reply with
+the path and the summary. Otherwise emit the contract as your reply (or save it to the
+session scratchpad when it is large). Never write into the target repo.
+
+## Procedure
+
+1. Find where authorization is decided: middleware, guards, decorators and annotations,
+   policy files, role and permission tables, gateway configuration, row-level security.
+   Where to look is in `references/access-sources.md`. Record every source you read in
+   `sources_read`.
+2. For each journey whose status is `kept`, locate the check on its entry point and the
+   roles or conditions it tests. Map those to personas through each persona's `roles[]`
+   and evidence.
+3. Collect what the documentation says about who may do what, from the `docs`
+   contract's requirements.
+4. Fill one cell for every persona and every kept journey, working cluster by cluster.
+   Trimmed journeys get no cell. Decide each cell with the table in
+   `references/access-sources.md`.
+5. Where documentation and code disagree, record both readings in `doc_code_conflict`,
+   set `access` to what the code enforces, and do not adjudicate.
+6. Save the contract and validate it:
+
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py access-matrix <file.json> --personas <personas.json> --journeys <journeys.json>
+
+   Exit 0 means valid; use `python3` in place of `uv run --script` when `uv` is
+   unavailable. Fix and re-run until it exits 0. Then reply with the summary: counts per
+   `access` value, the conflicts, and the share of cells that are `unknown`.
+
+## Rules
+
+- The absence of a check is never `allowed`. A cell is `allowed` on code evidence only
+  when the code shows the grant: a role check the persona passes, or a route
+  demonstrably registered outside the authentication middleware.
+- An inference that falls short of evidence makes the cell `unknown` and adds an
+  `assumptions[]` entry naming the persona and journey.
+- `unknown` is a result, not a failure. Never turn it into `allowed` or `denied` to
+  make the matrix look complete.
+- When documentation and code disagree, record both readings in `doc_code_conflict` and
+  set `access` to what the code enforces. Do not adjudicate which is right.
+- Read-only: execute nothing and modify nothing in the target repo.
+  No endpoint is called and no policy is evaluated against a live system.
+- Never record a credential value. Record only that a credential is referenced, its
+  name, and where it is read.
