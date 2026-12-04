@@ -26,7 +26,7 @@
   ],
   "deferred": [
     { "locator": "docs/api/orders.md", "doc_type": "api_reference", "rank": 14,
-      "why_deferred": "below the 25-document read budget; generated reference with no normative language" }
+      "why_deferred": "below the 150-document read budget; generated reference with no normative language" }
   ],
   "requirements": [
     {

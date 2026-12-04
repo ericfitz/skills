@@ -84,7 +84,8 @@ found.
 
 ## Budget
 
-**Deep-read at most 25 documents. Everything below the line goes in `deferred[]` with
+**Deep-read at most 150 documents by default (`--budget N` overrides it), 25 inline when
+subagents cannot be dispatched. Everything below the line goes in `deferred[]` with
 its rank and why. Always state in your summary how many documents you read out of how
 many you found. A cap that is not reported reads as complete coverage.**
 

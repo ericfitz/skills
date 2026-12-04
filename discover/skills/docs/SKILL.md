@@ -17,7 +17,10 @@ Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/docs.example.json`
 
 ## Usage
 
-    /discover:docs [path]
+    /discover:docs [path] [--budget N]
+
+`--budget N` is the number of documents to deep-read; the default is 150. The budget
+applies only when subagents can be dispatched; otherwise see the no-subagent fallback.
 
 ## Input
 
@@ -32,7 +35,9 @@ documents, PRDs, or specifications live outside the repository, and accept "none
 
 ## Output location
 
-Emit the contract as your reply; never write it into the target repo.
+When handed a run dir, save the contract to `<run_dir>/docs.json` and reply with that
+path and the summary, not the JSON. With no run dir, create one with `mktemp -d` outside
+the target repo. Never write into the target repo.
 
 ## Procedure
 
@@ -51,36 +56,85 @@ Emit the contract as your reply; never write it into the target repo.
 
 4. **Rank** by the signals in the reference, in the order given.
 
-5. **Deep-read** down the ranking to the 25-document budget. Each document read becomes
-   a `corpus[]` entry with `read: full` or `read: skimmed` and an `authority` value.
-   Everything below the line becomes a `deferred[]` entry.
+5. **Create a work dir.** `mktemp -d` does not create parents, so make them first
+   (`<run_dir>` is the one you were handed, else a fresh `mktemp -d` outside the target
+   repo):
 
-6. **Extract requirements.** A requirement is a statement about what the system must,
-   should, or may do. Give each one an id, its `modality`, the actors it names, any
-   acceptance criteria stated alongside it, any preconditions the document states, and
-   `source_refs` pointing at the document and a heading anchor. A statement with no
-   `source_refs` does not ship.
+       mkdir -p "<run_dir>/work/docs"
+       mktemp -d "<run_dir>/work/docs/fanout-XXXXXX"
 
-7. **Record `staleness`** per requirement: the document's `last_modified`, any version
-   or release identifiers the text names, and any status the document states about
-   itself ("draft", "approved", "superseded by X").
+   Call the second command's output `<work_dir>`. Write the ranked candidate list to
+   `<work_dir>/ranked.json`: an object with three keys, `sources_available` and
+   `unavailable_sources` (the arrays from steps 1 and 2) and `documents`, the candidates
+   best first. Each document has `locator`, `doc_type`, `title`, and `last_modified`
+   (`null` when unknown), and optionally `why`, a short reason that is kept with the
+   document if it falls below the budget.
 
-8. **Extract `journey_evidence`** — narratives describing what someone does with the
-   system, with an actor and an entry-point hint where the text gives one. These are
-   evidence for a later phase, not conclusions.
+6. **Plan the batches.**
 
-9. **Extract `glossary` and `domain_invariants`** — the project's own terms, and the
-   statements that must always hold ("an order never leaves the cancelled state").
-   These are the highest-leverage output for anyone writing precise assertions later.
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/docs_fanout.py plan \
+         --ranked <work_dir>/ranked.json --work-dir <work_dir> [--budget N]
 
-10. **Record `open_questions`** — things the documentation raises but never settles.
+   Pass `--budget` only when the user gave one. The script assigns corpus ids, cuts the
+   top `N` documents into batches of 10, writes `plan.json` and one `batch-<id>.json`
+   manifest per batch, and puts everything below the line in the plan's deferred list.
+   It prints one JSON line with each batch's `batch_id`, `manifest`, and `extract`.
+   If `uv` is not installed, run the same path under `python3` — this script declares no
+   dependencies — and mention the fallback in your summary. Exit 2 means the inputs are
+   unusable: stop and report the error it printed.
 
-11. Set `coverage_confidence`: `high` when you read the normative documents and nothing
-    important was unreachable; `partial` when the budget or an unavailable source left a
-    real gap; `low` when there is essentially no documentation.
+7. **Dispatch the readers.** Start one `general-purpose` subagent per batch, at most
+   five running at once. Give each the absolute path of
+   `${CLAUDE_PLUGIN_ROOT}/references/docs-batch-reader.md` and its manifest path, and
+   tell it to follow that reference. A reader reads its documents, writes
+   `<work_dir>/extract-<id>.json`, and replies with one status line. The main session
+   does not read extract files; it records only each reader's one-line status.
 
-12. Emit the contract, then a short prose summary that states how many documents you
-    read out of how many you found, and names anything you could not reach.
+8. **Merge.**
+
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/docs_fanout.py merge \
+         --work-dir <work_dir> --out <run_dir>/docs.json --root <path>
+
+   `<path>` is the target repo; the script refuses an `--out` inside it. It builds the
+   contract and prints a one-line JSON summary (`found`, `read`, `deferred`,
+   `below_budget`, `failed_batches`, `failed_documents`, `requirements`,
+   `journey_evidence`, `glossary`, `coverage_confidence`). A batch whose extract is
+   missing or invalid is reported there and its documents land in `deferred[]`; it is a
+   gap, not a stop. Same `python3` fallback as step 6.
+
+9. **Reply** with the contract path and a short prose summary from the merge summary:
+   how many documents you read out of how many you found, which batches failed, and
+   anything you could not reach.
+
+**No-subagent fallback:** If your harness cannot dispatch subagents (no Task tool), do
+the reading yourself. This includes running as a subagent. Skip steps 5 to 8 and
+deep-read down the ranking to a 25-document budget:
+
+- Each document read becomes a `corpus[]` entry with `read: full` or `read: skimmed`
+  and an `authority` value. Each document below the line becomes a `deferred[]` entry
+  with `why_deferred: "below the 25-document inline read budget (no subagent dispatch
+  available)"`.
+- **Extract requirements.** A requirement is a statement about what the system must,
+  should, or may do. Give each one an id, its `modality`, the actors it names, any
+  acceptance criteria stated alongside it, any preconditions the document states, and
+  `source_refs` pointing at the document and a heading anchor. A statement with no
+  `source_refs` does not ship.
+- **Record `staleness`** per requirement: the document's `last_modified`, any version
+  or release identifiers the text names, and any status the document states about
+  itself ("draft", "approved", "superseded by X").
+- **Extract `journey_evidence`**: narratives describing what someone does with the
+  system, with an actor and an entry-point hint where the text gives one. Evidence for a
+  later phase, not conclusions.
+- **Extract `glossary` and `domain_invariants`**: the project's own terms, and the
+  statements that must always hold ("an order never leaves the cancelled state").
+- **Record `open_questions`**: things the documentation raises but never settles.
+- Set `coverage_confidence`: `high` when you read the normative documents and nothing
+  important was unreachable; `partial` when the budget or an unavailable source left a
+  real gap (never higher than `partial` when anything was deferred); `low` when there is
+  essentially no documentation.
+- Emit the contract per "Output location", then the summary. It states how many
+  documents you read out of how many you found, names anything you could not reach, and
+  says that the 150-document budget needs subagent dispatch.
 
 ## Rules
 

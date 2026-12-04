@@ -394,7 +394,7 @@ def test_gaps_and_unsupported_proof(bundle):
         "UNKNOWN-SENTINEL",
         "Unresolved sentinel reference",
         "Confluence space ORDERS",
-        "below the 25-document read budget",
+        "below the 150-document read budget",
         "exactly 24 hours",
         "discovery is read-only; nothing was executed",
     ]:
