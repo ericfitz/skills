@@ -4,4 +4,4 @@ Stdlib only: depgraph.py declares no dependencies so it runs under bare
 python3 as well as `uv run --script`.
 """
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"

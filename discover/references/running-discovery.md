@@ -153,7 +153,7 @@ output.
 
 ## How the six envelopes merge
 
-Each skill emits a full envelope — `contract_version`, `target`, `seeded_by`,
+Each skill emits a full envelope — `contract_version` (`1.1.0`), `target`, `seeded_by`,
 and a `categories` object — with exactly one key populated under `categories`
 (per D6 in the design spec). Merging six such envelopes into one complete
 picture is a **key union under `categories`**: take the single populated key

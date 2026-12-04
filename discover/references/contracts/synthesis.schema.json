@@ -5,7 +5,7 @@
   "type": "object",
   "required": ["contract_version", "target", "inventory", "graph", "health", "assumptions"],
   "properties": {
-    "contract_version": { "type": "string" },
+    "contract_version": { "type": "string", "description": "1.1.0 for documents written now. 1.1.0 added the optional inventory.provenance; a 1.0.0 document lacks it and stays valid." },
     "target": {
       "type": "string",
       "description": "Absolute path of the repository this was synthesized from."

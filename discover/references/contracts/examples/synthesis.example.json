@@ -1,5 +1,5 @@
 {
-  "contract_version": "1.0.0",
+  "contract_version": "1.1.0",
   "target": "/abs/path/to/repo",
   "components": [
     { "id": "component:api", "name": "api", "role": "HTTP API server", "evidence": ["cmd/api/main.go:1"] }

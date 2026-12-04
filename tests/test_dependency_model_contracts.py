@@ -133,10 +133,10 @@ class TestExamplesValidate(unittest.TestCase):
                     self.assertTrue(dep["evidence"])
                     self.assertTrue(dep["id"].startswith(f"{category}:"))
 
-    def test_every_example_declares_contract_version_1_0_0(self):
+    def test_every_example_declares_contract_version_1_1_0(self):
         for category in CATEGORIES:
             with self.subTest(category=category):
-                self.assertEqual(load(EXAMPLES / f"{category}.example.json")["contract_version"], "1.0.0")
+                self.assertEqual(load(EXAMPLES / f"{category}.example.json")["contract_version"], "1.1.0")
 
     def test_each_example_carries_at_least_one_null_resilience_fact(self):
         """The brief requires this; nothing pinned it before now."""
@@ -489,7 +489,7 @@ class TestSynthesisContract(unittest.TestCase):
         self.assertIn("component", node["properties"]["category"]["enum"])
         self.assertNotIn("component", schema["properties"]["inventory"]["properties"]["categories"]["properties"])
         instance = load(EXAMPLES / "synthesis.example.json")
-        self.assertEqual(instance["contract_version"], "1.0.0")
+        self.assertEqual(instance["contract_version"], "1.1.0")
         component_ids = {c["id"] for c in instance["components"]}
         self.assertTrue(component_ids)
         self.assertTrue(all(i.startswith("component:") for i in component_ids))

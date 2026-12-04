@@ -58,7 +58,7 @@ class TestBuildScan(unittest.TestCase):
                     "unsafe_links",
                 ],
             )
-            self.assertEqual(scan["scan_version"], "1.3.0")
+            self.assertEqual(scan["scan_version"], "1.4.0")
             self.assertEqual(scan["target"], str(Path(root).resolve()))
 
     def test_every_findings_key_is_present_even_when_empty(self):
@@ -117,7 +117,7 @@ class TestCli(unittest.TestCase):
                 [sys.executable, str(SCRIPT), str(root)], capture_output=True, text=True, timeout=60, check=False
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertEqual(json.loads(proc.stdout)["scan_version"], "1.3.0")
+            self.assertEqual(json.loads(proc.stdout)["scan_version"], "1.4.0")
 
     def test_indent_zero_emits_compact_json(self):
         with tempfile.TemporaryDirectory() as tmp:

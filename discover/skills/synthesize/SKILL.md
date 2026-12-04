@@ -160,7 +160,7 @@ each skill by name and take its envelope.
    unchanged from the merged inventory. A `failed` category stays `failed` — never flattened to an
    empty list, because that would assert absence where a scan merely broke.
 
-6. Emit the contract: `contract_version`, `target`, `ref` (from the
+6. Emit the contract: `contract_version` (`1.1.0`), `target`, `ref` (from the
    envelopes; omit it for a working-tree run), the `inventory`, `components`
    and `graph` from step 2 unchanged, the `health` array from steps 3-4, and
    top-level `assumptions` holding only the cross-cutting ones: those you

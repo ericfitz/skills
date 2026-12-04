@@ -222,8 +222,8 @@ class TestWorklist(unittest.TestCase):
         self.assertEqual(
             w["inputs"],
             {
-                "synthesis_contract_version": "1.0.0",
-                "scan": {"scan_version": "1.3.0", "confidence": self.scan["coverage"]["confidence"]},
+                "synthesis_contract_version": "1.1.0",
+                "scan": {"scan_version": "1.4.0", "confidence": self.scan["coverage"]["confidence"]},
                 "exposure": False,
             },
         )
