@@ -125,11 +125,11 @@ rules are committed.
 ### discover — project and dependency discovery
 
 - **access-matrix** — Build an access-control matrix of personas against journeys. Each cell is `allowed`, `denied`, `conditional` or `unknown` with `file:line` evidence from role checks, authorization middleware, policy files and documented requirements; cells where documentation and code disagree are flagged. Read-only. Emits the `access-matrix` contract.
-- **docs** — Read the documentary record (PRDs, requirements, specs, ADRs, wiki pages) and extract requirements, user-workflow evidence, domain vocabulary, and invariants.
+- **docs** — Read the documentary record (PRDs, requirements, specs, ADRs, wiki pages) and extract requirements, user-workflow evidence, domain vocabulary, and invariants. Deep-reads 150 documents by default (`--budget N` changes it), fanning the reading out to subagent batch readers; without subagents it falls back to a 25-document inline read.
 - **journeys** — Identify the key workflows users actually perform, mined from documentation, routes, CLI commands, and UI entry points, ranked by business criticality with dependency edges. Journeys reference personas, are grouped into clusters, are no longer capped, and near-duplicates are marked trimmed rather than dropped.
 - **personas** — Identify the kinds of users a system has, human (end user, admin, operator, auditor) and automation (CI pipelines, service accounts, integrations, scheduled jobs, API clients, agents), each with its use cases and `file:line` evidence. Read-only. Emits the `personas` contract.
-- **project-profile** — Shortcut: `/project-profile` (Claude Code, when no other command has that name) or `/discover:project-profile`; Codex: namespaced form only. Runs `stack`, `docs`, `journeys` and `topology`, saves the four contracts, then renders one offline HTML report with `project-report`.
-- **project-report** — Turn saved project contracts and optional explicit JSON, text or Markdown support into one offline HTML report with expandable evidence, tables and diagrams. Honors an explicit output path and requests browser opening unless `--no-open` is supplied.
+- **project-profile** — Shortcut: `/project-profile` (Claude Code, when no other command has that name) or `/discover:project-profile`; Codex: namespaced form only. Runs `stack`, `docs`, `personas`, `journeys`, `access-matrix` and `topology`, saves the six contracts, then renders one offline HTML report with `project-report`.
+- **project-report** — Turn saved project contracts (`personas.json` and `access-matrix.json` are optional) and optional explicit JSON, text or Markdown support into one offline HTML report with expandable evidence, tables and diagrams. Honors an explicit output path and requests browser opening unless `--no-open` is supplied.
 - **stack** — Identify what a codebase is built with: languages, runtimes, package managers, build commands, and monorepo layout.
 - **topology** — Determine how the system deploys and what it depends on: components, real dependencies, third-party services, configuration, startup order, and standup difficulty.
 
@@ -167,7 +167,7 @@ by key union; `synthesize` and `dependency-report` consume that merged output. R
 
 ### test-integration — integration test design
 
-- **integration-test-plan** — Orchestrates the whole workflow: discovers stack, documented requirements, deployment shape, customer journeys, test conventions, existing-test quality, and state affordances, then synthesizes a prioritized scenario plan.
+- **integration-test-plan** — Orchestrates the whole workflow: discovers stack, documented requirements, deployment shape, personas, customer journeys, test conventions, existing-test quality, and state affordances, then synthesizes a prioritized scenario plan. The confirmation gate confirms the personas and the clustered journeys.
 - **conventions** — Determine how tests are written and run: frameworks, runner commands, how integration tests are separated from unit tests, house style, and reusable fixtures.
 - **critique** — Assess existing integration tests for over-mocking, implementation-detail assertions, non-determinism, shared state, and missing failure paths; recommends keep, repair, replace, or delete for each.
 - **state** — Discover how test state can be established: writable stores, factories and builders, seed tooling, test-only endpoints, ID generation, and teardown affordances.
