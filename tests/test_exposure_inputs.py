@@ -290,3 +290,96 @@ def test_malformed_synthesis_shapes_raise_synthesis_input_error(label, mutate, n
     mutate(doc)
     with pytest.raises(SynthesisInputError, match=needle):
         dependency_sites(doc)
+
+
+def _ids(doc):
+    return [c["id"] for c in doc["candidates"]]
+
+
+def _both_sources(tmp_path, doc):
+    """load_journeys results for a docs/journeys.md block and for a --journeys file."""
+    md_root = tmp_path / "md"
+    md_root.mkdir()
+    _journeys_md(md_root, _md_with(doc))
+    file_root = tmp_path / "file"
+    file_root.mkdir()
+    return load_journeys(md_root, None)[1], load_journeys(file_root, _candidates_file(file_root, doc))[1]
+
+
+def _load_md(tmp_path, doc):
+    _journeys_md(tmp_path, _md_with(doc))
+    return load_journeys(tmp_path, None)[1]
+
+
+def test_trimmed_journeys_are_skipped_in_both_sources(tmp_path):
+    doc = fixture_journeys()
+    doc["candidates"][2]["status"] = "trimmed"
+    doc["candidates"][2]["trim_reason"] = "not a customer journey"
+    expected = [i for i in _ids(doc) if i != doc["candidates"][2]["id"]]
+    for journeys in _both_sources(tmp_path, doc):
+        assert [j["id"] for j in journeys] == expected
+        assert all(set(j) == {"id", "name", "business_criticality", "entry_point", "evidence"} for j in journeys)
+
+
+def test_unknown_status_is_rejected(tmp_path):
+    doc = fixture_journeys()
+    doc["candidates"][0]["status"] = "paused"
+    with pytest.raises(JourneyInputError, match="status"):
+        _load_md(tmp_path, doc)
+
+
+def test_trimmed_without_a_reason_is_rejected(tmp_path):
+    doc = fixture_journeys()
+    doc["candidates"][0]["status"] = "trimmed"
+    with pytest.raises(JourneyInputError, match="trim_reason"):
+        _load_md(tmp_path, doc)
+
+
+def test_dangling_cluster_member_is_rejected(tmp_path):
+    doc = fixture_journeys()
+    doc["clusters"] = [{"id": "C1", "name": "All", "journey_ids": [*_ids(doc), "J99"]}]
+    with pytest.raises(JourneyInputError, match="'J99'"):
+        _load_md(tmp_path, doc)
+
+
+def test_embedded_personas_are_checked(tmp_path):
+    personas = json.loads((CONTRACTS / "examples" / "personas.example.json").read_text(encoding="utf-8"))
+    doc = fixture_journeys()
+    doc["personas"] = personas
+    doc["clusters"] = [{"id": "C1", "name": "All", "journey_ids": _ids(doc)}]
+    for cand in doc["candidates"]:
+        cand["persona_id"] = "P1"
+    doc["candidates"][0]["persona_id"] = "P9"
+    with pytest.raises(JourneyInputError, match="'P9'"):
+        _load_md(tmp_path, doc)
+    doc["candidates"][0]["persona_id"] = "P1"
+    assert [j["id"] for j in _load_md(tmp_path, doc)] == sorted(_ids(doc))
+
+
+def test_candidate_file_with_persona_ids_and_no_personas_loads(tmp_path):
+    doc = fixture_journeys()
+    for cand in doc["candidates"]:
+        cand["persona_id"] = "P9"
+    doc["clusters"] = [{"id": "C1", "name": "All", "journey_ids": _ids(doc)}]
+    _, journeys = load_journeys(tmp_path, _candidates_file(tmp_path, doc))
+    assert [j["id"] for j in journeys] == sorted(_ids(doc))
+
+
+def test_legacy_document_is_unchanged(tmp_path):
+    _journeys_md(tmp_path, fixture_journeys_md())
+    _, journeys = load_journeys(tmp_path, None)
+    expected = sorted(
+        (
+            {
+                "id": c["id"],
+                "name": c["name"],
+                "business_criticality": c["business_criticality"],
+                "entry_point": c["entry_point"],
+                "evidence": list(c["evidence"]),
+            }
+            for c in fixture_journeys()["candidates"]
+        ),
+        key=lambda j: j["id"],
+    )
+    assert journeys == expected
+    assert len(journeys) == 6

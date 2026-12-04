@@ -6,6 +6,8 @@ import json
 import re
 from pathlib import Path
 
+import contractrefs
+
 CRITICALITIES = ("critical", "high", "medium", "low")
 CONFIRMED_DOC = "docs/journeys.md"
 _FENCE = re.compile(r"^\s*```\s*([A-Za-z0-9_-]*)\s*$")
@@ -78,6 +80,8 @@ def _journeys(doc: object, label: str) -> list[dict]:
         if entry["id"] in seen:
             raise JourneyInputError(f"{label}: duplicate journey id {entry['id']!r}")
         seen.add(entry["id"])
+        if contractrefs.is_trimmed(entry):
+            continue
         out.append(
             {
                 "id": entry["id"],
@@ -87,6 +91,10 @@ def _journeys(doc: object, label: str) -> list[dict]:
                 "evidence": list(evidence),
             }
         )
+    errors = contractrefs.journey_errors(doc)
+    if errors:
+        more = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
+        raise JourneyInputError(f"{label}: {errors[0]}{more}")
     return sorted(out, key=lambda j: j["id"])
 
 

@@ -64,6 +64,7 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
    file-writing tool as exact JSON to
    `<run_dir>/journeys.json`; the links are then reported as candidates, not
    confirmed journeys.
+   Journeys whose `status` is `trimmed` are not analyzed.
 
 4. Resolve:
 
