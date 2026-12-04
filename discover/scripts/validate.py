@@ -1,12 +1,26 @@
 #!/usr/bin/env python3
 """Validate a JSON file against a dependency-model contract.
 
-Usage: validate.py <contract-name> <file.json>
+Usage: validate.py <contract-name> <file.json> [--personas <file.json>] [--journeys <file.json>]
   <contract-name> is a schema basename under references/contracts/, e.g.
   `discovery` (any discovery skill's envelope) or `synthesis`. Relative $refs
-  between the contracts are resolved. Exit 0 valid; 1 invalid, with one
-  {"errors": ["<path>: <message>", ...]} object on stderr; 2 usage or read
-  error, with one {"error": ...} object on stderr. Nothing goes to stdout.
+  between the contracts are resolved.
+
+  After the schema passes, the id-reference rules in contractrefs.py run for
+  three contracts:
+    personas       persona rules; neither flag is accepted.
+    journeys       embedded `personas` against the personas schema, then the
+                   journey rules. --personas is optional (a usage error when
+                   the document also embeds personas); --journeys is not
+                   accepted. A persona_id with no personas in scope is an error.
+    access-matrix  --personas and --journeys are both required; each is
+                   schema-validated first (errors prefixed `--personas: ` /
+                   `--journeys: `), then the matrix rules run.
+  Any other contract accepts neither flag.
+
+  Exit 0 valid; 1 invalid, with one {"errors": ["<path>: <message>", ...]}
+  object on stderr; 2 usage or read error, with one {"error": ...} object on
+  stderr. Nothing goes to stdout.
 
 Stdlib only. The functions are also imported by tests/schema_check.py.
 """
@@ -14,6 +28,9 @@ Stdlib only. The functions are also imported by tests/schema_check.py.
 import json
 import sys
 from pathlib import Path
+
+import contractrefs
+from jsonargs import JsonErrorParser
 
 CONTRACTS = Path(__file__).resolve().parents[1] / "references" / "contracts"
 
@@ -140,24 +157,103 @@ def _fail(message):
     return 2
 
 
+def _load(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _read(path):
+    """Parse a JSON file, or raise _Usage with the standard read message."""
+    try:
+        return _load(path)
+    except (OSError, ValueError) as exc:
+        raise _Usage(f"cannot read {path}: {exc}") from exc
+
+
+class _Usage(Exception):
+    pass
+
+
+def _schema(name):
+    return json.loads((CONTRACTS / f"{name}.schema.json").read_text(encoding="utf-8"))
+
+
+def _prefixed(errors, prefix):
+    return [f"{prefix}{e}" for e in errors]
+
+
+def _repath(errors, prefix):
+    """Re-root "$..." error paths under prefix ("$.personas")."""
+    return [prefix + e[1:] if e.startswith("$") else e for e in errors]
+
+
+def _emit(errors):
+    json.dump({"errors": errors}, sys.stderr)
+    sys.stderr.write("\n")
+    return 1
+
+
+def _check(args):
+    """Return the error list for args, or raise _Usage."""
+    contract = args.contract
+    needs = {"personas": (False, False), "journeys": (None, False), "access-matrix": (True, True)}
+    want_personas, want_journeys = needs.get(contract, (False, False))
+    if want_personas is False and args.personas:
+        raise _Usage(f"usage: --personas is not accepted for the {contract} contract")
+    if want_journeys is False and args.journeys:
+        raise _Usage(f"usage: --journeys is not accepted for the {contract} contract")
+    if contract == "access-matrix" and not (args.personas and args.journeys):
+        raise _Usage("usage: the access-matrix contract requires --personas and --journeys")
+
+    instance = _read(args.file)
+    errors = validate(instance, _schema(contract), base_dir=CONTRACTS)
+    extra = {}
+    if contract == "access-matrix":
+        for flag, name in (("personas", "personas"), ("journeys", "journeys")):
+            doc = _read(getattr(args, flag))
+            extra[flag] = doc
+            errors += _prefixed(validate(doc, _schema(name), base_dir=CONTRACTS), f"--{flag}: ")
+    if contract == "journeys":
+        embedded = isinstance(instance, dict) and "personas" in instance
+        if args.personas and embedded:
+            raise _Usage("usage: --personas cannot be combined with a journeys file that embeds personas")
+        if args.personas:
+            extra["personas"] = _read(args.personas)
+            errors += _prefixed(validate(extra["personas"], _schema("personas"), base_dir=CONTRACTS), "--personas: ")
+        if embedded:
+            errors += _repath(validate(instance["personas"], _schema("personas"), base_dir=CONTRACTS), "$.personas")
+    if errors:
+        return errors
+
+    if contract == "personas":
+        return contractrefs.persona_errors(instance)
+    if contract == "journeys":
+        personas = extra.get("personas")
+        found = contractrefs.journey_errors(instance, personas)
+        in_scope = personas is not None or "personas" in instance
+        if not in_scope and any(isinstance(c, dict) and "persona_id" in c for c in instance["candidates"]):
+            found.append("$.candidates: persona_id present but no personas contract in scope; pass --personas")
+        return found
+    if contract == "access-matrix":
+        return contractrefs.matrix_errors(instance, extra["personas"], extra["journeys"])
+    return []
+
+
 def main(argv):
-    if len(argv) != 3:
-        return _fail("usage: validate.py <contract-name> <file.json>")
-    schema_path = CONTRACTS / f"{argv[1]}.schema.json"
+    parser = JsonErrorParser(prog="validate.py", add_help=False)
+    parser.add_argument("contract")
+    parser.add_argument("file")
+    parser.add_argument("--personas")
+    parser.add_argument("--journeys")
+    args = parser.parse_args(argv[1:])
+    schema_path = CONTRACTS / f"{args.contract}.schema.json"
     if not schema_path.is_file():
         names = sorted(p.name.removesuffix(".schema.json") for p in CONTRACTS.glob("*.schema.json"))
-        return _fail(f"unknown contract {argv[1]!r}; choose from: {', '.join(names)}")
+        return _fail(f"unknown contract {args.contract!r}; choose from: {', '.join(names)}")
     try:
-        instance = json.loads(Path(argv[2]).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        return _fail(f"cannot read {argv[2]}: {exc}")
-    schema = json.loads(schema_path.read_text(encoding="utf-8"))
-    errors = validate(instance, schema, base_dir=CONTRACTS)
-    if errors:
-        json.dump({"errors": errors}, sys.stderr)
-        sys.stderr.write("\n")
-        return 1
-    return 0
+        errors = _check(args)
+    except _Usage as exc:
+        return _fail(str(exc))
+    return _emit(errors) if errors else 0
 
 
 if __name__ == "__main__":

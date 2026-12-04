@@ -1,0 +1,438 @@
+# tests/test_contract_refs.py
+import copy
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+SCRIPT = REPO / "discover" / "scripts" / "validate.py"
+sys.path.insert(0, str(REPO / "discover" / "scripts"))
+
+from contractrefs import is_trimmed, journey_errors, kept_journey_ids, matrix_errors, persona_errors
+
+EXAMPLES = REPO / "discover" / "references" / "contracts" / "examples"
+
+
+def load(name):
+    return json.loads((EXAMPLES / f"{name}.example.json").read_text())
+
+
+@pytest.fixture
+def P():
+    return load("personas")
+
+
+@pytest.fixture
+def J():
+    return load("journeys")
+
+
+@pytest.fixture
+def M():
+    return load("access-matrix")
+
+
+def has(errors, path, *needles):
+    return any(e.startswith(path) and all(n in e for n in needles) for e in errors)
+
+
+def test_baseline(P, J, M):
+    assert persona_errors(P) == []
+    assert journey_errors(J, P) == []
+    assert journey_errors(J) == []
+    assert matrix_errors(M, P, J) == []
+    assert kept_journey_ids(J) == ["J1", "J2"]
+    assert is_trimmed(J["candidates"][2]) and not is_trimmed(J["candidates"][0]) and not is_trimmed("x")
+
+
+def test_legacy_shape(J):
+    for c in J["candidates"]:
+        for k in ("persona_id", "status", "trim_reason"):
+            c.pop(k)
+    del J["clusters"]
+    assert journey_errors(J) == []
+
+
+# Personas
+
+
+def test_duplicate_persona(P):
+    P["personas"][1]["id"] = "P1"
+    assert has(persona_errors(P), "$.personas[1].id", "'P1'")
+
+
+def test_persona_without_evidence(P):
+    assert persona_errors(P) == []
+    del P["assumptions"]
+    assert has(persona_errors(P), "$.personas[3]", "'P4'")
+    P["personas"][3]["user_supplied"] = True
+    assert persona_errors(P) == []
+
+
+def test_persona_assumption_unknown_id(P):
+    P["assumptions"][0]["persona_ids"] = ["P9"]
+    errs = persona_errors(P)
+    assert has(errs, "$.assumptions[0].persona_ids[0]", "'P9'")
+    assert has(errs, "$.personas[3]", "'P4'")
+
+
+# Journeys
+
+
+def test_duplicate_journey(J):
+    J["candidates"][1]["id"] = "J1"
+    assert has(journey_errors(J), "$.candidates[1].id", "'J1'")
+
+
+def test_bad_status(J):
+    J["candidates"][0]["status"] = "paused"
+    assert has(journey_errors(J), "$.candidates[0].status", "'paused'")
+
+
+@pytest.mark.parametrize("mode", ["null", "empty", "missing"])
+def test_trimmed_needs_reason(J, mode):
+    if mode == "null":
+        J["candidates"][2]["trim_reason"] = None
+    elif mode == "empty":
+        J["candidates"][2]["trim_reason"] = ""
+    else:
+        del J["candidates"][2]["trim_reason"]
+    assert has(journey_errors(J), "$.candidates[2].trim_reason")
+
+
+def test_kept_with_reason(J):
+    J["candidates"][0]["trim_reason"] = "why"
+    assert has(journey_errors(J), "$.candidates[0].trim_reason")
+
+
+def test_kept_depends_on_trimmed(J):
+    J["candidates"][1]["depends_on"] = ["J3"]
+    assert has(journey_errors(J), "$.candidates[1].depends_on", "'J3'")
+    J["candidates"][1]["depends_on"] = ["J1"]
+    J["candidates"][2]["depends_on"] = ["J1"]
+    assert journey_errors(J) == []
+
+
+def test_cluster_rules(J):
+    J["clusters"].append(copy.deepcopy(J["clusters"][0]))
+    errs = journey_errors(J)
+    assert has(errs, "$.clusters[1].id", "'C1'")
+    assert has(errs, "$.candidates[0]", "more than one cluster")
+
+
+def test_cluster_unknown_member(J):
+    J["clusters"][0]["journey_ids"].append("J9")
+    assert has(journey_errors(J), "$.clusters[0].journey_ids[3]", "'J9'")
+
+
+def test_candidate_in_no_cluster(J):
+    J["clusters"][0]["journey_ids"].remove("J3")
+    assert has(journey_errors(J), "$.candidates[2]", "'J3'", "no cluster")
+
+
+def test_same_cluster_listed_twice(J):
+    J["clusters"][0]["journey_ids"].append("J1")
+    assert has(journey_errors(J), "$.candidates[0]", "more than one cluster")
+
+
+def test_empty_clusters_report_each(J):
+    J["clusters"] = []
+    errs = journey_errors(J)
+    for i, jid in enumerate(("J1", "J2", "J3")):
+        assert has(errs, f"$.candidates[{i}]", repr(jid))
+
+
+def test_personas_in_scope_passed(P, J):
+    J["candidates"][0]["persona_id"] = "P9"
+    assert has(journey_errors(J, P), "$.candidates[0].persona_id", "'P9'")
+    del J["candidates"][1]["persona_id"]
+    assert has(journey_errors(J, P), "$.candidates[1].persona_id")
+    del J["clusters"]
+    assert has(journey_errors(J, P), "$.clusters")
+
+
+def test_personas_in_scope_embedded(P, J):
+    J["personas"] = P
+    assert journey_errors(J) == []
+    J["candidates"][0]["persona_id"] = "P9"
+    assert has(journey_errors(J), "$.candidates[0].persona_id", "'P9'")
+    del J["candidates"][1]["persona_id"]
+    assert has(journey_errors(J), "$.candidates[1].persona_id")
+    del J["clusters"]
+    assert has(journey_errors(J), "$.clusters")
+
+
+def test_embedded_personas_rules(P, J):
+    P["personas"][1]["id"] = "P1"
+    J["personas"] = P
+    assert has(journey_errors(J), "$.personas", "'P1'")
+
+
+def test_no_personas_in_scope_ignores_persona_id(J):
+    J["candidates"][0]["persona_id"] = "P9"
+    assert journey_errors(J) == []
+
+
+# Matrix
+
+
+def test_matrix_unknown_ids(P, J, M):
+    M["cells"][0]["persona_id"] = "P9"
+    M["cells"][1]["journey_id"] = "J9"
+    errs = matrix_errors(M, P, J)
+    assert has(errs, "$.cells[0].persona_id", "'P9'")
+    assert has(errs, "$.cells[1].journey_id", "'J9'")
+
+
+def test_matrix_trimmed_journey(P, J, M):
+    M["cells"][0]["journey_id"] = "J3"
+    assert has(matrix_errors(M, P, J), "$.cells[0].journey_id", "'J3'", "is trimmed")
+
+
+def test_matrix_duplicate_and_missing(P, J, M):
+    M["cells"].append(copy.deepcopy(M["cells"][0]))
+    assert has(matrix_errors(M, P, J), "$.cells[8]", "duplicate", "'P1'", "'J1'")
+    M["cells"].pop()
+    M["cells"].pop(0)
+    errs = matrix_errors(M, P, J)
+    assert has(errs, "$.cells:", "missing", "'P1'", "'J1'")
+    assert len([e for e in errs if "missing" in e]) == 1
+
+
+def test_matrix_condition(P, J, M):
+    M["cells"][1]["condition"] = None
+    assert has(matrix_errors(M, P, J), "$.cells[1].condition")
+    M["cells"][1]["condition"] = "x"
+    M["cells"][0]["condition"] = "x"
+    assert has(matrix_errors(M, P, J), "$.cells[0].condition")
+
+
+@pytest.mark.parametrize(
+    "idx,patch,path",
+    [
+        (0, {"evidence": []}, "$.cells[0].evidence"),
+        (4, {"doc_evidence": []}, "$.cells[4].doc_evidence"),
+        (1, {"evidence": []}, "$.cells[1].basis"),
+        (1, {"doc_evidence": []}, "$.cells[1].basis"),
+        (5, {"access": "allowed"}, "$.cells[5].basis"),
+        (5, {"basis": "code", "evidence": ["x:1"]}, "$.cells[5].basis"),
+    ],
+)
+def test_matrix_basis(P, J, M, idx, patch, path):
+    M["cells"][idx].update(patch)
+    assert has(matrix_errors(M, P, J), path)
+
+
+def test_matrix_conflict(P, J, M):
+    c = M["cells"][3]["doc_code_conflict"]
+    c["docs_say"] = "allowed"
+    assert has(matrix_errors(M, P, J), "$.cells[3].doc_code_conflict", "differ")
+    c["docs_say"] = "denied"
+    c["code_says"] = "denied"
+    assert has(matrix_errors(M, P, J), "$.cells[3].doc_code_conflict", "code_says")
+    c["code_says"] = "allowed"
+    M["cells"][3]["basis"] = "code"
+    assert has(matrix_errors(M, P, J), "$.cells[3].doc_code_conflict", "code_and_docs")
+
+
+def test_matrix_assumptions(P, J, M):
+    assert M["assumptions"][0]["persona_id"] == "P4"
+    M["assumptions"].append({"claim": "c", "why_unconfirmed": "w", "persona_id": "P9"})
+    M["assumptions"].append({"claim": "c", "why_unconfirmed": "w", "journey_id": "J9"})
+    M["assumptions"].append({"claim": "c", "why_unconfirmed": "w", "persona_id": None, "journey_id": None})
+    errs = matrix_errors(M, P, J)
+    assert has(errs, "$.assumptions[1].persona_id", "'P9'")
+    assert has(errs, "$.assumptions[2].journey_id", "'J9'")
+    assert len(errs) == 2
+
+
+def test_matrix_without_personas(J, M):
+    assert matrix_errors(M, None, J) == []
+    M["cells"][0]["persona_id"] = "P9"
+    M["assumptions"][0]["persona_id"] = "P9"
+    assert matrix_errors(M, None, J) == []
+    M["cells"].pop(1)
+    assert matrix_errors(M, None, J) == []
+
+
+def test_matrix_without_personas_other_rules(J, M):
+    M["cells"][0]["journey_id"] = "J9"
+    assert has(matrix_errors(M, None, J), "$.cells[0].journey_id", "'J9'")
+    M["cells"][0]["journey_id"] = "J3"
+    assert has(matrix_errors(M, None, J), "$.cells[0].journey_id", "is trimmed")
+    M["cells"][0]["journey_id"] = "J1"
+    M["cells"].append(copy.deepcopy(M["cells"][0]))
+    assert has(matrix_errors(M, None, J), "$.cells[8]", "duplicate")
+    M["cells"].pop()
+    M["cells"][1]["condition"] = None
+    assert has(matrix_errors(M, None, J), "$.cells[1].condition")
+
+
+# Malformed shapes never raise
+
+
+def _bad_docs():
+    return [
+        [],
+        None,
+        "x",
+        {"candidates": {}},
+        {"candidates": [7]},
+        {"clusters": "x"},
+        {"cells": [None]},
+        {"personas": [{"id": 7}], "candidates": [{"id": 7}], "cells": [{"persona_id": 7, "journey_id": 7}]},
+    ]
+
+
+@pytest.mark.parametrize("doc", _bad_docs(), ids=lambda d: repr(d)[:40])
+@pytest.mark.parametrize("which", ["personas", "journeys", "matrix"])
+def test_malformed_never_raises(P, J, M, which, doc):
+    if which == "personas":
+        errs = persona_errors(doc)
+    elif which == "journeys":
+        errs = journey_errors(doc, P)
+    else:
+        errs = matrix_errors(doc, P, J)
+    assert errs and all(isinstance(e, str) for e in errs)
+
+
+def test_malformed_context_never_raises(M):
+    for bad in ([], None, "x", {"candidates": "x"}, {"personas": "x"}):
+        assert isinstance(matrix_errors(M, bad, bad), list)
+        assert isinstance(journey_errors({"candidates": [{"id": "J1", "persona_id": "P1"}], "clusters": []}, bad), list)
+
+
+def test_malformed_ids_in_sub_entries(P, J, M):
+    J["candidates"][0]["id"] = 7
+    J["candidates"][1]["depends_on"] = [7, ["x"]]
+    J["clusters"][0]["journey_ids"] = [7, {}, "J2"]
+    assert has(journey_errors(J, P), "$.candidates[0].id", "expected string")
+    M["cells"][0]["persona_id"] = ["P1"]
+    M["assumptions"][0]["journey_id"] = 7
+    assert matrix_errors(M, P, load("journeys"))
+
+
+# CLI
+
+
+def run(*args):
+    return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], capture_output=True, text=True)
+
+
+def write(tmp_path, name, doc):
+    p = tmp_path / name
+    p.write_text(json.dumps(doc))
+    return p
+
+
+def ex(name):
+    return EXAMPLES / f"{name}.example.json"
+
+
+def errors(result):
+    assert result.stdout == ""
+    return json.loads(result.stderr)["errors"]
+
+
+def usage_error(result):
+    assert result.returncode == 2 and result.stdout == ""
+    return json.loads(result.stderr)["error"]
+
+
+def test_cli_examples_valid():
+    for args in (
+        ("personas", ex("personas")),
+        ("journeys", ex("journeys"), "--personas", ex("personas")),
+        ("access-matrix", ex("access-matrix"), "--personas", ex("personas"), "--journeys", ex("journeys")),
+    ):
+        r = run(*args)
+        assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+
+
+def test_cli_journeys_without_personas_flag():
+    r = run("journeys", ex("journeys"))
+    assert r.returncode == 1
+    assert any("pass --personas" in e for e in errors(r))
+
+
+def test_cli_journeys_unknown_persona(tmp_path, J):
+    J["candidates"][0]["persona_id"] = "P9"
+    r = run("journeys", write(tmp_path, "j.json", J), "--personas", ex("personas"))
+    assert r.returncode == 1
+    assert any("'P9'" in e for e in errors(r))
+
+
+def test_cli_journeys_legacy_valid(tmp_path, J):
+    for c in J["candidates"]:
+        for k in ("persona_id", "status", "trim_reason"):
+            c.pop(k)
+    del J["clusters"]
+    assert run("journeys", write(tmp_path, "j.json", J)).returncode == 0
+
+
+def test_cli_matrix_unknown_journey(tmp_path, M):
+    M["cells"][0]["journey_id"] = "J9"
+    r = run("access-matrix", write(tmp_path, "m.json", M), "--personas", ex("personas"), "--journeys", ex("journeys"))
+    assert r.returncode == 1
+    assert any("'J9'" in e for e in errors(r))
+
+
+def test_cli_matrix_requires_both_flags():
+    assert "usage" in usage_error(run("access-matrix", ex("access-matrix"), "--personas", ex("personas")))
+    assert "usage" in usage_error(run("access-matrix", ex("access-matrix"), "--journeys", ex("journeys")))
+
+
+def test_cli_flag_misuse(tmp_path):
+    x = write(tmp_path, "x.json", {})
+    usage_error(run("personas", ex("personas"), "--personas", x))
+    usage_error(run("personas", ex("personas"), "--journeys", x))
+    usage_error(run("synthesis", ex("synthesis"), "--personas", x))
+    usage_error(run("journeys", ex("journeys"), "--journeys", x))
+
+
+def test_cli_personas_flag_with_embedded(tmp_path, J, P):
+    J["personas"] = P
+    usage_error(run("journeys", write(tmp_path, "j.json", J), "--personas", ex("personas")))
+
+
+def test_cli_embedded_personas(tmp_path, J, P):
+    J["personas"] = P
+    assert run("journeys", write(tmp_path, "j.json", J)).returncode == 0
+    P["personas"][0]["kind"] = "robot"
+    r = run("journeys", write(tmp_path, "j2.json", J))
+    assert r.returncode == 1
+    assert any(e.startswith("$.personas") and "robot" in e for e in errors(r))
+
+
+def test_cli_missing_supplied_file(tmp_path):
+    msg = usage_error(run("journeys", ex("journeys"), "--personas", tmp_path / "nope.json"))
+    assert "cannot read" in msg
+
+
+def test_cli_invalid_supplied_file(tmp_path, J):
+    del J["candidates"]
+    r = run(
+        "access-matrix", ex("access-matrix"), "--personas", ex("personas"), "--journeys", write(tmp_path, "j.json", J)
+    )
+    assert r.returncode == 1
+    errs = errors(r)
+    assert errs and all(e.startswith("--journeys: ") for e in errs)
+
+
+def test_cli_invalid_personas_file_prefixed(tmp_path, P):
+    P["personas"][0]["kind"] = "robot"
+    r = run(
+        "access-matrix", ex("access-matrix"), "--personas", write(tmp_path, "p.json", P), "--journeys", ex("journeys")
+    )
+    assert r.returncode == 1
+    assert all(e.startswith("--personas: ") for e in errors(r))
+
+
+def test_cli_personas_reference_rules(tmp_path, P):
+    P["assumptions"][0]["persona_ids"] = ["P9"]
+    r = run("personas", write(tmp_path, "p.json", P))
+    assert r.returncode == 1
+    assert any("'P9'" in e for e in errors(r))
