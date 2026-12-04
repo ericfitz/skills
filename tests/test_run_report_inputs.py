@@ -1,0 +1,368 @@
+"""Input loading, recognition and validation for the run report."""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+sys.dont_write_bytecode = True
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "report" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from run_report_fixtures import FULL, SCHEMAS, copy_full, pairs
+from runreport import inputs
+from runreport.inputs import InputSpec, ReportInputError, load_bundle
+
+DISCOVER = REPO / "discover" / "references" / "contracts"
+JSON_KINDS = [k for k in inputs.KINDS if k in inputs.SIGNATURES]
+
+
+def _load(directory, names=None, openapi=True):
+    specs = [InputSpec(p, s) for p, s in pairs(directory, names)]
+    api = directory / "openapi.yaml" if openapi and (directory / "openapi.yaml").exists() else None
+    return load_bundle(specs, api)
+
+
+def _edit_json(path, fn):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    fn(data)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_full_set_loads_validated_with_no_diagnostics(tmp_path):
+    copy_full(tmp_path)
+    bundle = _load(tmp_path)
+    assert bundle.diagnostics == []
+    assert bundle.unrecognized == []
+    assert bundle.absent() == []
+    for kind, loaded in bundle.inputs.items():
+        assert loaded.validated is (kind not in ("arazzo", "openapi")), kind
+        assert len(loaded.sha256) == 64
+    assert set(inputs.KINDS) - {"discovery"} <= set(bundle.inputs)
+
+
+def test_contractrefs_copy_is_identical():
+    copy = REPO / "report" / "scripts" / "runreport" / "contractrefs.py"
+    assert copy.read_bytes() == (REPO / "discover" / "scripts" / "contractrefs.py").read_bytes()
+
+
+def test_signatures_match_the_producer_schemas():
+    names = {kind: name for name, kind in inputs.FILE_NAMES.items()}
+    for kind in JSON_KINDS:
+        schema = DISCOVER / "discovery.schema.json" if kind == "discovery" else SCHEMAS[names[kind]]
+        required = json.loads(schema.read_text(encoding="utf-8"))["required"]
+        assert inputs.SIGNATURES[kind] == tuple(required), kind
+
+
+def test_missing_schema_marks_not_validated(tmp_path):
+    copy_full(tmp_path, ["stack.json"])
+    bundle = load_bundle([InputSpec(tmp_path / "stack.json", None)])
+    assert bundle.inputs["stack"].validated is False
+
+
+def test_unrecognized_inputs_are_listed(tmp_path):
+    (tmp_path / "notes.txt").write_text("hi", encoding="utf-8")
+    (tmp_path / "extra.json").write_text('{"a": 1}', encoding="utf-8")
+    (tmp_path / "other.md").write_text("# hi", encoding="utf-8")
+    bundle = load_bundle([InputSpec(p) for p in sorted(tmp_path.iterdir())])
+    assert sorted(p.name for p in bundle.unrecognized) == ["extra.json", "notes.txt", "other.md"]
+    assert bundle.inputs == {}
+
+
+def test_nonmatching_suffix_is_not_opened(tmp_path):
+    bundle = load_bundle([InputSpec(tmp_path / "missing.txt")])
+    assert [p.name for p in bundle.unrecognized] == ["missing.txt"]
+
+
+def test_recognized_by_keys_when_renamed(tmp_path):
+    (tmp_path / "inventory.json").write_bytes((FULL / "stack.json").read_bytes())
+    example = DISCOVER / "examples" / "config.example.json"
+    (tmp_path / "deps-config.json").write_bytes(example.read_bytes())
+    bundle = load_bundle([InputSpec(p) for p in sorted(tmp_path.iterdir())])
+    assert bundle.inputs["stack"].name == "inventory.json"
+    assert bundle.inputs["discovery"].name == "deps-config.json"
+    assert bundle.unrecognized == []
+
+
+def test_several_discovery_envelopes_do_not_collide(tmp_path):
+    for name in ("config", "network"):
+        (tmp_path / f"{name}.json").write_bytes((DISCOVER / "examples" / "config.example.json").read_bytes())
+    bundle = load_bundle([InputSpec(p) for p in sorted(tmp_path.iterdir())])
+    assert list(bundle.inputs) == ["discovery", "discovery-2"]
+
+
+def _drop(key):
+    return lambda d: d.pop(key)
+
+
+def _set(key, value):
+    return lambda d: d.__setitem__(key, value)
+
+
+def _drop_candidate_name(d):
+    del d["candidates"][0]["name"]
+
+
+@pytest.mark.parametrize(
+    "name,edit,schema,needle",
+    [
+        (
+            "journeys.json",
+            _drop_candidate_name,
+            True,
+            "journeys.json:$.candidates[0]: missing required property 'name'",
+        ),
+        ("stack.json", _set("confidence", "medium"), True, "stack.json:$.confidence: 'medium' not in enum"),
+        ("docs.json", _drop("requirements"), True, "docs.json:$: missing required property 'requirements'"),
+        ("personas.json", _drop("assumptions"), False, "personas.json:$: missing required property 'assumptions'"),
+        ("topology.json", lambda d: d.update(shape="x") or d.pop("components"), False, "topology.json:$: missing"),
+    ],
+)
+def test_invalid_recognized_input_names_file_and_field(tmp_path, name, edit, schema, needle):
+    copy_full(tmp_path, [name])
+    _edit_json(tmp_path / name, edit)
+    spec = InputSpec(tmp_path / name, SCHEMAS[name] if schema else None)
+    with pytest.raises(ReportInputError) as info:
+        load_bundle([spec])
+    assert needle in str(info.value)
+
+
+def test_more_errors_are_counted(tmp_path):
+    copy_full(tmp_path, ["stack.json"])
+    _edit_json(tmp_path / "stack.json", lambda d: (d.pop("languages"), d.pop("confidence")))
+    with pytest.raises(ReportInputError, match=r"stack\.json:\$: missing required property 'languages' \(and 1 more\)"):
+        load_bundle([InputSpec(tmp_path / "stack.json", SCHEMAS["stack.json"])])
+
+
+@pytest.mark.parametrize(
+    "kind,version,ok",
+    [
+        ("journeys", "1.1.0", True),
+        ("stack", "1.1.0", False),
+        ("scenarios", "1.1.0", True),
+        ("synthesis", "1.0.0", True),
+        ("exposure", "1.1.0", False),
+    ],
+)
+def test_supported_versions(tmp_path, kind, version, ok):
+    names = {k: n for n, k in inputs.FILE_NAMES.items()}
+    name = names[kind]
+    copy_full(tmp_path, [name])
+    _edit_json(tmp_path / name, _set("contract_version", version))
+    spec = InputSpec(tmp_path / name, None)
+    if ok:
+        assert load_bundle([spec]).inputs[kind].data["contract_version"] == version
+    else:
+        with pytest.raises(
+            ReportInputError, match=r"\$\.contract_version: unsupported version '1\.1\.0'; expected one of"
+        ):
+            load_bundle([spec])
+
+
+def test_unsupported_version_message_is_exact(tmp_path):
+    copy_full(tmp_path, ["stack.json"])
+    _edit_json(tmp_path / "stack.json", _set("contract_version", "9.9.9"))
+    with pytest.raises(ReportInputError) as info:
+        load_bundle([InputSpec(tmp_path / "stack.json")])
+    assert str(info.value) == "stack.json:$.contract_version: unsupported version '9.9.9'; expected one of '1.0.0'"
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_nonstandard_json_numbers_fail(tmp_path, constant):
+    (tmp_path / "stack.json").write_text(f'{{"x": {constant}}}', encoding="utf-8")
+    with pytest.raises(ReportInputError, match=r"stack\.json: invalid JSON: nonstandard numeric constant"):
+        load_bundle([InputSpec(tmp_path / "stack.json")])
+
+
+def test_unreadable_and_missing_inputs_fail(tmp_path):
+    with pytest.raises(ReportInputError, match="cannot read input"):
+        load_bundle([InputSpec(tmp_path / "nope.json")])
+    (tmp_path / "bad.json").write_bytes(b"\xff\xfe")
+    with pytest.raises(ReportInputError, match="invalid UTF-8"):
+        load_bundle([InputSpec(tmp_path / "bad.json")])
+    (tmp_path / "unknown.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(ReportInputError, match=r"unknown\.json: invalid JSON"):
+        load_bundle([InputSpec(tmp_path / "unknown.json")])
+    with pytest.raises(ReportInputError, match="cannot read input"):
+        load_bundle([], openapi=tmp_path / "nope.yaml")
+
+
+def test_unreadable_schema_fails(tmp_path):
+    copy_full(tmp_path, ["stack.json"])
+    with pytest.raises(ReportInputError, match="cannot read input"):
+        load_bundle([InputSpec(tmp_path / "stack.json", tmp_path / "missing.schema.json")])
+
+
+def test_duplicate_kind_is_rejected_naming_both(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    copy_full(a, ["stack.json"])
+    copy_full(b, ["stack.json"])
+    with pytest.raises(ReportInputError) as info:
+        load_bundle([InputSpec(a / "stack.json"), InputSpec(b / "stack.json")])
+    assert str(info.value) == f"duplicate stack input: {a / 'stack.json'} and {b / 'stack.json'}"
+
+
+def test_journeys_doc_wins_and_keeps_trimmed_from_json(tmp_path):
+    copy_full(tmp_path)
+    bundle = _load(tmp_path)
+    assert [c["id"] for c in bundle.journeys()["candidates"]] == ["J1", "J2", "J4"]
+    assert [t["id"] for t in bundle.trimmed()] == ["J3"]
+    assert "journeys: using journeys.md (confirmed); journeys.json supplies trimmed candidates only" in bundle.notes
+    assert "personas: using the personas embedded in journeys.md (confirmed)" in bundle.notes
+    assert len(bundle.personas()["personas"]) == 4
+
+
+def test_only_journeys_doc_supplies_personas_too(tmp_path):
+    copy_full(tmp_path, ["journeys.md"])
+    bundle = _load(tmp_path, ["journeys.md"])
+    assert len(bundle.personas()["personas"]) == 4
+    assert "Personas" not in bundle.absent()
+    assert "Confirmed journeys doc" not in bundle.absent()
+    assert bundle.notes == []
+
+
+def test_only_journeys_json_has_no_personas(tmp_path):
+    copy_full(tmp_path, ["journeys.json"])
+    bundle = _load(tmp_path, ["journeys.json"])
+    assert bundle.personas() is None
+    assert "Personas" in bundle.absent()
+    assert len(bundle.journeys()["candidates"]) == 4
+    assert [t["id"] for t in bundle.trimmed()] == ["J3"]
+
+
+def test_journeys_doc_block_rules(tmp_path):
+    doc = tmp_path / "journeys.md"
+    block = (FULL / "journeys.md").read_text(encoding="utf-8")
+    doc.write_text("# Journeys\n\nNo block here.\n", encoding="utf-8")
+    with pytest.raises(ReportInputError, match=r"journeys\.md: no fenced json block"):
+        load_bundle([InputSpec(doc)])
+    doc.write_text(block.rsplit("```", 1)[0], encoding="utf-8")
+    with pytest.raises(ReportInputError, match=r"journeys\.md: the last json block is unterminated"):
+        load_bundle([InputSpec(doc)])
+    doc.write_text('```json\n{"contract_version": "1.0.0"}\n```\n\n' + block, encoding="utf-8")
+    bundle = load_bundle([InputSpec(doc, SCHEMAS["journeys.md"])])
+    assert [c["id"] for c in bundle.journeys()["candidates"]] == ["J1", "J2", "J4"]
+    assert bundle.inputs["journeys-doc"].validated is True
+
+
+def test_journeys_doc_block_missing_keys_is_rejected(tmp_path):
+    doc = tmp_path / "journeys.md"
+    doc.write_text('```json\n{"contract_version": "1.0.0"}\n```\n', encoding="utf-8")
+    with pytest.raises(ReportInputError, match=r"journeys\.md:\$: missing required property 'candidates'"):
+        load_bundle([InputSpec(doc)])
+
+
+def test_synthesis_exposure_is_preferred(tmp_path):
+    copy_full(tmp_path, ["synthesis.json", "synthesis.exposure.json"])
+    bundle = _load(tmp_path, ["synthesis.json", "synthesis.exposure.json"])
+    assert bundle.synthesis() is bundle.data("synthesis-exposure")
+    assert "synthesis: using synthesis.exposure.json" in bundle.notes
+    only = _load(tmp_path, ["synthesis.json"])
+    assert only.synthesis() is only.data("synthesis")
+    assert only.notes == []
+
+
+def test_arazzo_recognized_by_name_and_by_content(tmp_path):
+    copy_full(tmp_path, ["shop.arazzo.yaml"])
+    text = (FULL / "shop.arazzo.yaml").read_bytes()
+    (tmp_path / "workflows.yaml").write_bytes(text)
+    (tmp_path / "notes.yaml").write_text("- a\n- b\n", encoding="utf-8")
+    bundle = load_bundle([InputSpec(tmp_path / "shop.arazzo.yaml")])
+    assert bundle.inputs["arazzo"].name == "shop.arazzo.yaml"
+    assert bundle.inputs["arazzo"].data == yaml.safe_load(text)
+    bundle = load_bundle([InputSpec(tmp_path / "workflows.yaml"), InputSpec(tmp_path / "notes.yaml")])
+    assert bundle.inputs["arazzo"].name == "workflows.yaml"
+    assert [p.name for p in bundle.unrecognized] == ["notes.yaml"]
+    (tmp_path / "arazzo.yaml").write_text("- a\n", encoding="utf-8")
+    with pytest.raises(ReportInputError, match=r"arazzo\.yaml:\$: expected type object"):
+        load_bundle([InputSpec(tmp_path / "arazzo.yaml")])
+    (tmp_path / "broken.yaml").write_text("a: [1, 2\nb: {", encoding="utf-8")
+    with pytest.raises(ReportInputError, match=r"broken\.yaml: invalid YAML"):
+        load_bundle([InputSpec(tmp_path / "broken.yaml")])
+
+
+def test_openapi_json_and_yaml_load_the_same_data():
+    as_yaml = load_bundle([], FULL / "openapi.yaml").inputs["openapi"]
+    as_json = load_bundle([], FULL / "openapi.json").inputs["openapi"]
+    assert as_yaml.data == as_json.data
+    assert as_yaml.kind == "openapi" and as_yaml.validated is False
+
+
+def test_openapi_must_be_a_mapping(tmp_path):
+    path = tmp_path / "openapi.yaml"
+    path.write_text("- a\n", encoding="utf-8")
+    with pytest.raises(ReportInputError, match=r"openapi\.yaml:\$: expected type object"):
+        load_bundle([], path)
+
+
+def test_schema_ref_resolves_inside_the_schema_directory(tmp_path):
+    copy_full(tmp_path, ["synthesis.json"])
+    bundle = load_bundle([InputSpec(tmp_path / "synthesis.json", SCHEMAS["synthesis.json"])])
+    assert bundle.inputs["synthesis"].validated is True
+    # an invalid nested category is reached through the $ref
+    _edit_json(
+        tmp_path / "synthesis.json",
+        lambda d: d["inventory"]["categories"]["package"].__setitem__("status", "bogus"),
+    )
+    with pytest.raises(ReportInputError, match=r"synthesis\.json:\$\.inventory\.categories\.package\.status"):
+        load_bundle([InputSpec(tmp_path / "synthesis.json", SCHEMAS["synthesis.json"])])
+    schemas = tmp_path / "schemas"
+    schemas.mkdir()
+    (tmp_path / "outside.json").write_text("{}", encoding="utf-8")
+    escaping = schemas / "synthesis.schema.json"
+    escaping.write_text(
+        '{"type": "object", "properties": {"inventory": {"$ref": "../outside.json"}}}', encoding="utf-8"
+    )
+    with pytest.raises(ReportInputError, match="resolves outside"):
+        load_bundle([InputSpec(tmp_path / "synthesis.json", escaping)])
+
+
+def test_schema_for_an_unrecognized_file_is_ignored(tmp_path):
+    (tmp_path / "extra.json").write_text('{"a": 1}', encoding="utf-8")
+    bundle = load_bundle([InputSpec(tmp_path / "extra.json", tmp_path / "does-not-exist.json")])
+    assert [p.name for p in bundle.unrecognized] == ["extra.json"]
+
+
+def test_reference_diagnostics_name_id_and_file(tmp_path):
+    copy_full(tmp_path, ["journeys.json", "personas.json", "access-matrix.json"])
+    _edit_json(tmp_path / "journeys.json", lambda d: d["candidates"][1].__setitem__("depends_on", ["J9"]))
+    _edit_json(tmp_path / "access-matrix.json", lambda d: d["cells"][0].__setitem__("persona_id", "P99"))
+    bundle = _load(tmp_path, openapi=False)
+    assert "journeys.json:$.candidates[1].depends_on[0]: unresolved journey identifier 'J9'" in bundle.diagnostics
+    assert any(d.startswith("access-matrix.json:$.cells[0].persona_id") and "'P99'" in d for d in bundle.diagnostics)
+    assert len(bundle.diagnostics) == len(set(bundle.diagnostics))
+
+
+def test_duplicate_and_dangling_docs_ids_are_reported(tmp_path):
+    copy_full(tmp_path, ["docs.json"])
+
+    def edit(d):
+        d["requirements"].append(dict(d["requirements"][0]))
+        d["requirements"][0]["source_refs"] = [{"corpus_id": "nope", "anchor": "x"}]
+
+    _edit_json(tmp_path / "docs.json", edit)
+    bundle = _load(tmp_path, ["docs.json"], openapi=False)
+    assert any("duplicate requirement identifier" in d for d in bundle.diagnostics)
+    assert any("unresolved corpus identifier 'nope'" in d for d in bundle.diagnostics)
+
+
+def test_checks_run_only_when_their_contracts_are_present(tmp_path):
+    copy_full(tmp_path, ["access-matrix.json"])
+    assert _load(tmp_path, ["access-matrix.json"], openapi=False).diagnostics == []
+
+
+def test_matrix_without_personas_notes_unchecked_ids(tmp_path):
+    copy_full(tmp_path, ["journeys.json", "access-matrix.json"])
+    bundle = _load(tmp_path, ["journeys.json", "access-matrix.json"], openapi=False)
+    assert "access-matrix.json: persona ids not checked; personas.json not supplied" in bundle.diagnostics
+
+
+def test_malformed_unvalidated_data_does_not_crash_diagnostics(tmp_path):
+    copy_full(tmp_path, ["journeys.json", "docs.json"])
+    _edit_json(tmp_path / "journeys.json", _set("candidates", "oops"))
+    _edit_json(tmp_path / "docs.json", _set("corpus", 5))
+    bundle = load_bundle([InputSpec(tmp_path / "journeys.json"), InputSpec(tmp_path / "docs.json")])
+    assert any("candidates" in d for d in bundle.diagnostics)

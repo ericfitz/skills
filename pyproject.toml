@@ -35,7 +35,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "RUF"]
 # inventorylib, depscanlib, depgraphlib and jsonargs are invoked by path from
 # their plugins' scripts dirs, not installed; without this, isort treats them
 # as third-party in the test modules.
-known-first-party = ["inventorylib", "depscanlib", "depgraphlib", "jsonargs", "resiliencelib", "exposurelib", "chaoslib", "contractrefs"]
+known-first-party = ["inventorylib", "depscanlib", "depgraphlib", "jsonargs", "resiliencelib", "exposurelib", "chaoslib", "contractrefs", "runreport"]
 
 [tool.ruff.lint.per-file-ignores]
 # E501: fixtures embed YAML/JSON documents as single-line "a\nb\n" literals
@@ -52,6 +52,7 @@ extra-paths = [
     "test-api-fuzzing/scripts",
     "dependencies/scripts",
     "discover/scripts",
+    "report/scripts",
     "test-integration/scripts",
     "tests",
 ]
