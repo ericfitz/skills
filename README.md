@@ -125,7 +125,8 @@ rules are committed.
 ### discover — project and dependency discovery
 
 - **docs** — Read the documentary record (PRDs, requirements, specs, ADRs, wiki pages) and extract requirements, user-workflow evidence, domain vocabulary, and invariants.
-- **journeys** — Identify the key workflows users actually perform, mined from documentation, routes, CLI commands, and UI entry points, ranked by business criticality with dependency edges.
+- **journeys** — Identify the key workflows users actually perform, mined from documentation, routes, CLI commands, and UI entry points, ranked by business criticality with dependency edges. Journeys reference personas, are grouped into clusters, are no longer capped, and near-duplicates are marked trimmed rather than dropped.
+- **personas** — Identify the kinds of users a system has, human (end user, admin, operator, auditor) and automation (CI pipelines, service accounts, integrations, scheduled jobs, API clients, agents), each with its use cases and `file:line` evidence. Read-only. Emits the `personas` contract.
 - **project-profile** — Shortcut: `/project-profile` (Claude Code, when no other command has that name) or `/discover:project-profile`; Codex: namespaced form only. Runs `stack`, `docs`, `journeys` and `topology`, saves the four contracts, then renders one offline HTML report with `project-report`.
 - **project-report** — Turn saved project contracts and optional explicit JSON, text or Markdown support into one offline HTML report with expandable evidence, tables and diagrams. Honors an explicit output path and requests browser opening unless `--no-open` is supplied.
 - **stack** — Identify what a codebase is built with: languages, runtimes, package managers, build commands, and monorepo layout.

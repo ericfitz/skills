@@ -1,0 +1,109 @@
+"""Text checks for the discover:personas skill and the discover:journeys changes."""
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import discover_origins
+
+DISCOVER = Path(__file__).resolve().parents[1] / "discover"
+
+
+def read(rel):
+    return (DISCOVER / rel).read_text(encoding="utf-8")
+
+
+class TestPersonasSkill(unittest.TestCase):
+    def setUp(self):
+        self.text = read("skills/personas/SKILL.md")
+        self.low = self.text.lower()
+
+    def test_frontmatter(self):
+        self.assertIn("\nname: personas\n", self.text)
+
+    def test_required_terms(self):
+        for term in (
+            "human",
+            "automation",
+            "CI",
+            "service account",
+            "integration",
+            "scheduled job",
+            "API client",
+            "agent",
+            "read-only",
+            "discover:stack",
+            "discover:docs",
+        ):
+            with self.subTest(term=term):
+                self.assertIn(term.lower(), self.low)
+
+    def test_literals(self):
+        for term in ("assumptions[]", "validate.py personas", "<run_dir>/personas.json"):
+            with self.subTest(term=term):
+                self.assertIn(term, self.text)
+
+    def test_credential_rule(self):
+        self.assertRegex(self.low, r"never record a credential value")
+
+    def test_no_consumer_plugin(self):
+        self.assertNotIn("test-integration", self.text)
+
+
+class TestPersonaSources(unittest.TestCase):
+    def test_terms(self):
+        text = read("references/persona-sources.md")
+        for term in ("CronJob", "ServiceAccount", "webhook", "starts an interaction"):
+            with self.subTest(term=term):
+                self.assertIn(term, text)
+
+
+class TestJourneysSkill(unittest.TestCase):
+    def setUp(self):
+        self.text = read("skills/journeys/SKILL.md")
+
+    def test_terms(self):
+        for term in (
+            "discover:personas",
+            "persona_id",
+            "clusters",
+            "trimmed",
+            "trim_reason",
+            "validate.py journeys",
+            "--personas",
+            "<run_dir>/journeys.json",
+            "The caller runs the confirmation gate",
+        ):
+            with self.subTest(term=term):
+                self.assertIn(term, self.text)
+
+    def test_forbidden(self):
+        self.assertNotIn("at most 12", self.text)
+        self.assertNotIn("test-integration", self.text)
+
+    def test_step_order(self):
+        cluster = self.text.index("**Cluster.**")
+        review = self.text.index("**Review pass.**")
+        validate = self.text.index("validate.py journeys")
+        self.assertLess(cluster, review)
+        self.assertLess(review, validate)
+
+
+class TestJourneySources(unittest.TestCase):
+    def test_sections(self):
+        text = read("references/journey-sources.md")
+        self.assertIn("## Clustering", text)
+        self.assertIn("## Review pass", text)
+        self.assertNotIn("An internal cron task with no actor", text)
+
+
+class TestOrigins(unittest.TestCase):
+    def test_personas_in_profile_skills(self):
+        self.assertIn("personas", discover_origins.PROFILE_SKILLS)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -20,35 +20,56 @@ Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/journeys.example.j
 
 ## Input
 
-You are normally handed a `discover:stack` contract and a `discover:docs` contract.
-The `docs` contract's `journey_evidence[]` is your strongest source: it is what the
-project's own documentation says people do with the system, already extracted with
-anchors. Its `glossary[]` gives you the project's vocabulary — name candidates in it.
+You are normally handed a `discover:stack` contract, a `discover:docs` contract and a
+`discover:personas` contract. The `docs` contract's `journey_evidence[]` is your
+strongest source: it is what the project's own documentation says people do with the
+system, already extracted with anchors. Its `glossary[]` gives you the project's
+vocabulary; name candidates in it. The `personas` contract names who performs a journey,
+and each persona's `use_cases[]` are candidate journeys.
 
 **Standalone invocation:** if you were not handed them, invoke `discover:stack`, then
-`discover:docs`, and use their output.
+`discover:docs`, then `discover:personas`, and use their output.
 
 ## Output location
 
-Emit the contract as your reply; never write it into the target repo.
+Handed a run dir, save the contract as `<run_dir>/journeys.json` and reply with the path
+and the summary. Otherwise emit the contract as your reply (or save it to the session
+scratchpad when it is large). Never write into the target repo.
 
 ## Procedure
 
-1. Start from the `docs` contract's `journey_evidence[]`, then work down the remaining
-   priority order in `references/journey-sources.md`. Record every source you used in
-   `sources_read`, including `corpus_id` references from the `docs` contract. Do not
-   re-read documents `discover:docs` already read.
-2. Draft candidates. Each needs an actor, an intention, and an observable outcome.
-   Apply the "What is not a journey" filter.
-3. Attach `evidence` as `file:line` references to every candidate. A candidate with
-   no evidence does not ship.
-4. Rank by the criticality rubric, then assign `rank` as a dense ordering from 1.
-5. Add `depends_on` edges per "Finding dependency edges". These matter downstream:
-   consumers use them to order work and to establish prerequisite state.
-6. Estimate `surface_coverage` — what fraction of the public entry points these
-   candidates touch. An honest low number is useful information.
-7. Emit at most 12 candidates, then a short prose summary naming the ones you were
-   least certain about.
+1. **Draft.** Start from the `docs` contract's `journey_evidence[]` and each persona's
+   `use_cases[]`, then work down the remaining priority order in
+   `references/journey-sources.md`. Record every source you used in `sources_read`,
+   including `corpus_id` references from the `docs` contract. Do not re-read documents
+   `discover:docs` already read. Each candidate needs an actor, an intention, and an
+   observable outcome; apply the "What is not a journey" filter. Give every candidate a
+   `persona_id` and an `actor` that is that persona's name.
+2. **Evidence.** Attach `evidence` as `file:line` references to every candidate. A
+   candidate with no evidence does not ship.
+3. **Rank.** Rank by the criticality rubric, then assign `rank` as a dense ordering from
+   1 over every candidate, kept and trimmed alike. Every qualifying journey is emitted;
+   there is no cap.
+4. **Dependencies.** Add `depends_on` edges per "Finding dependency edges". These matter
+   downstream: consumers use them to order work and to establish prerequisite state.
+5. **Cluster.** Group all candidates into `clusters` per the "Clustering" section of the
+   reference. Every candidate is in exactly one cluster; each cluster carries its
+   rationale and evidence.
+6. **Review pass.** Re-read the draft list and mark candidates `trimmed` with a
+   `trim_reason` per the "Review pass" section of the reference. Trimming marks and never
+   deletes. Everything else is `kept` (an absent `status` means `kept`).
+7. **Coverage.** Estimate `surface_coverage` over the kept journeys: what fraction of
+   the public entry points they touch. An honest low number is useful information.
+8. **Validate.** Save the contract and validate it:
+
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py journeys <file.json> --personas <personas.json>
+
+   Exit 0 means valid; use `python3` in place of `uv run --script` when `uv` is
+   unavailable. When the `personas` contract was handed to you as JSON rather than a
+   path, save it to a scratch file outside the target repo first. Fix and re-run until
+   it exits 0.
+9. **Summary.** Reply with a short prose summary: kept and trimmed counts, the clusters,
+   and the candidates you were least certain about.
 
 ## Rules
 

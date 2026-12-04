@@ -15,23 +15,26 @@ needs less corroboration than one backed only by a source near the bottom.
    corpus `discover:docs` read. Cite those `corpus_id` references directly in your own
    `sources_read`, and name candidates using the `glossary[]` vocabulary rather than
    inventing new terms for the same concept.
-2. **OpenAPI or GraphQL schemas.** An operation with a summary or description is a
+2. **Persona `use_cases[]`.** The `personas` contract's use cases say what each kind of
+   user, human or automation, does with the system. Each is a candidate journey with its
+   actor already named; confirm it against the code before it ships.
+3. **OpenAPI or GraphQL schemas.** An operation with a summary or description is a
    named workflow with its actor and outcome mostly written for you.
-3. **HTTP route registration.** A router table or controller mapping tells you every
+4. **HTTP route registration.** A router table or controller mapping tells you every
    entry point that exists, even the ones no document mentions.
-4. **CLI subcommand definitions.** A subcommand with its own help text is a workflow
+5. **CLI subcommand definitions.** A subcommand with its own help text is a workflow
    its authors thought worth naming.
-5. **UI route definitions.** A client-side router or page-registration table shows
+6. **UI route definitions.** A client-side router or page-registration table shows
    what a human is meant to navigate to and do there.
-6. **The e2e entries of the inventory's file census.** A named end-to-end scenario
+7. **The e2e entries of the inventory's file census.** A named end-to-end scenario
    file is evidence that someone once cared enough about a workflow to script it
    start to finish; the file's name is often the clearest available label for the
    journey it exercises. Use it to name and locate candidates, never to report on it
    as a phase in its own right — that reporting belongs to a later consumer, not to
    this phase.
-7. **Issue and milestone titles.** What a project spends its planning effort on is
+8. **Issue and milestone titles.** What a project spends its planning effort on is
    weak but real evidence of what its workflows are.
-8. **Commit message themes.** The weakest source: a recurring theme across commits
+9. **Commit message themes.** The weakest source: a recurring theme across commits
    suggests an area of the system that matters, but rarely names an actor or an
    outcome on its own.
 
@@ -83,12 +86,34 @@ These do not qualify as candidates, however prominent they are in the code:
   workflow.
 - **A health check.** Nobody's intention is served by it; it exists for the system,
   not for a user.
-- **An internal cron task with no actor.** A scheduled job that no one triggers and
-  no one is waiting on has no actor to name.
+- **A scheduled job with no observable outcome anyone waits on.** A job that is an
+  automation persona's use case and has an observable outcome is a journey; one whose
+  result nobody waits on is not.
 - **A pure function.** Correct in isolation or not, it has no entry point a user
   reaches and no outcome a user observes.
 - **A configuration knob.** Setting a value is not itself a workflow; the workflow is
   whatever the setting later changes the behavior of.
+
+## Clustering
+
+Group every candidate, kept or trimmed, into a cluster: by shared resource, by route
+prefix, or by docs-contract vocabulary (the glossary's terms for one area of the
+product). Each candidate is in exactly one cluster. A cluster of one is fine. Record each
+cluster's rationale (why these journeys belong together) and its `file:line` evidence.
+
+## Review pass
+
+After clustering, re-read the full draft list and mark a candidate `trimmed`, with a
+`trim_reason`, in two cases only:
+
+- **Near-duplicate.** The same handler or the same outcome for the same persona, or an
+  administrative variant of a kept journey. The reason names the journey id it
+  duplicates.
+- **Off the critical path.** Reachable only through an optional feature and `low`
+  criticality. Never trim a `critical` journey as off the critical path.
+
+Never trim a journey that a kept journey depends on. `rank` stays dense over kept and
+trimmed candidates together: trimming does not renumber. Nothing is deleted.
 
 ## Closing rule
 

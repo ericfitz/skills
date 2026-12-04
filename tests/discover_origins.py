@@ -8,7 +8,7 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
-PROFILE_SKILLS: tuple[str, ...] = ("docs", "journeys", "project-report", "stack", "topology")
+PROFILE_SKILLS: tuple[str, ...] = ("docs", "journeys", "personas", "project-report", "stack", "topology")
 DEPENDENCY_SKILLS: tuple[str, ...] = (
     "config",
     "dependency-report",
