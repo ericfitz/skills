@@ -283,17 +283,17 @@ def _load_schema(path: Path) -> dict:
 
 def _check(kind: str, name: str, data: object, schema: Path | None) -> bool:
     """Validate data against its handed-in schema (or its required keys) and version. True when a schema passed."""
-    if schema is not None:
-        try:
-            errors = validate(data, _load_schema(schema), "$", base_dir=schema.resolve().parent)
-        except ValueError as exc:
-            if isinstance(exc, ReportInputError):
-                raise
-            raise ReportInputError(f"{schema}: {exc}") from exc
-    elif not isinstance(data, dict):
+    if not isinstance(data, dict):
         errors = [f"$: expected type object, got {type(data).__name__}"]
     else:
         errors = [f"$: missing required property {key!r}" for key in SIGNATURES[kind] if key not in data]
+    if schema is not None and not errors:
+        try:
+            errors = validate(data, _load_schema(schema), "$", base_dir=schema.resolve().parent)
+        except ReportInputError:
+            raise
+        except (ValueError, OSError) as exc:
+            raise ReportInputError(f"{schema}: {exc}") from exc
     if errors:
         extra = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
         raise ReportInputError(f"{name}:{errors[0]}{extra}")

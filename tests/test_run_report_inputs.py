@@ -366,3 +366,22 @@ def test_malformed_unvalidated_data_does_not_crash_diagnostics(tmp_path):
     _edit_json(tmp_path / "docs.json", _set("corpus", 5))
     bundle = load_bundle([InputSpec(tmp_path / "journeys.json"), InputSpec(tmp_path / "docs.json")])
     assert any("candidates" in d for d in bundle.diagnostics)
+
+
+def test_schema_ref_to_a_missing_sibling_is_a_report_error(tmp_path):
+    copy_full(tmp_path, ["synthesis.json"])
+    schema = tmp_path / "synthesis.schema.json"
+    schema.write_text(
+        '{"type": "object", "properties": {"inventory": {"$ref": "missing.schema.json"}}}', encoding="utf-8"
+    )
+    with pytest.raises(ReportInputError, match=r"synthesis\.schema\.json: .*missing\.schema\.json"):
+        load_bundle([InputSpec(tmp_path / "synthesis.json", schema)])
+
+
+def test_required_keys_are_checked_even_when_the_schema_is_permissive(tmp_path):
+    copy_full(tmp_path, ["stack.json"])
+    permissive = tmp_path / "permissive.schema.json"
+    permissive.write_text("{}", encoding="utf-8")
+    _edit_json(tmp_path / "stack.json", _drop("inventory"))
+    with pytest.raises(ReportInputError, match=r"stack\.json:\$: missing required property 'inventory'"):
+        load_bundle([InputSpec(tmp_path / "stack.json", permissive)])
