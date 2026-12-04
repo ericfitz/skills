@@ -30,34 +30,62 @@ A JSON object with `plan_id`, `batch_id`, `extract` (the absolute path you write
    - **open_questions**: things the document raises but never settles, as strings.
 4. Record per document: `authority`, a corrected `doc_type` (replace the path-based
    guess with what the text shows), and `read`: `full` (read completely), `skimmed`, or
-   `failed`. A requirement's `staleness` is `last_modified` (the document's), `version_refs` (any
-   version or release identifiers the text names), and `stated_status` (any status the
-   document states about itself, such as "draft" or "superseded by X").
+   `failed`. A requirement's `staleness` is `last_modified` (the document's),
+   `version_refs` (any version or release identifiers the text names), and
+   `stated_status` (any status the document states about itself, such as "draft" or
+   "superseded by X").
 5. Write the extract to the manifest's `extract` path and nowhere else.
 
 ## The extract
 
-A JSON object with these top-level fields:
+A JSON object. All nine top-level fields are required, even when empty (use `[]`); an
+extract missing any of them fails validation and the whole batch is deferred.
 
-- `plan_id` and `batch_id`: echoed exactly from the manifest. An extract that does not
-  echo the current `plan_id` is discarded.
+- `plan_id`: echoed exactly from the manifest. An extract that does not echo the
+  current `plan_id` is discarded.
+- `batch_id`: echoed exactly from the manifest.
 - `status`: `ok`, or `failed` with a `failure_reason` when the whole batch cannot be done.
-- `documents[]`: one entry per manifest document, each with `corpus_id`, `read`
-  (`full`, `skimmed`, `failed`), `authority` (required unless `read` is `failed`),
-  optional `doc_type`, and `failure_reason` when `read` is `failed`.
-- `requirements`, `journey_evidence`, `glossary`: the shapes in `docs.schema.json`
-  (requirements without `id`).
-- `domain_invariants` and `open_questions`: arrays of strings.
+- `documents`: one entry per manifest document, each with `corpus_id`, `read`,
+  `authority` (required unless `read` is `failed`), optional `doc_type`, and
+  `failure_reason` when `read` is `failed`.
+- `requirements`: array of requirement items (no `id`).
+- `journey_evidence`: array of evidence items.
+- `glossary`: array of glossary items.
+- `domain_invariants`: array of strings.
+- `open_questions`: array of strings.
 
-Every item carries `source_refs`; an item with none does not ship. Cite only documents in
-your manifest, and only documents you read.
+Every requirement, evidence and glossary item carries `source_refs`; an item with none
+does not ship. Cite only documents in your manifest, and only documents you read.
+
+## Allowed values
+
+Use exactly these values; any other value fails validation and defers the whole batch.
+
+- `authority`: `normative`, `descriptive`, `historical`, `unknown`
+- `doc_type`: `prd`, `requirements`, `spec`, `design`, `architecture`, `adr`, `runbook`, `api_reference`, `user_guide`, `tutorial`, `readme`, `changelog`, `unknown`
+- `modality`: `must`, `should`, `may`
+- `confidence`: `high`, `medium`, `low`
+- `read`: `full`, `skimmed`, `failed`
+- `status`: `ok`, `failed`
+
+## Item fields
+
+Anything not listed is not part of the contract.
+
+- `requirements` item, required: `statement`, `modality`, `source_refs`, `confidence`; optional: `actors`, `acceptance_criteria`, `preconditions_stated`, `staleness`
+- `journey_evidence` item, required: `narrative`, `source_refs`; optional: `actor`, `entry_point_hint`
+- `glossary` item, required: `term`, `definition`; optional: `source_refs`
+- `source_refs` entry, required: `corpus_id`, `anchor`
+
+`actors`, `acceptance_criteria` and `preconditions_stated` are arrays of strings;
+`staleness` is an object of `last_modified`, `version_refs`, `stated_status`.
 
 ## Reply
 
 Reply with exactly one line and nothing else:
 
 - `<batch_id> ok <read>/<total>`: documents read (full or skimmed) out of the manifest total.
-- `<batch_id> failed: <reason>`.
+- `<batch_id> failed: <reason>`, where the reason is one short sentence.
 
 ## Rules
 

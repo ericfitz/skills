@@ -88,19 +88,25 @@ the target repo. Never write into the target repo.
    `${CLAUDE_PLUGIN_ROOT}/references/docs-batch-reader.md` and its manifest path, and
    tell it to follow that reference. A reader reads its documents, writes
    `<work_dir>/extract-<id>.json`, and replies with one status line. The main session
-   does not read extract files; it records only each reader's one-line status.
+   does not read extract files; it records only each reader's one-line status. A reply
+   that is not the one-line form (`<batch_id> ok <read>/<total>` or
+   `<batch_id> failed: <reason>`) counts as a failed batch: record it as failed and do
+   not relay its text. Keep a failed reason to one short sentence.
 
 8. **Merge.**
 
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/docs_fanout.py merge \
          --work-dir <work_dir> --out <run_dir>/docs.json --root <path>
 
-   `<path>` is the target repo; the script refuses an `--out` inside it. It builds the
+   `<path>` is the target repo root (the `[path]` argument, default the current
+   directory); the script refuses an `--out` inside it. It builds the
    contract and prints a one-line JSON summary (`found`, `read`, `deferred`,
    `below_budget`, `failed_batches`, `failed_documents`, `requirements`,
    `journey_evidence`, `glossary`, `coverage_confidence`). A batch whose extract is
    missing or invalid is reported there and its documents land in `deferred[]`; it is a
-   gap, not a stop. Same `python3` fallback as step 6.
+   gap, not a stop. Same `python3` fallback as step 6. Exit 2 means the merge could not
+   run (for example `--out` inside `--root`, or a missing or invalid `plan.json`): stop
+   and report the error it printed.
 
 9. **Reply** with the contract path and a short prose summary from the merge summary:
    how many documents you read out of how many you found, which batches failed, and
