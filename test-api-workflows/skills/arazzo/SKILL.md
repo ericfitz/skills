@@ -31,12 +31,17 @@ than bailing out:
 Read the journeys contract from the doc's fenced JSON block. If the block is
 absent, fall back to the prose sections and say that you did.
 
+The block may also carry `clusters` and a `personas` contract, and a journey may
+carry `status` and `persona_id`. A journeys doc without `personas`, `clusters` or
+`status` (one written before those fields existed) is read exactly as before.
+
 Read the OpenAPI spec named by `openapi_spec` and enumerate its operations
 (operationId, method + path, summary, declared response codes).
 
 ## Mapping
 
-One Arazzo workflow per confirmed journey, following the authoring reference:
+One Arazzo workflow per kept, confirmed journey, following the authoring reference.
+A candidate whose `status` is `trimmed` is skipped and never mapped:
 
 - `workflowId` from the journey `id`, sanitized to `[A-Za-z0-9_\-]+`.
 - `summary`/`description` from the journey name and narrative.
@@ -54,7 +59,8 @@ One Arazzo workflow per confirmed journey, following the authoring reference:
 
 Before writing anything, present the full mapping as a table — journey →
 proposed steps → operations — with unmapped steps and skipped journeys called
-out explicitly. The user approves, edits, or drops entries. Nothing is
+out explicitly. When the block has `clusters`, group the table by cluster, in
+cluster order. The user approves, edits, or drops entries. Nothing is
 emitted until they respond.
 
 ## Emission

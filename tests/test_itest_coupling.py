@@ -10,6 +10,7 @@ from discover_origins import PROFILE_SKILLS as PROFILE_SKILL_NAMES
 
 REPO = Path(__file__).resolve().parents[1]
 ITEST_SKILLS = sorted((REPO / "test-integration" / "skills").glob("*/SKILL.md"))
+PLAN = REPO / "test-integration" / "skills" / "integration-test-plan" / "SKILL.md"
 PROFILE_SKILLS = [REPO / "discover" / "skills" / name / "SKILL.md" for name in PROFILE_SKILL_NAMES]
 
 
@@ -41,11 +42,35 @@ class TestCrossPluginCoupling(unittest.TestCase):
             with self.subTest(skill=skill.parent.name):
                 self.assertNotIn("test-integration", skill.read_text(encoding="utf-8"))
 
-    def test_design_preflights_all_four_profile_skills(self):
+    def test_design_preflights_all_five_profile_skills(self):
         text = (REPO / "test-integration" / "skills" / "integration-test-plan" / "SKILL.md").read_text(encoding="utf-8")
-        for name in ("discover:stack", "discover:docs", "discover:topology", "discover:journeys"):
+        for name in ("discover:stack", "discover:docs", "discover:topology", "discover:journeys", "discover:personas"):
             with self.subTest(skill=name):
                 self.assertIn(name, text)
+
+    def test_design_runs_docs_in_the_main_session(self):
+        text = PLAN.read_text(encoding="utf-8")
+        phase2 = text[text.index("## Phase 2") : text.index("## Phase 3")]
+        self.assertIn("main session", phase2)
+
+    def test_design_runs_personas_before_journeys(self):
+        text = PLAN.read_text(encoding="utf-8")
+        phase3 = text[text.index("## Phase 3") : text.index("## Phase 4")]
+        self.assertIn("discover:personas", phase3)
+        self.assertLess(phase3.index("discover:personas"), phase3.index("discover:journeys"))
+
+    def test_gate_confirms_personas_and_clustered_journeys(self):
+        text = PLAN.read_text(encoding="utf-8")
+        phase5 = text[text.index("## Phase 5") : text.index("## Phase 6")].lower()
+        for word in ("persona", "cluster", "trimmed", "restore"):
+            with self.subTest(word=word):
+                self.assertIn(word, phase5)
+
+    def test_confirmed_block_is_single_and_holds_personas(self):
+        text = PLAN.read_text(encoding="utf-8")
+        phase5 = text[text.index("## Phase 5") : text.index("## Phase 6")]
+        self.assertIn("only fenced", phase5)
+        self.assertTrue('"personas"' in phase5 or "`personas`" in phase5)
 
     def test_design_documents_the_human_gate(self):
         text = (

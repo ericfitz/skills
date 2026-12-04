@@ -8,6 +8,7 @@ sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parents[1]
 INIT = REPO / "test-api-workflows" / "skills" / "init" / "SKILL.md"
 ARAZZO = REPO / "test-api-workflows" / "skills" / "arazzo" / "SKILL.md"
+AUTHORING = REPO / "test-api-workflows" / "references" / "arazzo-authoring.md"
 
 
 class TestInitSkill(unittest.TestCase):
@@ -73,6 +74,13 @@ class TestArazzoSkill(unittest.TestCase):
     def test_arazzo_reports_when_no_external_validator_ran(self):
         lower = ARAZZO.read_text(encoding="utf-8").lower()
         self.assertIn("no external validator", lower)
+
+    def test_arazzo_skips_trimmed_journeys_and_reads_older_docs(self):
+        text = ARAZZO.read_text(encoding="utf-8")
+        for word in ("trimmed", "cluster", "as before"):
+            with self.subTest(word=word):
+                self.assertIn(word, text)
+        self.assertIn("trimmed", AUTHORING.read_text(encoding="utf-8"))
 
     def test_arazzo_never_touches_cats_tooling(self):
         self.assertNotIn("cats_tool.py", ARAZZO.read_text(encoding="utf-8"))

@@ -9,7 +9,15 @@ REPO = Path(__file__).resolve().parents[1]
 # The single statement of each shortcut's chain.
 SHORTCUTS = {
     ("discover", "dependency-model"): ["synthesize", "dependency-report"],
-    ("discover", "project-profile"): ["stack", "docs", "journeys", "topology", "project-report"],
+    ("discover", "project-profile"): [
+        "stack",
+        "docs",
+        "personas",
+        "journeys",
+        "access-matrix",
+        "topology",
+        "project-report",
+    ],
     ("test-api-fuzzing", "api-fuzz"): ["init", "run", "report", "analyze"],
     ("test-api-workflows", "api-workflows"): ["init", "arazzo"],
 }

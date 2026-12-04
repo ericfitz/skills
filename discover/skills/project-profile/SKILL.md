@@ -1,13 +1,13 @@
 ---
 name: project-profile
-description: Shortcut that profiles a project end to end — runs stack, docs, journeys and topology, saves the four contracts, then project-report to render one offline HTML report. Chains existing skills only.
+description: Shortcut that profiles a project end to end — runs stack, docs, personas, journeys, access-matrix and topology, saves the six contracts, then project-report to render one offline HTML report. Chains existing skills only.
 argument-hint: "[path] [--out <file.html>] [--title <text>] [--no-open]"
 disable-model-invocation: true
 ---
 
 # project-profile
 
-Profile a project end to end: run the four project discovery skills, save
+Profile a project end to end: run the six project discovery skills, save
 their contracts, and render one offline HTML report.
 
 ## Steps
@@ -17,15 +17,23 @@ their contracts, and render one offline HTML report.
    the target repository, and it is the run dir for the steps below.
 1. Invoke `discover:stack` with `[path]`, giving it the artifact directory as
    its run dir; it saves `stack.json` there.
-2. Invoke `discover:docs` with `[path]` and the stack contract. Save its reply
-   as `docs.json` in the artifact directory.
-3. Invoke `discover:journeys` with `[path]` and the stack and docs contracts.
-   Save its reply as `journeys.json` in the artifact directory. In the final
-   message, say that the journeys are unconfirmed candidates.
-4. Invoke `discover:topology` with `[path]` and the stack contract from step 1,
+2. Invoke `discover:docs` with `[path]` and the stack contract, giving it the
+   artifact directory as its run dir; it saves `docs.json` there. This skill
+   runs in the main session so that docs can dispatch its batch readers.
+3. Invoke `discover:personas` with `[path]` and the stack and docs contracts,
+   giving it the artifact directory as its run dir; it saves `personas.json`
+   there.
+4. Invoke `discover:journeys` with `[path]` and the stack, docs and personas
+   contracts, giving it the artifact directory as its run dir; it saves
+   `journeys.json` there. In the final message, say that the journeys are
+   unconfirmed candidates.
+5. Invoke `discover:access-matrix` with `[path]` and the personas and journeys
+   contracts, giving it the artifact directory as its run dir; it saves
+   `access-matrix.json` there.
+6. Invoke `discover:topology` with `[path]` and the stack contract from step 1,
    so it does not run stack again and overwrite `stack.json`. Give it the
    artifact directory as its run dir; it saves `topology.json` there.
-5. Invoke `discover:project-report` with `<artifact_dir> [--out <file.html>]
+7. Invoke `discover:project-report` with `<artifact_dir> [--out <file.html>]
    [--title <text>] [--no-open]`. Report both the artifact directory and the
    report path.
 

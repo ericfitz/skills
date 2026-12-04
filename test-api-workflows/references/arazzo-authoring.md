@@ -62,7 +62,8 @@ workflows:
 
 ## Mapping doctrine (journeys → workflows)
 
-- One workflow per confirmed journey. `workflowId` = journey `id` sanitized
+- One workflow per kept, confirmed journey; a journey whose `status` is
+  `trimmed` is skipped. `workflowId` = journey `id` sanitized
   to `[A-Za-z0-9_\-]+`; `dependsOn` = the journey's `depends_on` edges.
 - Decompose the narrative into calls; bind every step to a real operation.
   `operationId` preferred; `operationPath` only when the spec declares no ids.
@@ -82,6 +83,7 @@ Journey (from the journeys doc contract):
 ```json
 { "id": "checkout", "name": "Check out the cart", "actor": "shopper",
   "narrative": "A shopper with a full cart pays and receives an order id.",
+  "persona_id": "P1", "status": "kept",
   "entry_point": "POST /orders", "depends_on": ["build-cart"], "rank": 1 }
 ```
 

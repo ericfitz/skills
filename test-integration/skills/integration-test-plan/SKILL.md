@@ -19,7 +19,7 @@ Worked example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/scenario.ex
 ## Phase 0 — Preflight
 
 Check your available skills for `discover:stack`, `discover:docs`, `discover:topology`,
-and `discover:journeys`. If any is missing, stop and tell the user:
+`discover:personas`, and `discover:journeys`. If any is missing, stop and tell the user:
 
 > This skill needs the `discover` plugin, which is not installed. Install it from the
 > `estack` marketplace and run `/test-integration:integration-test-plan` again.
@@ -32,8 +32,8 @@ Then ask the user one question, and accept "none":
 > Are there requirements documents, PRDs, specifications, or wiki pages for this project
 > that do not live in the repository? Paste links or paths, or say none.
 
-Ask it here rather than later, because the phase that reads documentation runs as a
-subagent and cannot ask anything.
+Ask it here rather than later, because the phases after it run unattended: the
+documentation phase's batch readers and the Phase 3 subagents cannot ask anything.
 
 ## Phase 1 — Stack gate
 
@@ -43,10 +43,15 @@ ecosystem, and its contract carries the repo inventory that all later phases use
 If its `confidence` is `low`, say so before continuing — everything downstream inherits
 that uncertainty.
 
+Then create a run dir with `mktemp -d "${TMPDIR:-/tmp}/integration-test-plan-XXXXXX"`,
+outside the repository, and hand it to every discovery phase below as its run dir.
+
 ## Phase 2 — Documentation gate
 
-Invoke `discover:docs`, handing it the `stack` contract and any external pointers the
-user gave in Phase 0.
+Invoke `discover:docs` here, in the main session, handing it the `stack` contract, the
+run dir, and any external pointers the user gave in Phase 0. It runs in the main session
+because it dispatches its own batch readers, which a subagent cannot do. It returns the
+path of the saved `docs` contract and a summary rather than the contract itself.
 
 This is a gate rather than a parallel peer because all five phases below read from it,
 and one shared reading of the documentary record beats five private ones. It is the
@@ -66,13 +71,13 @@ tool), run the five phase discoveries yourself, sequentially, following the
 same instructions and returning the same contracts you would have handed
 each subagent.
 
-Dispatch five subagents concurrently, one per phase, each handed the `stack` contract
-and the `docs` contract:
+Dispatch five subagents concurrently, one per phase, each handed the `stack` contract,
+the path of the saved `docs` contract, and the run dir:
 
 | Subagent | Invokes | Returns |
 |---|---|---|
 | topology | `discover:topology` | topology contract |
-| journeys | `discover:journeys` | journeys contract |
+| journeys | invokes `discover:personas`, then `discover:journeys` handed the personas contract | personas and journeys contracts |
 | conventions | `test-integration:conventions` | conventions contract |
 | critique | `test-integration:critique` | critique contract |
 | state | `test-integration:state` | state contract |
@@ -85,8 +90,8 @@ report the disagreement in the plan. Do not silently pick a side.
 
 ## Phase 4 — Gate prep
 
-Before asking the user anything, map each requirement in the `docs` contract onto the
-journey candidates it plausibly belongs to. A requirement that maps to none is
+Before asking the user anything, map each requirement in the saved `docs` contract onto the
+kept journey candidates it plausibly belongs to. A requirement that maps to none is
 **cross-cutting** — "every response carries a request id", "all writes are audited",
 "tenant data never crosses tenants". These are real integration-tier concerns that no
 single journey owns, and they would otherwise vanish.
@@ -97,33 +102,51 @@ judgment about the journey set, which does not exist when that phase runs.
 ## Phase 5 — Human gate
 
 **Subagents cannot ask the user anything, so this gate runs here, in the main
-conversation.** Present four things, tightest first, as short default-approve lists —
-not four separate interrogations:
+conversation.** Present five things, tightest first, as short default-approve lists —
+not five separate interrogations:
 
-1. **Ranked journey candidates** with evidence and dependency edges. Approve, edit,
-   remove, add. Confirm the `depends_on` edges explicitly: users usually know the
-   prerequisite relationships faster than they can be inferred, and those edges drive
-   precondition design.
-2. **Unmapped requirements** from Phase 4, ordered by `modality` (must first) then
+1. **Personas**, human and automation, with evidence. Approve, edit, remove, add.
+   Removing a persona means reassigning or removing its journeys. A persona added here
+   carries `"evidence": []` and `"user_supplied": true`.
+2. **Kept journeys grouped by cluster**, with evidence and dependency edges, followed by
+   the **trimmed journeys** with their reasons and an offer to restore any of them.
+   Approve, edit, remove, add, restore. Confirm the `depends_on` edges explicitly: users
+   usually know the prerequisite relationships faster than they can be inferred, and
+   those edges drive precondition design. A journey added here carries
+   `"evidence": []` and `"user_supplied": true`.
+3. **Unmapped requirements** from Phase 4, ordered by `modality` (must first) then
    `authority`. Approve, drop, or attach to a journey.
-3. **Unavailable sources**, if the user chose to continue past them — restated once so
+4. **Unavailable sources**, if the user chose to continue past them — restated once so
    the gap is a decision rather than an oversight.
-4. **Deferred documents** — offer to pull one in if journey coverage looks thin.
+5. **Deferred documents** — offer to pull one in if journey coverage looks thin.
 
 Do not proceed until the user has responded.
 
-**Persist the confirmed journeys.** Once the user has confirmed the journey set, write
-it to `docs/journeys.md` in the target repo, from the main conversation (not a
+**Self-check before writing.** Verify the confirmed set: every journey names a confirmed
+persona, sits in exactly one cluster, and depends only on confirmed journeys. Drop empty
+clusters. Fix any violation with the user before writing.
+
+**Persist the confirmed journeys and personas.** Once the user has confirmed the set,
+write it to `docs/journeys.md` in the target repo, from the main conversation (not a
 subagent). If the file already exists, summarize what would change and ask before
-overwriting. The doc contains:
+overwriting; an older file is upgraded by that overwrite, never edited in place. The doc
+contains:
 
 - a generation header: date, repo, and the commit sha discovery ran against;
-- one section per confirmed journey: name, actor, narrative (intention and observable
-  outcome), rank, `depends_on` edges, and evidence anchors — journeys the user added at
-  the gate without code evidence are marked "(user-supplied)";
-- one fenced ```json block at the end holding the confirmed set in the
-  `discover:journeys` contract shape, with user edits applied. User-added entries carry
-  `"evidence": []` and `"user_supplied": true`.
+- a "Personas" section: one entry per confirmed persona with its kind, description and
+  use cases — personas added at the gate without code evidence are marked
+  "(user-supplied)";
+- one section per cluster holding its confirmed journeys: name, persona, actor,
+  narrative (intention and observable outcome), rank, `depends_on` edges, and evidence
+  anchors — journeys the user added at the gate without code evidence are marked
+  "(user-supplied)";
+- a "Trimmed journeys" section listing each journey left trimmed (id, name, reason);
+- the only fenced ```json block in the file, at the end, in the `discover:journeys`
+  contract shape with user edits applied. It holds the confirmed journeys (all
+  `status: "kept"`), `clusters`, and the confirmed personas contract under `personas`.
+  Journeys left trimmed are in the "Trimmed journeys" section and are not in the block.
+  A persona or journey added at the gate carries `"evidence": []` and
+  `"user_supplied": true`.
 
 This doc is the durable output of the gate — downstream consumers (workflow-spec
 generation, wiki tooling) read it from this well-known path rather than re-running
@@ -137,7 +160,7 @@ Work through these eight steps in order, presenting each and checking before mov
    state affordances into one chosen boundary. State it explicitly with its rationale,
    and name what is real and what is stubbed. This is the most important sentence in
    the plan; write it down rather than assuming it.
-2. **Scenario expansion.** Expand each approved journey into one happy path plus the
+2. **Scenario expansion.** Expand each kept, confirmed journey into one happy path plus the
    failure scenarios that qualify under the doctrine's tier rule. Attach the
    `requirement_ids` each scenario satisfies, and set `provenance` to `journey` or
    `both`. Documented acceptance criteria are a rich source of failure cases that
