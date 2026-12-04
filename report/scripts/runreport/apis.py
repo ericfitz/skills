@@ -49,11 +49,11 @@ class Coverage:
     covered: tuple[Operation, ...]
     uncovered: tuple[Operation, ...]
     unknown_steps: tuple[tuple[str, str, str], ...]
-    _used: tuple[tuple[str, tuple[Operation, ...]], ...] = ()
+    _used: tuple[tuple[int, tuple[Operation, ...]], ...] = ()
 
     def used_by(self, workflow: Workflow) -> tuple[Operation, ...]:
-        for workflow_id, ops in self._used:
-            if workflow_id == workflow.workflow_id:
+        for index, ops in self._used:
+            if index == workflow.index:
                 return ops
         return ()
 
@@ -153,7 +153,7 @@ def coverage(workflows: list[Workflow], operations: list[Operation]) -> Coverage
     by_path = {(o.path, o.method.lower()): o for o in operations}
     covered: set[Operation] = set()
     unknown: list[tuple[str, str, str]] = []
-    used: list[tuple[str, tuple[Operation, ...]]] = []
+    used: list[tuple[int, tuple[Operation, ...]]] = []
     for wf in workflows:
         hit: dict[Operation, None] = {}
         for step in wf.steps:
@@ -166,7 +166,7 @@ def coverage(workflows: list[Workflow], operations: list[Operation]) -> Coverage
             else:
                 unknown.append((wf.workflow_id, step.step_id, step.operation_id or step.operation_path or ""))
         covered.update(hit)
-        used.append((wf.workflow_id, tuple(o for o in operations if o in hit)))
+        used.append((wf.index, tuple(o for o in operations if o in hit)))
     return Coverage(
         total=len(operations),
         covered=tuple(o for o in operations if o in covered),

@@ -138,3 +138,16 @@ def test_structural_errors_name_file_and_field():
 
 def test_no_spec_means_no_coverage_call():
     assert len(read_workflows(ARAZZO, "shop.arazzo.yaml", [])) == 4
+
+
+def test_used_by_with_duplicate_workflow_ids():
+    doc = {
+        "workflows": [
+            _wf("w", [{"stepId": "a", "operationId": "createOrder"}]),
+            _wf("w", [{"stepId": "b", "operationId": "getOrder"}]),
+        ]
+    }
+    wfs = read_workflows(doc, "a", [])
+    cov = coverage(wfs, operations)
+    assert [o.label for o in cov.used_by(wfs[0])] == ["createOrder"]
+    assert [o.label for o in cov.used_by(wfs[1])] == ["getOrder"]
