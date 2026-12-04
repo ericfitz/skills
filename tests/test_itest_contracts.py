@@ -99,6 +99,32 @@ class TestScenarioContract(unittest.TestCase):
         self.schema = json.loads((CONTRACTS / "scenario.schema.json").read_text(encoding="utf-8"))
         self.scenario = self.schema["properties"]["scenarios"]["items"]
 
+    def test_contract_1_1_0_adds_optional_conflicts_and_gaps(self):
+        props = self.schema["properties"]
+        self.assertNotIn("doc_code_conflicts", self.schema["required"])
+        self.assertNotIn("coverage_gaps", self.schema["required"])
+        conflict = props["doc_code_conflicts"]["items"]
+        self.assertEqual(conflict["required"], ["requirement_id", "doc_claim", "code_evidence", "authority", "verdict"])
+        self.assertEqual(
+            conflict["properties"]["verdict"]["enum"], ["likely_stale_doc", "likely_code_defect", "undetermined"]
+        )
+        gap = props["coverage_gaps"]["items"]
+        self.assertEqual(gap["required"], ["id", "axis", "verdict"])
+        self.assertEqual(gap["properties"]["axis"]["enum"], ["journey", "requirement"])
+        self.assertEqual(
+            gap["properties"]["verdict"]["enum"],
+            ["covered", "weak", "missing", "misleading", "untested", "contradicted", "unobservable"],
+        )
+
+    def test_example_is_1_1_0_and_a_1_0_0_document_stays_valid(self):
+        example = json.loads((CONTRACTS / "examples" / "scenario.example.json").read_text(encoding="utf-8"))
+        self.assertEqual(example["contract_version"], "1.1.0")
+        self.assertTrue(example["doc_code_conflicts"] and example["coverage_gaps"])
+        old = {k: v for k, v in example.items() if k not in ("doc_code_conflicts", "coverage_gaps")} | {
+            "contract_version": "1.0.0"
+        }
+        self.assertEqual(validate(old, self.schema), [])
+
     def test_scenario_carries_placement_and_runner(self):
         required = self.scenario["required"]
         self.assertIn("placement", required)

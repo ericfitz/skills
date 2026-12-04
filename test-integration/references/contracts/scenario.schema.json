@@ -4,7 +4,37 @@
   "type": "object",
   "required": ["contract_version", "boundary", "scenarios"],
   "properties": {
-    "contract_version": { "type": "string" },
+    "contract_version": {
+      "type": "string",
+      "description": "1.1.0 for documents written now. 1.1.0 added the optional doc_code_conflicts and coverage_gaps; a 1.0.0 document lacks them and stays valid."
+    },
+    "doc_code_conflicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["requirement_id", "doc_claim", "code_evidence", "authority", "verdict"],
+        "properties": {
+          "requirement_id": { "type": "string" },
+          "doc_claim": { "type": "string" },
+          "code_evidence": { "type": "string" },
+          "authority": { "type": "string" },
+          "verdict": { "enum": ["likely_stale_doc", "likely_code_defect", "undetermined"] }
+        }
+      }
+    },
+    "coverage_gaps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "axis", "verdict"],
+        "properties": {
+          "id": { "type": "string" },
+          "axis": { "enum": ["journey", "requirement"] },
+          "verdict": { "enum": ["covered", "weak", "missing", "misleading", "untested", "contradicted", "unobservable"] },
+          "note": { "type": "string" }
+        }
+      }
+    },
     "boundary": {
       "type": "object",
       "required": ["description", "rationale", "real", "stubbed"],

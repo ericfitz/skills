@@ -1,5 +1,18 @@
 {
-  "contract_version": "1.0.0",
+  "contract_version": "1.1.0",
+  "doc_code_conflicts": [
+    {
+      "requirement_id": "R1",
+      "doc_claim": "Orders may be cancelled free of charge within 24 hours of placement.",
+      "code_evidence": "internal/http/cancel.go:42 rejects cancellation once the order is 12 hours old.",
+      "authority": "normative: the product requirements document, section 4.2",
+      "verdict": "undetermined"
+    }
+  ],
+  "coverage_gaps": [
+    { "id": "J2", "axis": "journey", "verdict": "weak" },
+    { "id": "R2", "axis": "requirement", "verdict": "untested" }
+  ],
   "boundary": {
     "description": "The api service running in the compose stack, driven over HTTP, with a real Postgres.",
     "rationale": "Compose declares both services and the api is externally reachable; Stripe is the only dependency that cannot be run locally.",

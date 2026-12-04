@@ -15,6 +15,12 @@ PROFILE_SKILLS = [REPO / "discover" / "skills" / name / "SKILL.md" for name in P
 
 
 class TestCrossPluginCoupling(unittest.TestCase):
+    def test_design_saves_the_scenario_set_with_conflicts_and_gaps(self):
+        flat = " ".join(PLAN.read_text(encoding="utf-8").split())
+        self.assertIn("`<run_dir>/scenarios.json`", flat)
+        self.assertIn("`coverage_gaps[]`", flat)
+        self.assertIn('`contract_version` `"1.1.0"`', flat)
+
     def test_itest_skills_exist(self):
         self.assertEqual(
             [p.parent.name for p in ITEST_SKILLS],

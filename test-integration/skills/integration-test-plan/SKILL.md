@@ -202,6 +202,9 @@ Work through these eight steps in order, presenting each and checking before mov
      chosen boundary; say so rather than dropping it, because it is a finding about the
      boundary.
 
+   Record the map as `coverage_gaps[]`, one entry per journey or requirement:
+   `{ id, axis: journey | requirement, verdict }`.
+
    Priority order: **contradicted > misleading > untested > missing > weak.**
    Contradicted leads because a normative document disagreeing with the code is either
    a live defect or a specification nobody maintained. Misleading still outranks
@@ -210,7 +213,8 @@ Work through these eight steps in order, presenting each and checking before mov
    `state`. Discovery was read-only, so none of them were proven. They ride into each
    scenario's `open_assumptions`, to be confirmed on the build phase's first run.
 
-   Then record `doc_code_conflicts[]`, one entry per conflict that touches a scenario:
+   Then record `doc_code_conflicts[]`, a top-level array of the scenario set, one entry
+   per conflict that touches a scenario:
 
        { requirement_id, doc_claim, code_evidence, authority,
          verdict: likely_stale_doc | likely_code_defect | undetermined }
@@ -218,8 +222,11 @@ Work through these eight steps in order, presenting each and checking before mov
    State the conflict and both readings. **Do not adjudicate** — you did not run
    anything, and `authority` is what tells the reader how much the document's claim is
    worth. Only conflicts touching a scenario go here; this is not a documentation audit.
-7. **Emission.** Produce the scenario set conforming to the handoff contract, print the
-   whole plan as one markdown document, then ask whether to save it and where.
+7. **Emission.** Produce the scenario set conforming to the handoff contract. The set
+   carries `contract_version` `"1.1.0"`, `doc_code_conflicts[]` and `coverage_gaps[]`,
+   and is always saved as `<run_dir>/scenarios.json` before the plan is printed. Print
+   the whole plan as one markdown document, then ask whether to save it and where; that
+   question covers only the markdown plan.
 8. **Conflict disposition.** If `doc_code_conflicts[]` is non-empty, offer — never
    assume — one of:
    - **Create tracking issues**, one per conflict or one grouped issue, using a
