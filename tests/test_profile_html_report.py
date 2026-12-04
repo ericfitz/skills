@@ -436,12 +436,13 @@ def test_journey_edges_and_topology_groups(bundle):
         ("J1", "J2"),
         ("J1", "missing"),
         ("J2", "J1"),
+        ("J3", "J1"),
     ]
     assert "unresolved" in edge_rows[1].text.lower()
     assert "depends on" in section.text
     graphs = section.all("svg")
     assert len(graphs) == 1
-    assert len([p for p in graphs[0].all("path") if "data-dependency" in p.attrs]) == 2
+    assert len([p for p in graphs[0].all("path") if "data-dependency" in p.attrs]) == 3
     deployment = page.section("Deployment")
     assert not deployment.all("path") and not deployment.all("line")
     for group in ["Components", "Infrastructure dependencies", "Third parties"]:

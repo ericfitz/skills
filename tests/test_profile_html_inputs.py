@@ -143,7 +143,7 @@ def test_cross_reference_diagnostics(artifacts):
     change_contract(artifacts, "journeys", edit_journeys)
     bundle = load_profile(artifacts)
     assert len(bundle.contracts["docs"].data["corpus"]) == 4
-    assert len(bundle.contracts["journeys"].data["candidates"]) == 3
+    assert len(bundle.contracts["journeys"].data["candidates"]) == 4
     diagnostics = "\n".join(bundle.diagnostics)
     assert "duplicate" in diagnostics.lower()
     for value in ("D1", "J1", "UNKNOWN_REQUIREMENT", "UNKNOWN_EVIDENCE", "UNKNOWN_GLOSSARY", "MISSING_JOURNEY"):

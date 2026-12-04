@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "discover:personas contract",
+  "type": "object",
+  "required": ["contract_version", "personas", "assumptions", "sources_read"],
+  "properties": {
+    "contract_version": { "type": "string" },
+    "personas": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "kind", "description", "use_cases", "evidence"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "kind": { "enum": ["human", "automation"] },
+          "description": { "type": "string" },
+          "use_cases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["summary", "evidence"],
+              "properties": {
+                "summary": { "type": "string" },
+                "evidence": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          },
+          "evidence": { "type": "array", "items": { "type": "string" } },
+          "roles": { "type": "array", "items": { "type": "string" } },
+          "authentication": { "type": ["string", "null"] },
+          "user_supplied": { "type": "boolean" }
+        }
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["claim", "why_unconfirmed"],
+        "properties": {
+          "claim": { "type": "string" },
+          "why_unconfirmed": { "type": "string" },
+          "persona_ids": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "sources_read": { "type": "array", "items": { "type": "string" } }
+  }
+}

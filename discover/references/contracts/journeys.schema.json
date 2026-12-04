@@ -15,16 +15,36 @@
           "id": { "type": "string" },
           "name": { "type": "string" },
           "actor": { "type": "string" },
+          "persona_id": { "type": "string" },
           "narrative": { "type": "string" },
           "entry_point": { "type": "string" },
           "evidence": { "type": "array", "items": { "type": "string" } },
           "business_criticality": { "enum": ["critical", "high", "medium", "low"] },
           "rank": { "type": "integer" },
           "rationale": { "type": "string" },
-          "depends_on": { "type": "array", "items": { "type": "string" } }
+          "depends_on": { "type": "array", "items": { "type": "string" } },
+          "status": { "enum": ["kept", "trimmed"] },
+          "trim_reason": { "type": ["string", "null"] },
+          "user_supplied": { "type": "boolean" }
         }
       }
     },
+    "clusters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "description", "journey_ids", "rationale", "evidence"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "journey_ids": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+          "rationale": { "type": "string" },
+          "evidence": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "personas": { "type": "object" },
     "sources_read": { "type": "array", "items": { "type": "string" } },
     "surface_coverage": { "type": ["string", "null"] }
   }

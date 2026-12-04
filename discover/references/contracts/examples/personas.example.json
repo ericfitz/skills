@@ -1,0 +1,62 @@
+{
+  "contract_version": "1.0.0",
+  "personas": [
+    {
+      "id": "P1",
+      "name": "Customer",
+      "kind": "human",
+      "description": "A signed-in shopper who places and manages their own orders through the public HTTP API.",
+      "use_cases": [
+        { "summary": "Place an order", "evidence": ["README.md:22", "internal/http/routes.go:40"] },
+        { "summary": "Cancel an order they placed", "evidence": ["docs/prd-cancellations.md:14"] }
+      ],
+      "evidence": ["internal/authz/roles.go:12", "README.md:22"],
+      "roles": ["customer"],
+      "authentication": "session cookie"
+    },
+    {
+      "id": "P2",
+      "name": "Support agent",
+      "kind": "human",
+      "description": "A staff member who acts on a customer's orders from the admin console.",
+      "use_cases": [
+        { "summary": "Cancel an order on a customer's behalf", "evidence": ["internal/http/admin_routes.go:18"] }
+      ],
+      "evidence": ["internal/authz/roles.go:13", "internal/http/admin_routes.go:9"],
+      "roles": ["support"],
+      "authentication": "single sign-on session"
+    },
+    {
+      "id": "P3",
+      "name": "Settlement job",
+      "kind": "automation",
+      "description": "A nightly scheduled job that settles shipped orders using a service account.",
+      "use_cases": [
+        { "summary": "Settle the orders shipped that day", "evidence": ["deploy/cronjob-settle.yaml:7"] }
+      ],
+      "evidence": ["deploy/cronjob-settle.yaml:7", "deploy/serviceaccount-settle.yaml:3"],
+      "roles": ["svc-settlement"],
+      "authentication": "service account token"
+    },
+    {
+      "id": "P4",
+      "name": "Partner integration",
+      "kind": "automation",
+      "description": "An external system that would create orders through the API with an API key.",
+      "use_cases": [
+        { "summary": "Create orders in bulk", "evidence": [] }
+      ],
+      "evidence": [],
+      "roles": [],
+      "authentication": null
+    }
+  ],
+  "assumptions": [
+    {
+      "claim": "A partner integration creates orders with an API key.",
+      "why_unconfirmed": "An API-key header is parsed at internal/http/middleware.go:31, but no document or key-issuing code names who holds a key.",
+      "persona_ids": ["P4"]
+    }
+  ],
+  "sources_read": ["D1", "README.md", "internal/authz/roles.go", "internal/http/admin_routes.go", "deploy/cronjob-settle.yaml"]
+}

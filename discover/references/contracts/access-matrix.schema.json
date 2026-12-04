@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "discover:access-matrix contract",
+  "type": "object",
+  "required": ["contract_version", "cells", "assumptions", "sources_read"],
+  "properties": {
+    "contract_version": { "type": "string" },
+    "cells": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["persona_id", "journey_id", "access", "condition", "basis",
+                     "evidence", "doc_evidence", "doc_code_conflict"],
+        "properties": {
+          "persona_id": { "type": "string" },
+          "journey_id": { "type": "string" },
+          "access": { "enum": ["allowed", "denied", "conditional", "unknown"] },
+          "condition": { "type": ["string", "null"] },
+          "basis": { "enum": ["code", "docs", "code_and_docs", "none"] },
+          "evidence": { "type": "array", "items": { "type": "string" } },
+          "doc_evidence": { "type": "array", "items": { "type": "string" } },
+          "doc_code_conflict": {
+            "type": ["object", "null"],
+            "required": ["docs_say", "code_says", "note"],
+            "properties": {
+              "docs_say": { "enum": ["allowed", "denied", "conditional"] },
+              "code_says": { "enum": ["allowed", "denied", "conditional"] },
+              "note": { "type": "string" }
+            }
+          },
+          "note": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["claim", "why_unconfirmed"],
+        "properties": {
+          "claim": { "type": "string" },
+          "why_unconfirmed": { "type": "string" },
+          "persona_id": { "type": ["string", "null"] },
+          "journey_id": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "sources_read": { "type": "array", "items": { "type": "string" } }
+  }
+}
