@@ -197,11 +197,11 @@ def _check(args):
     contract = args.contract
     needs = {"personas": (False, False), "journeys": (None, False), "access-matrix": (True, True)}
     want_personas, want_journeys = needs.get(contract, (False, False))
-    if want_personas is False and args.personas:
+    if want_personas is False and args.personas is not None:
         raise _Usage(f"usage: --personas is not accepted for the {contract} contract")
-    if want_journeys is False and args.journeys:
+    if want_journeys is False and args.journeys is not None:
         raise _Usage(f"usage: --journeys is not accepted for the {contract} contract")
-    if contract == "access-matrix" and not (args.personas and args.journeys):
+    if contract == "access-matrix" and (args.personas is None or args.journeys is None):
         raise _Usage("usage: the access-matrix contract requires --personas and --journeys")
 
     instance = _read(args.file)
@@ -214,9 +214,9 @@ def _check(args):
             errors += _prefixed(validate(doc, _schema(name), base_dir=CONTRACTS), f"--{flag}: ")
     if contract == "journeys":
         embedded = isinstance(instance, dict) and "personas" in instance
-        if args.personas and embedded:
+        if args.personas is not None and embedded:
             raise _Usage("usage: --personas cannot be combined with a journeys file that embeds personas")
-        if args.personas:
+        if args.personas is not None:
             extra["personas"] = _read(args.personas)
             errors += _prefixed(validate(extra["personas"], _schema("personas"), base_dir=CONTRACTS), "--personas: ")
         if embedded:

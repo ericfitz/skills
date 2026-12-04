@@ -230,9 +230,12 @@ def test_matrix_conflict(P, J, M):
     c = M["cells"][3]["doc_code_conflict"]
     c["docs_say"] = "allowed"
     assert has(matrix_errors(M, P, J), "$.cells[3].doc_code_conflict", "differ")
-    c["docs_say"] = "denied"
+    c["docs_say"] = "allowed"
     c["code_says"] = "denied"
-    assert has(matrix_errors(M, P, J), "$.cells[3].doc_code_conflict", "code_says")
+    errs = matrix_errors(M, P, J)
+    assert has(errs, "$.cells[3].doc_code_conflict", "must equal code_says")
+    assert not has(errs, "$.cells[3].doc_code_conflict", "differ")
+    c["docs_say"] = "denied"
     c["code_says"] = "allowed"
     M["cells"][3]["basis"] = "code"
     assert has(matrix_errors(M, P, J), "$.cells[3].doc_code_conflict", "code_and_docs")
@@ -297,6 +300,24 @@ def test_malformed_never_raises(P, J, M, which, doc):
     else:
         errs = matrix_errors(doc, P, J)
     assert errs and all(isinstance(e, str) for e in errs)
+
+
+def test_malformed_specific_paths(P, J, M):
+    assert has(journey_errors({**J, "clusters": "x"}, P), "$.clusters:", "expected array")
+    assert has(matrix_errors({**M, "cells": [None]}, P, J), "$.cells[0]:", "expected object")
+
+
+def test_non_string_persona_id(P, J):
+    J["candidates"][0]["persona_id"] = 7
+    assert has(journey_errors(J, P), "$.candidates[0].persona_id", "expected string")
+
+
+def test_non_string_assumption_ids(P, J, M):
+    M["assumptions"][0]["persona_id"] = 7
+    M["assumptions"][0]["journey_id"] = ["J1"]
+    errs = matrix_errors(M, P, J)
+    assert has(errs, "$.assumptions[0].persona_id", "expected string")
+    assert has(errs, "$.assumptions[0].journey_id", "expected string")
 
 
 def test_malformed_context_never_raises(M):
@@ -436,3 +457,12 @@ def test_cli_personas_reference_rules(tmp_path, P):
     r = run("personas", write(tmp_path, "p.json", P))
     assert r.returncode == 1
     assert any("'P9'" in e for e in errors(r))
+
+
+def test_cli_empty_flag_values_are_not_ignored(tmp_path):
+    assert "usage" in usage_error(run("personas", ex("personas"), "--personas", ""))
+    assert "usage" in usage_error(run("journeys", ex("journeys"), "--journeys", ""))
+    assert "cannot read" in usage_error(run("journeys", ex("journeys"), "--personas", ""))
+    assert "cannot read" in usage_error(
+        run("access-matrix", ex("access-matrix"), "--personas", "", "--journeys", ex("journeys"))
+    )
