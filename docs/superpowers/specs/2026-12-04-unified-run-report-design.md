@@ -22,12 +22,13 @@ workflows and plan counts; a "not covered" closing section.
   (system font stack instead of the example's Google Fonts) **[agent]**.
 - Covers every output the run produced: stack, docs, personas, access matrix, journeys and
   clusters, topology, dependency synthesis, exposure, resilience, the integration scenario
-  set, the chaos plan, `docs/journeys.md`, and the Arazzo spec.
+  set, the chaos plan, `docs/journeys.md`, the Arazzo spec, and the OpenAPI spec it binds
+  to.
 - Friendly by default **[Eric]**: each section leads with a plain-language summary. Raw
   data (contract JSON, `file:line` evidence, the contract name and JSON pointer it came
   from) sits behind an explicit action: an expandable section or a slide-out drawer.
 - Summaries are written by a modest model **[Eric]**, provider-neutral **[Eric]** (see
-  Decision 9).
+  Decision 10).
 - Cross-links: persona → its journeys and access-matrix row; journey → its cluster, the
   dependencies it reaches (exposure links), its integration and chaos scenarios, its Arazzo
   workflows.
@@ -39,13 +40,11 @@ workflows and plan counts; a "not covered" closing section.
 - Replacing the standalone exposure, resilience and chaos-plan HTML pages **[agent]**.
   They stay; the unified report carries their content in its own sections.
 - Searching a repo or temp directory for outputs. Inputs are handed in explicitly **[Eric]**.
-- Running anything, re-running discovery, reading the target repository's source, or
-  reading the OpenAPI spec. Operation coverage is shown only as the journeys contract's
-  `surface_coverage` text **[agent]**.
+- Running anything, re-running discovery, or reading the target repository's source.
 
 ## Anti-goals
 
-- Prose that claims what the data does not support. Guarded by id checks (Decision 7).
+- Prose that claims what the data does not support. Guarded by id checks (Decision 8).
 - A report that fails because one optional output is missing or a summary is bad.
 - Raw JSON dumped in the main reading flow.
 
@@ -105,7 +104,8 @@ workflows and plan counts; a "not covered" closing section.
      `topology.json`, `synthesis.json`, `synthesis.exposure.json` (a synthesis document
      enriched by exposure, validated as synthesis), `exposure.json`, `resilience.json`,
      `scenarios.json`, `chaos-plan.json`, `journeys.md`, and an Arazzo YAML (`*.arazzo.yaml`
-     or `arazzo.yaml`). Anything else is listed as unrecognized.
+     or `arazzo.yaml`), and the OpenAPI spec (`--openapi <file>`, JSON or YAML). Anything
+     else is listed as unrecognized.
    - Validation schemas are handed in, never read from another plugin's directory: the
      invoking skill passes each JSON input with the schema its producer publishes
      (`--input <file> --schema <schema>`). This is new; today's `project-report` validates
@@ -133,7 +133,16 @@ workflows and plan counts; a "not covered" closing section.
    `workflowId` (the arazzo skill derives `workflowId` from the journey id); a workflow
    whose prefix matches no journey is listed unlinked. Parsing needs a YAML reader,
    declared in the script's `uv run --script` header.
-7. **Summaries contract and id checking** **[Eric: option 2]**.
+7. **OpenAPI coverage** **[Eric]**. The OpenAPI spec is an optional input that the
+   `arazzo` skill hands in (it knows the path from `.local/openapi/config.yaml`). The
+   renderer reads only `paths` and each operation's `operationId`, method and path; it
+   never embeds the spec, so a large spec (TMI's is about 75,000 lines) costs only parse
+   time. Coverage is computed, not claimed: total = operations in the spec; covered =
+   operations named by some Arazzo step's `operationId`; uncovered = the rest. A step whose
+   `operationId` is not in the spec is listed as a finding. Each journey card counts the
+   operations its workflows use. Without the spec, the coverage figure reads "spec not
+   supplied" and the journeys contract's `surface_coverage` text is shown instead.
+8. **Summaries contract and id checking** **[Eric: option 2]**.
    - `report/references/contracts/summaries.schema.json`, version 1.0.0, with a worked
      example: top-level `headline` and `lede`; per-section `{ "text", "cites" }`;
      per-journey and per-persona paragraphs; and `findings[]` (`kind`, `title`, `body`,
@@ -147,9 +156,9 @@ workflows and plan counts; a "not covered" closing section.
      and replaced by a templated sentence; the footer lists each replacement. Numbers in
      prose are not checked.
    - The model writes only this file, from the saved contracts only.
-8. **No summaries file is fine.** Without one, every section uses templated sentences; the
+9. **No summaries file is fine.** Without one, every section uses templated sentences; the
    report still renders and says summaries were not generated.
-9. **Summarizer dispatch** **[Eric: provider-neutral]**. `report:project` asks the harness
+10. **Summarizer dispatch** **[Eric: provider-neutral]**. `report:project` asks the harness
    for a subagent on its smallest fast model tier, naming examples, not requirements
    (Haiku on Claude Code via the subagent model override; GPT Luna; Gemini Hydrogen). It
    hands the subagent the loaded contracts' paths and the summaries schema and receives
@@ -164,7 +173,7 @@ workflows and plan counts; a "not covered" closing section.
 Sections, in order, each with a summary paragraph first and drill-down behind an action:
 
 1. **Overview**: top band with headline, lede and a figures row (journeys, personas,
-   clusters, dependencies, scenarios, Arazzo workflows).
+   clusters, dependencies, scenarios, Arazzo workflows, operations covered out of total).
 2. **Personas and access**: persona cards; the access matrix as a persona × journey grid
    with cells colored by access; doc/code conflicts flagged.
 3. **Journeys**: route map (stations = journeys, track = `depends_on`, color = cluster);
@@ -179,9 +188,10 @@ Sections, in order, each with a summary paragraph first and drill-down behind an
    findings.
 8. **Test plans**: integration boundary, scenarios per journey, `coverage_gaps[]`; chaos
    scenarios.
-9. **Arazzo workflows**: table of workflows.
+9. **Arazzo workflows**: table of workflows, with steps whose operation the spec lacks.
 10. **Not covered and not run**: outputs absent from this run, unrecognized and
-    unvalidated inputs, `surface_coverage`, replaced summaries.
+    unvalidated inputs, operations no workflow reaches (or `surface_coverage` without the
+    spec), replaced summaries.
 
 Raw data: every card and table row has a "Raw data" control opening a drawer with the
 record's JSON, its contract name and JSON pointer, and its `file:line` evidence as a list.
@@ -209,6 +219,8 @@ On narrow screens the drawer becomes an inline expandable **[agent]**.
 - Offline: no `http(s)://` in the `src`/`href` of link, script, img or style elements.
 - Cross-links: every linked persona, journey, scenario and workflow anchor exists.
 - `journeys.md` precedence over `journeys.json`.
+- OpenAPI coverage: JSON and YAML specs; a step naming an operation the spec lacks;
+  spec absent.
 
 ## Left to the builder
 
