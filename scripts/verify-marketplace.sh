@@ -125,6 +125,7 @@ declare -a SCRIPTS=(
   "discover/scripts/resilience_report.py"
   "discover/scripts/exposure.py"
   "discover/scripts/exposure_report.py"
+  "discover/scripts/docs_fanout.py"
   "test-integration/scripts/chaos_plan.py"
   "test-integration/scripts/chaos_report.py"
 )
