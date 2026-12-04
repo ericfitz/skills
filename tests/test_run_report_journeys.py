@@ -1,0 +1,254 @@
+"""Personas and access, the journey route map and cards, and gaps and disagreements."""
+
+import json
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "report" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from run_report_fixtures import FULL, Document, copy_full, pairs, render
+
+from runreport.inputs import InputSpec, load_bundle
+from runreport.layout import layered
+from runreport.model import build_model
+from runreport.render import render_report
+from runreport.summaries import load_summaries
+
+JSON_NAMES = [
+    "journeys.json",
+    "personas.json",
+    "access-matrix.json",
+    "scenarios.json",
+    "docs.json",
+    "exposure.json",
+    "synthesis.exposure.json",
+    "chaos-plan.json",
+    "shop.arazzo.yaml",
+]
+
+
+def render_edited(tmp_path, edit, names=JSON_NAMES, summaries=None):
+    """Render fixtures after `edit(files)` changes the parsed JSON of the copied files in place."""
+    copy_full(tmp_path, names)
+    files = {n: json.loads((tmp_path / n).read_text()) for n in names if n.endswith(".json")}
+    edit(files)
+    for name, data in files.items():
+        (tmp_path / name).write_text(json.dumps(data), encoding="utf-8")
+    bundle = load_bundle([InputSpec(p, s) for p, s in pairs(tmp_path, names)], None)
+    model = build_model(bundle)
+    return render_report(model, load_summaries(summaries, model))
+
+
+def section(html, title):
+    return Document(html).section(title)
+
+
+def link_targets(element):
+    return [a.attrs["href"] for a in element.all("a") if "href" in a.attrs]
+
+
+def test_layered_layout_columns_and_rows():
+    assert layered(["a", "b", "c"], [("b", "a"), ("c", "a")]) == {"a": (0, 0), "b": (1, 0), "c": (1, 1)}
+
+
+def test_layered_ignores_cycle_closing_edge_and_unknown_names():
+    placed = layered(["a", "b"], [("a", "b"), ("b", "a"), ("a", "zzz"), ("a", "a")])
+    assert placed == {"a": (1, 0), "b": (0, 0)}
+
+
+def test_route_map_survives_a_cycle(tmp_path):
+    def edit(files):
+        candidates = {c["id"]: c for c in files["journeys.json"]["candidates"]}
+        candidates["J1"]["depends_on"] = ["J2", "J1"]
+
+    html = render_edited(tmp_path, edit)
+    svg = section(html, "Journeys").all("svg")[0]
+    stations = [c for c in svg.all("circle") if "station" in c.classes]
+    assert len(stations) == 3
+    assert len(layered(["J1", "J2"], [("J1", "J2"), ("J2", "J1")])) == 2
+
+
+def test_route_map_stations_and_tracks(tmp_path):
+    svg = section(render(tmp_path), "Journeys").all("svg")[0]
+    assert svg.attrs["role"] == "img" and svg.attrs["aria-label"]
+    stations = [c for c in svg.all("circle") if "station" in c.classes]
+    assert len(stations) == 3
+    wrapped = [a.attrs["href"] for a in svg.all("a") if a.all("circle")]
+    assert wrapped == ["#journey-J1", "#journey-J2", "#journey-J4"]
+    assert len([p for p in svg.all("path") if "track" in p.classes]) == 2
+    assert [s.classes & {"c0", "c1"} for s in stations] == [{"c0"}, {"c0"}, {"c1"}]
+
+
+def test_journey_cards_grouped_by_cluster_with_cross_links(tmp_path):
+    page = Document(render(tmp_path))
+    body = page.section("Journeys")
+    assert page.by_id("cluster-C1") is not None and page.by_id("cluster-C2") is not None
+    j2 = page.by_id("journey-J2")
+    targets = link_targets(j2)
+    assert "#persona-P1" in targets and "#cluster-C1" in targets
+    assert "#scenario-S1" in targets
+    assert "#workflow-J2-cancel-order" in targets and "#workflow-J2-cancel-failure" in targets
+    assert "2 operations" in j2.text
+    assert "#dependency-service.3a.postgres-primary" in link_targets(page.by_id("journey-J1"))
+    assert [h.text for h in body.all("h3") if "id" in h.attrs] == ["Order lifecycle", "Settlement"]
+
+
+def test_trimmed_candidates_listed_with_reason(tmp_path):
+    page = Document(render(tmp_path))
+    row = page.by_id("journey-J3")
+    assert row.tag == "tr" and "Near-duplicate of J2" in row.text
+    assert not [a for a in page.root.all("article") if a.attrs.get("id") == "journey-J3"]
+
+
+def test_unclustered_kept_journey_and_no_clusters_key(tmp_path):
+    def drop_one(files):
+        files["journeys.json"]["clusters"][0]["journey_ids"] = ["J1"]
+
+    page = Document(render_edited(tmp_path / "a", drop_one, names=["journeys.json"]))
+    body = page.section("Journeys")
+    headings = [h.text for h in body.all("h3")]
+    assert "Unclustered" in headings
+    assert page.by_id("journey-J2").tag == "article"
+
+    def drop_clusters(files):
+        del files["journeys.json"]["clusters"]
+
+    page = Document(render_edited(tmp_path / "b", drop_clusters, names=["journeys.json"]))
+    body = page.section("Journeys")
+    assert "Unclustered" in [h.text for h in body.all("h3")]
+    assert len([a for a in body.all("article") if "card" in a.classes]) == 3
+
+
+def test_persona_cards_link_journeys_and_matrix_row(tmp_path):
+    page = Document(render(tmp_path))
+    card = page.by_id("persona-P1")
+    targets = link_targets(card)
+    assert "#journey-J1" in targets and "#journey-J2" in targets and "#matrix-P1" in targets
+    assert "Customer" in card.text and "human" in card.text and "Cancel an order they placed" in card.text
+    assert page.by_id("matrix-P1").tag == "tr"
+
+
+def test_accepted_summaries_replace_narrative_and_attach_to_persona(tmp_path):
+    summaries = json.loads((FULL / "summaries.json").read_text())
+    summaries["personas"] = {"P1": {"text": "The shopper.", "cites": ["journey:J1"]}}
+    path = tmp_path / "s.json"
+    path.write_text(json.dumps(summaries), encoding="utf-8")
+    page = Document(render(tmp_path / "out", summaries=path))
+    blurb = next(p for p in page.by_id("persona-P1").all("p") if p.attrs.get("data-source") == "summary")
+    assert "The shopper." in blurb.text and "#journey-J1" in link_targets(blurb)
+    sources = {
+        j: [p.attrs["data-source"] for p in page.by_id(f"journey-{j}").all("p") if "blurb" in p.classes]
+        for j in ("J1", "J2")
+    }
+    assert sources == {"J1": ["summary"], "J2": ["summary"]}
+    j4 = [p for p in page.by_id("journey-J4").all("p") if "blurb" in p.classes]
+    assert "Runs nightly" in j4[0].text
+
+
+def test_matrix_cells_and_conflict_flag(tmp_path):
+    page = Document(render(tmp_path))
+    row = page.by_id("matrix-P1")
+    cells = row.all("td")
+    assert len(cells) == 3
+    assert "access-conditional" in cells[1].classes and "conflict" in cells[1].text
+    assert "Only the customer who placed the order" in cells[1].text
+    assert "access-allowed" in cells[0].classes and "conflict" not in cells[0].text
+
+
+def test_unknown_cell_with_conflict_never_says_allowed(tmp_path):
+    def edit(files):
+        cell = next(
+            c for c in files["access-matrix.json"]["cells"] if (c["persona_id"], c["journey_id"]) == ("P2", "J2")
+        )
+        cell["access"] = "unknown"
+        cell["doc_code_conflict"] = {"docs_say": "allowed", "code_says": "allowed", "note": "inconsistent"}
+
+    td = Document(render_edited(tmp_path, edit)).by_id("matrix-P2").all("td")[1]
+    assert "access-unknown" in td.classes and "conflict" in td.text and "allowed" not in td.text
+
+
+def test_matrix_missing_cell_and_missing_personas(tmp_path):
+    def drop_cell(files):
+        cells = files["access-matrix.json"]["cells"]
+        cells[:] = [c for c in cells if (c["persona_id"], c["journey_id"]) != ("P1", "J1")]
+
+    td = Document(render_edited(tmp_path / "a", drop_cell)).by_id("matrix-P1").all("td")[0]
+    assert "no cell recorded" in td.text and "allowed" not in td.text and "access-unknown" in td.classes
+
+    names = [n for n in JSON_NAMES if n != "personas.json"]
+    # journeys.json carries no embedded personas, so the rows fall back to the persona ids in the cells.
+    page = Document(render_edited(tmp_path / "b", lambda files: None, names=names))
+    rows = [r.all("th")[0].text for r in page.section("Personas and access").all("tr") if r.attrs.get("id")]
+    assert rows == ["P1", "P2", "P3", "P4"]
+
+
+def test_findings_then_templated_conflicts(tmp_path):
+    body = section(render(tmp_path, summaries=FULL / "summaries.json"), "Gaps and disagreements")
+    findings = [a for a in body.all("article") if "finding" in a.classes]
+    assert len(findings) == 2 and {"finding-drift", "finding-gap"} == {
+        c for a in findings for c in a.classes if c.startswith("finding-")
+    }
+    conflicts = [a for a in body.all("article") if "conflict" in a.classes]
+    assert len(conflicts) == 2
+    assert "#requirement-R1" in link_targets(conflicts[0])
+    assert "#persona-P1" in link_targets(conflicts[1]) and "#journey-J2" in link_targets(conflicts[1])
+
+
+def test_unknown_finding_kind_is_other(tmp_path):
+    summaries = json.loads((FULL / "summaries.json").read_text())
+    summaries["findings"][0]["kind"] = "surprise"
+    path = tmp_path / "s.json"
+    path.write_text(json.dumps(summaries), encoding="utf-8")
+    body = section(render(tmp_path / "out", summaries=path), "Gaps and disagreements")
+    assert "finding-other" in {c for a in body.all("article") for c in a.classes}
+
+
+def test_no_gaps_recorded(tmp_path):
+    body = section(render(tmp_path, names=["stack.json"]), "Gaps and disagreements")
+    assert "No gaps were recorded" in body.text
+
+
+def test_sections_say_not_run_without_inputs(tmp_path):
+    page = Document(render(tmp_path, names=["stack.json"]))
+    assert "Not run" in page.section("Personas and access").text
+    assert "Not run" in page.section("Journeys").text
+
+
+def test_no_duplicate_dom_ids(tmp_path):
+    ids = Document(render(tmp_path, summaries=FULL / "summaries.json")).ids()
+    assert len(ids) == len(set(ids))
+
+
+def test_every_card_and_row_has_a_closed_raw_control(tmp_path):
+    page = Document(render(tmp_path, summaries=FULL / "summaries.json"))
+
+    def closed_raw(element):
+        raws = [d for d in element.all("details") if "raw" in d.classes]
+        return bool(raws) and all("open" not in d.attrs for d in raws)
+
+    assert closed_raw(page.by_id("persona-P1"))
+    assert closed_raw(page.by_id("journey-J1"))
+    assert closed_raw(page.by_id("journey-J3"))
+    body = page.section("Gaps and disagreements")
+    for article in body.all("article"):
+        assert closed_raw(article)
+
+
+def test_hostile_values_are_escaped(tmp_path):
+    hostile = "<script>alert(1)</script>"
+
+    def edit(files):
+        files["personas.json"]["personas"][0]["name"] = hostile
+        files["journeys.json"]["candidates"][0]["name"] = hostile
+
+    html = render_edited(tmp_path, edit)
+    assert html.count(hostile) == 0 and "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+
+
+def test_narrative_used_without_summaries(tmp_path):
+    page = Document(render(tmp_path))
+    blurb = next(p for p in page.by_id("journey-J2").all("p") if "blurb" in p.classes)
+    assert blurb.attrs["data-source"] == "narrative" and "cancels an order they placed" in blurb.text

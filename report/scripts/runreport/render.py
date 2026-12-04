@@ -5,11 +5,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from .findings import gaps_section
 from .frame import figures, headline_and_lede, not_covered_section
 from .html import RawData, e
 from .inputs import Bundle
+from .journeys import journeys_section
 from .model import Model, anchor
 from .page import render_page
+from .people import personas_section
 from .summaries import Prose
 
 _GENERIC_TITLES = {"readme", "read me", "overview", "documentation", "getting started"}
@@ -90,6 +93,9 @@ class Context:
 
 # (key, heading, function). Later tasks register the other sections ahead of "not-covered".
 SECTIONS: list[tuple[str, str, Callable[[Context], str]]] = [
+    ("personas", "Personas and access", personas_section),
+    ("journeys", "Journeys", journeys_section),
+    ("gaps", "Gaps and disagreements", gaps_section),
     ("not-covered", "Not covered and not run", not_covered_section),
 ]
 

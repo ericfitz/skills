@@ -35,6 +35,31 @@ a{color:inherit}
 .c5{--c:light-dark(#a03a7a,#e58bc3)}
 .c6{--c:light-dark(#5b6b1e,#b4c85a)}
 .c7{--c:light-dark(#7d7f84,#a9abb0)}
+.cu{--c:var(--mute)}
+.meta{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:14px;color:var(--mute);margin:6px 0 10px}
+.crit-critical{color:var(--coral)}
+.blurb{font-size:15px}
+.legend{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:14px;margin:4px 0 12px;color:var(--mute)}
+.legend span::before{content:"";display:inline-block;width:22px;height:5px;border-radius:3px;background:var(--c);vertical-align:middle;margin-right:7px}
+.mapbox{overflow-x:auto;border:1px solid var(--rule);border-radius:10px;background:var(--panel)}
+.routemap{display:block}
+.station{fill:var(--c);stroke:var(--bg);stroke-width:3}
+.track{fill:none;stroke:var(--mute);stroke-width:2;opacity:.7}
+svg text{font:13px system-ui,sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+td.access{min-width:9em}
+.access-allowed .access-value{color:var(--ink)}
+.access-denied .access-value,.flag{color:var(--coral)}
+.access-value{font-weight:600}
+.condition{display:block;font-size:13px;color:var(--mute)}
+.finding,.conflict{border-bottom:1px solid var(--rule);padding:12px 0}
+.finding .k,.conflict .k{font-size:13px;font-weight:600;color:var(--c);margin:0}
+.finding h4{margin:2px 0 6px;font-size:16px}
+.finding-gap{--c:var(--coral)}
+.finding-drift{--c:light-dark(#8a6d1f,#d9b45a)}
+.finding-policy{--c:light-dark(#7a4fb0,#b593f0)}
+.finding-tooling{--c:light-dark(#1f5fae,#6ea8ff)}
+.finding-other{--c:var(--mute)}
+.conflict{--c:var(--coral)}
 .pill{font-size:13px;font-weight:600;border-radius:99px;padding:1px 9px;border:1px solid currentColor;white-space:nowrap}
 .trouble,.render-failure{color:var(--coral)}
 .render-failure{border-left:3px solid var(--coral);padding:4px 0 4px 12px}
