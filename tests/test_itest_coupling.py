@@ -72,6 +72,30 @@ class TestCrossPluginCoupling(unittest.TestCase):
         self.assertIn("only fenced", phase5)
         self.assertTrue('"personas"' in phase5 or "`personas`" in phase5)
 
+    def test_gate_restore_and_selfcheck_cover_contractrefs_rules(self):
+        text = PLAN.read_text(encoding="utf-8")
+        phase5 = " ".join(text[text.index("## Phase 5") : text.index("## Phase 6")].split())
+        for needle in (
+            'restored journey is written with `status: "kept"` and no `trim_reason`',
+            "remove every left-trimmed journey id from `clusters[].journey_ids`",
+            "`assumptions[].persona_ids`",
+            "`user_supplied` or an assumption",
+            "`clusters` must be present whenever `personas` is",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, phase5)
+
+    def test_phase3_subagents_save_contracts_to_the_run_dir(self):
+        text = PLAN.read_text(encoding="utf-8")
+        phase3 = " ".join(text[text.index("## Phase 3") : text.index("## Phase 4")].split())
+        self.assertNotIn("return only the contract JSON", phase3)
+        self.assertIn("save", phase3)
+        self.assertIn("path and a short summary", phase3)
+        self.assertIn("Phase 5 reads", phase3)
+
+    def test_approved_journeys_wording_is_gone(self):
+        self.assertNotIn("approved journeys", PLAN.read_text(encoding="utf-8"))
+
     def test_design_documents_the_human_gate(self):
         text = (
             (REPO / "test-integration" / "skills" / "integration-test-plan" / "SKILL.md")

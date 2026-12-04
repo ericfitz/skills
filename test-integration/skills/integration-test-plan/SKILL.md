@@ -82,8 +82,11 @@ the path of the saved `docs` contract, and the run dir:
 | critique | `test-integration:critique` | critique contract |
 | state | `test-integration:state` | state contract |
 
-Instruct each to invoke its skill **by name** and return only the contract JSON plus a
-short summary.
+Instruct each to invoke its skill **by name**, handed the run dir. Each subagent saves
+its contracts there (`personas.json` and `journeys.json` for the journeys subagent) and
+replies with the path and a short summary, never the contract text: the contracts are
+too large to pass through a conversation. Phase 5 reads the saved personas and journeys
+files from the run dir with the file tools, in the main session.
 
 If `conventions` and `critique` disagree about which tests are integration tests,
 report the disagreement in the plan. Do not silently pick a side.
@@ -110,7 +113,8 @@ not five separate interrogations:
    carries `"evidence": []` and `"user_supplied": true`.
 2. **Kept journeys grouped by cluster**, with evidence and dependency edges, followed by
    the **trimmed journeys** with their reasons and an offer to restore any of them.
-   Approve, edit, remove, add, restore. Confirm the `depends_on` edges explicitly: users
+   Approve, edit, remove, add, restore. A restored journey is written with
+   `status: "kept"` and no `trim_reason` (remove the field or set it to null). Confirm the `depends_on` edges explicitly: users
    usually know the prerequisite relationships faster than they can be inferred, and
    those edges drive precondition design. A journey added here carries
    `"evidence": []` and `"user_supplied": true`.
@@ -122,9 +126,18 @@ not five separate interrogations:
 
 Do not proceed until the user has responded.
 
-**Self-check before writing.** Verify the confirmed set: every journey names a confirmed
-persona, sits in exactly one cluster, and depends only on confirmed journeys. Drop empty
-clusters. Fix any violation with the user before writing.
+**Self-check before writing.** Verify the confirmed set, and fix any violation with the
+user before writing:
+
+- every journey names a confirmed persona, sits in exactly one cluster, and depends only
+  on confirmed journeys;
+- remove every left-trimmed journey id from `clusters[].journey_ids`, then drop any
+  cluster that is left empty;
+- when a persona was removed, drop its id from every `assumptions[].persona_ids`;
+- a persona with empty `evidence` needs `user_supplied` or an assumption naming it
+  (`"user_supplied": true`);
+- `clusters` must be present whenever `personas` is, and every journey in the block has
+  `status: "kept"`.
 
 **Persist the confirmed journeys and personas.** Once the user has confirmed the set,
 write it to `docs/journeys.md` in the target repo, from the main conversation (not a
@@ -181,7 +194,7 @@ Work through these eight steps in order, presenting each and checking before mov
    using the `glossary` — a plan written in the project's own vocabulary reads as though
    someone who knows the domain wrote it.
 5. **Gap map.** Two axes.
-   - *Journey coverage*: approved journeys crossed with critique verdicts —
+   - *Journey coverage*: confirmed journeys crossed with critique verdicts —
      covered, weak, missing, misleading.
    - *Requirements coverage*: each requirement — covered, weak, untested,
      contradicted, unobservable. `contradicted` means the code appears to do something
@@ -230,5 +243,5 @@ Work through these eight steps in order, presenting each and checking before mov
 - Every scenario must carry `provenance`, and `requirement_ids` for every requirement it
   covers. A reader asking "why does this test exist" should get an answer with a
   document anchor attached.
-- If the user's approved journeys have no failure scenarios that qualify under the tier
+- If the user's confirmed journeys have no failure scenarios that qualify under the tier
   rule, say so — a short honest plan beats a padded one.

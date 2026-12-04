@@ -82,6 +82,11 @@ class TestArazzoSkill(unittest.TestCase):
                 self.assertIn(word, text)
         self.assertIn("trimmed", AUTHORING.read_text(encoding="utf-8"))
 
+    def test_arazzo_prose_fallback_and_skip_criterion(self):
+        text = " ".join(ARAZZO.read_text(encoding="utf-8").split())
+        self.assertIn("skip the Personas and Trimmed journeys sections", text)
+        self.assertIn("not the persona's kind", text)
+
     def test_arazzo_never_touches_cats_tooling(self):
         self.assertNotIn("cats_tool.py", ARAZZO.read_text(encoding="utf-8"))
 

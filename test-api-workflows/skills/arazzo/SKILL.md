@@ -29,7 +29,8 @@ than bailing out:
   human-gated discovery workflow. Stop only if the user declines.
 
 Read the journeys contract from the doc's fenced JSON block. If the block is
-absent, fall back to the prose sections and say that you did.
+absent, fall back to the prose sections and say that you did; the fallback reads only
+the per-cluster journey sections and must skip the Personas and Trimmed journeys sections.
 
 The block may also carry `clusters` and a `personas` contract, and a journey may
 carry `status` and `persona_id`. A journeys doc without `personas`, `clusters` or
@@ -52,6 +53,8 @@ A candidate whose `status` is `trimmed` is skipped and never mapped:
   (created ids, tokens, cursors). Default `successCriteria` is a
   `$statusCode` check against the 2xx code the spec declares for that
   operation.
+- The skip criterion is "not API-shaped", not the persona's kind: automation personas
+  (CI, integrations, API clients) are usually API-shaped and are mapped like any other.
 - A journey that is **not API-shaped** (a CLI or UI actor with no operation
   to bind) is flagged and skipped, never force-mapped.
 
