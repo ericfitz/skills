@@ -17,7 +17,7 @@ REPO = Path(__file__).resolve().parents[1]
 CONTRACTS = REPO / "discover" / "references" / "contracts"
 sys.path.insert(0, str(REPO / "discover" / "scripts"))
 
-from reportlib.inputs import ReportInputError, load_profile
+from reportlib.inputs import ProfileBundle, ReportInputError, load_profile
 from reportlib.render import render_report
 
 
@@ -267,3 +267,119 @@ def test_nonstandard_json_numbers_fail(artifacts, constant):
         load_profile(artifacts, [path])
     assert "support.json" in str(caught.value)
     assert "JSON" in str(caught.value)
+
+
+OPTIONAL_FILES = ("personas", "access-matrix")
+
+
+@pytest.fixture
+def full_artifacts(artifacts):
+    for name in OPTIONAL_FILES:
+        shutil.copyfile(CONTRACTS / "examples" / f"{name}.example.json", artifacts / f"{name}.json")
+    return artifacts
+
+
+def test_optional_files_absent_are_recorded_not_failed(artifacts):
+    bundle = load_profile(artifacts)
+    assert bundle.absent == ["personas.json", "access-matrix.json"]
+    assert set(bundle.contracts) == {"stack", "docs", "journeys", "topology"}
+    assert bundle.diagnostics == []
+
+
+def test_optional_files_present_are_loaded(full_artifacts):
+    bundle = load_profile(full_artifacts)
+    assert bundle.absent == []
+    assert {"personas", "access-matrix"} <= set(bundle.contracts)
+    assert bundle.contracts["personas"].name == "personas.json"
+    assert bundle.diagnostics == []
+
+
+def test_positional_bundle_construction_still_works():
+    assert ProfileBundle({}, [], []).absent == []
+
+
+@pytest.mark.parametrize(
+    ("case", "contract", "field"),
+    [
+        ("kind", "personas", "personas[0].kind"),
+        ("version", "personas", "contract_version"),
+        ("malformed", "personas", "JSON"),
+        ("access", "access-matrix", "cells[0].access"),
+        ("basis", "access-matrix", "cells[0].basis"),
+        ("matrix-version", "access-matrix", "contract_version"),
+        ("matrix-malformed", "access-matrix", "JSON"),
+        ("empty-cluster", "journeys", "journey_ids"),
+    ],
+)
+def test_invalid_optional_file_fails_naming_the_file(full_artifacts, case, contract, field):
+    """An out-of-enum or malformed optional file is reported, never rendered."""
+    path = full_artifacts / f"{contract}.json"
+    edits = {
+        "kind": lambda data: data["personas"][0].update(kind="robot"),
+        "version": lambda data: data.update(contract_version="9.0.0"),
+        "access": lambda data: data["cells"][0].update(access="maybe"),
+        "basis": lambda data: data["cells"][0].update(basis="vibes"),
+        "matrix-version": lambda data: data.update(contract_version="9.0.0"),
+        "empty-cluster": lambda data: data["clusters"][0].update(journey_ids=[]),
+    }
+    if case in ("malformed", "matrix-malformed"):
+        path.write_text("{incomplete", encoding="utf-8")
+    else:
+        change_contract(full_artifacts, contract, edits[case])
+    with pytest.raises(ReportInputError) as caught:
+        load_profile(full_artifacts)
+    assert path.name in str(caught.value)
+    assert field in str(caught.value)
+
+
+def test_unreadable_optional_file_fails(full_artifacts):
+    path = full_artifacts / "personas.json"
+    path.unlink()
+    path.mkdir()
+    with pytest.raises(ReportInputError) as caught:
+        load_profile(full_artifacts)
+    assert "personas.json" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("contract", "edit", "needles"),
+    [
+        (
+            "journeys",
+            lambda data: data["candidates"][0].update(persona_id="P9"),
+            ("journeys.json", "candidates[0].persona_id", "P9"),
+        ),
+        (
+            "journeys",
+            lambda data: data["clusters"][0]["journey_ids"].append("J9"),
+            ("journeys.json", "clusters[0].journey_ids", "J9"),
+        ),
+        (
+            "access-matrix",
+            lambda data: data["cells"][0].update(persona_id="P9"),
+            ("access-matrix.json", "cells[0].persona_id", "P9"),
+        ),
+        (
+            "access-matrix",
+            lambda data: data["cells"][0].update(journey_id="J9"),
+            ("access-matrix.json", "cells[0].journey_id", "J9"),
+        ),
+        (
+            "access-matrix",
+            lambda data: data["cells"].pop(),
+            ("access-matrix.json", "missing cell", "P4", "J2"),
+        ),
+    ],
+)
+def test_reference_diagnostics_name_id_and_file(full_artifacts, contract, edit, needles):
+    change_contract(full_artifacts, contract, edit)
+    diagnostics = "\n".join(load_profile(full_artifacts).diagnostics)
+    for needle in needles:
+        assert needle in diagnostics
+
+
+def test_matrix_without_personas_notes_unchecked_ids(artifacts):
+    shutil.copyfile(CONTRACTS / "examples" / "access-matrix.example.json", artifacts / "access-matrix.json")
+    bundle = load_profile(artifacts)
+    assert "access-matrix.json: persona ids not checked; personas.json not supplied" in bundle.diagnostics
+    assert bundle.absent == ["personas.json"]

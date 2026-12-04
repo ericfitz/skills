@@ -199,3 +199,28 @@ def test_usage_error_is_one_json_error_object(cli, capsys):
         cli.main(["--no-such-flag"])
     assert exc.value.code == 2
     assert json.loads(capsys.readouterr().err)["error"].startswith("usage: ")
+
+
+def test_cli_renders_optional_contracts_when_present(cli, artifacts, tmp_path):
+    examples = SCRIPTS.parent / "references" / "contracts" / "examples"
+    for name in ("personas", "access-matrix"):
+        shutil.copyfile(examples / f"{name}.example.json", artifacts / f"{name}.json")
+    output = tmp_path / "full.html"
+    assert cli.main([str(artifacts), "--out", str(output)]) == 0
+    html = output.read_text(encoding="utf-8")
+    assert "Order lifecycle" in html
+    assert "docs and code disagree" in html
+
+
+def test_cli_degrades_when_optional_contracts_absent(cli, artifacts, tmp_path):
+    output = tmp_path / "bare.html"
+    assert cli.main([str(artifacts), "--out", str(output)]) == 0
+    assert "not supplied" in output.read_text(encoding="utf-8")
+
+
+def test_cli_invalid_optional_contract_exits_2(cli, artifacts, tmp_path, capsys):
+    (artifacts / "personas.json").write_text("{", encoding="utf-8")
+    output = tmp_path / "bad.html"
+    assert cli.main([str(artifacts), "--out", str(output)]) == 2
+    assert "personas.json" in capsys.readouterr().err
+    assert not output.exists()

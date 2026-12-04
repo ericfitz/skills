@@ -13,8 +13,11 @@ artifacts; it does not run discovery or inspect the profiled repository.
     /discover:project-report <artifact_dir> [--support <file>]... [--out <file.html>] [--title <text>] [--no-open]
 
 Require `stack.json`, `docs.json`, `journeys.json`, and `topology.json` in the
-artifact directory, conforming to the bundled version `1.0.0` contracts. Include
-optional support only when explicitly supplied: JSON (`.json`), UTF-8 text
+artifact directory, conforming to the bundled version `1.0.0` contracts.
+`personas.json` and `access-matrix.json` are optional: render them when present.
+When one is absent the report says so (a "not supplied" note in its section and a
+line under gaps) and is still written. An invalid optional file is an error like
+any other contract. Include optional support only when explicitly supplied: JSON (`.json`), UTF-8 text
 (`.txt`), or Markdown (`.md`). Support is displayed as attributed data or inert
 text, not rendered HTML or verified source excerpts.
 

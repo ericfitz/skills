@@ -2,6 +2,9 @@
 
 import json
 import math
+from collections.abc import Callable
+
+from contractrefs import is_trimmed as _is_trimmed
 
 from .html import MISSING as _MISSING
 from .html import details as _details
@@ -16,7 +19,9 @@ _SECTIONS = (
     ("overview", "Overview"),
     ("stack", "Stack and build"),
     ("docs", "Documentation and requirements"),
+    ("personas", "Personas"),
     ("journeys", "Candidate journeys"),
+    ("access-matrix", "Access matrix"),
     ("deployment", "Deployment"),
     ("gaps", "Gaps and assumptions"),
     ("evidence", "Evidence and supplied artifacts"),
@@ -96,8 +101,11 @@ class _Report:
         group = pointer.split("/")[1] if pointer else ""
         refs = []
         corpus_refs = contract == "docs" and group in {"requirements", "journey_evidence", "glossary"}
-        file_refs = (contract == "journeys" and group == "candidates") or (
-            contract == "topology" and group in {"components", "real_dependencies", "standup_notes"}
+        file_refs = (
+            (contract == "journeys" and group in {"candidates", "clusters"})
+            or (contract == "topology" and group in {"components", "real_dependencies", "standup_notes"})
+            or (contract == "personas" and group == "personas")
+            or (contract == "access-matrix" and group == "cells")
         )
         locator_refs = contract == "docs" and group in {
             "corpus",
@@ -129,6 +137,8 @@ class _Report:
                 refs.append(exact)
             for ref in value.get("evidence", []) if file_refs else []:
                 refs.append(_e(ref))
+            for ref in value.get("doc_evidence", []) if contract == "access-matrix" and group == "cells" else []:
+                refs.append(_e(ref))
             if locator_refs and "locator" in value:
                 refs.append(_e(value["locator"]))
         if contract == "journeys" and group == "sources_read" and isinstance(value, str):
@@ -158,9 +168,22 @@ class _Report:
         columns: tuple[str, ...],
         fields: tuple[str, ...] = (),
         collapsed: bool = False,
+        indices: list[int] | None = None,
+        derived: dict[str, Callable[[dict], str]] | None = None,
+        row_attrs: Callable[[object], str] | None = None,
     ) -> str:
+        """Render a record table. `indices` selects records by original index; `derived` adds computed text
+        columns; `row_attrs` returns trusted extra attributes for a row."""
         data = self.bundle.contracts[contract].data
         values = data.get(key, _MISSING)
+        if indices is not None and isinstance(values, list):
+            if not indices:
+                return f"<h3>{_e(heading)}</h3><p>none recorded</p>"
+            entries = [(index, values[index]) for index in indices]
+        elif isinstance(values, list):
+            entries = list(enumerate(values))
+        else:
+            entries = []
         if values is _MISSING or not values:
             return (
                 f"<h3>{_e(heading)}</h3><p>{_value(values)} "
@@ -172,11 +195,13 @@ class _Report:
                 + "</p>"
             )
         rows = []
-        for index, item in enumerate(values):
+        derived = derived or {}
+        for index, item in entries:
             pointer = _pointer(key, index)
             evidence = self.provenance(contract, pointer, item)
             if isinstance(item, dict):
                 cells = "".join(f"<td>{_e(_plain(item.get(column, _MISSING)))}</td>" for column in columns)
+                cells += "".join(f"<td>{_e(compute(item))}</td>" for compute in derived.values())
                 keys = list(dict.fromkeys((*fields, *item)))
                 detail = (
                     "<dl>"
@@ -190,9 +215,10 @@ class _Report:
                 cells += f"<td>{_details('Record details', detail)}{evidence}</td>"
             else:
                 cells = f"<td>{_value(item)}</td><td>{evidence}</td>"
-            rows.append(f'<tr data-record="{_e(contract + pointer)}">{cells}</tr>')
-        headers = "".join(f'<th scope="col">{_e(_label(column))}</th>' for column in columns)
-        if not isinstance(values[0], dict):
+            extra = row_attrs(item) if row_attrs else ""
+            rows.append(f'<tr data-record="{_e(contract + pointer)}"{extra}>{cells}</tr>')
+        headers = "".join(f'<th scope="col">{_e(_label(column))}</th>' for column in (*columns, *derived))
+        if not isinstance(entries[0][1], dict):
             headers = '<th scope="col">Recorded value</th>'
         headers += '<th scope="col">Details &amp; evidence</th>'
 
@@ -203,11 +229,17 @@ class _Report:
             )
 
         if collapsed:
-            return _details(f"{_e(heading)} ({len(values)})", table(rows))
+            return _details(f"{_e(heading)} ({len(rows)})", table(rows))
         visible = table(rows[:6])
         if len(rows) > 6:
             visible += _details(f"All remaining {len(rows) - 6} records", table(rows[6:]))
         return visible
+
+    def journey_count(self) -> str:
+        candidates = self.bundle.contracts["journeys"].data["candidates"]
+        trimmed = sum(1 for node in candidates if _is_trimmed(node))
+        kept = len(candidates) - trimmed
+        return f"{kept} (+{trimmed} trimmed)" if trimmed else str(kept)
 
     def overview(self) -> str:
         stack = self.bundle.contracts["stack"].data
@@ -224,7 +256,7 @@ class _Report:
             ),
             ("Declared deployment", topology["shape"], "topology", "/shape", topology["shape"]),
             ("Documents / requirements", f"{len(docs['corpus'])} / {len(docs['requirements'])}", "docs", "", docs),
-            ("Candidate journeys", str(len(journeys["candidates"])), "journeys", "/candidates", journeys["candidates"]),
+            ("Candidate journeys", self.journey_count(), "journeys", "/candidates", journeys["candidates"]),
         ]
         cards = "".join(
             f'<div class="metric"><span class="label">{_e(label)}</span><strong>{_e(value)}</strong>'
@@ -360,17 +392,86 @@ class _Report:
             )
         )
 
+    def persona_name(self, item: dict) -> str:
+        """The persona's name when personas.json resolves the id, else the id, else the actor."""
+        persona_id = item.get("persona_id")
+        if isinstance(persona_id, str):
+            return self.persona_names().get(persona_id, persona_id)
+        return _plain(item.get("actor", _MISSING))
+
+    def persona_names(self) -> dict[str, str]:
+        if "personas" not in self.bundle.contracts:
+            return {}
+        names = {}
+        for persona in self.bundle.contracts["personas"].data["personas"]:
+            names.setdefault(persona["id"], persona["name"])
+        return names
+
+    def journey_groups(self) -> list[tuple[dict | None, list[int]]]:
+        """Kept journeys grouped by cluster: (cluster or None for flat/unclustered, original indices)."""
+        data = self.bundle.contracts["journeys"].data
+        nodes = data["candidates"]
+        kept = [index for index, node in enumerate(nodes) if not _is_trimmed(node)]
+        if "clusters" not in data:
+            return [(None, kept)]
+        first_index: dict[str, int] = {}
+        for index in kept:
+            first_index.setdefault(nodes[index]["id"], index)
+        groups: list[tuple[dict | None, list[int]]] = []
+        placed: set[int] = set()
+        for cluster in data["clusters"]:
+            members = [first_index[jid] for jid in cluster["journey_ids"] if jid in first_index]
+            placed.update(members)
+            groups.append((cluster, members))
+        loose = [index for index in kept if index not in placed]
+        if loose:
+            groups.append((None, loose))
+        return groups
+
+    def journey_table(self, heading: str, indices: list[int]) -> str:
+        return self.records(
+            "journeys",
+            "candidates",
+            heading,
+            ("rank", "name", "business_criticality", "entry_point"),
+            (
+                "id",
+                "name",
+                "actor",
+                "persona_id",
+                "narrative",
+                "entry_point",
+                "evidence",
+                "business_criticality",
+                "rank",
+                "rationale",
+                "depends_on",
+            ),
+            indices=indices,
+            derived={"persona": self.persona_name},
+            row_attrs=lambda item: ' data-status="kept"',
+        )
+
     def journeys(self) -> str:
         data = self.bundle.contracts["journeys"].data
         nodes = data["candidates"]
+        kept_nodes = [node for node in nodes if not _is_trimmed(node)]
         intro = '<p class="section-intro">These are unconfirmed candidates. Rank and business criticality are recorded '
         intro += "judgments. Arrows run from a candidate to the candidate it depends on.</p>"
-        graph = self.journey_graph(nodes)
+        graph = self.journey_graph(kept_nodes)
         rows = []
-        identifiers = {node["id"] for node in nodes}
+        kept_ids = {node["id"] for node in kept_nodes}
+        all_ids = {node["id"] for node in nodes}
         for index, node in enumerate(nodes):
+            if _is_trimmed(node):
+                continue
             for edge_index, dependency in enumerate(node.get("depends_on", [])):
-                resolved = "declared" if dependency in identifiers else "unresolved dependency identifier"
+                if dependency in kept_ids:
+                    resolved = "declared"
+                elif dependency in all_ids:
+                    resolved = "depends on a trimmed journey"
+                else:
+                    resolved = "unresolved dependency identifier"
                 evidence = self.provenance(
                     "journeys", _pointer("candidates", index, "depends_on", edge_index), dependency
                 )
@@ -387,21 +488,37 @@ class _Report:
             if rows
             else "<p>No dependency edges recorded.</p>"
         )
-        return (
-            intro
-            + "<dl>"
-            + self.fact("journeys", "surface_coverage")
-            + "</dl>"
-            + graph
-            + self.records(
+        listing = ""
+        for cluster_index, (cluster, indices) in enumerate(self.journey_groups()):
+            if cluster is None and "clusters" not in data:
+                listing += self.journey_table("Candidate journeys", indices)
+            elif cluster is None:
+                listing += (
+                    '<div class="cluster" data-unclustered="true"><h3>Unclustered</h3>'
+                    "<p>Kept journeys that no cluster lists.</p>"
+                    + self.journey_table("Unclustered journeys", indices)
+                    + "</div>"
+                )
+            else:
+                evidence = self.provenance("journeys", _pointer("clusters", cluster_index), cluster)
+                listing += (
+                    f'<div class="cluster" data-cluster="{_e(cluster["id"])}"><h3>{_e(cluster["name"])}</h3>'
+                    f"<p>{_e(cluster['description'])}</p><p>Rationale: {_e(cluster['rationale'])} {evidence}</p>"
+                    + self.journey_table(f"{cluster['name']} journeys", indices)
+                    + "</div>"
+                )
+        trimmed = [index for index, node in enumerate(nodes) if _is_trimmed(node)]
+        if trimmed:
+            listing += self.records(
                 "journeys",
                 "candidates",
-                "Candidate journeys",
-                ("rank", "name", "business_criticality", "entry_point"),
+                "Trimmed journeys",
+                ("name", "status", "trim_reason"),
                 (
                     "id",
                     "name",
                     "actor",
+                    "persona_id",
                     "narrative",
                     "entry_point",
                     "evidence",
@@ -409,10 +526,123 @@ class _Report:
                     "rank",
                     "rationale",
                     "depends_on",
+                    "status",
+                    "trim_reason",
                 ),
+                collapsed=True,
+                indices=trimmed,
+                derived={"persona": self.persona_name},
+                row_attrs=lambda item: ' data-status="trimmed"',
             )
+        return (
+            intro
+            + "<dl>"
+            + self.fact("journeys", "surface_coverage")
+            + "</dl>"
+            + graph
+            + listing
             + _details("All declared dependency edges", edges)
             + self.records("journeys", "sources_read", "Sources read", (), collapsed=True)
+        )
+
+    def personas(self) -> str:
+        if "personas" not in self.bundle.contracts:
+            return (
+                '<p class="section-intro">Personas were not supplied: personas.json was not present, '
+                "so no persona analysis is shown and journey actors appear as recorded.</p>"
+            )
+        people = self.bundle.contracts["personas"].data["personas"]
+        sections = []
+        for kind, heading in (("human", "Human personas"), ("automation", "Automation personas")):
+            indices = [index for index, person in enumerate(people) if person["kind"] == kind]
+            sections.append(
+                self.records(
+                    "personas",
+                    "personas",
+                    heading,
+                    ("id", "name", "description"),
+                    ("id", "name", "kind", "description", "use_cases", "roles", "authentication", "evidence"),
+                    indices=indices,
+                    derived={"use cases": lambda item: str(len(item["use_cases"]))},
+                )
+            )
+        return (
+            '<p class="section-intro">Personas are recorded actors, each with the use cases and evidence that '
+            "support it. An unconfirmed persona is listed under gaps and assumptions.</p>"
+            + "".join(sections)
+            + self.records("personas", "sources_read", "Sources read", (), collapsed=True)
+        )
+
+    def access_cell(self, persona_id: str, journey_id: str, found: tuple[int, dict] | None) -> str:
+        attrs = f' data-persona="{_e(persona_id)}" data-journey="{_e(journey_id)}"'
+        if found is None:
+            return f'<td class="access-unknown" data-access="unknown"{attrs}>unknown (no cell recorded)</td>'
+        index, cell = found
+        access = cell["access"] if cell.get("access") in ("allowed", "denied", "conditional", "unknown") else None
+        if access is None:
+            access = "unknown"
+            text = f"unknown (unrecognized value recorded: {_e(_plain(cell.get('access', _MISSING)))})"
+        elif access == "conditional":
+            text = f"conditional: {_e(_plain(cell.get('condition', _MISSING), 400))}"
+        else:
+            text = access
+        if cell.get("basis") == "docs":
+            text += " (documented only)"
+        conflict = cell.get("doc_code_conflict")
+        if isinstance(conflict, dict):
+            text += (
+                f" (docs and code disagree: docs say {_e(_plain(conflict.get('docs_say', _MISSING)))}, "
+                f"code says {_e(_plain(conflict.get('code_says', _MISSING)))})"
+            )
+        evidence = self.provenance("access-matrix", _pointer("cells", index), cell)
+        return f'<td class="access-{access}" data-access="{access}"{attrs}>{text} {evidence}</td>'
+
+    def access_matrix(self) -> str:
+        if "access-matrix" not in self.bundle.contracts:
+            return (
+                '<p class="section-intro">The access matrix was not supplied: access-matrix.json was not '
+                "present, so no per-persona access verdicts are shown.</p>"
+            )
+        cells = self.bundle.contracts["access-matrix"].data["cells"]
+        nodes = self.bundle.contracts["journeys"].data["candidates"]
+        lookup: dict[tuple[str, str], tuple[int, dict]] = {}
+        for index, cell in enumerate(cells):
+            lookup.setdefault((cell["persona_id"], cell["journey_id"]), (index, cell))
+        if "personas" in self.bundle.contracts:
+            persona_ids = list(
+                dict.fromkeys(person["id"] for person in self.bundle.contracts["personas"].data["personas"])
+            )
+        else:
+            persona_ids = list(dict.fromkeys(cell["persona_id"] for cell in cells))
+        names = self.persona_names()
+        tables = []
+        for cluster, indices in self.journey_groups():
+            if not indices:
+                continue
+            title = "Unclustered" if cluster is None and "clusters" in self.bundle.contracts["journeys"].data else None
+            if cluster is not None:
+                title = cluster["name"]
+            caption = f"Access by persona and journey · {title}" if title else "Access by persona and journey"
+            head = "".join(
+                f'<th scope="col">{_e(nodes[i]["id"])} · {_e(_plain(nodes[i]["name"], 60))}</th>' for i in indices
+            )
+            body = []
+            for persona_id in persona_ids:
+                row = "".join(
+                    self.access_cell(persona_id, nodes[i]["id"], lookup.get((persona_id, nodes[i]["id"])))
+                    for i in indices
+                )
+                body.append(f'<tr><th scope="row">{_e(names.get(persona_id, persona_id))}</th>{row}</tr>')
+            tables.append(
+                f'<div class="table-wrap"><table class="access-matrix"><caption>{_e(caption)}</caption>'
+                f'<thead><tr><th scope="col">Persona</th>{head}</tr></thead>'
+                f"<tbody>{''.join(body)}</tbody></table></div>"
+            )
+        return (
+            '<p class="section-intro">Each cell is a recorded verdict, not a tested one. '
+            "Unknown means no evidence settles the pair; it is never read as allowed.</p>"
+            + ("".join(tables) or "<p>No kept journeys to cross with personas.</p>")
+            + self.records("access-matrix", "sources_read", "Sources read", (), collapsed=True)
         )
 
     def journey_graph(self, nodes: list[dict]) -> str:
@@ -550,6 +780,29 @@ class _Report:
             + self.records("docs", "deferred", "Deferred documents", ("locator", "rank", "why_deferred"))
             + self.records("docs", "open_questions", "Open questions", ())
             + self.records("topology", "assumptions", "Unconfirmed assumptions", ("claim", "why_unconfirmed"))
+            + "<h3>Optional contracts not supplied</h3>"
+            + (
+                "<ul>" + "".join(f"<li>{_e(name)}</li>" for name in self.bundle.absent) + "</ul>"
+                if self.bundle.absent
+                else "<p>none recorded</p>"
+            )
+            + (
+                self.records(
+                    "personas", "assumptions", "Persona assumptions", ("claim", "why_unconfirmed", "persona_ids")
+                )
+                if "personas" in self.bundle.contracts
+                else ""
+            )
+            + (
+                self.records(
+                    "access-matrix",
+                    "assumptions",
+                    "Access matrix assumptions",
+                    ("claim", "why_unconfirmed", "persona_id", "journey_id"),
+                )
+                if "access-matrix" in self.bundle.contracts
+                else ""
+            )
         )
 
     @staticmethod
@@ -589,8 +842,17 @@ class _Report:
 def render_report(bundle: ProfileBundle, title: str | None = None) -> str:
     """Render a validated bundle deterministically, without I/O or interpreting its content."""
     report = _Report(bundle)
-    bodies = [report.overview(), report.stack(), report.docs(), report.journeys(), report.deployment(), report.gaps()]
-    bodies.append(report.evidence())
+    bodies = [
+        report.overview(),
+        report.stack(),
+        report.docs(),
+        report.personas(),
+        report.journeys(),
+        report.access_matrix(),
+        report.deployment(),
+        report.gaps(),
+        report.evidence(),
+    ]
     heading = title if title is not None else f"Automated Profile of {_software_name(bundle)}"
     return render_page(
         title=heading,

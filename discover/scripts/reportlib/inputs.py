@@ -2,10 +2,13 @@
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
+import contractrefs
+
 _CONTRACT_NAMES = ("stack", "docs", "journeys", "topology")
+_OPTIONAL_CONTRACT_NAMES = ("personas", "access-matrix")
 _SCHEMAS = Path(__file__).resolve().parents[2] / "references" / "contracts"
 _SUPPORT_MEDIA_TYPES = {".json": "application/json", ".txt": "text/plain", ".md": "text/markdown"}
 
@@ -29,6 +32,7 @@ class ProfileBundle:
     contracts: dict[str, Artifact]
     support: list[Artifact]
     diagnostics: list[str]
+    absent: list[str] = field(default_factory=list)
 
 
 def _reject_json_constant(value: str) -> None:
@@ -87,6 +91,8 @@ def _validate(value: object, schema: dict, filename: str, field: str = "$") -> N
         for key, child_schema in schema.get("properties", {}).items():
             if key in value:
                 _validate(value[key], child_schema, filename, f"{field}.{key}")
+    if isinstance(value, list) and "minItems" in schema and len(value) < schema["minItems"]:
+        raise ReportInputError(f"{filename}:{field}: expected at least {schema['minItems']} items, got {len(value)}")
     if isinstance(value, list) and "items" in schema:
         for index, child in enumerate(value):
             _validate(child, schema["items"], filename, f"{field}[{index}]")
@@ -134,26 +140,54 @@ def _reference_diagnostics(contracts: dict[str, Artifact]) -> list[str]:
                     f"journeys.json:$.candidates[{index}].depends_on[{ref_index}]: "
                     f"unresolved journey identifier {dependency!r}"
                 )
+    diagnostics.extend(_optional_reference_diagnostics(contracts))
     return diagnostics
 
 
+def _optional_reference_diagnostics(contracts: dict[str, Artifact]) -> list[str]:
+    """Id-reference problems from contractrefs, each prefixed with its file name."""
+    journeys = contracts["journeys"].data
+    personas = contracts["personas"].data if "personas" in contracts else None
+    diagnostics = [f"journeys.json:{error}" for error in contractrefs.journey_errors(journeys, personas)]
+    if personas is not None:
+        diagnostics.extend(f"personas.json:{error}" for error in contractrefs.persona_errors(personas))
+    if "access-matrix" in contracts:
+        matrix = contracts["access-matrix"].data
+        diagnostics.extend(
+            f"access-matrix.json:{error}" for error in contractrefs.matrix_errors(matrix, personas, journeys)
+        )
+        if personas is None:
+            diagnostics.append("access-matrix.json: persona ids not checked; personas.json not supplied")
+    return diagnostics
+
+
+def _load_contract(artifact_dir: Path, name: str) -> Artifact:
+    """Read, schema-validate and version-check one saved contract."""
+    artifact = read_artifact(artifact_dir / f"{name}.json", "application/json")
+    schema = read_artifact(_SCHEMAS / f"{name}.schema.json", "application/json").data
+    _validate(artifact.data, schema, artifact.name)
+    if artifact.data["contract_version"] != "1.0.0":
+        raise ReportInputError(
+            f"{artifact.name}:$.contract_version: unsupported version {artifact.data['contract_version']!r}; "
+            "expected '1.0.0'"
+        )
+    return artifact
+
+
 def load_profile(artifact_dir: Path, support_paths: list[Path] | None = None) -> ProfileBundle:
-    """Read four saved contracts and only the explicitly supplied support files."""
-    contracts = {}
-    for name in _CONTRACT_NAMES:
-        artifact = read_artifact(artifact_dir / f"{name}.json", "application/json")
-        schema = read_artifact(_SCHEMAS / f"{name}.schema.json", "application/json").data
-        _validate(artifact.data, schema, artifact.name)
-        if artifact.data["contract_version"] != "1.0.0":
-            raise ReportInputError(
-                f"{artifact.name}:$.contract_version: unsupported version {artifact.data['contract_version']!r}; "
-                "expected '1.0.0'"
-            )
-        contracts[name] = artifact
+    """Read four required and up to two optional saved contracts and only the explicitly supplied support files."""
+    contracts = {name: _load_contract(artifact_dir, name) for name in _CONTRACT_NAMES}
+    absent = []
+    for name in _OPTIONAL_CONTRACT_NAMES:
+        # Existence is checked without opening the file; a present file is loaded like a required one.
+        if (artifact_dir / f"{name}.json").exists():
+            contracts[name] = _load_contract(artifact_dir, name)
+        else:
+            absent.append(f"{name}.json")
     support = []
     for path in support_paths or []:
         media_type = _SUPPORT_MEDIA_TYPES.get(path.suffix.lower())
         if media_type is None:
             raise ReportInputError(f"{path}: unsupported support format; expected .json, .txt or .md")
         support.append(read_artifact(path, media_type))
-    return ProfileBundle(contracts, support, _reference_diagnostics(contracts))
+    return ProfileBundle(contracts, support, _reference_diagnostics(contracts), absent)

@@ -13,7 +13,7 @@ from reportlib.assets import SCRIPT, STYLE
 from reportlib.inputs import Artifact, ProfileBundle
 from reportlib.render import render_report
 
-PINNED_PROFILE_SHA256 = "bbc5aeea7dd09e36faaa0c6447c4cc191f6ac4e4ef1d5d89f8e551d973ec0fb0"
+PINNED_PROFILE_SHA256 = "e627ff2c25fcbb290d1019430797b5585592e7f783df7ce4d8515abaf928e786"
 
 
 def _artifact(name, data):

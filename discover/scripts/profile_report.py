@@ -19,7 +19,11 @@ from jsonargs import JsonErrorParser
 
 def main(argv: list[str] | None = None) -> int:
     parser = JsonErrorParser(description=__doc__)
-    parser.add_argument("artifact_dir", type=Path, help="directory containing the four saved profile contracts")
+    parser.add_argument(
+        "artifact_dir",
+        type=Path,
+        help="directory holding the four saved profile contracts and optionally personas.json, access-matrix.json",
+    )
     parser.add_argument(
         "--support", type=Path, action="append", default=[], help="explicit JSON, text or Markdown file"
     )
@@ -31,6 +35,9 @@ def main(argv: list[str] | None = None) -> int:
         artifact_dir = args.artifact_dir.expanduser()
         support = [path.expanduser() for path in args.support]
         inputs = [artifact_dir / f"{name}.json" for name in ("stack", "docs", "journeys", "topology")]
+        inputs.extend(
+            path for name in ("personas", "access-matrix") if (path := artifact_dir / f"{name}.json").exists()
+        )
         inputs.extend(support)
         output = resolve_destination(args.out if args.out is not None else artifact_dir / "project-report.html", inputs)
         bundle = load_profile(artifact_dir, support)

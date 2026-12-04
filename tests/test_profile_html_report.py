@@ -87,6 +87,15 @@ def bundle():
     return ProfileBundle(contracts, [], [])
 
 
+@pytest.fixture
+def full_bundle(bundle):
+    directory = SCRIPTS.parent / "references" / "contracts" / "examples"
+    for name in ("personas", "access-matrix"):
+        data = json.loads((directory / f"{name}.example.json").read_text())
+        bundle.contracts[name] = artifact(f"{name}.json", data)
+    return bundle
+
+
 def render(bundle, title=None):
     # A missing renderer is an observed assertion failure, not a collection error.
     try:
@@ -199,7 +208,9 @@ def test_full_profile_summary_and_evidence(bundle):
         "Overview",
         "Stack and build",
         "Documentation and requirements",
+        "Personas",
         "Candidate journeys",
+        "Access matrix",
         "Deployment",
         "Gaps and assumptions",
         "Evidence and supplied artifacts",
@@ -350,7 +361,7 @@ def test_schema_minimal_valid_bundle_renders(tmp_path):
     page = Document(render(loaded))
     assert page.root.all("h1")[0].text == "Automated Profile of Unknown software"
     assert page.root.all("title")[0].text == "Automated Profile of Unknown software"
-    assert len(page.root.all("h2")) == 7
+    assert len(page.root.all("h2")) == 9
     assert "0 / 0" in page.section("Overview").text
     assert "null (recorded)" in page.section("Stack and build").text
     journeys = page.section("Candidate journeys")
@@ -436,13 +447,12 @@ def test_journey_edges_and_topology_groups(bundle):
         ("J1", "J2"),
         ("J1", "missing"),
         ("J2", "J1"),
-        ("J3", "J1"),
     ]
     assert "unresolved" in edge_rows[1].text.lower()
     assert "depends on" in section.text
     graphs = section.all("svg")
     assert len(graphs) == 1
-    assert len([p for p in graphs[0].all("path") if "data-dependency" in p.attrs]) == 3
+    assert len([p for p in graphs[0].all("path") if "data-dependency" in p.attrs]) == 2
     deployment = page.section("Deployment")
     assert not deployment.all("path") and not deployment.all("line")
     for group in ["Components", "Infrastructure dependencies", "Third parties"]:
@@ -507,3 +517,172 @@ def test_unknown_reference_shaped_fields_are_inert(bundle):
         if detail.attrs.get("id", "").startswith("evidence-") and "/languages/0" in detail.text
     ]
     assert panels and all("Original-source attribution not supplied" in detail.text for detail in panels)
+
+
+def cell(section, persona, journey):
+    matches = [
+        td
+        for td in section.all("td")
+        if td.attrs.get("data-persona") == persona and td.attrs.get("data-journey") == journey
+    ]
+    assert len(matches) == 1, (persona, journey)
+    return matches[0]
+
+
+def example_cells():
+    path = SCRIPTS.parent / "references" / "contracts" / "examples" / "access-matrix.example.json"
+    return json.loads(path.read_text())["cells"]
+
+
+def test_absent_optional_files_render_not_supplied(bundle):
+    bundle.absent = ["personas.json", "access-matrix.json"]
+    page = Document(render(bundle))
+    assert "not supplied" in page.section("Personas").text
+    assert "not supplied" in page.section("Access matrix").text
+    gaps = page.section("Gaps and assumptions").text
+    assert "personas.json" in gaps and "access-matrix.json" in gaps
+
+
+def test_personas_render_both_kinds_and_assumptions(full_bundle):
+    page = Document(render(full_bundle))
+    personas = page.section("Personas")
+    captions = [c.text for c in personas.all("caption")]
+    assert "Human personas" in captions and "Automation personas" in captions
+    for name in ("Customer", "Support agent", "Settlement job", "Partner integration"):
+        assert name in personas.text
+    assert "Place an order" in personas.text
+    rows = [
+        r.attrs["data-record"]
+        for r in personas.all("tr")
+        if r.attrs.get("data-record", "").startswith("personas/personas/")
+    ]
+    assert rows == [f"personas/personas/{i}" for i in range(4)]
+    gaps = page.section("Gaps and assumptions").text
+    assert "A partner integration creates orders with an API key." in gaps
+    assert "personas.json" not in gaps.split("Optional contracts not supplied")[1].split("Persona assumptions")[0]
+
+
+def test_clusters_group_kept_journeys_and_trim_table(full_bundle):
+    page = Document(render(full_bundle))
+    section = page.section("Candidate journeys")
+    groups = [d for d in section.all("div") if d.attrs.get("data-cluster")]
+    assert [g.attrs["data-cluster"] for g in groups] == ["C1"]
+    group = groups[0]
+    assert "Order lifecycle" in [h.text for h in group.all("h3")]
+    records = [r.attrs["data-record"] for r in group.all("tr") if "data-record" in r.attrs]
+    assert records == ["journeys/candidates/0", "journeys/candidates/1"]
+    assert all(r.attrs["data-status"] == "kept" for r in group.all("tr") if "data-record" in r.attrs)
+    trimmed = [r for r in section.all("tr") if r.attrs.get("data-status") == "trimmed"]
+    assert [r.attrs["data-record"] for r in trimmed] == ["journeys/candidates/2"]
+    assert "trimmed" in trimmed[0].text
+    assert "Near-duplicate of J2" in trimmed[0].text
+    assert "Trimmed journeys (1)" in section.text
+    assert "J3" not in {td.text for r in section.all("tr") if r.attrs.get("data-edge") for td in r.all("td")[:2]}
+
+
+def test_persona_column_resolves_name_or_id(full_bundle):
+    section = Document(render(full_bundle)).section("Candidate journeys")
+    row = next(r for r in section.all("tr") if r.attrs.get("data-record") == "journeys/candidates/0")
+    assert "Customer" in [td.text for td in row.all("td")]
+    del full_bundle.contracts["personas"]
+    section = Document(render(full_bundle)).section("Candidate journeys")
+    row = next(r for r in section.all("tr") if r.attrs.get("data-record") == "journeys/candidates/0")
+    assert "P1" in [td.text for td in row.all("td")]
+    assert "Customer" not in [td.text for td in row.all("td")]
+
+
+def test_no_clusters_key_renders_flat_table(full_bundle):
+    journeys = copy.deepcopy(full_bundle.contracts["journeys"].data)
+    del journeys["clusters"]
+    replace(full_bundle, "journeys", journeys)
+    section = Document(render(full_bundle)).section("Candidate journeys")
+    assert not [d for d in section.all("div") if "data-cluster" in d.attrs]
+    kept = [r.attrs["data-record"] for r in section.all("tr") if r.attrs.get("data-status") == "kept"]
+    assert kept == ["journeys/candidates/0", "journeys/candidates/1"]
+    trimmed = [r.attrs["data-record"] for r in section.all("tr") if r.attrs.get("data-status") == "trimmed"]
+    assert trimmed == ["journeys/candidates/2"]
+
+
+def test_kept_journey_in_no_cluster_is_unclustered(full_bundle):
+    journeys = copy.deepcopy(full_bundle.contracts["journeys"].data)
+    journeys["clusters"][0]["journey_ids"] = ["J1"]
+    replace(full_bundle, "journeys", journeys)
+    section = Document(render(full_bundle)).section("Candidate journeys")
+    loose = [d for d in section.all("div") if d.attrs.get("data-unclustered")]
+    assert len(loose) == 1
+    assert "Unclustered" in loose[0].text
+    assert [r.attrs["data-record"] for r in loose[0].all("tr") if "data-record" in r.attrs] == ["journeys/candidates/1"]
+
+
+def test_matrix_cells_carry_verdicts(full_bundle):
+    section = Document(render(full_bundle)).section("Access matrix")
+    for item in example_cells():
+        if item["journey_id"] == "J3":
+            continue
+        td = cell(section, item["persona_id"], item["journey_id"])
+        assert td.attrs["data-access"] == item["access"]
+        assert f"access-{item['access']}" in td.attrs["class"].split()
+    assert "Only the customer who placed the order" in cell(section, "P1", "J2").text
+    assert "docs and code disagree" in cell(section, "P2", "J2").text
+    assert "documented only" in cell(section, "P3", "J1").text
+    unknown = [td for td in section.all("td") if td.attrs.get("data-access") == "unknown"]
+    assert len(unknown) == 3
+    for td in unknown:
+        assert td.attrs["class"] == "access-unknown"
+        assert "allowed" not in td.text
+    assert not [th for th in section.all("th") if "J3" in th.text]
+
+
+def test_matrix_removed_cell_renders_no_cell_recorded(full_bundle):
+    matrix = copy.deepcopy(full_bundle.contracts["access-matrix"].data)
+    matrix["cells"] = [c for c in matrix["cells"] if (c["persona_id"], c["journey_id"]) != ("P1", "J1")]
+    replace(full_bundle, "access-matrix", matrix)
+    td = cell(Document(render(full_bundle)).section("Access matrix"), "P1", "J1")
+    assert td.text.startswith("unknown (no cell recorded)")
+    assert td.attrs["data-access"] == "unknown" and td.attrs["class"] == "access-unknown"
+    assert "allowed" not in td.text
+
+
+def test_matrix_without_personas_labels_rows_by_id(full_bundle):
+    del full_bundle.contracts["personas"]
+    section = Document(render(full_bundle)).section("Access matrix")
+    rows = [
+        r.all("th")[0].text for r in section.all("tr") if r.all("th") and r.all("th")[0].attrs.get("scope") == "row"
+    ]
+    assert rows == ["P1", "P2", "P3", "P4"]
+
+
+def test_hostile_strings_in_new_sections_are_escaped(full_bundle):
+    hostile = "<script>alert(1)</script>"
+    personas = copy.deepcopy(full_bundle.contracts["personas"].data)
+    personas["personas"][0]["name"] = hostile
+    replace(full_bundle, "personas", personas)
+    matrix = copy.deepcopy(full_bundle.contracts["access-matrix"].data)
+    matrix["cells"][1]["condition"] = hostile
+    replace(full_bundle, "access-matrix", matrix)
+    html = render(full_bundle)
+    page = Document(html)
+    assert not [sc for sc in page.root.all("script") if "alert" in sc.text]
+    assert html.count("<script>alert(1)</script>") == 0
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert hostile in page.section("Access matrix").text
+
+
+def test_new_sections_are_deterministic(full_bundle):
+    assert render(full_bundle) == render(full_bundle)
+
+
+def test_out_of_enum_optional_file_is_reported_not_rendered(tmp_path):
+    """Reference checks do not enum-check, so the loader's schema validation must stop a bad value."""
+    from reportlib.inputs import ReportInputError
+
+    directory = SCRIPTS.parent / "references" / "contracts" / "examples"
+    for name in ("stack", "docs", "journeys", "topology", "personas", "access-matrix"):
+        (tmp_path / f"{name}.json").write_text((directory / f"{name}.example.json").read_text(), encoding="utf-8")
+    path = tmp_path / "access-matrix.json"
+    data = json.loads(path.read_text())
+    data["cells"][0]["basis"] = "<img src=x onerror=alert(1)>"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ReportInputError) as caught:
+        load_profile(tmp_path)
+    assert "access-matrix.json" in str(caught.value) and "basis" in str(caught.value)

@@ -59,6 +59,12 @@ fill:var(--ink)}
 .graph .node{fill:#fff;stroke:#438b8c;stroke-width:1.5}.graph .edge{fill:none;stroke:#6b808a;stroke-width:1.5}
 .graph figcaption{font-size:.82rem;color:var(--muted);
 margin-top:.5rem}.target:target,details:target{outline:3px solid #cc8c26}
+.cluster{border-left:3px solid var(--accent);padding:.1rem 0 .1rem 1rem;margin:1.2rem 0}
+.access-matrix td{font-size:.84rem;min-width:7rem}.access-matrix th[scope=row]{background:var(--wash);
+text-transform:none;font-size:.85rem;letter-spacing:0;color:var(--ink)}
+.access-allowed{background:#e3f3f0}.access-denied{background:#fbe9e7}.access-conditional{background:var(--warn-bg)}
+.access-unknown{background:repeating-linear-gradient(45deg,#fff,#fff 6px,var(--wash) 6px,var(--wash) 12px);
+font-style:italic;color:var(--muted)}
 footer{max-width:1120px;margin:0 auto 2rem;padding:0 1.5rem;font-size:.8rem;color:var(--muted)}
 @media(max-width:780px){.metrics{grid-template-columns:repeat(2,1fr)}.deployment-groups{grid-template-columns:1fr}
 section{padding:1.2rem}main{padding:.8rem}header{padding:2rem 1.2rem}dl{grid-template-columns:1fr;gap:.25rem}
