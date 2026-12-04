@@ -112,6 +112,21 @@ def test_missing_invalid_or_unsupported_contract_fails(artifacts, case, contract
     assert field in str(caught.value)
 
 
+@pytest.mark.parametrize("version", ["1.0.0", "1.1.0"])
+def test_journeys_accepts_both_supported_versions(artifacts, version):
+    """Catch a loader that rejects 1.0.0 journeys documents or the current 1.1.0 ones."""
+    change_contract(artifacts, "journeys", lambda data: data.update(contract_version=version))
+    assert load_profile(artifacts).contracts["journeys"].data["contract_version"] == version
+
+
+@pytest.mark.parametrize("contract", ["stack", "docs", "topology"])
+def test_other_contracts_reject_journeys_only_version(artifacts, contract):
+    """Catch 1.1.0 leaking into contracts that never moved past 1.0.0."""
+    change_contract(artifacts, contract, lambda data: data.update(contract_version="1.1.0"))
+    with pytest.raises(ReportInputError, match="contract_version"):
+        load_profile(artifacts)
+
+
 def test_optional_fields_preserve_absence_and_empty(artifacts):
     """Catch fabricated defaults and filtering of explicitly recorded empty values."""
     change_contract(artifacts, "stack", lambda data: data.pop("package_managers"))

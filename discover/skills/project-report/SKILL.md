@@ -13,7 +13,8 @@ artifacts; it does not run discovery or inspect the profiled repository.
     /discover:project-report <artifact_dir> [--support <file>]... [--out <file.html>] [--title <text>] [--no-open]
 
 Require `stack.json`, `docs.json`, `journeys.json`, and `topology.json` in the
-artifact directory, conforming to the bundled version `1.0.0` contracts.
+artifact directory, conforming to the bundled contracts: version `1.0.0`, except `journeys.json`,
+which may be `1.0.0` or `1.1.0`.
 `personas.json` and `access-matrix.json` are optional: render them when present.
 When one is absent the report says so (a "not supplied" note in its section and a
 line under gaps) and is still written. An invalid optional file is an error like

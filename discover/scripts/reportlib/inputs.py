@@ -9,6 +9,9 @@ import contractrefs
 
 _CONTRACT_NAMES = ("stack", "docs", "journeys", "topology")
 _OPTIONAL_CONTRACT_NAMES = ("personas", "access-matrix")
+# Versions this report reads; anything else is rejected. journeys 1.1.0 only added optional fields.
+_SUPPORTED_VERSIONS = {"journeys": ("1.0.0", "1.1.0")}
+_DEFAULT_VERSIONS = ("1.0.0",)
 _SCHEMAS = Path(__file__).resolve().parents[2] / "references" / "contracts"
 _SUPPORT_MEDIA_TYPES = {".json": "application/json", ".txt": "text/plain", ".md": "text/markdown"}
 
@@ -166,10 +169,11 @@ def _load_contract(artifact_dir: Path, name: str) -> Artifact:
     artifact = read_artifact(artifact_dir / f"{name}.json", "application/json")
     schema = read_artifact(_SCHEMAS / f"{name}.schema.json", "application/json").data
     _validate(artifact.data, schema, artifact.name)
-    if artifact.data["contract_version"] != "1.0.0":
+    supported = _SUPPORTED_VERSIONS.get(name, _DEFAULT_VERSIONS)
+    if artifact.data["contract_version"] not in supported:
         raise ReportInputError(
             f"{artifact.name}:$.contract_version: unsupported version {artifact.data['contract_version']!r}; "
-            "expected '1.0.0'"
+            f"expected one of {', '.join(repr(v) for v in supported)}"
         )
     return artifact
 
