@@ -282,7 +282,7 @@ def refs_of(item) -> list[dict]:
 def check_extract(ex: dict, batch: dict, schema: dict) -> tuple[str | None, dict[str, dict]]:
     """Return (failure reason or None, {corpus_id: reader entry} for read documents)."""
     if ex.get("status") == "failed":
-        return f"reader reported failure: {ex.get('failure_reason')}", {}
+        return f"reader reported failure: {ex.get('failure_reason') or 'no reason given'}", {}
     errors = validate(ex, extract_schema(schema))
     if errors:
         return f"extract is invalid: {errors[0]}", {}
@@ -314,6 +314,8 @@ def check_extract(ex: dict, batch: dict, schema: dict) -> tuple[str | None, dict
 
 
 def load_extract(batch: dict, plan: dict, schema: dict) -> tuple[str | None, dict | None, dict]:
+    # The absolute extract path recorded in plan.json is read as is: a relocated work dir
+    # reports every batch as "extract file missing" instead of silently reading other files.
     path = Path(batch["extract"])
     if not path.is_file():
         return "extract file missing", None, {}
@@ -363,9 +365,10 @@ def merge_requirements(items: list, rank_of: dict) -> list:
     return [{"id": r.pop("id"), **r} for r in out]
 
 
-def first_ref(item) -> str:
-    refs = refs_of(item)
-    return refs[0]["corpus_id"] if refs else "an unknown document"
+def first_ref(item, rank_of: dict) -> str:
+    """The corpus id of the item's best-ranked source ref."""
+    ids = [r["corpus_id"] for r in refs_of(item)]
+    return min(ids, key=lambda c: rank_of.get(c, 0)) if ids else "an unknown document"
 
 
 def merge_glossary(items: list, rank_of: dict) -> tuple[list, list[str]]:
@@ -376,13 +379,15 @@ def merge_glossary(items: list, rank_of: dict) -> tuple[list, list[str]]:
         key = norm(item["term"])
         if key not in merged:
             merged[key] = json.loads(json.dumps(item))
-            origin[key] = first_ref(item)
+            origin[key] = first_ref(item, rank_of)
             continue
         cur = merged[key]
         if norm(item["definition"]) != norm(cur["definition"]):
+            other = first_ref(item, rank_of)
+            where = f"within {other}" if other == origin[key] else f"in {origin[key]} and {other}"
             q = (
-                f"Glossary term {cur['term']!r} is defined differently in {origin[key]} and "
-                f"{first_ref(item)}; the {origin[key]} definition was kept."
+                f"Glossary term {cur['term']!r} is defined differently {where}; "
+                f"the definition from {origin[key]} was kept."
             )
             if q not in questions:
                 questions.append(q)
@@ -490,6 +495,45 @@ def build_contract(plan: dict, schema: dict) -> tuple[dict, dict]:
     return contract, stats
 
 
+def check_plan(plan, schema: dict) -> list[str]:
+    """Shape errors in a plan.json (hand-damaged or left over from another tool)."""
+    props = _props(schema)
+    document = {
+        "type": "object",
+        "required": ["corpus_id", "rank", "locator", "doc_type", "title", "last_modified"],
+        "properties": {
+            "corpus_id": {"type": "string"},
+            "rank": {"type": "integer"},
+            "locator": {"type": "string"},
+            "doc_type": props["corpus"]["items"]["properties"]["doc_type"],
+            "title": {"type": "string"},
+            "last_modified": {"type": ["string", "null"]},
+        },
+    }
+    batch = {
+        "type": "object",
+        "required": ["batch_id", "extract", "documents"],
+        "properties": {
+            "batch_id": {"type": "string"},
+            "extract": {"type": "string"},
+            "documents": {"type": "array", "items": document},
+        },
+    }
+    plan_schema = {
+        "type": "object",
+        "required": ["plan_id", "found", "sources_available", "unavailable_sources", "batches", "deferred"],
+        "properties": {
+            "plan_id": {"type": "string"},
+            "found": {"type": "integer"},
+            "sources_available": props["sources_available"],
+            "unavailable_sources": props["unavailable_sources"],
+            "deferred": props["deferred"],
+            "batches": {"type": "array", "items": batch},
+        },
+    }
+    return validate(plan, plan_schema)
+
+
 def cmd_merge(args) -> int:
     schema = load_schema()
     if inside(args.out, args.root):
@@ -501,12 +545,18 @@ def cmd_merge(args) -> int:
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         return fail(f"{plan_path} is not valid JSON: {exc}")
+    problems = check_plan(plan, schema)
+    if problems:
+        return fail(f"plan.json is invalid: {problems[0]}")
     contract, stats = build_contract(plan, schema)
     errors = validate(contract, schema)
     if errors:
         return fail(f"merged contract is invalid: {errors[0]}")
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    write_json(args.out, contract)
+    try:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        write_json(args.out, contract)
+    except OSError as exc:
+        return fail(f"cannot write {args.out}: {exc}")
     print(
         json.dumps(
             {

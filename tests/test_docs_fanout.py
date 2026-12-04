@@ -508,7 +508,7 @@ def test_no_plan_preserves_existing_out(tmp_path):
     assert out.read_text() == "precious"
 
 
-def test_invalid_merged_contract_writes_nothing(tmp_path):
+def test_invalid_plan_sources_write_nothing(tmp_path):
     r, work = make_plan(tmp_path, 0, ranked_doc=ranked(2))
     plan = load_plan(work)
     plan["sources_available"] = [{"kind": "bogus"}]
@@ -518,7 +518,7 @@ def test_invalid_merged_contract_writes_nothing(tmp_path):
     out.write_text("precious")
     (tmp_path / "repo").mkdir()
     r = run("merge", "--work-dir", work, "--out", out, "--root", tmp_path / "repo")
-    assert err(r).startswith("merged contract is invalid: ")
+    assert err(r).startswith("plan.json is invalid: ")
     assert out.read_text() == "precious"
 
 
@@ -535,3 +535,120 @@ def test_merge_deterministic(two_batches):
     first = out.read_bytes()
     merge(tmp_path, work)
     assert out.read_bytes() == first
+
+
+# ---- review fixes ----
+
+
+@pytest.mark.parametrize(
+    "mangle",
+    [
+        lambda p: [1],
+        lambda p: {"plan_id": "x"},
+        lambda p: {k: v for k, v in p.items() if k != "batches"},
+        lambda p: {**p, "batches": "nope"},
+        lambda p: {**p, "batches": [1]},
+        lambda p: {**p, "plan_id": 5},
+        lambda p: {**p, "found": "many"},
+        lambda p: {**p, "deferred": {}},
+        lambda p: {**p, "batches": [{**p["batches"][0], "documents": [{"corpus_id": "D1"}]}]},
+    ],
+)
+def test_merge_rejects_malformed_plan(two_batches, mangle):
+    tmp_path, work, plan = two_batches
+    (work / "plan.json").write_text(json.dumps(mangle(plan)))
+    root = tmp_path / "repo"
+    root.mkdir()
+    out = tmp_path / "docs.json"
+    r = run("merge", "--work-dir", work, "--out", out, "--root", root)
+    assert err(r).startswith("plan.json is invalid: ")
+    assert not out.exists()
+
+
+def test_merge_out_is_directory(two_batches):
+    tmp_path, work, plan = two_batches
+    write_extract(work, plan, 0)
+    write_extract(work, plan, 1)
+    out = tmp_path / "adir"
+    out.mkdir()
+    root = tmp_path / "repo"
+    root.mkdir()
+    assert err(run("merge", "--work-dir", work, "--out", out, "--root", root))
+
+
+@pytest.mark.parametrize("extra", [{}, {"failure_reason": None}])
+def test_failed_status_without_reason(two_batches, extra):
+    tmp_path, work, plan = two_batches
+    write_extract(work, plan, 0)
+    ex = extract_for(plan, 1, status="failed")
+    ex.pop("failure_reason")
+    ex.update(extra)
+    (work / "extract-B02.json").write_text(json.dumps(ex))
+    _, out = merge(tmp_path, work)
+    why = json.loads(out.read_text())["deferred"][0]["why_deferred"]
+    assert why == "batch B02: reader reported failure: no reason given"
+
+
+def test_glossary_conflict_names_best_ranked_refs(two_batches):
+    doc = merge_with(
+        two_batches,
+        {"glossary": [{"term": "Order", "definition": "A purchase.", "source_refs": gref("D3")}]},
+        {"glossary": [{"term": "order", "definition": "A sort key.", "source_refs": gref("D15") + gref("D11")}]},
+    )
+    line = doc["open_questions"][0]
+    assert "D3" in line and "D11" in line and "D15" not in line
+
+
+def test_glossary_conflict_same_document(two_batches):
+    doc = merge_with(
+        two_batches,
+        {
+            "glossary": [
+                {"term": "Order", "definition": "A purchase.", "source_refs": gref("D3")},
+                {"term": "order", "definition": "A sort key.", "source_refs": [{"corpus_id": "D3", "anchor": "h"}]},
+            ]
+        },
+    )
+    assert "D3 and D3" not in doc["open_questions"][0]
+    assert "D3" in doc["open_questions"][0]
+
+
+def test_duplicate_corpus_id_rejected(two_batches):
+    tmp_path, work, plan = two_batches
+    write_extract(work, plan, 0)
+    ex = extract_for(plan, 1)
+    ex["documents"].append({"corpus_id": "D11", "read": "failed", "failure_reason": "x"})
+    (work / "extract-B02.json").write_text(json.dumps(ex))
+    _, out = merge(tmp_path, work)
+    deferred = json.loads(out.read_text())["deferred"]
+    assert len(deferred) == 10
+    assert all("batch B02: extract is invalid: duplicate corpus_id D11" in d["why_deferred"] for d in deferred)
+
+
+def test_missing_authority_full_reason(two_batches):
+    tmp_path, work, plan = two_batches
+    write_extract(work, plan, 0)
+    ex = extract_for(plan, 1)
+    del ex["documents"][0]["authority"]
+    (work / "extract-B02.json").write_text(json.dumps(ex))
+    _, out = merge(tmp_path, work)
+    why = json.loads(out.read_text())["deferred"][0]["why_deferred"]
+    assert why == "batch B02: extract is invalid: document D11 was read but has no authority"
+
+
+def test_anchors_union_and_staleness_kept(two_batches):
+    tmp_path, work, plan = two_batches
+    stale = {"last_modified": "2020-01-01", "version_refs": ["v1"], "stated_status": "draft"}
+    a1 = req("Users must log in.", "must", "D1", staleness=stale)
+    a2 = {**req("users must log in", "must", "D1"), "source_refs": [{"corpus_id": "D1", "anchor": "other"}]}
+    a3 = {**req("Users must log in", "must", "D11"), "staleness": {"last_modified": "2024-01-01"}}
+    write_extract(work, plan, 0, requirements=[a1, a2])
+    write_extract(work, plan, 1, requirements=[a3])
+    _, out = merge(tmp_path, work)
+    merged = json.loads(out.read_text())["requirements"][0]
+    assert merged["staleness"] == stale
+    assert merged["source_refs"] == [
+        {"corpus_id": "D1", "anchor": "a-D1"},
+        {"corpus_id": "D1", "anchor": "other"},
+        {"corpus_id": "D11", "anchor": "a-D11"},
+    ]
