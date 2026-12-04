@@ -46,7 +46,9 @@ where to look:
 
 - A library or SDK the system imports.
 - An internal function or module.
-- The system itself.
+- The system itself. An in-app scheduler is the system, not a persona; only external
+  callers count.
+- A CI workflow that only builds or tests the system and never interacts with it.
 - A downstream dependency the system calls (a database, a payment provider the system
   invokes). Callers of the system are personas; callees are not.
 

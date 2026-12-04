@@ -47,7 +47,8 @@ session scratchpad when it is large). Never write into the target repo.
 4. Merge names that mean one persona, name each in the project's own vocabulary, and
    assign ids `P1`, `P2`, and so on.
 5. Attach `file:line` evidence and use cases to each persona. A persona inferred without
-   direct evidence stays in `personas[]` with an `assumptions[]` entry naming it.
+   direct evidence stays in `personas[]` with an `assumptions[]` entry naming it (list its
+   id in `assumptions[].persona_ids`).
    Record every source you used in `sources_read`.
 6. Save the contract and validate it:
 

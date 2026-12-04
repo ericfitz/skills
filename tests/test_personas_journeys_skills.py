@@ -1,5 +1,6 @@
 """Text checks for the discover:personas skill and the discover:journeys changes."""
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -16,6 +17,10 @@ def read(rel):
     return (DISCOVER / rel).read_text(encoding="utf-8")
 
 
+def has_word(text, pattern):
+    return re.search(pattern, text, re.IGNORECASE if "CI" not in pattern else 0) is not None
+
+
 class TestPersonasSkill(unittest.TestCase):
     def setUp(self):
         self.text = read("skills/personas/SKILL.md")
@@ -28,18 +33,25 @@ class TestPersonasSkill(unittest.TestCase):
         for term in (
             "human",
             "automation",
-            "CI",
             "service account",
             "integration",
             "scheduled job",
             "API client",
-            "agent",
             "read-only",
             "discover:stack",
             "discover:docs",
         ):
             with self.subTest(term=term):
                 self.assertIn(term.lower(), self.low)
+
+    def test_word_boundary_terms(self):
+        for pattern in (r"\bCI\b", r"\bagents?\b"):
+            with self.subTest(pattern=pattern):
+                self.assertTrue(has_word(self.text, pattern), pattern)
+
+    def test_word_boundary_check_rejects_substrings(self):
+        self.assertFalse(has_word("special", r"\bCI\b"))
+        self.assertFalse(has_word("magentas", r"\bagents?\b"))
 
     def test_literals(self):
         for term in ("assumptions[]", "validate.py personas", "<run_dir>/personas.json"):

@@ -132,7 +132,7 @@ rules are committed.
 - **stack** — Identify what a codebase is built with: languages, runtimes, package managers, build commands, and monorepo layout.
 - **topology** — Determine how the system deploys and what it depends on: components, real dependencies, third-party services, configuration, startup order, and standup difficulty.
 
-The project skills (`stack`, `docs`, `topology`, `journeys`, `project-report`) are read-only inference backed by `scripts/profile_inventory.py`, a deterministic
+The project skills (`stack`, `docs`, `topology`, `personas`, `journeys`, `project-report`) are read-only inference backed by `scripts/profile_inventory.py`, a deterministic
 repo census. Discovery skills emit versioned JSON contracts under
 `references/contracts/`; those contracts are the supported interface for other
 plugins. `project-report` consumes saved contracts without running discovery. Its default
