@@ -1,0 +1,434 @@
+{
+  "contract_version": "1.0.0",
+  "target": "/abs/path/to/repo",
+  "inputs": {
+    "synthesis_contract_version": "1.1.0",
+    "scan": {
+      "scan_version": "1.4.0",
+      "confidence": "partial"
+    },
+    "exposure": false
+  },
+  "findings": [
+    {
+      "id": "service:postgres-primary/unavailable",
+      "dependency_id": "service:postgres-primary",
+      "dependency_name": "postgres",
+      "category": "service",
+      "failure_mode": "unavailable",
+      "proposed": false,
+      "requirement": {
+        "source": "condition",
+        "description": "The api must detect that postgres is down and make it visible to operators",
+        "conditions": [
+          {
+            "anchor_id": "component:api",
+            "kind": "upstream_health",
+            "subject_id": "service:postgres-primary"
+          }
+        ]
+      },
+      "handling": [
+        {
+          "kind": "health_check",
+          "evidence": "docker-compose.yml:19",
+          "source": "scan"
+        },
+        {
+          "kind": "alarm",
+          "evidence": "k8s/rules.yaml:9",
+          "source": "scan"
+        },
+        {
+          "kind": "log",
+          "evidence": "internal/db/pool.go:47",
+          "source": "scan"
+        }
+      ],
+      "status": "covered",
+      "confidence": "high",
+      "remediation": []
+    },
+    {
+      "id": "service:postgres-primary/error_response",
+      "dependency_id": "service:postgres-primary",
+      "dependency_name": "postgres",
+      "category": "service",
+      "failure_mode": "error_response",
+      "proposed": false,
+      "requirement": {
+        "source": "condition",
+        "description": "The api must surface postgres errors as a measurable signal, not only a log line",
+        "conditions": [
+          {
+            "anchor_id": "component:api",
+            "kind": "upstream_health",
+            "subject_id": "service:postgres-primary"
+          }
+        ]
+      },
+      "handling": [
+        {
+          "kind": "log",
+          "evidence": "internal/db/pool.go:47",
+          "source": "scan"
+        }
+      ],
+      "status": "partial",
+      "confidence": "high",
+      "remediation": [
+        {
+          "where": {
+            "path": "internal/db/pool.go",
+            "line": 41,
+            "new_file": false
+          },
+          "action": "Count failed pool acquisitions in a counter next to the existing error log",
+          "expected_signal": {
+            "kind": "metric",
+            "description": "After postgres returns errors, a db error counter increases",
+            "conventions": [
+              {
+                "description": "request counters are registered with promauto in the db package",
+                "evidence": "internal/db/pool.go:20"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "service:postgres-primary/high_latency",
+      "dependency_id": "service:postgres-primary",
+      "dependency_name": "postgres",
+      "category": "service",
+      "failure_mode": "high_latency",
+      "proposed": false,
+      "requirement": {
+        "source": "condition",
+        "description": "Calls to postgres must be bounded in time",
+        "conditions": [
+          {
+            "anchor_id": "component:api",
+            "kind": "upstream_health",
+            "subject_id": "service:postgres-primary"
+          },
+          {
+            "anchor_id": "service:postgres-primary",
+            "kind": "bound",
+            "subject_id": "service:postgres-primary"
+          }
+        ]
+      },
+      "handling": [
+        {
+          "kind": "timeout",
+          "evidence": "internal/db/pool.go:44",
+          "source": "scan"
+        }
+      ],
+      "status": "covered",
+      "confidence": "high",
+      "remediation": []
+    },
+    {
+      "id": "service:postgres-primary/low_throughput",
+      "dependency_id": "service:postgres-primary",
+      "dependency_name": "postgres",
+      "category": "service",
+      "failure_mode": "low_throughput",
+      "proposed": false,
+      "requirement": {
+        "source": "condition",
+        "description": "The api must notice sustained low postgres throughput",
+        "conditions": [
+          {
+            "anchor_id": "component:api",
+            "kind": "upstream_health",
+            "subject_id": "service:postgres-primary"
+          }
+        ]
+      },
+      "handling": [
+        {
+          "kind": "metric",
+          "evidence": "internal/db/pool.go:20",
+          "source": "scan"
+        }
+      ],
+      "status": "partial",
+      "confidence": "high",
+      "remediation": [
+        {
+          "where": {
+            "path": "infra/alarms.tf",
+            "line": null,
+            "new_file": false
+          },
+          "action": "Add an alarm on the throughput metric already emitted",
+          "expected_signal": {
+            "kind": "alarm",
+            "description": "When postgres throughput stays low, the alarm fires",
+            "conventions": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "network:postgres-5432/unreachable",
+      "dependency_id": "network:postgres-5432",
+      "dependency_name": "postgres:5432",
+      "category": "network",
+      "failure_mode": "unreachable",
+      "proposed": false,
+      "requirement": {
+        "source": "condition",
+        "description": "The api must tolerate postgres being unreachable on port 5432",
+        "conditions": [
+          {
+            "anchor_id": "service:postgres-primary",
+            "kind": "presence",
+            "subject_id": "network:postgres-5432"
+          }
+        ]
+      },
+      "handling": [],
+      "status": "gap",
+      "confidence": "low",
+      "remediation": [
+        {
+          "where": {
+            "path": "internal/db/reconnect.go",
+            "line": null,
+            "new_file": true
+          },
+          "action": "Add bounded reconnect with backoff when the connection is refused",
+          "expected_signal": {
+            "kind": "behavior",
+            "description": "With the port blocked, the api retries with backoff and reports not ready instead of crashing",
+            "conventions": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "network:postgres-5432/unresolvable",
+      "dependency_id": "network:postgres-5432",
+      "dependency_name": "postgres:5432",
+      "category": "network",
+      "failure_mode": "unresolvable",
+      "proposed": false,
+      "requirement": {
+        "source": "condition",
+        "description": "The api must tolerate the postgres host name failing to resolve",
+        "conditions": [
+          {
+            "anchor_id": "service:postgres-primary",
+            "kind": "presence",
+            "subject_id": "network:postgres-5432"
+          }
+        ]
+      },
+      "handling": [],
+      "status": "gap",
+      "confidence": "low",
+      "remediation": [
+        {
+          "where": {
+            "path": "internal/db/pool.go",
+            "line": 41,
+            "new_file": false
+          },
+          "action": "Fail startup with a clear error naming the unresolved host",
+          "expected_signal": {
+            "kind": "log",
+            "description": "With the name removed from DNS, a log line names the host that did not resolve",
+            "conventions": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "network:postgres-5432/high_latency",
+      "dependency_id": "network:postgres-5432",
+      "dependency_name": "postgres:5432",
+      "category": "network",
+      "failure_mode": "high_latency",
+      "proposed": false,
+      "requirement": {
+        "source": "baseline",
+        "description": "Every outbound connection needs a connect timeout",
+        "conditions": []
+      },
+      "handling": [
+        {
+          "kind": "timeout",
+          "evidence": "internal/db/pool.go:50",
+          "source": "llm",
+          "description": "ConnectTimeout set on the pgx config; no scan pattern matches the assignment"
+        }
+      ],
+      "status": "partial",
+      "confidence": "low",
+      "remediation": [
+        {
+          "where": {
+            "path": "internal/db/pool.go",
+            "line": 50,
+            "new_file": false
+          },
+          "action": "Confirm the connect timeout and export it from configuration",
+          "expected_signal": {
+            "kind": "behavior",
+            "description": "With a black-holed port, the connection attempt fails within 3 seconds",
+            "conventions": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "network:postgres-5432/low_throughput",
+      "dependency_id": "network:postgres-5432",
+      "dependency_name": "postgres:5432",
+      "category": "network",
+      "failure_mode": "low_throughput",
+      "proposed": false,
+      "requirement": {
+        "source": "baseline",
+        "description": "A slow link should show up in a metric",
+        "conditions": []
+      },
+      "handling": [],
+      "status": "gap",
+      "confidence": "low",
+      "remediation": [
+        {
+          "where": {
+            "path": "internal/db/pool.go",
+            "line": 20,
+            "new_file": false
+          },
+          "action": "Record query duration in a histogram beside the existing counter",
+          "expected_signal": {
+            "kind": "metric",
+            "description": "Under a throttled link, the query duration histogram shifts upward",
+            "conventions": [
+              {
+                "description": "request counters are registered with promauto in the db package",
+                "evidence": "internal/db/pool.go:20"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "service:postgres-primary/replica_lag",
+      "dependency_id": "service:postgres-primary",
+      "dependency_name": "postgres",
+      "category": "service",
+      "failure_mode": "replica_lag",
+      "proposed": true,
+      "requirement": {
+        "source": "baseline",
+        "description": "Reads from a replica must tolerate lag",
+        "conditions": []
+      },
+      "handling": [],
+      "status": "gap",
+      "confidence": "high",
+      "remediation": [
+        {
+          "where": {
+            "path": "internal/db/pool.go",
+            "line": 41,
+            "new_file": false
+          },
+          "action": "Route lag-sensitive reads to the primary or check replication lag before reading",
+          "expected_signal": {
+            "kind": "behavior",
+            "description": "With a lagging replica, a read after a write returns the written row",
+            "conventions": []
+          }
+        }
+      ],
+      "proposed_reason": "The compose file names the service postgres-primary, which implies a replica, and the baseline table lists no replica mode for it"
+    }
+  ],
+  "assumptions": [
+    {
+      "claim": "The ConnectTimeout assignment at internal/db/pool.go:50 is the connect timeout the pool actually uses",
+      "why_unconfirmed": "No scan pattern matches the assignment, and the pool may be built elsewhere with its own config",
+      "finding_ids": [
+        "network:postgres-5432/high_latency"
+      ]
+    },
+    {
+      "claim": "Nothing handles these failures: the dependency is evidenced only by the compose file, and the scan skipped rust",
+      "why_unconfirmed": "No call site of a scanned language names this dependency, so handling in skipped or non-source files was not seen",
+      "finding_ids": [
+        "network:postgres-5432/unreachable",
+        "network:postgres-5432/unresolvable",
+        "network:postgres-5432/low_throughput"
+      ]
+    }
+  ],
+  "coverage": {
+    "skipped": [
+      {
+        "language": "rust",
+        "count": 1,
+        "reason": "env_refs and resilience_calls scanning covers go, js, python, and ts only"
+      }
+    ],
+    "alarm_formats": [
+      "compose-healthcheck",
+      "prometheus-rule",
+      "terraform"
+    ],
+    "categories": {
+      "config": {
+        "status": "not-run",
+        "confidence": null
+      },
+      "network": {
+        "status": "discovered",
+        "confidence": "partial"
+      },
+      "package": {
+        "status": "discovered",
+        "confidence": "partial"
+      },
+      "platform": {
+        "status": "not-run",
+        "confidence": null
+      },
+      "security": {
+        "status": "not-run",
+        "confidence": null
+      },
+      "service": {
+        "status": "discovered",
+        "confidence": "partial"
+      }
+    },
+    "excluded": {
+      "package": 4,
+      "build": 0,
+      "not_applicable": 0
+    },
+    "sweep": {
+      "per_dependency_limit": 20,
+      "total_limit": 200,
+      "swept": [
+        {
+          "dependency_id": "network:postgres-5432",
+          "files": [
+            "internal/db/pool.go"
+          ],
+          "truncated": false
+        }
+      ]
+    }
+  }
+}

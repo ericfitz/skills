@@ -1,0 +1,161 @@
+{
+  "contract_version": "1.0.0",
+  "cells": [
+    {
+      "persona_id": "P1",
+      "journey_id": "J1",
+      "access": "allowed",
+      "condition": null,
+      "basis": "code",
+      "evidence": [
+        "internal/http/routes.go:40",
+        "internal/authz/policy.go:21"
+      ],
+      "doc_evidence": [],
+      "doc_code_conflict": null
+    },
+    {
+      "persona_id": "P1",
+      "journey_id": "J2",
+      "access": "conditional",
+      "condition": "Only the customer who placed the order, and only before it ships.",
+      "basis": "code_and_docs",
+      "evidence": [
+        "internal/authz/policy.go:34"
+      ],
+      "doc_evidence": [
+        "docs/prd-cancellations.md:14"
+      ],
+      "doc_code_conflict": {
+        "docs_say": "allowed",
+        "code_says": "conditional",
+        "note": "The PRD lets any customer cancel; the policy also requires that they placed the order."
+      }
+    },
+    {
+      "persona_id": "P1",
+      "journey_id": "J4",
+      "access": "unknown",
+      "condition": null,
+      "basis": "none",
+      "evidence": [],
+      "doc_evidence": [],
+      "doc_code_conflict": null
+    },
+    {
+      "persona_id": "P2",
+      "journey_id": "J1",
+      "access": "denied",
+      "condition": null,
+      "basis": "code",
+      "evidence": [
+        "internal/authz/policy.go:21"
+      ],
+      "doc_evidence": [],
+      "doc_code_conflict": null
+    },
+    {
+      "persona_id": "P2",
+      "journey_id": "J2",
+      "access": "allowed",
+      "condition": null,
+      "basis": "code_and_docs",
+      "evidence": [
+        "internal/authz/policy.go:36"
+      ],
+      "doc_evidence": [
+        "docs/prd-cancellations.md:19"
+      ],
+      "doc_code_conflict": null
+    },
+    {
+      "persona_id": "P2",
+      "journey_id": "J4",
+      "access": "unknown",
+      "condition": null,
+      "basis": "none",
+      "evidence": [],
+      "doc_evidence": [],
+      "doc_code_conflict": null
+    },
+    {
+      "persona_id": "P3",
+      "journey_id": "J1",
+      "access": "denied",
+      "condition": null,
+      "basis": "docs",
+      "evidence": [],
+      "doc_evidence": [
+        "docs/prd-cancellations.md:27"
+      ],
+      "doc_code_conflict": null
+    },
+    {
+      "persona_id": "P3",
+      "journey_id": "J2",
+      "access": "unknown",
+      "condition": null,
+      "basis": "none",
+      "evidence": [],
+      "doc_evidence": [],
+      "doc_code_conflict": null,
+      "note": "No check names the settlement service account on this route."
+    },
+    {
+      "persona_id": "P3",
+      "journey_id": "J4",
+      "access": "allowed",
+      "condition": null,
+      "basis": "docs",
+      "evidence": [],
+      "doc_evidence": [
+        "deploy/cronjob-settle.yaml:7"
+      ],
+      "doc_code_conflict": null
+    },
+    {
+      "persona_id": "P4",
+      "journey_id": "J1",
+      "access": "unknown",
+      "condition": null,
+      "basis": "none",
+      "evidence": [],
+      "doc_evidence": [],
+      "doc_code_conflict": null
+    },
+    {
+      "persona_id": "P4",
+      "journey_id": "J2",
+      "access": "unknown",
+      "condition": null,
+      "basis": "none",
+      "evidence": [],
+      "doc_evidence": [],
+      "doc_code_conflict": null
+    },
+    {
+      "persona_id": "P4",
+      "journey_id": "J4",
+      "access": "unknown",
+      "condition": null,
+      "basis": "none",
+      "evidence": [],
+      "doc_evidence": [],
+      "doc_code_conflict": null
+    }
+  ],
+  "assumptions": [
+    {
+      "claim": "An API-key caller can create orders.",
+      "why_unconfirmed": "The API-key middleware at internal/http/middleware.go:31 sets no role, and no policy rule names it.",
+      "persona_id": "P4",
+      "journey_id": "J1"
+    }
+  ],
+  "sources_read": [
+    "internal/authz/policy.go",
+    "internal/http/routes.go",
+    "internal/http/middleware.go",
+    "D1"
+  ]
+}

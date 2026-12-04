@@ -1,0 +1,43 @@
+arazzo: 1.0.1
+info:
+  title: Orders workflows
+  version: 1.0.0
+sourceDescriptions:
+  - name: api
+    url: ./openapi.yaml
+    type: openapi
+workflows:
+  - workflowId: J1
+    summary: Create an order
+    steps:
+      - stepId: createOrder
+        operationId: createOrder
+        successCriteria:
+          - condition: $statusCode == 201
+      - stepId: getOrder
+        operationId: getOrder
+        successCriteria:
+          - condition: $statusCode == 200
+  - workflowId: J2-cancel-order
+    summary: Cancel an order
+    dependsOn:
+      - J1
+    steps:
+      - stepId: cancelOrder
+        operationPath: "{$sourceDescriptions.api.url}#/paths/~1orders~1{id}/get"
+        successCriteria:
+          - condition: $statusCode == 200
+  - workflowId: J2-cancel-failure
+    summary: Cancelling twice is refused
+    steps:
+      - stepId: cancelOrder
+        operationId: cancelOrder
+        successCriteria:
+          - condition: $statusCode == 409
+  - workflowId: health-probe
+    summary: Probe the health endpoint
+    steps:
+      - stepId: probe
+        operationId: getHealthz
+        successCriteria:
+          - condition: $statusCode == 200

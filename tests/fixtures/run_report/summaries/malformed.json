@@ -1,0 +1,63 @@
+{
+  "contract_version": "1.0.0",
+  "headline": "Order placement is covered; settlement is not.",
+  "lede": "Three journeys were kept and two have tests. Journey J4 has no scenario, and the cancellation rule in the requirements disagrees with the code.",
+  "sections": [
+    {
+      "key": "journeys",
+      "text": "x",
+      "cites": []
+    }
+  ],
+  "journeys": {
+    "J1": {
+      "text": "The revenue path; reaches Postgres through the store.",
+      "cites": [
+        "service:postgres-primary"
+      ]
+    },
+    "J2": {
+      "text": "Cancellation depends on J1 and conflicts with the documented window.",
+      "cites": [
+        "requirement:R1"
+      ]
+    },
+    "J4": {
+      "text": "Runs nightly under a service account; no scenario exercises it.",
+      "cites": []
+    }
+  },
+  "personas": {
+    "P1": {
+      "text": "The customer who places and cancels orders.",
+      "cites": [
+        "journey:J1"
+      ]
+    }
+  },
+  "findings": [
+    {
+      "kind": "drift",
+      "title": "Cancellation window differs from the requirement",
+      "body": "The requirement allows cancellation before shipping; the code rejects it after 12 hours.",
+      "cites": [
+        "requirement:R1",
+        "scenario:S1",
+        "journey:J2",
+        "persona:P1"
+      ]
+    },
+    {
+      "kind": "gap",
+      "title": "Settlement has no test and no workflow",
+      "body": "J4 reaches no dependency and no scenario covers it.",
+      "cites": [
+        "journey:J4",
+        "cluster:C2",
+        "workflow:health-probe",
+        "chaos:service:postgres-primary/unavailable",
+        "service:postgres-primary"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,139 @@
+{
+  "contract_version": "1.0.0",
+  "target": "/abs/path/to/repo",
+  "journey_source": "confirmed",
+  "engine": {
+    "tool": "graphify",
+    "version": "0.4.0",
+    "relations": [
+      "calls",
+      "indirect_call",
+      "inherits",
+      "method:constructor"
+    ]
+  },
+  "journeys": [
+    {
+      "id": "J1",
+      "name": "Create an order",
+      "business_criticality": "critical",
+      "entry_point": "POST /orders",
+      "resolved_node": {
+        "id": "internal_http_orders_go_createorder",
+        "label": "CreateOrder()",
+        "location": "internal/http/orders.go:18",
+        "resolved_by": "heuristic"
+      },
+      "unresolved_reason": null
+    },
+    {
+      "id": "J2",
+      "name": "Cancel an order",
+      "business_criticality": "high",
+      "entry_point": "POST /orders/{id}/cancel",
+      "resolved_node": null,
+      "unresolved_reason": "No graph node matched the handler for this route."
+    },
+    {
+      "id": "J4",
+      "name": "Settle shipped orders",
+      "business_criticality": "medium",
+      "entry_point": "POST /settlements",
+      "resolved_node": {
+        "id": "internal_http_settle_go_settle",
+        "label": "Settle()",
+        "location": "internal/http/settle.go:12",
+        "resolved_by": "heuristic"
+      },
+      "unresolved_reason": null
+    }
+  ],
+  "links": [
+    {
+      "journey_id": "J1",
+      "dependency_id": "service:postgres-primary",
+      "status": "reachable",
+      "review": "none",
+      "review_note": null,
+      "unresolved": null,
+      "evidence": [
+        {
+          "site": "internal/db/pool.go:41",
+          "node_id": "internal_db_pool_go_newpool",
+          "outcome": "path",
+          "path": {
+            "hops": 3,
+            "text": "CreateOrder() --calls--> Store.Save() --calls--> NewPool()",
+            "confidence": "EXTRACTED"
+          },
+          "structural_hint": null
+        }
+      ],
+      "covered_by": []
+    },
+    {
+      "journey_id": "J2",
+      "dependency_id": "service:postgres-primary",
+      "status": "unresolved",
+      "review": "none",
+      "review_note": null,
+      "unresolved": {
+        "end": "entry_point",
+        "reason": "The journey's entry point did not resolve to a graph node."
+      },
+      "evidence": [
+        {
+          "site": "internal/db/pool.go:41",
+          "node_id": "internal_db_pool_go_newpool",
+          "outcome": "unresolved",
+          "path": null,
+          "structural_hint": null
+        }
+      ],
+      "covered_by": []
+    },
+    {
+      "journey_id": "J4",
+      "dependency_id": "service:postgres-primary",
+      "status": "not_reached",
+      "review": "none",
+      "review_note": null,
+      "unresolved": null,
+      "evidence": [
+        {
+          "site": "internal/db/pool.go:41",
+          "node_id": "internal_db_pool_go_newpool",
+          "outcome": "no_path",
+          "path": null,
+          "structural_hint": null
+        }
+      ],
+      "covered_by": []
+    }
+  ],
+  "assumptions": [
+    {
+      "claim": "A journey that reaches a dependency only through another component over the network is reported not_reached.",
+      "why_unconfirmed": "The graph holds static call relations inside the scanned code only; calls that cross a process or network boundary are not edges in it."
+    }
+  ],
+  "statistics": {
+    "journeys": {
+      "total": 3,
+      "resolved": 2,
+      "unresolved": 1
+    },
+    "sites": {
+      "total": 3,
+      "resolved": 3,
+      "unresolved": 0,
+      "skipped_non_code": 0
+    },
+    "links": {
+      "total": 3,
+      "reachable": 1,
+      "not_reached": 1,
+      "unresolved": 1
+    }
+  }
+}

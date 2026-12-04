@@ -1,0 +1,271 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "report:summaries",
+  "description": "Model-written prose for the unified run report (report:project), hand-written to <run_dir>/summaries.json. Every accepted entry replaces a templated sentence in the page. The Overview has no section entry: its prose is headline and lede. Cites name the items a passage rests on, and the report links each one to its anchor. A cite resolves by prefix: 'journey:<id>' to journeys.candidates[].id; 'persona:<id>' to personas.personas[].id; 'cluster:<id>' to journeys.clusters[].id; 'scenario:<id>' to scenarios.scenarios[].id; 'chaos:<id>' to chaos-plan.scenarios[].id; 'workflow:<id>' to the Arazzo workflows[].workflowId; 'requirement:<id>' to docs.requirements[].id. Any other cite is taken whole as a synthesis id (graph.nodes[].id, components[].id or inventory.categories.*.dependencies[].id), for example 'service:postgres-primary'. A cite into a contract that was not supplied does not resolve and is reported, not rendered as a link.",
+  "type": "object",
+  "required": [
+    "contract_version",
+    "headline",
+    "lede",
+    "sections"
+  ],
+  "properties": {
+    "contract_version": {
+      "enum": [
+        "1.0.0"
+      ]
+    },
+    "headline": {
+      "type": "string",
+      "description": "The report's one-sentence headline, shown in the top band."
+    },
+    "lede": {
+      "type": "string",
+      "description": "Two or three sentences under the headline: what was found and what needs attention first."
+    },
+    "sections": {
+      "type": "object",
+      "description": "Prose for the nine sections after the top band, keyed by section key. A missing key falls back to the templated sentence.",
+      "additionalProperties": false,
+      "properties": {
+        "personas": {
+          "type": "object",
+          "required": [
+            "text",
+            "cites"
+          ],
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "cites": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "journeys": {
+          "type": "object",
+          "required": [
+            "text",
+            "cites"
+          ],
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "cites": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "gaps": {
+          "type": "object",
+          "required": [
+            "text",
+            "cites"
+          ],
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "cites": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "stack": {
+          "type": "object",
+          "required": [
+            "text",
+            "cites"
+          ],
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "cites": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "dependencies": {
+          "type": "object",
+          "required": [
+            "text",
+            "cites"
+          ],
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "cites": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "exposure": {
+          "type": "object",
+          "required": [
+            "text",
+            "cites"
+          ],
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "cites": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "plans": {
+          "type": "object",
+          "required": [
+            "text",
+            "cites"
+          ],
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "cites": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "arazzo": {
+          "type": "object",
+          "required": [
+            "text",
+            "cites"
+          ],
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "cites": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "not-covered": {
+          "type": "object",
+          "required": [
+            "text",
+            "cites"
+          ],
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "cites": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "journeys": {
+      "type": "object",
+      "description": "Per-journey prose keyed by journey id.",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "text",
+          "cites"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "cites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "personas": {
+      "type": "object",
+      "description": "Per-persona prose keyed by persona id.",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "text",
+          "cites"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "cites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "description": "Cross-cutting findings the model wants called out.",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "title",
+          "body",
+          "cites"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "Free string. Recommended values: gap, drift, policy or tooling. Each recommended value gets its own label and class; any other value renders as 'other'."
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "cites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

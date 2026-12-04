@@ -1,0 +1,1268 @@
+{
+  "assumptions": [
+    {
+      "claim": "The target config:database-url could not be located from the discovery output.",
+      "scenario_ids": [
+        "service:postgres-primary/error_response",
+        "service:postgres-primary/high_latency",
+        "service:postgres-primary/low_throughput",
+        "service:postgres-primary/unavailable"
+      ],
+      "why_unconfirmed": "not in the synthesis inventory; its category may not have been discovered"
+    },
+    {
+      "claim": "The ConnectTimeout assignment at internal/db/pool.go:50 is the connect timeout the pool actually uses",
+      "scenario_ids": [
+        "network:postgres-5432/high_latency"
+      ],
+      "why_unconfirmed": "No scan pattern matches the assignment, and the pool may be built elsewhere with its own config"
+    },
+    {
+      "claim": "Nothing handles these failures: the dependency is evidenced only by the compose file, and the scan skipped rust",
+      "scenario_ids": [
+        "network:postgres-5432/low_throughput",
+        "network:postgres-5432/unreachable",
+        "network:postgres-5432/unresolvable"
+      ],
+      "why_unconfirmed": "No call site of a scanned language names this dependency, so handling in skipped or non-source files was not seen"
+    },
+    {
+      "claim": "No scenarios exist for category 'config': its discovery state is not-run. This is not a statement that nothing in it needs testing.",
+      "scenario_ids": [],
+      "why_unconfirmed": "The resilience analysis did not complete for this category, so its dependencies were not assessed."
+    },
+    {
+      "claim": "No scenarios exist for category 'platform': its discovery state is not-run. This is not a statement that nothing in it needs testing.",
+      "scenario_ids": [],
+      "why_unconfirmed": "The resilience analysis did not complete for this category, so its dependencies were not assessed."
+    },
+    {
+      "claim": "No scenarios exist for category 'security': its discovery state is not-run. This is not a statement that nothing in it needs testing.",
+      "scenario_ids": [],
+      "why_unconfirmed": "The resilience analysis did not complete for this category, so its dependencies were not assessed."
+    }
+  ],
+  "contract_version": "1.0.0",
+  "coverage": {
+    "categories": {
+      "config": {
+        "status": "not-run"
+      },
+      "network": {
+        "status": "discovered"
+      },
+      "platform": {
+        "status": "not-run"
+      },
+      "security": {
+        "status": "not-run"
+      },
+      "service": {
+        "status": "discovered"
+      }
+    }
+  },
+  "environment_profile": {
+    "addressing": [
+      {
+        "name": "account_alias",
+        "value": "acme-test"
+      },
+      {
+        "name": "region",
+        "value": "us-east-1"
+      }
+    ],
+    "cloud": "aws",
+    "do_not_touch": [
+      {
+        "reason": "shared with production reporting",
+        "resource": "shared billing database"
+      }
+    ],
+    "name": "staging-chaos",
+    "supplied": true
+  },
+  "inputs": {
+    "accepted_proposed": [],
+    "exposure_contract_version": "1.0.0",
+    "journey_source": "confirmed",
+    "resilience_contract_version": "1.0.0",
+    "synthesis_contract_version": "1.1.0"
+  },
+  "journey_ordering": {
+    "available": true,
+    "reason": null
+  },
+  "journeys": [
+    {
+      "business_criticality": "critical",
+      "id": "J1",
+      "name": "Create an order"
+    },
+    {
+      "business_criticality": "high",
+      "id": "J2",
+      "name": "Cancel an order"
+    }
+  ],
+  "ref": null,
+  "run_protocol": [
+    {
+      "id": "identify_environment",
+      "instruction": "Before anything else, read the names and metadata of the environment you are connected to (account id and alias, region, cluster or context, database endpoints) and show them to the user beside environment_profile. Ask the user for every environment_profile field that is null or empty; never fill one from the repository. Do not proceed until the user states explicitly that this is a test environment. This plan does not detect production; the user's statement is the only check.",
+      "step": 1,
+      "title": "Identify the environment"
+    },
+    {
+      "id": "baseline",
+      "instruction": "Before each injection, observe normal behavior: run the scenario's exposed journeys and confirm that they succeed and that the scenario's expected signals are currently quiet. A scenario whose journey_baseline.skipped is true lists no exposed journeys: skip the journey run, as its note says, and confirm only that the signals are quiet. If a journey fails or a signal is not quiet, do not inject; tell the user. Then choose the injection method (for a scenario whose no_injection_method is true, the method the user confirms under step 3) and fill in the scenario's restore_state: the method (the class of one of the scenario's injection_methods), and how to return to this baseline after the fault (the value, definition or state the method changes, or where that is recorded; never a credential or secret value). Do not inject until restore_state is filled in.",
+      "step": 2,
+      "title": "Baseline"
+    },
+    {
+      "id": "one_fault_at_a_time",
+      "instruction": "Inject the fault of one scenario only, using one of its injection_methods and preferring one whose reversible is true. Never touch a resource listed in environment_profile.do_not_touch. A scenario whose no_injection_method is true lists no method and has no restore procedure: propose a method (including how it will be restored) and get the user's explicit confirmation before injecting, or skip the scenario.",
+      "step": 3,
+      "title": "One fault at a time"
+    },
+    {
+      "id": "observe_and_judge",
+      "instruction": "While the fault is active, run the scenario's exposed journeys and compare what you observe with its expected_signals. A scenario whose journey_baseline.skipped is true lists no exposed journeys: skip the journey run and judge by expected_signals alone. Judge by pass_criterion: basis target means every expected signal must be observed; basis current means record what is observed, because signals whose source is remediation are target state. Fill in the scenario's result.",
+      "step": 4,
+      "title": "Observe and judge"
+    },
+    {
+      "id": "restore_and_verify",
+      "instruction": "Reverse the fault with the method's restore step, using what the scenario's restore_state records, then follow verify_steps and confirm recovery before starting the next scenario. If recovery cannot be verified, stop and tell the user.",
+      "step": 5,
+      "title": "Restore and verify"
+    },
+    {
+      "id": "confirm_irreversible",
+      "instruction": "Before any action that looks irreversible (dropping a table, deleting objects from a bucket, deleting a resource), and before using any injection method whose reversible is false, get the user's explicit confirmation for that action.",
+      "step": 6,
+      "title": "Irreversible actions need confirmation"
+    }
+  ],
+  "scenarios": [
+    {
+      "all_methods_irreversible": false,
+      "category": "network",
+      "dependency_id": "network:postgres-5432",
+      "dependency_name": "postgres:5432",
+      "expected_signals": [
+        {
+          "check": "The metric changes as described.",
+          "conventions": [
+            {
+              "description": "request counters are registered with promauto in the db package",
+              "evidence": "internal/db/pool.go:20"
+            }
+          ],
+          "description": "Under a throttled link, the query duration histogram shifts upward",
+          "evidence": null,
+          "finding_id": "network:postgres-5432/low_throughput",
+          "kind": "metric",
+          "source": "remediation"
+        }
+      ],
+      "exposed_journeys": [],
+      "exposure_basis": "not_analyzed",
+      "failure_mode": "low_throughput",
+      "finding": {
+        "confidence": "low",
+        "id": "network:postgres-5432/low_throughput",
+        "status": "gap"
+      },
+      "id": "network:postgres-5432/low_throughput",
+      "injection_methods": [
+        {
+          "class": "bandwidth_throttle",
+          "description": "cap the bandwidth of the link to the target",
+          "restore": "remove the cap",
+          "reversible": true
+        },
+        {
+          "class": "rate_throttle",
+          "description": "lower the request or operation rate the target will serve",
+          "restore": "set the rate back to the value recorded immediately before injecting; if it was not recorded, stop and ask the user",
+          "reversible": true
+        }
+      ],
+      "journey_baseline": {
+        "note": "No exposed journeys are listed for this scenario, so the journey run is skipped at baseline and under the fault; judge by the expected signals alone.",
+        "skipped": true
+      },
+      "limited": false,
+      "no_injection_method": false,
+      "pass_criterion": {
+        "basis": "current",
+        "description": "Record what is observed while the fault is active. Signals whose source is remediation are target state and are not expected until the remediation is done; run this scenario again after remediation, when every expected signal must be observed."
+      },
+      "priority": {
+        "criticality": "critical",
+        "rank": 1,
+        "rationale": "criticality critical, only possible (no reachable link at that criticality); status gap; possibly exposed to every journey (no exposure link for this dependency)."
+      },
+      "proposed": false,
+      "restore_state": null,
+      "result": null,
+      "status": "gap",
+      "targets": [
+        {
+          "category": "network",
+          "descriptor": [
+            {
+              "name": "kind",
+              "value": "port"
+            },
+            {
+              "name": "value",
+              "value": "postgres:5432"
+            },
+            {
+              "name": "direction",
+              "value": "outbound"
+            },
+            {
+              "name": "protocol",
+              "value": "tcp"
+            }
+          ],
+          "evidence": [
+            "docker-compose.yml:15"
+          ],
+          "id": "network:postgres-5432",
+          "name": "postgres:5432",
+          "reason": null,
+          "role": "primary",
+          "unresolved": false
+        },
+        {
+          "category": "service",
+          "descriptor": [
+            {
+              "name": "kind",
+              "value": "database"
+            },
+            {
+              "name": "protocol",
+              "value": "postgres"
+            },
+            {
+              "name": "managed_by",
+              "value": "compose"
+            },
+            {
+              "name": "config_key",
+              "value": "DATABASE_URL"
+            }
+          ],
+          "evidence": [
+            "docker-compose.yml:12",
+            "internal/db/pool.go:41"
+          ],
+          "id": "service:postgres-primary",
+          "name": "postgres",
+          "reason": null,
+          "role": "related",
+          "unresolved": false
+        }
+      ],
+      "verify_steps": [
+        "Confirm every expected signal has returned to its baseline state.",
+        "Exercise the dependent component's normal request path and confirm it succeeds.",
+        "If recovery cannot be verified, stop and tell the user."
+      ]
+    },
+    {
+      "all_methods_irreversible": false,
+      "category": "network",
+      "dependency_id": "network:postgres-5432",
+      "dependency_name": "postgres:5432",
+      "expected_signals": [
+        {
+          "check": "The system behaves as described.",
+          "conventions": [],
+          "description": "With the port blocked, the api retries with backoff and reports not ready instead of crashing",
+          "evidence": null,
+          "finding_id": "network:postgres-5432/unreachable",
+          "kind": "behavior",
+          "source": "remediation"
+        }
+      ],
+      "exposed_journeys": [],
+      "exposure_basis": "not_analyzed",
+      "failure_mode": "unreachable",
+      "finding": {
+        "confidence": "low",
+        "id": "network:postgres-5432/unreachable",
+        "status": "gap"
+      },
+      "id": "network:postgres-5432/unreachable",
+      "injection_methods": [
+        {
+          "class": "block_traffic",
+          "description": "drop packets between the dependent component and the target",
+          "restore": "remove the blocking rule",
+          "reversible": true
+        }
+      ],
+      "journey_baseline": {
+        "note": "No exposed journeys are listed for this scenario, so the journey run is skipped at baseline and under the fault; judge by the expected signals alone.",
+        "skipped": true
+      },
+      "limited": false,
+      "no_injection_method": false,
+      "pass_criterion": {
+        "basis": "current",
+        "description": "Record what is observed while the fault is active. Signals whose source is remediation are target state and are not expected until the remediation is done; run this scenario again after remediation, when every expected signal must be observed."
+      },
+      "priority": {
+        "criticality": "critical",
+        "rank": 2,
+        "rationale": "criticality critical, only possible (no reachable link at that criticality); status gap; possibly exposed to every journey (no exposure link for this dependency)."
+      },
+      "proposed": false,
+      "restore_state": null,
+      "result": null,
+      "status": "gap",
+      "targets": [
+        {
+          "category": "network",
+          "descriptor": [
+            {
+              "name": "kind",
+              "value": "port"
+            },
+            {
+              "name": "value",
+              "value": "postgres:5432"
+            },
+            {
+              "name": "direction",
+              "value": "outbound"
+            },
+            {
+              "name": "protocol",
+              "value": "tcp"
+            }
+          ],
+          "evidence": [
+            "docker-compose.yml:15"
+          ],
+          "id": "network:postgres-5432",
+          "name": "postgres:5432",
+          "reason": null,
+          "role": "primary",
+          "unresolved": false
+        },
+        {
+          "category": "service",
+          "descriptor": [
+            {
+              "name": "kind",
+              "value": "database"
+            },
+            {
+              "name": "protocol",
+              "value": "postgres"
+            },
+            {
+              "name": "managed_by",
+              "value": "compose"
+            },
+            {
+              "name": "config_key",
+              "value": "DATABASE_URL"
+            }
+          ],
+          "evidence": [
+            "docker-compose.yml:12",
+            "internal/db/pool.go:41"
+          ],
+          "id": "service:postgres-primary",
+          "name": "postgres",
+          "reason": null,
+          "role": "related",
+          "unresolved": false
+        }
+      ],
+      "verify_steps": [
+        "Confirm every expected signal has returned to its baseline state.",
+        "Exercise the dependent component's normal request path and confirm it succeeds.",
+        "If recovery cannot be verified, stop and tell the user."
+      ]
+    },
+    {
+      "all_methods_irreversible": false,
+      "category": "network",
+      "dependency_id": "network:postgres-5432",
+      "dependency_name": "postgres:5432",
+      "expected_signals": [
+        {
+          "check": "A log entry matching the description appears.",
+          "conventions": [],
+          "description": "With the name removed from DNS, a log line names the host that did not resolve",
+          "evidence": null,
+          "finding_id": "network:postgres-5432/unresolvable",
+          "kind": "log",
+          "source": "remediation"
+        }
+      ],
+      "exposed_journeys": [],
+      "exposure_basis": "not_analyzed",
+      "failure_mode": "unresolvable",
+      "finding": {
+        "confidence": "low",
+        "id": "network:postgres-5432/unresolvable",
+        "status": "gap"
+      },
+      "id": "network:postgres-5432/unresolvable",
+      "injection_methods": [
+        {
+          "class": "break_name_resolution",
+          "description": "make the target's name return no address for the dependent component",
+          "restore": "restore the resolver setting or record to the value recorded immediately before injecting; if it was not recorded, stop and ask the user",
+          "reversible": true
+        }
+      ],
+      "journey_baseline": {
+        "note": "No exposed journeys are listed for this scenario, so the journey run is skipped at baseline and under the fault; judge by the expected signals alone.",
+        "skipped": true
+      },
+      "limited": false,
+      "no_injection_method": false,
+      "pass_criterion": {
+        "basis": "current",
+        "description": "Record what is observed while the fault is active. Signals whose source is remediation are target state and are not expected until the remediation is done; run this scenario again after remediation, when every expected signal must be observed."
+      },
+      "priority": {
+        "criticality": "critical",
+        "rank": 3,
+        "rationale": "criticality critical, only possible (no reachable link at that criticality); status gap; possibly exposed to every journey (no exposure link for this dependency)."
+      },
+      "proposed": false,
+      "restore_state": null,
+      "result": null,
+      "status": "gap",
+      "targets": [
+        {
+          "category": "network",
+          "descriptor": [
+            {
+              "name": "kind",
+              "value": "port"
+            },
+            {
+              "name": "value",
+              "value": "postgres:5432"
+            },
+            {
+              "name": "direction",
+              "value": "outbound"
+            },
+            {
+              "name": "protocol",
+              "value": "tcp"
+            }
+          ],
+          "evidence": [
+            "docker-compose.yml:15"
+          ],
+          "id": "network:postgres-5432",
+          "name": "postgres:5432",
+          "reason": null,
+          "role": "primary",
+          "unresolved": false
+        },
+        {
+          "category": "service",
+          "descriptor": [
+            {
+              "name": "kind",
+              "value": "database"
+            },
+            {
+              "name": "protocol",
+              "value": "postgres"
+            },
+            {
+              "name": "managed_by",
+              "value": "compose"
+            },
+            {
+              "name": "config_key",
+              "value": "DATABASE_URL"
+            }
+          ],
+          "evidence": [
+            "docker-compose.yml:12",
+            "internal/db/pool.go:41"
+          ],
+          "id": "service:postgres-primary",
+          "name": "postgres",
+          "reason": null,
+          "role": "related",
+          "unresolved": false
+        }
+      ],
+      "verify_steps": [
+        "Confirm every expected signal has returned to its baseline state.",
+        "Exercise the dependent component's normal request path and confirm it succeeds.",
+        "If recovery cannot be verified, stop and tell the user."
+      ]
+    },
+    {
+      "all_methods_irreversible": false,
+      "category": "service",
+      "dependency_id": "service:postgres-primary",
+      "dependency_name": "postgres",
+      "expected_signals": [
+        {
+          "check": "A log entry matching the description appears.",
+          "conventions": [],
+          "description": "The existing log handling takes effect under error_response.",
+          "evidence": "internal/db/pool.go:47",
+          "finding_id": "service:postgres-primary/error_response",
+          "kind": "log",
+          "source": "handling"
+        },
+        {
+          "check": "The metric changes as described.",
+          "conventions": [
+            {
+              "description": "request counters are registered with promauto in the db package",
+              "evidence": "internal/db/pool.go:20"
+            }
+          ],
+          "description": "After postgres returns errors, a db error counter increases",
+          "evidence": null,
+          "finding_id": "service:postgres-primary/error_response",
+          "kind": "metric",
+          "source": "remediation"
+        }
+      ],
+      "exposed_journeys": [
+        {
+          "business_criticality": "critical",
+          "journey_id": "J1",
+          "link_status": "reachable"
+        },
+        {
+          "business_criticality": "high",
+          "journey_id": "J2",
+          "link_status": "unresolved"
+        }
+      ],
+      "exposure_basis": "links",
+      "failure_mode": "error_response",
+      "finding": {
+        "confidence": "high",
+        "id": "service:postgres-primary/error_response",
+        "status": "partial"
+      },
+      "id": "service:postgres-primary/error_response",
+      "injection_methods": [
+        {
+          "class": "inject_error_response",
+          "description": "route calls through a fault-injecting proxy or stub that returns error replies",
+          "restore": "remove the proxy or stub and restore the route recorded immediately before injecting; if it was not recorded, stop and ask the user",
+          "reversible": true
+        }
+      ],
+      "journey_baseline": {
+        "note": null,
+        "skipped": false
+      },
+      "limited": false,
+      "no_injection_method": false,
+      "pass_criterion": {
+        "basis": "current",
+        "description": "Record what is observed while the fault is active. Signals whose source is remediation are target state and are not expected until the remediation is done; run this scenario again after remediation, when every expected signal must be observed."
+      },
+      "priority": {
+        "criticality": "critical",
+        "rank": 4,
+        "rationale": "criticality critical, proven by a reachable link; status partial."
+      },
+      "proposed": false,
+      "restore_state": null,
+      "result": null,
+      "status": "partial",
+      "targets": [
+        {
+          "category": "service",
+          "descriptor": [
+            {
+              "name": "kind",
+              "value": "database"
+            },
+            {
+              "name": "protocol",
+              "value": "postgres"
+            },
+            {
+              "name": "managed_by",
+              "value": "compose"
+            },
+            {
+              "name": "config_key",
+              "value": "DATABASE_URL"
+            }
+          ],
+          "evidence": [
+            "docker-compose.yml:12",
+            "internal/db/pool.go:41"
+          ],
+          "id": "service:postgres-primary",
+          "name": "postgres",
+          "reason": null,
+          "role": "primary",
+          "unresolved": false
+        },
+        {
+          "category": "network",
+          "descriptor": [
+            {
+              "name": "kind",
+              "value": "port"
+            },
+            {
+              "name": "value",
+              "value": "postgres:5432"
+            },
+            {
+              "name": "direction",
+              "value": "outbound"
+            },
+            {
+              "name": "protocol",
+              "value": "tcp"
+            }
+          ],
+          "evidence": [
+            "docker-compose.yml:15"
+          ],
+          "id": "network:postgres-5432",
+          "name": "postgres:5432",
+          "reason": null,
+          "role": "related",
+          "unresolved": false
+        },
+        {
+          "category": "config",
+          "descriptor": [],
+          "evidence": null,
+          "id": "config:database-url",
+          "name": null,
+          "reason": "not in the synthesis inventory; its category may not have been discovered",
+          "role": "related",
+          "unresolved": true
+        }
+      ],
+      "verify_steps": [
+        "Confirm every expected signal has returned to its baseline state.",
+        "Run each exposed journey and confirm it succeeds.",
+        "If recovery cannot be verified, stop and tell the user."
+      ]
+    },
+    {
+      "all_methods_irreversible": false,
+      "category": "service",
+      "dependency_id": "service:postgres-primary",
+      "dependency_name": "postgres",
+      "expected_signals": [
+        {
+          "check": "The metric changes as described.",
+          "conventions": [],
+          "description": "The existing metric handling takes effect under low_throughput.",
+          "evidence": "internal/db/pool.go:20",
+          "finding_id": "service:postgres-primary/low_throughput",
+          "kind": "metric",
+          "source": "handling"
+        },
+        {
+          "check": "The alarm fires, and clears after restore.",
+          "conventions": [],
+          "description": "When postgres throughput stays low, the alarm fires",
+          "evidence": null,
+          "finding_id": "service:postgres-primary/low_throughput",
+          "kind": "alarm",
+          "source": "remediation"
+        }
+      ],
+      "exposed_journeys": [
+        {
+          "business_criticality": "critical",
+          "journey_id": "J1",
+          "link_status": "reachable"
+        },
+        {
+          "business_criticality": "high",
+          "journey_id": "J2",
+          "link_status": "unresolved"
+        }
+      ],
+      "exposure_basis": "links",
+      "failure_mode": "low_throughput",
+      "finding": {
+        "confidence": "high",
+        "id": "service:postgres-primary/low_throughput",
+        "status": "partial"
+      },
+      "id": "service:postgres-primary/low_throughput",
+      "injection_methods": [
+        {
+          "class": "bandwidth_throttle",
+          "description": "cap the bandwidth of the link to the target",
+          "restore": "remove the cap",
+          "reversible": true
+        },
+        {
+          "class": "rate_throttle",
+          "description": "lower the request or operation rate the target will serve",
+          "restore": "set the rate back to the value recorded immediately before injecting; if it was not recorded, stop and ask the user",
+          "reversible": true
+        }
+      ],
+      "journey_baseline": {
+        "note": null,
+        "skipped": false
+      },
+      "limited": false,
+      "no_injection_method": false,
+      "pass_criterion": {
+        "basis": "current",
+        "description": "Record what is observed while the fault is active. Signals whose source is remediation are target state and are not expected until the remediation is done; run this scenario again after remediation, when every expected signal must be observed."
+      },
+      "priority": {
+        "criticality": "critical",
+        "rank": 5,
+        "rationale": "criticality critical, proven by a reachable link; status partial."
+      },
+      "proposed": false,
+      "restore_state": null,
+      "result": null,
+      "status": "partial",
+      "targets": [
+        {
+          "category": "service",
+          "descriptor": [
+            {
+              "name": "kind",
+              "value": "database"
+            },
+            {
+              "name": "protocol",
+              "value": "postgres"
+            },
+            {
+              "name": "managed_by",
+              "value": "compose"
+            },
+            {
+              "name": "config_key",
+              "value": "DATABASE_URL"
+            }
+          ],
+          "evidence": [
+            "docker-compose.yml:12",
+            "internal/db/pool.go:41"
+          ],
+          "id": "service:postgres-primary",
+          "name": "postgres",
+          "reason": null,
+          "role": "primary",
+          "unresolved": false
+        },
+        {
+          "category": "network",
+          "descriptor": [
+            {
+              "name": "kind",
+              "value": "port"
+            },
+            {
+              "name": "value",
+              "value": "postgres:5432"
+            },
+            {
+              "name": "direction",
+              "value": "outbound"
+            },
+            {
+              "name": "protocol",
+              "value": "tcp"
+            }
+          ],
+          "evidence": [
+            "docker-compose.yml:15"
+          ],
+          "id": "network:postgres-5432",
+          "name": "postgres:5432",
+          "reason": null,
+          "role": "related",
+          "unresolved": false
+        },
+        {
+          "category": "config",
+          "descriptor": [],
+          "evidence": null,
+          "id": "config:database-url",
+          "name": null,
+          "reason": "not in the synthesis inventory; its category may not have been discovered",
+          "role": "related",
+          "unresolved": true
+        }
+      ],
+      "verify_steps": [
+        "Confirm every expected signal has returned to its baseline state.",
+        "Run each exposed journey and confirm it succeeds.",
+        "If recovery cannot be verified, stop and tell the user."
+      ]
+    },
+    {
+      "all_methods_irreversible": false,
+      "category": "network",
+      "dependency_id": "network:postgres-5432",
+      "dependency_name": "postgres:5432",
+      "expected_signals": [
+        {
+          "check": "The system behaves as described.",
+          "conventions": [],
+          "description": "ConnectTimeout set on the pgx config; no scan pattern matches the assignment",
+          "evidence": "internal/db/pool.go:50",
+          "finding_id": "network:postgres-5432/high_latency",
+          "kind": "behavior",
+          "source": "handling"
+        },
+        {
+          "check": "The system behaves as described.",
+          "conventions": [],
+          "description": "With a black-holed port, the connection attempt fails within 3 seconds",
+          "evidence": null,
+          "finding_id": "network:postgres-5432/high_latency",
+          "kind": "behavior",
+          "source": "remediation"
+        }
+      ],
+      "exposed_journeys": [],
+      "exposure_basis": "not_analyzed",
+      "failure_mode": "high_latency",
+      "finding": {
+        "confidence": "low",
+        "id": "network:postgres-5432/high_latency",
+        "status": "partial"
+      },
+      "id": "network:postgres-5432/high_latency",
+      "injection_methods": [
+        {
+          "class": "delay",
+          "description": "add latency to traffic between the dependent component and the target",
+          "restore": "remove the latency rule",
+          "reversible": true
+        }
+      ],
+      "journey_baseline": {
+        "note": "No exposed journeys are listed for this scenario, so the journey run is skipped at baseline and under the fault; judge by the expected signals alone.",
+        "skipped": true
+      },
+      "limited": false,
+      "no_injection_method": false,
+      "pass_criterion": {
+        "basis": "current",
+        "description": "Record what is observed while the fault is active. Signals whose source is remediation are target state and are not expected until the remediation is done; run this scenario again after remediation, when every expected signal must be observed."
+      },
+      "priority": {
+        "criticality": "critical",
+        "rank": 6,
+        "rationale": "criticality critical, only possible (no reachable link at that criticality); status partial; possibly exposed to every journey (no exposure link for this dependency)."
+      },
+      "proposed": false,
+      "restore_state": null,
+      "result": null,
+      "status": "partial",
+      "targets": [
+        {
+          "category": "network",
+          "descriptor": [
+            {
+              "name": "kind",
+              "value": "port"
+            },
+            {
+              "name": "value",
+              "value": "postgres:5432"
+            },
+            {
+              "name": "direction",
+              "value": "outbound"
+            },
+            {
+              "name": "protocol",
+              "value": "tcp"
+            }
+          ],
+          "evidence": [
+            "docker-compose.yml:15"
+          ],
+          "id": "network:postgres-5432",
+          "name": "postgres:5432",
+          "reason": null,
+          "role": "primary",
+          "unresolved": false
+        },
+        {
+          "category": "service",
+          "descriptor": [
+            {
+              "name": "kind",
+              "value": "database"
+            },
+            {
+              "name": "protocol",
+              "value": "postgres"
+            },
+            {
+              "name": "managed_by",
+              "value": "compose"
+            },
+            {
+              "name": "config_key",
+              "value": "DATABASE_URL"
+            }
+          ],
+          "evidence": [
+            "docker-compose.yml:12",
+            "internal/db/pool.go:41"
+          ],
+          "id": "service:postgres-primary",
+          "name": "postgres",
+          "reason": null,
+          "role": "related",
+          "unresolved": false
+        }
+      ],
+      "verify_steps": [
+        "Confirm every expected signal has returned to its baseline state.",
+        "Exercise the dependent component's normal request path and confirm it succeeds.",
+        "If recovery cannot be verified, stop and tell the user."
+      ]
+    },
+    {
+      "all_methods_irreversible": false,
+      "category": "service",
+      "dependency_id": "service:postgres-primary",
+      "dependency_name": "postgres",
+      "expected_signals": [
+        {
+          "check": "The system behaves as described.",
+          "conventions": [],
+          "description": "The existing timeout handling takes effect under high_latency.",
+          "evidence": "internal/db/pool.go:44",
+          "finding_id": "service:postgres-primary/high_latency",
+          "kind": "behavior",
+          "source": "handling"
+        }
+      ],
+      "exposed_journeys": [
+        {
+          "business_criticality": "critical",
+          "journey_id": "J1",
+          "link_status": "reachable"
+        },
+        {
+          "business_criticality": "high",
+          "journey_id": "J2",
+          "link_status": "unresolved"
+        }
+      ],
+      "exposure_basis": "links",
+      "failure_mode": "high_latency",
+      "finding": {
+        "confidence": "high",
+        "id": "service:postgres-primary/high_latency",
+        "status": "covered"
+      },
+      "id": "service:postgres-primary/high_latency",
+      "injection_methods": [
+        {
+          "class": "delay",
+          "description": "add latency to traffic between the dependent component and the target",
+          "restore": "remove the latency rule",
+          "reversible": true
+        }
+      ],
+      "journey_baseline": {
+        "note": null,
+        "skipped": false
+      },
+      "limited": false,
+      "no_injection_method": false,
+      "pass_criterion": {
+        "basis": "target",
+        "description": "Pass when every expected signal is observed while the fault is active and recovery is verified after restore."
+      },
+      "priority": {
+        "criticality": "critical",
+        "rank": 7,
+        "rationale": "criticality critical, proven by a reachable link; status covered."
+      },
+      "proposed": false,
+      "restore_state": null,
+      "result": null,
+      "status": "covered",
+      "targets": [
+        {
+          "category": "service",
+          "descriptor": [
+            {
+              "name": "kind",
+              "value": "database"
+            },
+            {
+              "name": "protocol",
+              "value": "postgres"
+            },
+            {
+              "name": "managed_by",
+              "value": "compose"
+            },
+            {
+              "name": "config_key",
+              "value": "DATABASE_URL"
+            }
+          ],
+          "evidence": [
+            "docker-compose.yml:12",
+            "internal/db/pool.go:41"
+          ],
+          "id": "service:postgres-primary",
+          "name": "postgres",
+          "reason": null,
+          "role": "primary",
+          "unresolved": false
+        },
+        {
+          "category": "network",
+          "descriptor": [
+            {
+              "name": "kind",
+              "value": "port"
+            },
+            {
+              "name": "value",
+              "value": "postgres:5432"
+            },
+            {
+              "name": "direction",
+              "value": "outbound"
+            },
+            {
+              "name": "protocol",
+              "value": "tcp"
+            }
+          ],
+          "evidence": [
+            "docker-compose.yml:15"
+          ],
+          "id": "network:postgres-5432",
+          "name": "postgres:5432",
+          "reason": null,
+          "role": "related",
+          "unresolved": false
+        },
+        {
+          "category": "config",
+          "descriptor": [],
+          "evidence": null,
+          "id": "config:database-url",
+          "name": null,
+          "reason": "not in the synthesis inventory; its category may not have been discovered",
+          "role": "related",
+          "unresolved": true
+        }
+      ],
+      "verify_steps": [
+        "Confirm every expected signal has returned to its baseline state.",
+        "Run each exposed journey and confirm it succeeds.",
+        "If recovery cannot be verified, stop and tell the user."
+      ]
+    },
+    {
+      "all_methods_irreversible": false,
+      "category": "service",
+      "dependency_id": "service:postgres-primary",
+      "dependency_name": "postgres",
+      "expected_signals": [
+        {
+          "check": "The system behaves as described.",
+          "conventions": [],
+          "description": "The existing health_check handling takes effect under unavailable.",
+          "evidence": "docker-compose.yml:19",
+          "finding_id": "service:postgres-primary/unavailable",
+          "kind": "behavior",
+          "source": "handling"
+        },
+        {
+          "check": "The alarm fires, and clears after restore.",
+          "conventions": [],
+          "description": "The existing alarm handling takes effect under unavailable.",
+          "evidence": "k8s/rules.yaml:9",
+          "finding_id": "service:postgres-primary/unavailable",
+          "kind": "alarm",
+          "source": "handling"
+        },
+        {
+          "check": "A log entry matching the description appears.",
+          "conventions": [],
+          "description": "The existing log handling takes effect under unavailable.",
+          "evidence": "internal/db/pool.go:47",
+          "finding_id": "service:postgres-primary/unavailable",
+          "kind": "log",
+          "source": "handling"
+        }
+      ],
+      "exposed_journeys": [
+        {
+          "business_criticality": "critical",
+          "journey_id": "J1",
+          "link_status": "reachable"
+        },
+        {
+          "business_criticality": "high",
+          "journey_id": "J2",
+          "link_status": "unresolved"
+        }
+      ],
+      "exposure_basis": "links",
+      "failure_mode": "unavailable",
+      "finding": {
+        "confidence": "high",
+        "id": "service:postgres-primary/unavailable",
+        "status": "covered"
+      },
+      "id": "service:postgres-primary/unavailable",
+      "injection_methods": [
+        {
+          "class": "stop_service",
+          "description": "stop the target or scale it to zero, keeping its data",
+          "restore": "start it, or scale it back to the size recorded immediately before injecting; if it was not recorded, stop and ask the user",
+          "reversible": true
+        },
+        {
+          "class": "pause_process",
+          "description": "suspend the target process so connections open but nothing replies",
+          "restore": "resume the process",
+          "reversible": true
+        }
+      ],
+      "journey_baseline": {
+        "note": null,
+        "skipped": false
+      },
+      "limited": false,
+      "no_injection_method": false,
+      "pass_criterion": {
+        "basis": "target",
+        "description": "Pass when every expected signal is observed while the fault is active and recovery is verified after restore."
+      },
+      "priority": {
+        "criticality": "critical",
+        "rank": 8,
+        "rationale": "criticality critical, proven by a reachable link; status covered."
+      },
+      "proposed": false,
+      "restore_state": null,
+      "result": null,
+      "status": "covered",
+      "targets": [
+        {
+          "category": "service",
+          "descriptor": [
+            {
+              "name": "kind",
+              "value": "database"
+            },
+            {
+              "name": "protocol",
+              "value": "postgres"
+            },
+            {
+              "name": "managed_by",
+              "value": "compose"
+            },
+            {
+              "name": "config_key",
+              "value": "DATABASE_URL"
+            }
+          ],
+          "evidence": [
+            "docker-compose.yml:12",
+            "internal/db/pool.go:41"
+          ],
+          "id": "service:postgres-primary",
+          "name": "postgres",
+          "reason": null,
+          "role": "primary",
+          "unresolved": false
+        },
+        {
+          "category": "network",
+          "descriptor": [
+            {
+              "name": "kind",
+              "value": "port"
+            },
+            {
+              "name": "value",
+              "value": "postgres:5432"
+            },
+            {
+              "name": "direction",
+              "value": "outbound"
+            },
+            {
+              "name": "protocol",
+              "value": "tcp"
+            }
+          ],
+          "evidence": [
+            "docker-compose.yml:15"
+          ],
+          "id": "network:postgres-5432",
+          "name": "postgres:5432",
+          "reason": null,
+          "role": "related",
+          "unresolved": false
+        },
+        {
+          "category": "config",
+          "descriptor": [],
+          "evidence": null,
+          "id": "config:database-url",
+          "name": null,
+          "reason": "not in the synthesis inventory; its category may not have been discovered",
+          "role": "related",
+          "unresolved": true
+        }
+      ],
+      "verify_steps": [
+        "Confirm every expected signal has returned to its baseline state.",
+        "Run each exposed journey and confirm it succeeds.",
+        "If recovery cannot be verified, stop and tell the user."
+      ]
+    }
+  ],
+  "skipped_proposed": [
+    {
+      "dependency_id": "service:postgres-primary",
+      "failure_mode": "replica_lag",
+      "finding_id": "service:postgres-primary/replica_lag",
+      "reason": "The compose file names the service postgres-primary, which implies a replica, and the baseline table lists no replica mode for it"
+    }
+  ],
+  "target": "/abs/path/to/repo"
+}
