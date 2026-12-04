@@ -152,7 +152,7 @@ def test_matrix_cells_and_conflict_flag(tmp_path):
     page = Document(render(tmp_path))
     row = page.by_id("matrix-P1")
     cells = row.all("td")
-    assert len(cells) == 3
+    assert len(cells) == 4
     assert "access-conditional" in cells[1].classes and "conflict" in cells[1].text
     assert "Only the customer who placed the order" in cells[1].text
     assert "access-allowed" in cells[0].classes and "conflict" not in cells[0].text
@@ -252,3 +252,15 @@ def test_narrative_used_without_summaries(tmp_path):
     page = Document(render(tmp_path))
     blurb = next(p for p in page.by_id("journey-J2").all("p") if "blurb" in p.classes)
     assert blurb.attrs["data-source"] == "narrative" and "cancels an order they placed" in blurb.text
+
+
+def test_every_matrix_row_has_a_closed_raw_control_with_cell_evidence(tmp_path):
+    page = Document(render(tmp_path))
+    for pid in ("P1", "P2", "P3", "P4"):
+        row = page.by_id(f"matrix-{pid}")
+        raws = [d for d in row.all("details") if "raw" in d.classes]
+        assert len(raws) == 1 and "open" not in raws[0].attrs
+        assert "access-matrix.json" in raws[0].text and "/cells[" in raws[0].text
+    assert "internal/authz/policy.go:34" in page.by_id("matrix-P1").text
+    cells = page.by_id("matrix-P1").all("td")[:3]
+    assert all("Raw data" not in td.text for td in cells)
