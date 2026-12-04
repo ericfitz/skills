@@ -686,3 +686,81 @@ def test_out_of_enum_optional_file_is_reported_not_rendered(tmp_path):
     with pytest.raises(ReportInputError) as caught:
         load_profile(tmp_path)
     assert "access-matrix.json" in str(caught.value) and "basis" in str(caught.value)
+
+
+def test_unknown_cell_with_conflict_never_says_allowed(full_bundle):
+    matrix = copy.deepcopy(full_bundle.contracts["access-matrix"].data)
+    target = next(c for c in matrix["cells"] if (c["persona_id"], c["journey_id"]) == ("P2", "J2"))
+    target["access"] = "unknown"
+    target["doc_code_conflict"] = {"docs_say": "allowed", "code_says": "allowed", "note": "inconsistent"}
+    replace(full_bundle, "access-matrix", matrix)
+    td = cell(Document(render(full_bundle)).section("Access matrix"), "P2", "J2")
+    assert td.attrs["data-access"] == "unknown"
+    assert "allowed" not in td.text
+    assert "inconsistent conflict record" in td.text
+
+
+def test_matrix_cell_for_unlisted_persona_is_noted(full_bundle):
+    matrix = copy.deepcopy(full_bundle.contracts["access-matrix"].data)
+    stray = copy.deepcopy(matrix["cells"][0])
+    stray["persona_id"] = "P9"
+    matrix["cells"].append(stray)
+    replace(full_bundle, "access-matrix", matrix)
+    section = Document(render(full_bundle)).section("Access matrix")
+    notes = [p for p in section.all("p") if p.attrs.get("data-note") == "unlisted-persona"]
+    assert len(notes) == 1
+    assert "P9" in notes[0].text and "J1" in notes[0].text
+
+
+def test_edge_to_trimmed_journey_has_its_own_status(full_bundle):
+    journeys = copy.deepcopy(full_bundle.contracts["journeys"].data)
+    journeys["candidates"][1]["depends_on"] = ["J3"]
+    replace(full_bundle, "journeys", journeys)
+    section = Document(render(full_bundle)).section("Candidate journeys")
+    edge = next(r for r in section.all("tr") if r.attrs.get("data-edge") and r.all("td")[1].text == "J3")
+    assert "depends on a trimmed journey" in edge.text
+
+
+def test_overview_counts_kept_and_trimmed_journeys(full_bundle):
+    overview = Document(render(full_bundle)).section("Overview")
+    assert "2 (+1 trimmed)" in overview.text
+
+
+def test_hostile_cluster_and_persona_strings_are_escaped(full_bundle):
+    hostile = "<script>alert(1)</script>\"'&x"
+    journeys = copy.deepcopy(full_bundle.contracts["journeys"].data)
+    journeys["clusters"][0]["id"] = hostile
+    journeys["clusters"][0]["name"] = hostile
+    journeys["clusters"][0]["description"] = hostile
+    replace(full_bundle, "journeys", journeys)
+    personas = copy.deepcopy(full_bundle.contracts["personas"].data)
+    personas["personas"][0]["id"] = hostile
+    replace(full_bundle, "personas", personas)
+    matrix = copy.deepcopy(full_bundle.contracts["access-matrix"].data)
+    for item in matrix["cells"]:
+        if item["persona_id"] == "P1":
+            item["persona_id"] = hostile
+    replace(full_bundle, "access-matrix", matrix)
+    html = render(full_bundle)
+    page = Document(html)
+    assert "<script>alert" not in html
+    assert not [sc for sc in page.root.all("script") if "alert" in sc.text]
+    group = next(d for d in page.root.all("div") if d.attrs.get("data-cluster"))
+    assert group.attrs["data-cluster"] == hostile
+    assert hostile in group.all("h3")[0].text
+    assert hostile in group.all("p")[0].text
+    assert any(td.attrs.get("data-persona") == hostile for td in page.section("Access matrix").all("td"))
+
+
+def test_journey_in_two_clusters_renders_once_and_is_diagnosed(tmp_path, full_bundle):
+    """The loader reports the bad reference as a diagnostic but still renders, so the renderer must not duplicate."""
+    journeys = copy.deepcopy(full_bundle.contracts["journeys"].data)
+    second = copy.deepcopy(journeys["clusters"][0])
+    second["id"] = "C2"
+    journeys["clusters"].append(second)
+    replace(full_bundle, "journeys", journeys)
+    loaded = load_saved_bundle(full_bundle, tmp_path)
+    assert any("more than one cluster" in item for item in loaded.diagnostics)
+    section = Document(render(loaded)).section("Candidate journeys")
+    kept = [r.attrs["data-record"] for r in section.all("tr") if r.attrs.get("data-status") == "kept"]
+    assert sorted(kept) == ["journeys/candidates/0", "journeys/candidates/1"]

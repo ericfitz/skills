@@ -70,6 +70,10 @@ session scratchpad when it is large). Never write into the target repo.
   make the matrix look complete.
 - When documentation and code disagree, record both readings in `doc_code_conflict` and
   set `access` to what the code enforces. Do not adjudicate which is right.
+- Every cell has every key: `condition` null, `evidence` `[]`, `doc_evidence` `[]` and
+  `doc_code_conflict` null when not applicable. A conflict whose `code_says` is
+  `conditional` also needs `condition` on the cell. Each `assumptions[]` entry needs a
+  `claim` and a `why_unconfirmed`.
 - Read-only: execute nothing and modify nothing in the target repo.
   No endpoint is called and no policy is evaluated against a live system.
 - Never record a credential value. Record only that a credential is referenced, its

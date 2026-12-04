@@ -95,6 +95,8 @@ def _journeys(doc: object, label: str) -> list[dict]:
     if errors:
         more = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
         raise JourneyInputError(f"{label}: {errors[0]}{more}")
+    if doc["candidates"] and not out:
+        raise JourneyInputError(f"{label}: every journey is trimmed; nothing is left to resolve exposure for")
     return sorted(out, key=lambda j: j["id"])
 
 

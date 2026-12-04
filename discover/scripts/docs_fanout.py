@@ -531,7 +531,16 @@ def check_plan(plan, schema: dict) -> list[str]:
             "batches": {"type": "array", "items": batch},
         },
     }
-    return validate(plan, plan_schema)
+    errors = validate(plan, plan_schema)
+    if errors:
+        return errors
+    batch_ids = [b["batch_id"] for b in plan["batches"]]
+    corpus_ids = [d["corpus_id"] for b in plan["batches"] for d in b["documents"]]
+    for label, ids in (("batch_id", batch_ids), ("corpus_id", corpus_ids)):
+        repeated = sorted({i for i in ids if ids.count(i) > 1})
+        if repeated:
+            errors.append(f"duplicate {label} {repeated[0]!r} in plan.json")
+    return errors
 
 
 def cmd_merge(args) -> int:

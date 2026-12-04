@@ -420,7 +420,9 @@ class _Report:
         groups: list[tuple[dict | None, list[int]]] = []
         placed: set[int] = set()
         for cluster in data["clusters"]:
-            members = [first_index[jid] for jid in cluster["journey_ids"] if jid in first_index]
+            # A journey listed in several clusters (reported as a diagnostic) renders only in the first.
+            members = [first_index[jid] for jid in dict.fromkeys(cluster["journey_ids"]) if jid in first_index]
+            members = [index for index in members if index not in placed]
             placed.update(members)
             groups.append((cluster, members))
         loose = [index for index in kept if index not in placed]
@@ -589,7 +591,9 @@ class _Report:
         if cell.get("basis") == "docs":
             text += " (documented only)"
         conflict = cell.get("doc_code_conflict")
-        if isinstance(conflict, dict):
+        if isinstance(conflict, dict) and access == "unknown":
+            text += " (inconsistent conflict record; see Gaps)"
+        elif isinstance(conflict, dict):
             text += (
                 f" (docs and code disagree: docs say {_e(_plain(conflict.get('docs_say', _MISSING)))}, "
                 f"code says {_e(_plain(conflict.get('code_says', _MISSING)))})"
@@ -638,6 +642,16 @@ class _Report:
                 f'<thead><tr><th scope="col">Persona</th>{head}</tr></thead>'
                 f"<tbody>{''.join(body)}</tbody></table></div>"
             )
+        if "personas" in self.bundle.contracts:
+            strays = sorted(
+                {(cell["persona_id"], cell["journey_id"]) for cell in cells if cell["persona_id"] not in names}
+            )
+            if strays:
+                listed = ", ".join(f"{_e(persona)} / {_e(journey)}" for persona, journey in strays)
+                tables.append(
+                    '<p class="muted" data-note="unlisted-persona">Cells not shown because personas.json does not '
+                    f"list their persona: {listed}.</p>"
+                )
         return (
             '<p class="section-intro">Each cell is a recorded verdict, not a tested one. '
             "Unknown means no evidence settles the pair; it is never read as allowed.</p>"

@@ -321,6 +321,17 @@ def test_trimmed_journeys_are_skipped_in_both_sources(tmp_path):
         assert all(set(j) == {"id", "name", "business_criticality", "entry_point", "evidence"} for j in journeys)
 
 
+def test_every_journey_trimmed_is_rejected(tmp_path):
+    doc = fixture_journeys()
+    for candidate in doc["candidates"]:
+        candidate["status"] = "trimmed"
+        candidate["trim_reason"] = "not a customer journey"
+    with pytest.raises(JourneyInputError, match="every journey is trimmed"):
+        _load_md(tmp_path, doc)
+    with pytest.raises(JourneyInputError, match="every journey is trimmed"):
+        load_journeys(tmp_path, _candidates_file(tmp_path, doc))
+
+
 def test_unknown_status_is_rejected(tmp_path):
     doc = fixture_journeys()
     doc["candidates"][0]["status"] = "paused"

@@ -573,7 +573,7 @@ def test_merge_out_is_directory(two_batches):
     out.mkdir()
     root = tmp_path / "repo"
     root.mkdir()
-    assert err(run("merge", "--work-dir", work, "--out", out, "--root", root))
+    assert err(run("merge", "--work-dir", work, "--out", out, "--root", root)).startswith("cannot write ")
 
 
 @pytest.mark.parametrize("extra", [{}, {"failure_reason": None}])
@@ -652,3 +652,50 @@ def test_anchors_union_and_staleness_kept(two_batches):
         {"corpus_id": "D1", "anchor": "other"},
         {"corpus_id": "D11", "anchor": "a-D11"},
     ]
+
+
+def test_merge_refuses_invalid_merged_contract_and_keeps_existing_out(two_batches, monkeypatch, capsys):
+    import argparse
+
+    import docs_fanout
+
+    tmp_path, work, _plan = two_batches
+    out = tmp_path / "docs.json"
+    out.write_text("previous contents")
+    root = tmp_path / "repo"
+    root.mkdir()
+    monkeypatch.setattr(docs_fanout, "build_contract", lambda plan, schema: ({"corpus": "not a list"}, {}))
+    args = argparse.Namespace(work_dir=work, out=out, root=root)
+    assert docs_fanout.cmd_merge(args) == 2
+    assert json.loads(capsys.readouterr().err)["error"].startswith("merged contract is invalid: ")
+    assert out.read_text() == "previous contents"
+
+
+@pytest.mark.parametrize(
+    ("mangle", "text"),
+    [
+        (
+            lambda p: {**p, "batches": [p["batches"][0], {**p["batches"][1], "batch_id": p["batches"][0]["batch_id"]}]},
+            "batch_id",
+        ),
+        (
+            lambda p: {
+                **p,
+                "batches": [
+                    p["batches"][0],
+                    {**p["batches"][1], "documents": [{**p["batches"][1]["documents"][0], "corpus_id": "D1"}]},
+                ],
+            },
+            "corpus_id",
+        ),
+    ],
+)
+def test_merge_rejects_duplicate_plan_ids(two_batches, mangle, text):
+    tmp_path, work, plan = two_batches
+    (work / "plan.json").write_text(json.dumps(mangle(plan)))
+    root = tmp_path / "repo"
+    root.mkdir()
+    out = tmp_path / "docs.json"
+    message = err(run("merge", "--work-dir", work, "--out", out, "--root", root))
+    assert message.startswith("plan.json is invalid: ") and f"duplicate {text}" in message
+    assert not out.exists()

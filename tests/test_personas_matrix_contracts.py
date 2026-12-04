@@ -63,10 +63,20 @@ def _mut_cell_basis(ex):
     ex["cells"][0]["basis"] = "guess"
 
 
+def _mut_conflict_docs_say(ex):
+    next(c for c in ex["cells"] if c["doc_code_conflict"])["doc_code_conflict"]["docs_say"] = "sometimes"
+
+
+def _mut_conflict_code_says(ex):
+    next(c for c in ex["cells"] if c["doc_code_conflict"])["doc_code_conflict"]["code_says"] = "sometimes"
+
+
 @pytest.mark.parametrize(
     ("name", "mutate"),
     [
         ("personas", _mut_persona_kind),
+        ("access-matrix", _mut_conflict_docs_say),
+        ("access-matrix", _mut_conflict_code_says),
         ("journeys", _mut_candidate_status),
         ("access-matrix", _mut_cell_access),
         ("access-matrix", _mut_cell_basis),

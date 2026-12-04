@@ -17,7 +17,9 @@ artifact directory, conforming to the bundled version `1.0.0` contracts.
 `personas.json` and `access-matrix.json` are optional: render them when present.
 When one is absent the report says so (a "not supplied" note in its section and a
 line under gaps) and is still written. An invalid optional file is an error like
-any other contract. Include optional support only when explicitly supplied: JSON (`.json`), UTF-8 text
+any other contract.
+
+Include optional support files only when explicitly supplied: JSON (`.json`), UTF-8 text
 (`.txt`), or Markdown (`.md`). Support is displayed as attributed data or inert
 text, not rendered HTML or verified source excerpts.
 

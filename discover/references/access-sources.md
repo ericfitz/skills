@@ -58,6 +58,14 @@ document says an `admin` may delete, the code lets any authenticated user. Recor
 and do not adjudicate which side is right. A document that is merely silent is not a
 conflict, and neither is a code check that no document mentions.
 
+## Required fields
+
+Every cell carries every key, always: `condition` (null unless the cell is
+`conditional`), `evidence` (`[]` when there is none), `doc_evidence` (`[]` when there is
+none) and `doc_code_conflict` (null when there is no conflict). A conflict whose
+`code_says` is `conditional` also needs `condition` on the cell, because `access` takes
+the code's reading. Each `assumptions[]` entry needs a `claim` and a `why_unconfirmed`.
+
 ## The closing rule
 
 No evidence, no verdict: the cell is `unknown`.
