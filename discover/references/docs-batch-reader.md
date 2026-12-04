@@ -54,8 +54,9 @@ extract missing any of them fails validation and the whole batch is deferred.
 - `domain_invariants`: array of strings.
 - `open_questions`: array of strings.
 
-Every requirement, evidence and glossary item carries `source_refs`; an item with none
-does not ship. Cite only documents in your manifest, and only documents you read.
+Every requirement and evidence item carries a non-empty `source_refs` (the merge defers
+the whole batch if one has none); glossary items should too. An item with none does not
+ship. Cite only documents in your manifest, and only documents you read.
 
 ## Allowed values
 

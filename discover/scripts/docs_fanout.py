@@ -306,6 +306,9 @@ def check_extract(ex: dict, batch: dict, schema: dict) -> tuple[str | None, dict
     for cid in cited:
         if cid not in in_batch:
             return f"extract cites a document outside its batch: {cid}", {}
+    for key in ("requirements", "journey_evidence"):
+        if any(not refs_of(item) for item in ex[key]):
+            return f"extract is invalid: {key} item has empty source_refs", {}
     read = {cid: e for cid, e in entries.items() if e["read"] != "failed"}
     for cid in cited:
         if cid not in read:
@@ -321,6 +324,8 @@ def load_extract(batch: dict, plan: dict, schema: dict) -> tuple[str | None, dic
         return "extract file missing", None, {}
     try:
         ex = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        return f"extract file unreadable: {exc}", None, {}
     except (UnicodeDecodeError, json.JSONDecodeError):
         return "extract is not valid JSON", None, {}
     if not isinstance(ex, dict):
@@ -552,6 +557,8 @@ def cmd_merge(args) -> int:
         return fail(f"no plan.json in {args.work_dir}; run plan first")
     try:
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        return fail(f"{plan_path} is unreadable: {exc}")
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         return fail(f"{plan_path} is not valid JSON: {exc}")
     problems = check_plan(plan, schema)

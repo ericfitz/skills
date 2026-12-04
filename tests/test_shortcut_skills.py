@@ -68,6 +68,13 @@ class TestShortcutSkills(unittest.TestCase):
         _, body = split("discover", "project-profile")
         self.assertIn("`discover:topology` with `[path]` and the stack contract", " ".join(body.split()))
 
+    def test_project_profile_hands_access_matrix_all_four_contracts(self):
+        _, body = split("discover", "project-profile")
+        flat = " ".join(body.split())
+        self.assertIn("`discover:access-matrix` with `[path]` and the stack, docs, personas and journeys", flat)
+        _, matrix = split("discover", "access-matrix")
+        self.assertIn("invoke only the inputs you were not handed", " ".join(matrix.split()))
+
 
 if __name__ == "__main__":
     unittest.main()

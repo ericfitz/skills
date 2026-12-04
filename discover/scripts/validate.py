@@ -226,15 +226,16 @@ def _check(args):
 
     if contract == "personas":
         return contractrefs.persona_errors(instance)
+    supplied = _prefixed(contractrefs.persona_errors(extra["personas"]), "--personas: ") if "personas" in extra else []
     if contract == "journeys":
         personas = extra.get("personas")
-        found = contractrefs.journey_errors(instance, personas)
+        found = supplied + contractrefs.journey_errors(instance, personas)
         in_scope = personas is not None or "personas" in instance
         if not in_scope and any(isinstance(c, dict) and "persona_id" in c for c in instance["candidates"]):
             found.append("$.candidates: persona_id present but no personas contract in scope; pass --personas")
         return found
     if contract == "access-matrix":
-        return contractrefs.matrix_errors(instance, extra["personas"], extra["journeys"])
+        return supplied + contractrefs.matrix_errors(instance, extra["personas"], extra["journeys"])
     return []
 
 

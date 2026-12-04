@@ -385,6 +385,18 @@ def _b2_failures():
         ex["requirements"] = [req("Cites unread.", "must", "D11")]
         (work / "extract-B02.json").write_text(json.dumps(ex))
 
+    def empty_req_refs(tmp_path, work, plan):
+        bad = req("No refs.", "must", "D11")
+        bad["source_refs"] = []
+        write_extract(work, plan, 1, requirements=[bad])
+
+    def empty_evidence_refs(tmp_path, work, plan):
+        write_extract(work, plan, 1, journey_evidence=[{"narrative": "A user logs in.", "source_refs": []}])
+
+    def unreadable(tmp_path, work, plan):
+        write_extract(work, plan, 1)
+        (work / "extract-B02.json").chmod(0)
+
     return [
         ("extract file missing", missing),
         ("extract is not valid JSON", not_json),
@@ -393,6 +405,9 @@ def _b2_failures():
         ("extract is invalid: ", invalid),
         ("extract cites a document outside its batch: D1", outside),
         ("extract cites a document it did not read: D11", unread),
+        ("extract is invalid: requirements item has empty source_refs", empty_req_refs),
+        ("extract is invalid: journey_evidence item has empty source_refs", empty_evidence_refs),
+        ("extract file unreadable: ", unreadable),
     ]
 
 
@@ -401,7 +416,12 @@ def test_batch_failure(two_batches, reason, setup):
     tmp_path, work, plan = two_batches
     write_extract(work, plan, 0)
     setup(tmp_path, work, plan)
-    r, out = merge(tmp_path, work)
+    try:
+        r, out = merge(tmp_path, work)
+    finally:
+        leftover = work / "extract-B02.json"
+        if leftover.exists():
+            leftover.chmod(0o644)
     assert r.returncode == 0, r.stderr
     doc = json.loads(out.read_text())
     assert validate(doc, SCHEMA) == []
@@ -699,3 +719,14 @@ def test_merge_rejects_duplicate_plan_ids(two_batches, mangle, text):
     message = err(run("merge", "--work-dir", work, "--out", out, "--root", root))
     assert message.startswith("plan.json is invalid: ") and f"duplicate {text}" in message
     assert not out.exists()
+
+
+def test_unreadable_plan_is_a_json_error(two_batches):
+    tmp_path, work, _ = two_batches
+    (work / "plan.json").chmod(0)
+    try:
+        r, _ = merge(tmp_path, work)
+    finally:
+        (work / "plan.json").chmod(0o644)
+    assert err(r).startswith(f"{work / 'plan.json'} is unreadable: ")
+    assert "Traceback" not in r.stderr

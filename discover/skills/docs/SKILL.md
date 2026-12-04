@@ -90,8 +90,11 @@ the target repo. Never write into the target repo.
    `<work_dir>/extract-<id>.json`, and replies with one status line. The main session
    does not read extract files; it records only each reader's one-line status. A reply
    that is not the one-line form (`<batch_id> ok <read>/<total>` or
-   `<batch_id> failed: <reason>`) counts as a failed batch: record it as failed and do
-   not relay its text. Keep a failed reason to one short sentence.
+   `<batch_id> failed: <reason>`) is recorded as failed in your tally and its text is not
+   relayed. The batch's extract file, if any, is still judged by the merge, which is
+   authoritative: if the extract is valid its documents are merged anyway, and the
+   merge summary's `failed_batches` decides what is reported. Keep a failed reason to
+   one short sentence.
 
 8. **Merge.**
 

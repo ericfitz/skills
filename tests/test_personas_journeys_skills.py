@@ -117,5 +117,11 @@ class TestOrigins(unittest.TestCase):
         self.assertIn("personas", discover_origins.PROFILE_SKILLS)
 
 
+def test_journeys_saves_amended_personas_back_and_revalidates():
+    body = " ".join(read("skills/journeys/SKILL.md").split())
+    assert "Save the amended personas back to `<run_dir>/personas.json`" in body
+    assert "validate.py personas" in body
+
+
 if __name__ == "__main__":
     unittest.main()

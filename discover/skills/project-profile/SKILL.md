@@ -27,9 +27,10 @@ their contracts, and render one offline HTML report.
    contracts, giving it the artifact directory as its run dir; it saves
    `journeys.json` there. In the final message, say that the journeys are
    unconfirmed candidates.
-5. Invoke `discover:access-matrix` with `[path]` and the personas and journeys
-   contracts, giving it the artifact directory as its run dir; it saves
-   `access-matrix.json` there.
+5. Invoke `discover:access-matrix` with `[path]` and the stack, docs, personas and
+   journeys contracts (the files in the artifact directory), so it does not run
+   stack or docs again and overwrite `stack.json` or `docs.json`. Give it the
+   artifact directory as its run dir; it saves `access-matrix.json` there.
 6. Invoke `discover:topology` with `[path]` and the stack contract from step 1,
    so it does not run stack again and overwrite `stack.json`. Give it the
    artifact directory as its run dir; it saves `topology.json` there.

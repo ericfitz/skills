@@ -25,9 +25,9 @@ You are normally handed the `personas` and `journeys` contracts (or paths to the
 plus the `stack` and `docs` contracts. The `docs` contract's `requirements[]` state who
 may do what in the project's own words.
 
-**Standalone invocation:** if you were not handed them, invoke `discover:stack`,
-`discover:docs`, `discover:personas` and `discover:journeys`, in that order, and use
-their output.
+**Standalone invocation:** invoke only the inputs you were not handed, among
+`discover:stack`, `discover:docs`, `discover:personas` and `discover:journeys`, in that
+order, and use their output. Never re-run one you were handed.
 
 ## Output location
 

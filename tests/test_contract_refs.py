@@ -466,3 +466,19 @@ def test_cli_empty_flag_values_are_not_ignored(tmp_path):
     assert "cannot read" in usage_error(
         run("access-matrix", ex("access-matrix"), "--personas", "", "--journeys", ex("journeys"))
     )
+
+
+@pytest.mark.parametrize("contract", ["journeys", "access-matrix"])
+def test_cli_personas_file_runs_persona_rules(tmp_path, P, contract):
+    P["personas"][0]["evidence"] = []
+    P["assumptions"] = []
+    P["personas"].append(dict(P["personas"][0]))
+    f = write(tmp_path, "p.json", P)
+    if contract == "journeys":
+        r = run("journeys", ex("journeys"), "--personas", f)
+    else:
+        r = run("access-matrix", ex("access-matrix"), "--personas", f, "--journeys", ex("journeys"))
+    assert r.returncode == 1
+    errs = errors(r)
+    assert errs and all(e.startswith("--personas: ") for e in errs)
+    assert any("evidence" in e for e in errs) and any("duplicate" in e.lower() for e in errs)
