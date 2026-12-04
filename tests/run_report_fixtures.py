@@ -109,3 +109,28 @@ class Document(HTMLParser):
 
     def ids(self) -> list[str]:
         return [e.attrs["id"] for e in self.root.all() if "id" in e.attrs]
+
+
+def render(
+    tmp_path: Path,
+    names: Iterable[str] | None = None,
+    summaries: Path | None = None,
+    openapi: str | None = "openapi.json",
+    title: str | None = None,
+) -> str:
+    """Render a report from fixture files copied into tmp_path. `openapi` is a FULL-relative file name or None."""
+    from runreport.inputs import InputSpec, load_bundle
+    from runreport.model import build_model
+    from runreport.render import render_report
+    from runreport.summaries import load_summaries
+
+    wanted = list(names) if names is not None else None
+    copy_full(tmp_path, wanted if wanted is None else [n for n in wanted if (FULL / n).is_file()])
+    if openapi is not None:
+        shutil.copyfile(FULL / openapi, tmp_path / openapi)
+    bundle = load_bundle(
+        [InputSpec(path, schema) for path, schema in pairs(tmp_path, wanted)],
+        tmp_path / openapi if openapi is not None else None,
+    )
+    model = build_model(bundle)
+    return render_report(model, load_summaries(summaries, model), title)
