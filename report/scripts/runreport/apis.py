@@ -71,10 +71,15 @@ def sanitize_id(journey_id: str) -> str:
     return _UNSAFE_ID.sub("-", journey_id)
 
 
+def _absent_or(doc: object, key: str, expected: str) -> str:
+    """The message for a required key with no usable value: "missing" when a mapping lacks the key."""
+    return "missing" if isinstance(doc, dict) and key not in doc else f"expected {expected}"
+
+
 def read_operations(spec: object, name: str, diagnostics: list[str] | None = None) -> list[Operation]:
     paths = spec.get("paths") if isinstance(spec, dict) else None
     if not isinstance(paths, dict):
-        raise ReportInputError(f"{name}:$.paths: expected object")
+        raise ReportInputError(f"{name}:$.paths: {_absent_or(spec, 'paths', 'object')}")
     lines = diagnostics if diagnostics is not None else []
     ops: list[Operation] = []
     first_of: dict[str, Operation] = {}
@@ -142,20 +147,20 @@ def _opt_str(value: object) -> str | None:
 def read_workflows(doc: object, name: str, journey_ids: Iterable[str]) -> list[Workflow]:
     raw = doc.get("workflows") if isinstance(doc, dict) else None
     if not isinstance(raw, list):
-        raise ReportInputError(f"{name}:$.workflows: expected array")
+        raise ReportInputError(f"{name}:$.workflows: {_absent_or(doc, 'workflows', 'array')}")
     journeys = [(j, sanitize_id(j)) for j in journey_ids]
     out: list[Workflow] = []
     for i, wf in enumerate(raw):
         base = f"{name}:$.workflows[{i}]"
         if not isinstance(wf, dict) or not isinstance(wf.get("workflowId"), str):
-            raise ReportInputError(f"{base}.workflowId: expected string")
+            raise ReportInputError(f"{base}.workflowId: {_absent_or(wf, 'workflowId', 'string')}")
         raw_steps = wf.get("steps", [])
         if not isinstance(raw_steps, list):
             raise ReportInputError(f"{base}.steps: expected array")
         steps = []
         for j, st in enumerate(raw_steps):
             if not isinstance(st, dict) or not isinstance(st.get("stepId"), str):
-                raise ReportInputError(f"{base}.steps[{j}].stepId: expected string")
+                raise ReportInputError(f"{base}.steps[{j}].stepId: {_absent_or(st, 'stepId', 'string')}")
             steps.append(
                 Step(
                     st["stepId"],

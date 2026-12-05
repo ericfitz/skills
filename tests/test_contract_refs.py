@@ -347,25 +347,29 @@ def at(errors, path):
 def test_missing_required_list_reads_missing(P, J, M):
     del P["personas"]
     assert at(persona_errors(P), "$.personas") == ["$.personas: missing"]
-    kept = load("journeys")
     del J["clusters"][0]["journey_ids"]
     assert at(journey_errors(J), "$.clusters[0].journey_ids") == ["$.clusters[0].journey_ids: missing"]
+    del M["cells"]
+    assert at(matrix_errors(M, load("personas"), load("journeys")), "$.cells") == ["$.cells: missing"]
+
+
+def test_missing_candidates_reads_missing(J):
     del J["candidates"]
     assert at(journey_errors(J), "$.candidates") == ["$.candidates: missing"]
-    del M["cells"]
-    assert at(matrix_errors(M, load("personas"), kept), "$.cells") == ["$.cells: missing"]
 
 
 def test_wrong_type_list_still_reads_expected_array(P, J, M):
     P["personas"] = None
     assert at(persona_errors(P), "$.personas") == ["$.personas: expected array"]
-    kept = load("journeys")
     J["clusters"][0]["journey_ids"] = "J1"
     assert at(journey_errors(J), "$.clusters[0].journey_ids") == ["$.clusters[0].journey_ids: expected array"]
+    M["cells"] = "x"
+    assert at(matrix_errors(M, load("personas"), load("journeys")), "$.cells") == ["$.cells: expected array"]
+
+
+def test_wrong_type_candidates_still_reads_expected_array(J):
     J["candidates"] = {}
     assert at(journey_errors(J), "$.candidates") == ["$.candidates: expected array"]
-    M["cells"] = "x"
-    assert at(matrix_errors(M, load("personas"), kept), "$.cells") == ["$.cells: expected array"]
 
 
 def test_missing_required_id_reads_missing(P, J, M):

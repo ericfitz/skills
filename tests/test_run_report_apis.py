@@ -131,7 +131,7 @@ def test_structural_errors_name_file_and_field():
     with pytest.raises(ReportInputError, match=r"a\.yaml:\$\.workflows\[0\]\.steps\[0\]\.stepId"):
         read_workflows({"workflows": [_wf("x", [{"operationId": "o"}])]}, "a.yaml", [])
     with pytest.raises(ReportInputError, match=r"openapi\.json:\$\.paths: expected object"):
-        read_operations({"openapi": "3.0.0"}, "openapi.json")
+        read_operations({"openapi": "3.0.0", "paths": []}, "openapi.json")
     with pytest.raises(ReportInputError, match=r"\$\.paths: expected object"):
         read_operations([], "openapi.json")
 
@@ -227,3 +227,39 @@ def test_a_step_that_invokes_a_workflow_is_not_an_unknown_operation():
     cov = coverage(wfs, [])
     assert cov.unknown_steps == (("w", "s2", ""), ("w", "s3", "nope"))
     assert wfs[0].steps[0].workflow_ref == "other"
+
+
+# Missing versus wrong type (#148)
+
+
+@pytest.mark.parametrize(
+    "doc,message",
+    [
+        ({}, "a.yaml:$.workflows: missing"),
+        ({"workflows": None}, "a.yaml:$.workflows: expected array"),
+        ([], "a.yaml:$.workflows: expected array"),
+        ({"workflows": [{"steps": []}]}, "a.yaml:$.workflows[0].workflowId: missing"),
+        ({"workflows": [{"workflowId": 7}]}, "a.yaml:$.workflows[0].workflowId: expected string"),
+        ({"workflows": ["x"]}, "a.yaml:$.workflows[0].workflowId: expected string"),
+        ({"workflows": [_wf("x", [{"operationId": "o"}])]}, "a.yaml:$.workflows[0].steps[0].stepId: missing"),
+        ({"workflows": [_wf("x", [{"stepId": None}])]}, "a.yaml:$.workflows[0].steps[0].stepId: expected string"),
+    ],
+)
+def test_an_absent_required_key_reads_missing_and_a_wrong_type_reads_expected(doc, message):
+    with pytest.raises(ReportInputError) as caught:
+        read_workflows(doc, "a.yaml", [])
+    assert str(caught.value) == message
+
+
+@pytest.mark.parametrize(
+    "spec,message",
+    [
+        ({"openapi": "3.0.0"}, "openapi.json:$.paths: missing"),
+        ({"paths": None}, "openapi.json:$.paths: expected object"),
+        ([], "openapi.json:$.paths: expected object"),
+    ],
+)
+def test_an_absent_paths_key_reads_missing(spec, message):
+    with pytest.raises(ReportInputError) as caught:
+        read_operations(spec, "openapi.json")
+    assert str(caught.value) == message
