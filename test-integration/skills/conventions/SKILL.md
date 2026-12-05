@@ -33,6 +33,12 @@ in your summary that you ran without an inventory.
 Never invoke `discover`'s inventory script by path. Inventory data reaches this
 plugin only through the `stack` contract.
 
+## Output location
+
+Handed a run dir, save the contract as `<run_dir>/conventions.json` and reply with the path
+and the summary. Otherwise emit the contract as your reply (or save it to the session
+scratchpad when it is large). Never write into the target repo.
+
 ## Procedure
 
 1. Identify `frameworks` from imports in the census's test files and from
@@ -49,7 +55,7 @@ plugin only through the `stack` contract.
 5. Collect `reusable_helpers` per "What counts as a reusable helper", with real
    signatures. Downstream work reuses these instead of inventing parallel fixtures.
 6. Record `convention_gaps` — anything a newcomer would get wrong.
-7. Emit the contract, then a short prose summary.
+7. Emit the contract as Output location says, then a short prose summary.
 
 ## Rules
 

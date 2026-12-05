@@ -34,6 +34,12 @@ disagrees with your own reading about which tests are integration tests, assess 
 ones you believe are, and say which files you added or excluded and why — the caller
 reports the disagreement rather than resolving it silently.
 
+## Output location
+
+Handed a run dir, save the contract as `<run_dir>/critique.json` and reply with the path
+and the summary. Otherwise emit the contract as your reply (or save it to the session
+scratchpad when it is large). Never write into the target repo.
+
 ## Procedure
 
 1. Select the integration and e2e test files. If there are none, emit an empty
@@ -51,7 +57,8 @@ reports the disagreement rather than resolving it silently.
    assert nothing of value and duplicate nothing worth keeping.
 6. Record `systemic_issues` — patterns across three or more files. These matter more
    than individual verdicts, because they indicate the convention itself is wrong.
-7. Emit the contract, then a short prose summary leading with the misleading tests.
+7. Emit the contract as Output location says, then a short prose summary leading with the
+   misleading tests.
 
 ## Rules
 

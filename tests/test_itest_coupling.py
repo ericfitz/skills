@@ -99,6 +99,29 @@ class TestCrossPluginCoupling(unittest.TestCase):
         self.assertIn("path and a short summary", phase3)
         self.assertIn("Phase 5 reads", phase3)
 
+    def test_phase3_names_every_saved_file_and_phase6_reads_them(self):
+        text = PLAN.read_text(encoding="utf-8")
+        phase3 = " ".join(text[text.index("## Phase 3") : text.index("## Phase 4")].split())
+        for name in ("topology", "personas", "journeys", "conventions", "critique", "state"):
+            with self.subTest(phase=3, name=name):
+                self.assertIn(f"`{name}.json`", phase3)
+        self.assertIn("Phase 6 reads", phase3)
+        intro = text[text.index("## Phase 6") :].split("1. **Boundary selection.**", 1)[0]
+        intro = " ".join(intro.split())
+        for name in ("topology", "conventions", "critique", "state"):
+            with self.subTest(phase=6, name=name):
+                self.assertIn(f"`<run_dir>/{name}.json`", intro)
+        self.assertIn("with the file tools", intro)
+
+    def test_itest_discovery_skills_save_to_a_handed_run_dir(self):
+        for name in ("conventions", "critique", "state"):
+            with self.subTest(skill=name):
+                path = REPO / "test-integration" / "skills" / name / "SKILL.md"
+                text = " ".join(path.read_text(encoding="utf-8").split())
+                self.assertIn(f"Handed a run dir, save the contract as `<run_dir>/{name}.json`", text)
+                self.assertIn("Never write into the target repo", text)
+                self.assertLess(text.index("## Output location"), text.index("## Procedure"))
+
     def test_approved_journeys_wording_is_gone(self):
         self.assertNotIn("approved journeys", PLAN.read_text(encoding="utf-8"))
 

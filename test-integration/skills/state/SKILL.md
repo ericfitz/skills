@@ -33,6 +33,12 @@ to but cannot write *validly* is worth reporting as such.
 its output. If `discover` is unavailable, locate schema sources yourself using the
 tables in `references/state-and-fixtures.md`.
 
+## Output location
+
+Handed a run dir, save the contract as `<run_dir>/state.json` and reply with the path
+and the summary. Otherwise emit the contract as your reply (or save it to the session
+scratchpad when it is large). Never write into the target repo.
+
 ## Procedure
 
 1. Locate the authoritative schema source per the schema-source table. Record it on
@@ -48,7 +54,7 @@ tables in `references/state-and-fixtures.md`.
 5. Determine `id_generation.origin` and write its `implications` for setup ordering.
 6. Assess each teardown strategy in the enum: available or not, with evidence.
 7. Record everything inferred but unconfirmed in `assumptions[]`.
-8. Emit the contract, then a short prose summary.
+8. Emit the contract as Output location says, then a short prose summary.
 
 ## Rules
 

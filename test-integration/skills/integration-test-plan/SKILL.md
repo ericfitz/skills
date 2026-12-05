@@ -70,28 +70,28 @@ When it returns, surface two things immediately:
 
 **No-subagent fallback:** If your harness cannot dispatch subagents (no Task
 tool), run the five phase discoveries yourself, sequentially, following the
-same instructions and returning the same contracts you would have handed
-each subagent.
+same instructions and saving the same files in the run dir.
 
 Dispatch five subagents concurrently, one per phase, each handed the `stack` contract,
 the path of the saved `docs` contract, and the run dir:
 
-| Subagent | Invokes | Returns |
+| Subagent | Invokes | Saved in the run dir |
 |---|---|---|
-| topology | `discover:topology` | topology contract |
-| journeys | invokes `discover:personas`, then `discover:journeys` handed the personas contract | personas and journeys contracts |
-| conventions | `test-integration:conventions` | conventions contract |
-| critique | `test-integration:critique` | critique contract |
-| state | `test-integration:state` | state contract |
+| topology | `discover:topology` | `topology.json` |
+| journeys | invokes `discover:personas`, then `discover:journeys` handed the personas contract | `personas.json` and `journeys.json` |
+| conventions | `test-integration:conventions` | `conventions.json` |
+| critique | `test-integration:critique` | `critique.json` |
+| state | `test-integration:state` | `state.json` |
 
 Instruct each to invoke its skill **by name**, handed the run dir, and to ask each
-discover skill it invokes for its schema path. Each subagent saves
-its contracts there (`personas.json` and `journeys.json` for the journeys subagent) and
+discover skill it invokes for its schema path. Each skill saves its contract in the run
+dir under the file name in the table, and the subagent
 replies with the path and a short summary, never the contract text: the contracts are
 too large to pass through a conversation. The reply also carries
 the schema path each discover skill reported, and the main session keeps it for the Run
-report step. Phase 5 reads the saved personas and journeys files from the run dir with
-the file tools, in the main session.
+report step. Phase 5 reads the saved `personas.json` and `journeys.json`, and Phase 6
+reads the saved `topology.json`, `conventions.json`, `critique.json` and `state.json`,
+from the run dir with the file tools, in the main session.
 
 If `conventions` and `critique` disagree about which tests are integration tests,
 report the disagreement in the plan. Do not silently pick a side.
@@ -171,6 +171,12 @@ generation, wiki tooling) read it from this well-known path rather than re-runni
 discovery.
 
 ## Phase 6 — Synthesis
+
+Before step 1, read `<run_dir>/topology.json`, `<run_dir>/conventions.json`,
+`<run_dir>/critique.json` and `<run_dir>/state.json` with the file tools, in the main
+session. `standup_notes` is in the topology contract, `integration_separation` in the
+conventions contract, the state affordances in the state contract, and the verdicts the
+gap map uses in the critique contract.
 
 Work through these nine steps in order, presenting each and checking before moving on.
 
