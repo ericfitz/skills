@@ -47,28 +47,44 @@ def test_enums_are_pinned():
     assert cell["basis"]["enum"] == ["code", "docs", "code_and_docs", "none"]
 
 
+# Each mutator sets one enum field to a value outside its enum and returns the
+# start of the error the validator must report: the field's path and the value.
+
+
 def _mut_persona_kind(ex):
     ex["personas"][0]["kind"] = "robot"
+    return "$.personas[0].kind: 'robot' not in enum "
 
 
 def _mut_candidate_status(ex):
     ex["candidates"][0]["status"] = "paused"
+    return "$.candidates[0].status: 'paused' not in enum "
 
 
 def _mut_cell_access(ex):
     ex["cells"][0]["access"] = "maybe"
+    return "$.cells[0].access: 'maybe' not in enum "
 
 
 def _mut_cell_basis(ex):
     ex["cells"][0]["basis"] = "guess"
+    return "$.cells[0].basis: 'guess' not in enum "
+
+
+def _conflict_index(ex):
+    return next(i for i, c in enumerate(ex["cells"]) if c["doc_code_conflict"])
 
 
 def _mut_conflict_docs_say(ex):
-    next(c for c in ex["cells"] if c["doc_code_conflict"])["doc_code_conflict"]["docs_say"] = "sometimes"
+    i = _conflict_index(ex)
+    ex["cells"][i]["doc_code_conflict"]["docs_say"] = "sometimes"
+    return f"$.cells[{i}].doc_code_conflict.docs_say: 'sometimes' not in enum "
 
 
 def _mut_conflict_code_says(ex):
-    next(c for c in ex["cells"] if c["doc_code_conflict"])["doc_code_conflict"]["code_says"] = "sometimes"
+    i = _conflict_index(ex)
+    ex["cells"][i]["doc_code_conflict"]["code_says"] = "sometimes"
+    return f"$.cells[{i}].doc_code_conflict.code_says: 'sometimes' not in enum "
 
 
 @pytest.mark.parametrize(
@@ -85,8 +101,9 @@ def _mut_conflict_code_says(ex):
 def test_unknown_enum_values_are_rejected(name, mutate):
     schema, example = _load(name)
     bad = copy.deepcopy(example)
-    mutate(bad)
-    assert len(validate(bad, schema)) == 1
+    expected = mutate(bad)
+    errors = validate(bad, schema)
+    assert errors and all(e.startswith(expected) for e in errors), errors
 
 
 def test_journeys_additions_are_optional():

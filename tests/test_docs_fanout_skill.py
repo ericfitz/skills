@@ -109,7 +109,7 @@ def test_reference_inlines_the_enums_the_schema_defines():
         "modality": req["modality"]["enum"],
         "confidence": req["confidence"]["enum"],
         "read": list(docs_fanout.READ_VALUES),
-        "status": ["ok", "failed"],
+        "status": docs_fanout.extract_schema(SCHEMA)["properties"]["status"]["enum"],
     }
     inlined = _inlined_enums()
     for key, values in expected.items():
