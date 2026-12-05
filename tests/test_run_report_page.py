@@ -255,6 +255,11 @@ def test_inline_script_reveals_link_targets():
         assert needle in SCRIPT
 
 
+def test_inline_script_reveals_on_a_repeat_click_of_the_same_link():
+    # A repeat click on the same hash fires no hashchange; a click listener must reveal the target.
+    assert '"click"' in SCRIPT and 'a[href^="#"]' in SCRIPT
+
+
 def test_figures_function_is_ordered(tmp_path):
     assert next(label for label, _ in figures(_context(tmp_path))) == "Journeys"
 

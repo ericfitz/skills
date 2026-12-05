@@ -338,17 +338,40 @@ def test_dependency_graph_draws_each_node_and_edge_once(tmp_path):
 
     svg = _graph_svg(render_edited(tmp_path, edit))
     assert len([c for c in svg.all("circle") if "station" in c.classes]) == 3
-    assert len([p for p in svg.all("path") if "track" in p.classes]) == 4
+    assert len([p for p in svg.all("path") if "track" in p.classes]) == 3
 
 
-def test_dependency_graph_marks_cycle_closing_edges_and_groups_links(tmp_path):
+def test_dependency_graph_marks_depends_on_cycles_only(tmp_path):
     sentence = "A dashed line is a dependency that closes a cycle."
     html = render_edited(tmp_path / "a", lambda f: None)
     svg = _graph_svg(html)
     assert svg.attrs["role"] == "group"
-    tracks = [p for p in svg.all("path") if "track" in p.classes]
-    assert len(tracks) == 4 and len([t for t in tracks if "back" in t.classes]) == 2
     assert all(a.all("title") for a in svg.all("a"))
+    # relates_to edges are never dependencies: no back track and no cycle sentence on the full fixture.
+    assert not [p for p in svg.all("path") if "back" in p.classes]
+    assert sentence not in Document(html).section("Dependencies and health").text
+
+    def close_cycle(files):
+        edges = files["synthesis.exposure.json"]["graph"]["edges"]
+        edges.append(
+            {"from": "service:postgres-primary", "to": "component:api", "kind": "depends_on", "lifecycle": "run"}
+        )
+
+    html = render_edited(tmp_path / "b", close_cycle)
+    tracks = [p for p in _graph_svg(html).all("path") if "track" in p.classes]
+    assert len([t for t in tracks if "back" in t.classes]) == 1
+    assert sentence in Document(html).section("Dependencies and health").text
+
+
+def test_dependency_graph_draws_each_relates_to_pair_once(tmp_path):
+    sentence = "A dotted line joins two records that describe the same thing."
+    html = render_edited(tmp_path, lambda f: None)
+    tracks = [p for p in _graph_svg(html).all("path") if "track" in p.classes]
+    relates = [t for t in tracks if "relates" in t.classes]
+    # network<->service is recorded in both directions; service->api is a second pair.
+    assert len(relates) == 2
+    assert not [t for t in relates if "back" in t.classes]
+    assert len(tracks) == 3
     assert sentence in Document(html).section("Dependencies and health").text
 
     def one_edge(files):

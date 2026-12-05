@@ -15,6 +15,9 @@ if TYPE_CHECKING:
 _UNSAFE_CLASS = re.compile(r"[^a-z0-9_-]")
 
 
+_ACCESS_VALUES = ("allowed", "denied", "conditional", "unknown")
+
+
 def css_token(value: object) -> str:
     """A value usable as a CSS class suffix; anything else becomes 'other'."""
     text = value if isinstance(value, str) else ""
@@ -57,7 +60,8 @@ def _cell_html(cell: dict | None) -> str:
         parts.append(f'<span class="condition">{e(cell["condition"])}</span>')
     if cell.get("doc_code_conflict") is not None:
         parts.append('<span class="pill flag">conflict</span>')
-    return f'<td class="access access-{css_token(access)}">{" ".join(parts)}</td>'
+    known = access if access in _ACCESS_VALUES else "other"
+    return f'<td class="access access-{known}">{" ".join(parts)}</td>'
 
 
 def _matrix(ctx: Context) -> tuple[str, bool]:

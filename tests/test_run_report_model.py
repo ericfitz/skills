@@ -160,10 +160,6 @@ def test_step_workflow_references_are_checked(tmp_path):
     assert built.coverage.unknown_steps == (("health-probe", "probe", "getHealthz"),)
 
 
-def _set(name, edit):
-    return (name, edit)
-
-
 def _first_exposed(data):
     k = next(i for i, s in enumerate(data["scenarios"]) if s.get("exposed_journeys"))
     data["scenarios"][k]["exposed_journeys"][0]["journey_id"] = "J77"

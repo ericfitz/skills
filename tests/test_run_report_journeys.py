@@ -246,6 +246,20 @@ def test_unknown_cell_with_conflict_never_says_allowed(tmp_path):
     assert "access-unknown" in td.classes and "conflict" in td.text and "allowed" not in td.text
 
 
+def test_out_of_enum_access_value_is_colored_as_other(tmp_path):
+    # Without a schema (not validated) an out-of-enum value reaches the page; it must use the neutral class.
+    copy_full(tmp_path, JSON_NAMES)
+    path = tmp_path / "access-matrix.json"
+    data = json.loads(path.read_text())
+    cell = next(c for c in data["cells"] if (c["persona_id"], c["journey_id"]) == ("P2", "J2"))
+    cell["access"] = "partial"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    bundle = load_bundle([InputSpec(p, None) for p, _ in pairs(tmp_path, JSON_NAMES)], None)
+    html = render_report(build_model(bundle), load_summaries(None, build_model(bundle)))
+    td = Document(html).by_id("matrix-P2").all("td")[1]
+    assert "access-other" in td.classes and "access-partial" not in td.classes
+
+
 def test_matrix_missing_cell_and_missing_personas(tmp_path):
     def drop_cell(files):
         cells = files["access-matrix.json"]["cells"]

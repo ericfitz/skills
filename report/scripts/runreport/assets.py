@@ -46,6 +46,7 @@ a{color:inherit}
 .station{fill:var(--c);stroke:var(--bg);stroke-width:3}
 .track{fill:none;stroke:var(--c,var(--mute));stroke-width:2;opacity:.7}
 .track.back{stroke-dasharray:5 4}
+.track.relates{stroke:var(--mute);stroke-dasharray:1 5;stroke-linecap:round}
 .routemap text.name{font-size:12px;fill:var(--mute)}
 .legend span.back::before{background:none;border-top:2px dashed var(--mute);height:0;border-radius:0}
 svg text{font:13px system-ui,sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:4px}
@@ -89,5 +90,5 @@ footer{color:var(--mute);font-size:14px;border-top:1px solid var(--rule)}
 SCRIPT = """document.addEventListener("toggle",function(ev){var t=ev.target;if(!t.matches||!t.matches("details.raw")||!t.open){return}document.querySelectorAll("details.raw[open]").forEach(function(d){if(d!==t){d.removeAttribute("open")}})},true);
 document.addEventListener("keydown",function(ev){if(ev.key!=="Escape"){return}document.querySelectorAll("details.raw[open]").forEach(function(d){d.removeAttribute("open")})});
 function reveal(){var id;try{id=decodeURIComponent(location.hash.slice(1))}catch(err){return}if(!id){return}var t=document.getElementById(id);if(!t){return}var opened=false;for(var p=t.parentElement;p;p=p.parentElement){if(p.tagName==="DETAILS"&&!p.open&&!p.classList.contains("raw")){p.open=true;opened=true}}if(opened){t.scrollIntoView()}}
-window.addEventListener("hashchange",reveal);reveal();
+window.addEventListener("hashchange",reveal);document.addEventListener("click",function(ev){var a=ev.target&&ev.target.closest?ev.target.closest('a[href^="#"]'):null;if(a){setTimeout(reveal,0)}});reveal();
 """

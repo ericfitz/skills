@@ -51,7 +51,7 @@ Exit codes:
   Exit 2  A usage error; or an input, schema, OpenAPI file or destination that is unreadable or invalid.
           Nothing was written. One {"error": "..."} JSON line on stderr.
 
-Set RUN_REPORT_TRACEBACK=1 to print the traceback of an exit-2 error to stderr before the JSON error line.
+Set RUN_REPORT_TRACEBACK=1 to print the traceback of an exit-2 error raised while loading or rendering to stderr.
 """
 
 

@@ -228,14 +228,16 @@ def _synth_kind(ctx: Context) -> str:
     return next(k for k in ("synthesis-exposure", "synthesis") if isinstance(ctx.model.bundle.data(k), dict))
 
 
-def _graph(ctx: Context, synthesis: dict, drawn: list[tuple[str, str]], edges: list[tuple[str, str]]) -> str:
+def _graph(ctx: Context, synthesis: dict, drawn: list[tuple[str, str]], edges: list[tuple[str, str, str]]) -> str:
     first: dict[str, str] = {}
     for node, label in drawn:
         first.setdefault(node, label)
     drawn = list(first.items())
     edges = list(dict.fromkeys(edges))
+    # Only depends_on edges are dependencies: they alone decide layout and which edge closes a cycle.
+    depends = [(a, b) for a, b, kind in edges if kind == "depends_on"]
     nodes = [node for node, _ in drawn]
-    placed = layered(nodes, edges)
+    placed = layered(nodes, depends)
     width = max((c for c, _ in placed.values()), default=0) * _COL + _PAD_X * 2
     height = max((r for _, r in placed.values()), default=0) * _ROW + _PAD_Y * 2 + 20
 
@@ -243,8 +245,8 @@ def _graph(ctx: Context, synthesis: dict, drawn: list[tuple[str, str]], edges: l
         column, row_ = placed[node]
         return _PAD_X + column * _COL, _PAD_Y + row_ * _ROW
 
-    tracks, any_back = [], False
-    for source, needed in edges:
+    tracks, any_back, any_relates = [], False, False
+    for source, needed in depends:
         if source not in placed or needed not in placed or source == needed:
             continue
         forward = placed[needed][0] < placed[source][0]
@@ -252,6 +254,17 @@ def _graph(ctx: Context, synthesis: dict, drawn: list[tuple[str, str]], edges: l
         tracks.append(
             f'<path class="track{"" if forward else " back"}" d="{track_path(at(source), at(needed), forward)}"/>'
         )
+    # relates_to joins one real-world thing seen from two categories, usually recorded both ways: draw it once.
+    seen_pairs: set[frozenset[str]] = set()
+    for a, b, kind in edges:
+        pair = frozenset((a, b))
+        if kind != "relates_to" or a == b or a not in placed or b not in placed or pair in seen_pairs:
+            continue
+        seen_pairs.add(pair)
+        source, needed = (a, b) if placed[b][0] <= placed[a][0] else (b, a)
+        forward = placed[needed][0] < placed[source][0]
+        any_relates = True
+        tracks.append(f'<path class="track relates" d="{track_path(at(source), at(needed), forward)}"/>')
     stations = []
     for node, label in drawn:
         x, y = at(node)
@@ -263,6 +276,8 @@ def _graph(ctx: Context, synthesis: dict, drawn: list[tuple[str, str]], edges: l
         )
     label = f"Dependency graph of {len(nodes)} components and non-package dependencies"
     note = "<p>A dashed line is a dependency that closes a cycle.</p>" if any_back else ""
+    if any_relates:
+        note += "<p>A dotted line joins two records that describe the same thing.</p>"
     return (
         f'{note}<div class="mapbox"><svg class="routemap" role="group" aria-label="{e(label)}" '
         f'viewBox="0 0 {width} {height}" width="{width}" height="{height}">'
@@ -381,11 +396,11 @@ def dependencies_section(ctx: Context) -> str:
     drawn = list(dict.fromkeys(drawn))
     members = {n for n, _ in drawn}
     pairs_ = [
-        (str(ed["from"]), str(ed["to"]))
+        (str(ed["from"]), str(ed["to"]), str(ed.get("kind")))
         for _, ed in graph_edges
         if isinstance(ed.get("from"), str) and isinstance(ed.get("to"), str)
     ]
-    drawn_edges = [(a, b) for a, b in pairs_ if a in members and b in members]
+    drawn_edges = [(a, b, k) for a, b, k in pairs_ if a in members and b in members]
     parts.append("<h3>Dependency graph</h3>")
     parts.append(
         f"<p>The graph draws components and non-package dependencies; {package_count} packages are counted, "

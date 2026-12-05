@@ -74,9 +74,38 @@ def test_unrecognized_inputs_are_listed(tmp_path):
     assert bundle.inputs == {}
 
 
-def test_nonmatching_suffix_is_not_opened(tmp_path):
-    bundle = load_bundle([InputSpec(tmp_path / "missing.txt")])
-    assert [p.name for p in bundle.unrecognized] == ["missing.txt"]
+@pytest.mark.parametrize("name", ["missing.txt", "absent.bin", "stack.jsn"])
+def test_nonexistent_input_is_unreadable_whatever_its_suffix(tmp_path, name):
+    with pytest.raises(ReportInputError, match=r"cannot read input"):
+        load_bundle([InputSpec(tmp_path / name)])
+
+
+def test_existing_file_with_unrecognized_suffix_stays_unrecognized(tmp_path):
+    (tmp_path / "blob.bin").write_bytes(b"\xff\xfe\x00")
+    bundle = load_bundle([InputSpec(tmp_path / "blob.bin")])
+    assert [p.name for p in bundle.unrecognized] == ["blob.bin"]
+
+
+def test_unreadable_input_with_unrecognized_suffix_is_an_error(tmp_path):
+    target = tmp_path / "locked.bin"
+    target.write_bytes(b"x")
+    target.chmod(0)
+    try:
+        with pytest.raises(ReportInputError, match=r"cannot read input"):
+            load_bundle([InputSpec(target)])
+    finally:
+        target.chmod(0o600)
+
+
+def test_missing_stray_markdown_is_unreadable(tmp_path):
+    with pytest.raises(ReportInputError, match=r"cannot read input"):
+        load_bundle([InputSpec(tmp_path / "gone.md")])
+
+
+def test_non_utf8_stray_markdown_is_an_error(tmp_path):
+    (tmp_path / "notes.md").write_bytes(b"# caf\xe9\n")
+    with pytest.raises(ReportInputError, match=r"invalid UTF-8"):
+        load_bundle([InputSpec(tmp_path / "notes.md")])
 
 
 def test_recognized_by_keys_when_renamed(tmp_path):
@@ -389,6 +418,7 @@ def test_renamed_journeys_doc_links_workflows(tmp_path):
         "```json\n[1]\n```\n",
         "```json\n{not json\n```\n",
         '```json\n{"candidates": []',
+        '```json\n{"contract_version": "1.0.0", "candidates": []}\n```',
     ],
 )
 def test_other_markdown_stays_unrecognized(tmp_path, body):

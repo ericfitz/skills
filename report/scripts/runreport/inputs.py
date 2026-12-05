@@ -325,6 +325,11 @@ def _load_one(spec: InputSpec) -> LoadedInput | Path:
     suffix = path.suffix.lower()
     schema_doc = _load_schema(spec.schema) if spec.schema is not None else None
     if suffix not in _TEXT_SUFFIXES:
+        try:
+            with path.open("rb"):
+                pass
+        except (OSError, RuntimeError) as exc:
+            raise ReportInputError(f"{path}: cannot read input: {exc}") from exc
         return path
     resolved, raw, text = _read(path)
     digest = hashlib.sha256(raw).hexdigest()
