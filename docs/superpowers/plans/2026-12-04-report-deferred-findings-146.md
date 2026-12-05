@@ -577,6 +577,7 @@ Do not change any frontmatter (`name`, `description`, `argument-hint`): the Code
   ```python
   GROUP = "--input <file> [--schema <schema>]..."
 
+
   def expand(command, inputs, openapi, summaries, out):
       """Fill the skill's command line: one --input group per input, and every optional part resolved."""
       assert GROUP in command, command
@@ -662,10 +663,15 @@ Do not change any frontmatter (`name`, `description`, `argument-hint`): the Code
    def _example(self):
        return json.loads((CONTRACTS / "examples" / "scenario.example.json").read_text(encoding="utf-8"))
 
+
    def test_validate_rejects_bad_conflicts_and_gaps(self):
        cases = [
            ("doc_code_conflicts", lambda items: items[0].__setitem__("verdict", "stale"), "not in enum"),
-           ("doc_code_conflicts", lambda items: items[0].pop("requirement_id"), "missing required property 'requirement_id'"),
+           (
+               "doc_code_conflicts",
+               lambda items: items[0].pop("requirement_id"),
+               "missing required property 'requirement_id'",
+           ),
            ("doc_code_conflicts", lambda items: items[0].__setitem__("doc_claim", 5), "expected type string"),
            ("doc_code_conflicts", lambda items: items.__setitem__(0, "R1"), "expected type object"),
            ("coverage_gaps", lambda items: items[0].__setitem__("axis", "persona"), "not in enum"),
@@ -681,6 +687,7 @@ Do not change any frontmatter (`name`, `description`, `argument-hint`): the Code
                self.assertEqual(len(errors), 1, errors)
                self.assertIn(f"$.{key}[0]", errors[0])
                self.assertIn(needle, errors[0])
+
 
    def test_validate_rejects_non_array_conflicts_and_gaps(self):
        for key in ("doc_code_conflicts", "coverage_gaps"):
