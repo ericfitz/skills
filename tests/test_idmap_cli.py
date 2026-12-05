@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from stderr_json import last_error
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "discover" / "scripts" / "idmap.py"
@@ -87,7 +88,7 @@ class IdmapCliTest(unittest.TestCase):
     def test_unresolvable_collision_exits_2_and_writes_nothing(self):
         result, files = run_doc(topo(real=["Redis", "redis"]), "--write")
         self.assertEqual(result.returncode, 2)
-        self.assertIn("error", json.loads(result.stderr))
+        last_error(result.stderr, only=True)
         self.assertIn("Redis", result.stderr)
         self.assertIn("redis", result.stderr)
         self.assertEqual(files, ["topology.json"])
@@ -107,7 +108,7 @@ class IdmapCliTest(unittest.TestCase):
             with self.subTest(doc=doc):
                 result, _ = run_doc(doc)
                 self.assertEqual(result.returncode, 2)
-                self.assertIn("error", json.loads(result.stderr))
+                last_error(result.stderr, only=True)
 
     def test_list_that_is_not_a_list_exits_2(self):
         for key in ("components", "real_dependencies", "external_third_parties"):
@@ -130,19 +131,19 @@ class IdmapCliTest(unittest.TestCase):
     def test_invalid_json_exits_2(self):
         result, files = run_doc("{not json", "--write")
         self.assertEqual(result.returncode, 2)
-        self.assertIn("error", json.loads(result.stderr))
+        last_error(result.stderr, only=True)
         self.assertEqual(files, ["topology.json"])
 
     def test_unreadable_file_exits_2(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = run(Path(tmp) / "missing.json")
         self.assertEqual(result.returncode, 2)
-        self.assertIn("error", json.loads(result.stderr))
+        last_error(result.stderr, only=True)
 
     def test_non_object_exits_2(self):
         result, _ = run_doc([1, 2])
         self.assertEqual(result.returncode, 2)
-        self.assertIn("error", json.loads(result.stderr))
+        last_error(result.stderr, only=True)
 
     def test_missing_lists_are_empty(self):
         result, _ = run_doc({})

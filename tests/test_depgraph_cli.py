@@ -11,6 +11,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
 import depgraph
+from stderr_json import last_error
 
 ENVELOPE = {"categories": {}}
 
@@ -75,7 +76,7 @@ class UsedByErrorsTest(unittest.TestCase):
     def test_bare_string_entry_rejected(self):
         code, err = self.run_with(["component:api"])
         self.assertEqual(code, 2)
-        self.assertIn("error", json.loads(err))
+        last_error(err, only=True)
 
     def test_missing_component_id_rejected(self):
         code, err = self.run_with([{"evidence": ["a:1"]}])

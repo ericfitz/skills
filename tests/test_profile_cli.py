@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import profile_inventory
 from repobuilder import build_repo
+from stderr_json import last_error
 
 
 def run(argv):
@@ -56,7 +57,7 @@ class TestCli(unittest.TestCase):
         code, out, err = run(["/nonexistent/path/xyz"])
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
-        self.assertIn("error", json.loads(err))
+        last_error(err, only=True)
 
     def test_file_instead_of_directory_exits_two(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -404,7 +404,7 @@ def test_schema_invalid_input_preserves_the_previous_output(cli, data, contract_
 
 def test_unreadable_and_non_json_inputs_exit_2(cli, contract_file, tmp_path, capsys):
     assert cli.main([str(tmp_path / "missing.json")]) == 2
-    last_error(capsys.readouterr().err)
+    last_error(capsys.readouterr().err, only=True)
     contract_file.write_text("{", encoding="utf-8")
     assert cli.main([str(contract_file)]) == 2
     failure(capsys)

@@ -255,14 +255,14 @@ def test_version_failure_exits_2(repo, inputs, run_dir, capsys):
 def test_usage_error_is_json_on_stderr():
     result = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
     assert result.returncode == 2
-    last_error(result.stderr)
+    last_error(result.stderr, only=True)
     assert "Traceback" not in result.stderr
 
 
 def test_unknown_subcommand_is_json_usage_error():
     result = subprocess.run([sys.executable, str(SCRIPT), "bogus"], capture_output=True, text=True)
     assert result.returncode == 2
-    last_error(result.stderr)
+    last_error(result.stderr, only=True)
 
 
 def test_subprocess_missing_synthesis_is_json_error(tmp_path):

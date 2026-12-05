@@ -324,10 +324,10 @@ def test_schema_invalid_input_exits_2_and_preserves_output(cli, data, contract_f
 
 def test_unreadable_and_non_json_inputs_exit_2(cli, contract_file, tmp_path, capsys):
     assert cli.main([str(tmp_path / "missing.json")]) == 2
-    last_error(capsys.readouterr().err)
+    last_error(capsys.readouterr().err, only=True)
     contract_file.write_text("{", encoding="utf-8")
     assert cli.main([str(contract_file)]) == 2
-    last_error(capsys.readouterr().err)
+    last_error(capsys.readouterr().err, only=True)
     assert not (contract_file.parent / "resilience.html").exists()
 
 

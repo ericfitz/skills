@@ -3,6 +3,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from stderr_json import last_error
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
@@ -365,7 +366,7 @@ class TestInvalidDependency(unittest.TestCase):
         with redirect_stderr(buf):
             code = depgraph.main([path, "--indent", "0"])
         self.assertEqual(code, 2)
-        self.assertIn("error", json.loads(buf.getvalue()))
+        last_error(buf.getvalue(), only=True)
 
     def _run_cli_with_envelope(self, envelope):
         """Write envelope to a temp file, run depgraph.main over it, and
@@ -391,7 +392,6 @@ class TestInvalidDependency(unittest.TestCase):
         """I6: this shape crashes in merge.py before build_graph's own
         InvalidDependencyError ever runs, so widening _require alone would
         not catch it."""
-        import json
 
         envelope = {
             "contract_version": "1.0.0",
@@ -400,10 +400,9 @@ class TestInvalidDependency(unittest.TestCase):
         }
         code, err = self._run_cli_with_envelope(envelope)
         self.assertEqual(code, 2)
-        self.assertIn("error", json.loads(err))
+        last_error(err, only=True)
 
     def test_a_null_details_object_is_exit_2_not_a_traceback(self):
-        import json
 
         bad = {
             "id": "service:pg",
@@ -420,15 +419,14 @@ class TestInvalidDependency(unittest.TestCase):
         }
         code, err = self._run_cli_with_envelope(envelope)
         self.assertEqual(code, 2)
-        self.assertIn("error", json.loads(err))
+        last_error(err, only=True)
 
     def test_a_non_dict_category_value_is_exit_2_not_a_traceback(self):
-        import json
 
         envelope = {"contract_version": "1.0.0", "target": "/r", "categories": {"service": "oops"}}
         code, err = self._run_cli_with_envelope(envelope)
         self.assertEqual(code, 2)
-        self.assertIn("error", json.loads(err))
+        last_error(err, only=True)
 
 
 TMI_RESOLVED = [
