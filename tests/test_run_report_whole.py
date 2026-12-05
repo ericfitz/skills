@@ -295,6 +295,7 @@ def test_malformed_unvalidated_input_degrades_one_section(tmp_path, monkeypatch)
     block = page.by_id("not-covered").all()
     heading = next(i for i, x in enumerate(block) if x.tag == "h3" and x.text == "Sections that could not be rendered")
     items = next(x for x in block[heading:] if x.tag == "ul")
+    assert len(items.all("li")) >= 1, "the unrendered-sections list is empty"
     assert [li.text for li in items.all("li")] == ["exposure"]
 
 
@@ -324,10 +325,18 @@ def _resolve(document, pointer):
     return document
 
 
+MATRIX_POINTERS = re.compile(r"/cells/\d+(, /cells/\d+)*|/cells")
+
+
 def test_every_raw_control_points_at_its_record(tmp_path):
     page = Document(render(tmp_path, summaries=FULL / "summaries.json"))
     pointer_form = re.compile(r"^(/([^/~]|~[01])*)*$")
-    checked = derived = 0
+    # The renderer marks the access matrix with `<table class="matrix">`; its controls are the ones inside it.
+    matrix_tables = [t for t in page.root.all("table") if "matrix" in t.classes]
+    assert len(matrix_tables) == 1
+    matrix_controls = {id(d) for t in matrix_tables for d in t.all("details") if "raw" in d.classes}
+    assert matrix_controls
+    seen_matrix = checked = derived = 0
     for control in (d for d in page.root.all("details") if "raw" in d.classes):
         source = next(p for p in control.all("p") if "raw-src" in p.classes).text
         parts = source.split(" · ")
@@ -337,22 +346,19 @@ def test_every_raw_control_points_at_its_record(tmp_path):
         if contract == "summaries (accepted findings)":
             derived += 1
             continue
-        pointers = pointer.split(", ")
-        assert all(pointer_form.match(p) for p in pointers), source
         document = _contract(tmp_path / "in", contract)
-        if (
-            contract.startswith("access-matrix")
-            and "persona_id" in shown
-            and "cells" in shown
-            and "contract_version" not in shown
-        ):
-            for k, p in enumerate(pointers):
+        if id(control) in matrix_controls:
+            assert contract.startswith("access-matrix") and MATRIX_POINTERS.fullmatch(pointer), source
+            seen_matrix += 1
+            for k, p in enumerate(pointer.split(", ")):
                 assert _resolve(document, p) == shown["cells"][k], source
         else:
+            assert pointer_form.match(pointer), source
             value = _resolve(document, pointer)
             if note and note.startswith("dependencies omitted"):
                 value = {k: v for k, v in value.items() if k != "dependencies"}
             assert value == shown, source
         checked += 1
+    assert seen_matrix == len(matrix_controls)
     assert derived == 2
     assert checked >= 90

@@ -131,12 +131,16 @@ def test_project_command_parses_with_the_real_parser(heading, shape, tmp_path):
     inputs = pairs(full, names)
     if shape == "two-inputs-and-openapi":
         inputs = [(path, schema if path.name == "stack.json" else None) for path, schema in inputs]
-    assert len(inputs) == (len(names) if names else len(inputs))
+    # Derived from the directory listing, not from `pairs`, so "every input" is not compared with itself.
+    side_files = {"openapi.json", "openapi.yaml", "summaries.json"}
+    expected_inputs = len(names) if names else len([p for p in full.iterdir() if p.name not in side_files])
+    assert len(inputs) == expected_inputs
     out = tmp_path / "run-report.html"
     summaries = tmp_path / "summaries.json"
     summaries.write_text((full / "summaries.json").read_text(encoding="utf-8"), encoding="utf-8")
     openapi = full / "openapi.json" if with_openapi else None
     argv = expand(skill_command(heading), inputs, openapi, summaries, out)
+    assert argv.count("--input") == expected_inputs
     assert cli.main(argv) == 0
     if heading == "## Render":
         assert out.exists()
@@ -173,9 +177,9 @@ WRAPPED = [
 def test_skill_prose_lines_fit_their_wrap_width(name, width):
     lines = (REPO / name).read_text(encoding="utf-8").splitlines()
     start = lines.index("---", 1) + 1
-    stop = next((i for i, line in enumerate(lines) if line.startswith("## What the plan says")), len(lines))
-    if not name.endswith("chaos-plan/SKILL.md"):
-        stop = len(lines)
+    stop = len(lines)
+    if name.endswith("chaos-plan/SKILL.md"):
+        stop = next((i for i, line in enumerate(lines) if line.startswith("## What the plan says")), len(lines))
     too_long = []
     for number in range(start, stop):
         line = lines[number]

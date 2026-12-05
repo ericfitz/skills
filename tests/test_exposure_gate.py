@@ -1,5 +1,6 @@
 # tests/test_exposure_gate.py
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -365,10 +366,16 @@ def test_every_repo_gate_journey_carries_one_non_code_distractor():
     gate = json.loads((root / "tests" / "fixtures" / "exposure" / "gate_skills.json").read_text(encoding="utf-8"))
     for journey in gate["journeys"]:
         file = journey["expect_node"]["file"]
-        others = [e for e in journey["evidence"] if e.rsplit(":", 1)[0] != file]
+        parsed = []
+        for entry in journey["evidence"]:
+            match = re.fullmatch(r"(.+):(\d+)", entry)
+            assert match, f"{journey['id']}: evidence {entry!r} is not path:line"
+            parsed.append((match.group(1), match.group(2)))
+        others = [(path, line) for path, line in parsed if path != file]
         assert len(others) == 1, journey["id"]
-        path = others[0].rsplit(":", 1)[0]
-        assert path.endswith(".md") and (root / path).is_file(), journey["id"]
+        # The distractor is the literal README.md:88 pinned in tests/exposure_gate.py, a Markdown file that exists.
+        assert others[0] == ("README.md", "88"), (journey["id"], others[0])
+        assert (root / others[0][0]).is_file(), journey["id"]
 
 
 def test_measure_never_records_the_checkout_name(repo, tmp_path):

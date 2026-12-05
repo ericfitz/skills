@@ -24,6 +24,15 @@ def _no_traceback_variable(monkeypatch):
     monkeypatch.delenv("RUN_REPORT_TRACEBACK", raising=False)
 
 
+def _last_error(text):
+    """The last non-empty stderr line must be a JSON object with an "error" key; return that object."""
+    lines = [line for line in text.splitlines() if line.strip()]
+    assert lines, "stderr is empty"
+    parsed = json.loads(lines[-1])
+    assert isinstance(parsed, dict) and "error" in parsed, lines[-1]
+    return parsed
+
+
 def _render_unvalidated(tmp_path, name, edit, names=None):
     """Render with no schema handed in, after `edit(data)` mutates the parsed JSON of file `name`."""
     copy_full(tmp_path, names)
@@ -107,16 +116,17 @@ def test_traceback_is_printed_only_when_asked(tmp_path, monkeypatch, capsys, val
 def test_traceback_also_covers_expected_input_errors(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("RUN_REPORT_TRACEBACK", "1")
     assert cli.main(["--input", str(tmp_path / "x.json"), "--out", str(tmp_path / "r.html")]) == 2
-    err = capsys.readouterr().err.strip().splitlines()
+    text = capsys.readouterr().err
+    err = text.strip().splitlines()
     assert "Traceback" in "\n".join(err[:-1])
-    assert "error" in json.loads(err[-1])
+    assert _last_error(text)["error"]
 
 
 @pytest.mark.parametrize("flag", ["--inp", "--ou", "--sum", "--check", "--op"])
 def test_abbreviated_flags_exit_2(tmp_path, flag, capsys):
     copy_full(tmp_path / "in", ["stack.json"])
     assert cli.main([flag, str(tmp_path / "in" / "stack.json"), "--out", str(tmp_path / "r.html")]) == 2
-    assert "error" in json.loads(capsys.readouterr().err.strip().splitlines()[-1])
+    _last_error(capsys.readouterr().err)
     assert not (tmp_path / "r.html").exists()
 
 

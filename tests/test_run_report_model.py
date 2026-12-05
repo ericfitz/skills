@@ -160,8 +160,12 @@ def test_step_workflow_references_are_checked(tmp_path):
     assert built.coverage.unknown_steps == (("health-probe", "probe", "getHealthz"),)
 
 
+def _first_exposed_index(data):
+    return next(i for i, s in enumerate(data["scenarios"]) if s.get("exposed_journeys"))
+
+
 def _first_exposed(data):
-    k = next(i for i, s in enumerate(data["scenarios"]) if s.get("exposed_journeys"))
+    k = _first_exposed_index(data)
     data["scenarios"][k]["exposed_journeys"][0]["journey_id"] = "J77"
     return k
 
@@ -170,7 +174,7 @@ def _chaos_exposed_line():
     import json
 
     data = json.loads((FULL / "chaos-plan.json").read_text())
-    k = next(i for i, s in enumerate(data["scenarios"]) if s.get("exposed_journeys"))
+    k = _first_exposed_index(data)
     return f"chaos-plan.json:$.scenarios[{k}].exposed_journeys[0].journey_id: unresolved journey identifier 'J77'"
 
 

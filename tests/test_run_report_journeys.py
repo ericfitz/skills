@@ -5,6 +5,8 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "report" / "scripts"))
@@ -31,14 +33,14 @@ JSON_NAMES = [
 ]
 
 
-def render_edited(tmp_path, edit, names=JSON_NAMES, summaries=None):
+def render_edited(tmp_path, edit, names=JSON_NAMES, summaries=None, validate=True):
     """Render fixtures after `edit(files)` changes the parsed JSON of the copied files in place."""
     copy_full(tmp_path, names)
     files = {n: json.loads((tmp_path / n).read_text()) for n in names if n.endswith(".json")}
     edit(files)
     for name, data in files.items():
         (tmp_path / name).write_text(json.dumps(data), encoding="utf-8")
-    bundle = load_bundle([InputSpec(p, s) for p, s in pairs(tmp_path, names)], None)
+    bundle = load_bundle([InputSpec(p, s if validate else None) for p, s in pairs(tmp_path, names)], None)
     model = build_model(bundle)
     return render_report(model, load_summaries(summaries, model))
 
@@ -94,11 +96,27 @@ def test_route_map_stations_and_tracks(tmp_path):
     ]
     for a in links:
         assert len(a.all("title")) == 1
-        assert {t.classes.pop() for t in a.all("text")} == {"id", "name"}
+        assert {next(iter(t.classes)) for t in a.all("text")} == {"id", "name"}
     tracks = [p for p in svg.all("path") if "track" in p.classes]
     assert len(tracks) == 2
     assert [t.classes & {"c0", "c1"} for t in tracks] == [{"c0"}, {"c1"}]
     assert not [t for t in tracks if "back" in t.classes]
+
+
+@pytest.mark.parametrize("bad_name", [7, None, ["x"]])
+def test_station_with_a_non_string_name_is_labeled_by_its_id(tmp_path, bad_name):
+    def edit(files):
+        next(c for c in files["journeys.json"]["candidates"] if c["id"] == "J2")["name"] = bad_name
+
+    svg = section(render_edited(tmp_path, edit, validate=False), "Journeys").all("svg")[0]
+    station = next(a for a in svg.all("a") if a.attrs.get("href") == "#journey-J2")
+    assert station.attrs["aria-label"] == "J2"
+    assert [t.text for t in station.all("title")] == ["J2"]
+    assert [t.text for t in station.all("text")] == ["J2"] and not [
+        t for t in station.all("text") if "name" in t.classes
+    ]
+    other = next(a for a in svg.all("a") if a.attrs.get("href") == "#journey-J1")
+    assert [t for t in other.all("text") if "name" in t.classes]
 
 
 def test_cycle_closing_tracks_are_dashed_and_bowed(tmp_path):

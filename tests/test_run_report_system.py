@@ -322,8 +322,13 @@ def test_arazzo_table_flags_duplicate_ids_and_unnamed_operations(tmp_path):
     section = page.section("Arazzo workflows")
     flagged = [r for r in rows_of(section) if "duplicate id" in r.text]
     assert len(flagged) == 1 and "id" not in flagged[0].attrs
-    tail = section.text.split("Steps naming an operation the spec lacks", 1)[1]
-    assert "names no operation" in tail and "bare" in tail and "sub" not in tail
+    heading = next(i for i, x in enumerate(section.all()) if x.tag == "h3" and "Steps naming an operation" in x.text)
+    after = section.all()[heading:]
+    items = next(x for x in after if x.tag == "ul").all("li")
+    assert items, "the unknown-steps list is empty"
+    steps = [code.text for li in items for code in li.all("code")]
+    assert "bare" in steps and "sub" not in steps
+    assert any("names no operation" in li.text for li in items)
 
 
 def _graph_svg(html):
