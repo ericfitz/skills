@@ -25,6 +25,10 @@ Inputs are explicit. Never search a repository or a temp directory for them,
 never read the target's source, and never run discovery: this skill reads
 only the files it was handed. `--schema` belongs to the nearest preceding
 `--input`. A file without a schema is rendered and marked "not validated".
+Every `--schema` path must be a readable JSON schema even when it cannot be
+applied. A schema handed for an Arazzo file or an unrecognized input is not
+applied, and the report lists it under "Source notes". An unreadable schema is
+exit 2.
 
 Kinds are recognized by file name:
 
@@ -35,7 +39,7 @@ Kinds are recognized by file name:
 | `personas.json` | personas |
 | `access-matrix.json` | access matrix |
 | `journeys.json` | journeys |
-| `journeys.md` | journeys document (last fenced `json` block) |
+| `journeys.md`, or any other `.md` whose last fenced `json` block is a journeys contract | journeys document (last fenced `json` block) |
 | `topology.json` | topology |
 | `synthesis.json`, `synthesis.exposure.json` | dependency synthesis |
 | `exposure.json` | exposure |
@@ -63,8 +67,15 @@ on Claude Code through the subagent model override, GPT Luna, Gemini
 Hydrogen). Hand it the input paths,
 `${CLAUDE_PLUGIN_ROOT}/references/contracts/summaries.schema.json`, the example
 at `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/summaries.example.json`
-and this cite table. It writes `summaries.json` beside the report output, reads
-only those files, and replies with the path.
+and this cite table. It writes `summaries.json` beside the report output and
+nothing else, reads only those files, and replies with the path. Per-journey
+entries are for kept journeys; an entry for a trimmed journey is replaced like
+an unresolved cite. A re-run in the same session overwrites the
+`summaries.json` it wrote. If a `summaries.json` that this session did not write
+already sits beside the output, never open or overwrite it (this skill reads
+only the files it was handed): have the subagent write
+`<report file stem>.summaries.json` instead, which is this report's own file and
+may be overwritten, and say so in the reply.
 
 | Cite prefix | Resolves to |
 |---|---|
@@ -85,16 +96,24 @@ Validate the summaries before rendering:
 
     uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/project_report.py" --input <file> [--schema <schema>]... [--openapi <file>] --summaries <summaries.json> --check-summaries
 
-Exit 1 prints the errors: dispatch once more, handing over the errors. If it
-fails again, render without `--summaries` and say so in the reply. Unresolved
-cites need no action: the renderer replaces them and lists each one.
+- Exit 0: go on to Render.
+- Exit 1 (the summaries file is missing, unreadable, not JSON or
+  schema-invalid; the errors are printed): dispatch once more, handing over the
+  errors. If it fails again, render without `--summaries` and say so in the
+  reply.
+- Exit 2 (a flag, an input, a schema or the OpenAPI file is wrong, not the
+  summaries): report the error and stop, because Render would fail the same way.
+
+Unresolved cites need no action: the renderer replaces them and lists each one.
 
 ## Render
 
-    uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/project_report.py" --input <file> [--schema <schema>]... [--openapi <file>] [--summaries <summaries.json>] --out <file.html> [--title <text>] --open
+    uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/project_report.py" --input <file> [--schema <schema>]... [--openapi <file>] [--summaries <summaries.json>] --out <file.html> [--title <text>] [--open]
 
 Pass `--open` unless the caller gave `--no-open`. Exit 2 means nothing was
-written: report the error and do not relocate the output.
+written: report the error and do not relocate the output. When the error starts
+with `unexpected`, run the same command again with `RUN_REPORT_TRACEBACK=1` to
+get the traceback on stderr.
 
 ## Reply
 

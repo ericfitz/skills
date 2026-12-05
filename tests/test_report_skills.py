@@ -92,25 +92,101 @@ def skill_command(heading):
     return next(line.strip() for line in body.splitlines() if "project_report.py" in line)
 
 
+GROUP = "--input <file> [--schema <schema>]..."
+
+
+def expand(command, inputs, openapi, summaries, out):
+    """Fill the skill's command line: one --input group per input, and every optional part resolved."""
+    assert GROUP in command, command
+    filled = " ".join(
+        f"--input {shlex.quote(str(path))}" + (f" --schema {shlex.quote(str(schema))}" if schema else "")
+        for path, schema in inputs
+    )
+    command = command.replace(GROUP, filled)
+    command = command.replace("[--openapi <file>]", f"--openapi {shlex.quote(str(openapi))}" if openapi else "")
+    command = command.replace("[--summaries <summaries.json>]", "--summaries <summaries.json>")
+    command = command.replace("<summaries.json>", shlex.quote(str(summaries)))
+    command = command.replace("<file.html>", shlex.quote(str(out)))
+    command = command.replace("[--title <text>]", "--title Example").replace("[--open]", "")
+    tokens = shlex.split(command)
+    assert tokens[:4] == ["uv", "run", "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/project_report.py"]
+    argv = tokens[4:]
+    assert not any("<" in token or "[" in token for token in argv), argv
+    assert "--open" not in argv, "the Render command must write [--open] in brackets"
+    return argv
+
+
+SHAPES = {
+    "one-input-with-schema": (["stack.json"], False),
+    "two-inputs-and-openapi": (["stack.json", "shop.arazzo.yaml"], True),
+    "every-input-and-openapi": (None, True),
+}
+
+
+@pytest.mark.parametrize("shape", SHAPES)
 @pytest.mark.parametrize("heading", ["## Check", "## Render"])
-def test_project_command_parses_with_the_real_parser(heading, tmp_path):
+def test_project_command_parses_with_the_real_parser(heading, shape, tmp_path):
+    names, with_openapi = SHAPES[shape]
     full = copy_full(tmp_path / "in")
-    ((stack, schema),) = pairs(full, ["stack.json"])
+    inputs = pairs(full, names)
+    if shape == "two-inputs-and-openapi":
+        inputs = [(path, schema if path.name == "stack.json" else None) for path, schema in inputs]
+    assert len(inputs) == (len(names) if names else len(inputs))
     out = tmp_path / "run-report.html"
     summaries = tmp_path / "summaries.json"
     summaries.write_text((full / "summaries.json").read_text(encoding="utf-8"), encoding="utf-8")
-    command = skill_command(heading)
-    # Bracketed parts are optional: drop them, then supply the schema and summaries by hand.
-    required = re.sub(r"\[[^\]]*\]\.*", "", command)
-    values = {"<file>": str(stack), "<file.html>": str(out), "<summaries.json>": str(summaries)}
-    tokens = [values.get(tok, tok) for tok in shlex.split(required)]
-    assert tokens[:4] == ["uv", "run", "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/project_report.py"]
-    argv = [tok for tok in tokens[4:] if tok != "--open"]
-    argv += ["--schema", str(schema), "--summaries", str(summaries)]
-    if "--check-summaries" not in argv:
-        argv += ["--out", str(out)] if "--out" not in argv else []
-    assert not any(tok.startswith("<") for tok in argv), argv
+    openapi = full / "openapi.json" if with_openapi else None
+    argv = expand(skill_command(heading), inputs, openapi, summaries, out)
     assert cli.main(argv) == 0
+    if heading == "## Render":
+        assert out.exists()
+
+
+def test_project_skill_states_exit_codes_and_summaries_rules():
+    text = flat(PROJECT)
+    inputs = text.split("## Inputs", 1)[1].split("## Output location", 1)[0]
+    summaries = text.split("## Summaries", 1)[1].split("## Check", 1)[0]
+    check = text.split("## Check", 1)[1].split("## Render", 1)[0]
+    render = text.split("## Render", 1)[1].split("## Reply", 1)[0]
+    assert "Source notes" in inputs
+    for needle in ("nothing else", "overwrites", ".summaries.json"):
+        assert needle in summaries, needle
+    assert "Exit 1" in check and "Exit 2" in check
+    assert "[--open]" in render and "RUN_REPORT_TRACEBACK" in render
+
+
+def test_readme_does_not_say_schema_paths_are_saved():
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    section = readme.split("### report", 1)[1].split("\n### ", 1)[0]
+    assert "and their schema paths" not in section
+    assert "schema path each skill reported" in section
+
+
+WRAPPED = [
+    ("report/skills/profile/SKILL.md", 80),
+    ("test-integration/skills/integration-test-plan/SKILL.md", 92),
+    ("test-integration/skills/chaos-plan/SKILL.md", 120),
+]
+
+
+@pytest.mark.parametrize("name,width", WRAPPED)
+def test_skill_prose_lines_fit_their_wrap_width(name, width):
+    lines = (REPO / name).read_text(encoding="utf-8").splitlines()
+    start = lines.index("---", 1) + 1
+    stop = next((i for i, line in enumerate(lines) if line.startswith("## What the plan says")), len(lines))
+    if not name.endswith("chaos-plan/SKILL.md"):
+        stop = len(lines)
+    too_long = []
+    for number in range(start, stop):
+        line = lines[number]
+        stripped = line.strip()
+        if line.startswith("|"):
+            continue
+        if line.startswith("    ") and (stripped.startswith("uv run") or stripped.startswith("/")):
+            continue
+        if len(line) > width:
+            too_long.append(f"{name}:{number + 1} ({len(line)})")
+    assert not too_long, too_long
 
 
 def test_profile_preflights_discover_and_hands_schema_paths():

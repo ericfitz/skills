@@ -37,8 +37,9 @@ documentation phase's batch readers and the Phase 3 subagents cannot ask anythin
 
 ## Phase 1 — Stack gate
 
-Invoke `discover:stack` for the target path, and ask it for its schema path. Every other phase depends on knowing the
-ecosystem, and its contract carries the repo inventory that all later phases use.
+Invoke `discover:stack` for the target path, and ask it for its schema path. Every other
+phase depends on knowing the ecosystem, and its contract carries the repo inventory that all
+later phases use.
 
 If its `confidence` is `low`, say so before continuing — everything downstream inherits
 that uncertainty.
@@ -48,10 +49,11 @@ outside the repository, and hand it to every discovery phase below as its run di
 
 ## Phase 2 — Documentation gate
 
-Invoke `discover:docs` here, in the main session, handing it the `stack` contract, the
-run dir, and any external pointers the user gave in Phase 0, and ask it for its schema path. It runs in the main session
-because it dispatches its own batch readers, which a subagent cannot do. It returns the
-path of the saved `docs` contract and a summary rather than the contract itself.
+Invoke `discover:docs` here, in the main session, handing it the `stack` contract, the run
+dir, and any external pointers the user gave in Phase 0, and ask it for its schema path. It
+runs in the main session because it dispatches its own batch readers, which a subagent
+cannot do. It returns the path of the saved `docs` contract and a summary rather than the
+contract itself.
 
 This is a gate rather than a parallel peer because all five phases below read from it,
 and one shared reading of the documentary record beats five private ones. It is the
@@ -114,12 +116,12 @@ not five separate interrogations:
 1. **Personas**, human and automation, with evidence. Approve, edit, remove, add.
    Removing a persona means reassigning or removing its journeys. A persona added here
    carries `"evidence": []` and `"user_supplied": true`.
-2. **Kept journeys grouped by cluster**, with evidence and dependency edges, followed by
-   the **trimmed journeys** with their reasons and an offer to restore any of them.
-   Approve, edit, remove, add, restore. A restored journey is written with
-   `status: "kept"` and no `trim_reason` (remove the field or set it to null). Confirm the `depends_on` edges explicitly: users
-   usually know the prerequisite relationships faster than they can be inferred, and
-   those edges drive precondition design. A journey added here carries
+2. **Kept journeys grouped by cluster**, with evidence and dependency edges, followed by the
+   **trimmed journeys** with their reasons and an offer to restore any of them. Approve,
+   edit, remove, add, restore. A restored journey is written with `status: "kept"` and no
+   `trim_reason` (remove the field or set it to null). Confirm the `depends_on` edges
+   explicitly: users usually know the prerequisite relationships faster than they can be
+   inferred, and those edges drive precondition design. A journey added here carries
    `"evidence": []` and `"user_supplied": true`.
 3. **Unmapped requirements** from Phase 4, ordered by `modality` (must first) then
    `authority`. Approve, drop, or attach to a journey.
@@ -245,12 +247,13 @@ Work through these nine steps in order, presenting each and checking before movi
    handing it the run directory and these files, each with its producer's schema path:
    `<run_dir>/stack.json`, `<run_dir>/docs.json`, `<run_dir>/personas.json`,
    `<run_dir>/journeys.json` and `<run_dir>/topology.json`, each with the schema path its
-   discover skill reported in Phases 1 to 3 (a file whose schema path was not reported is handed
-   without one); `<run_dir>/scenarios.json` with
+   discover skill reported in Phases 1 to 3 (a file whose schema path was not reported is
+   handed without one); `<run_dir>/scenarios.json` with
    `${CLAUDE_PLUGIN_ROOT}/references/contracts/scenario.schema.json`; and the target
    repository's `docs/journeys.md` with the journeys schema path when held. Report the saved
    report path. When `report:project` is not an available skill, say:
-   "The run report was skipped: the `report` plugin is not installed." and end as this skill does without it.
+   "The run report was skipped: the `report` plugin is not installed." and end as this
+   skill does without it.
 
 ## Rules
 
