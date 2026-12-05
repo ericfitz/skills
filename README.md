@@ -181,8 +181,8 @@ plan reports the conflict and both readings. Output conforms to
 - **api-workflows** — Shortcut: `/api-workflows` (Claude Code, when no other command has that name) or `/test-api-workflows:api-workflows`; Codex: namespaced form only. Runs `init` when no OpenAPI spec is recorded, then `arazzo`.
 - **arazzo** — Turn the confirmed customer-journeys doc into an Arazzo 1.0 workflow spec, mapping each journey's steps onto real operations in the OpenAPI spec. When the `report` plugin is installed it ends by handing the result to `report:project`.
 
-Prose-driven with human gates; validators are used when installed. `arazzo` reads
-the `docs/journeys.md` written by `/test-integration:integration-test-plan`.
+Prose-driven with human gates; validators are used when installed. `arazzo` reads the `docs/journeys.md` written by
+`/test-integration:integration-test-plan`.
 
 ### report — unified run report
 

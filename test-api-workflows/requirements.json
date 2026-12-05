@@ -45,7 +45,7 @@
     {
       "name": "spectral",
       "required": false,
-      "why": "fallback OpenAPI linter",
+      "why": "fallback linter; has no default ruleset, so lint it with --ruleset extending spectral:arazzo for Arazzo documents (it does not check that an operationId exists)",
       "probe": ["spectral", "--version"],
       "install": {
         "macos": "npm i -g @stoplight/spectral-cli",

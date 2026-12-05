@@ -503,6 +503,15 @@ def test_failed_run_removes_the_previous_out_file(tmp_path):
     assert not out.exists()
 
 
+def test_out_that_exists_with_a_missing_report_is_a_cannot_read_report_error(tmp_path):
+    out = tmp_path / "detail.json"
+    out.write_text("previous", encoding="utf-8")
+    proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, "--report", tmp_path / "nope.json", "--out", out)
+    assert proc.returncode == 2
+    assert _error(proc).startswith(f"cannot read --report {tmp_path / 'nope.json'}")
+    assert out.read_text(encoding="utf-8") == "previous"
+
+
 def test_input_validation_failure_keeps_the_previous_out_file(tmp_path):
     out = tmp_path / "detail.json"
     out.write_text("previous", encoding="utf-8")
@@ -658,6 +667,30 @@ def test_vacuum_output_that_is_not_a_findings_array_is_exit_two(tmp_path):
     proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, env=env)
     assert proc.returncode == 2
     assert _error(proc).startswith("vacuum output: not JSON")
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["exit 0\n", "printf '['\n", 'echo "[]x"\n', 'echo "{}"\n'],
+    ids=["empty-stdout", "truncated-json", "trailing-garbage", "object-not-array"],
+)
+def test_vacuum_exiting_zero_with_unusable_stdout_is_exit_two(tmp_path, body):
+    env = _stub_vacuum(tmp_path, body)
+    proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, env=env)
+    assert proc.returncode == 2
+    assert _error(proc).startswith("vacuum output: ")
+
+
+def test_vacuum_timeout_is_exit_two_naming_the_timeout(tmp_path, monkeypatch, capsys):
+    # exec: the stub is the sleeper itself, so the kill on timeout leaves no orphan holding the pipes open.
+    env = _stub_vacuum(tmp_path, "exec /bin/sleep 30\n")
+    monkeypatch.setenv("PATH", env["PATH"])
+    monkeypatch.setattr(arazzo_lint, "VACUUM_TIMEOUT_SECONDS", 0.5)
+    code = arazzo_lint.main(["--arazzo", str(MIXED), "--openapi", str(OPENAPI)])
+    captured = capsys.readouterr()
+    assert code == 2 and captured.out == ""
+    error = json.loads(captured.err.strip())["error"]
+    assert error.startswith("vacuum failed to run: ") and "timed out" in error
 
 
 def test_missing_vacuum_is_exit_three(tmp_path):

@@ -94,64 +94,58 @@ drops entries. Nothing is emitted until they respond.
 
 ## Validation
 
-After emission, lint the document. Validation succeeds only with zero findings
-other than known auth-header noise. Severity does not matter: a warning or a
-hint counts.
+After emission, lint the document. Validation succeeds only with zero findings other than known auth-header noise.
+Severity does not matter: a warning or a hint counts.
 
 1. Run the lint script. It runs `vacuum` itself and checks its own inputs:
 
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/arazzo_lint.py --arazzo <arazzo_spec> --openapi <openapi_spec>
 
-   When the repo has its own Arazzo ruleset (for example a spectral or vacuum
-   ruleset file), run `vacuum lint --format json` with that ruleset yourself
-   and pass its JSON report with `--report`; the script then classifies that
-   report and does not run vacuum.
+   When the repo has its own Arazzo ruleset (for example a spectral or vacuum ruleset file), run
+   `vacuum lint --format json` with that ruleset yourself and pass its JSON report with `--report`; the script then
+   classifies that report and does not run vacuum.
 
    It prints one JSON summary and exits with one of:
 
    - **0**: no finding other than known noise. Report success.
-   - **1**: `other.count` findings remain. Report `other.by_rule` and the
-     listed findings (rule (`code`), severity, line, message). Only the first
-     `other.listed` findings appear (the cap is `MAX_LISTED`, 20): after
-     fixing them, run the script again, or add `--out FILE` to get all of
-     them (write it in the run's scratch or output directory, never beside
-     the Arazzo document or inside the target repo's source). Fix the ones that are
-     defects in the emitted document; a fix that
-     would change the approved mapping goes back to the user. Never report
-     success while `other.count` is above zero.
+   - **1**: `other.count` findings remain. Report `other.by_rule` and the listed findings (rule (`code`), severity,
+     line, message). Only the first `other.listed` findings appear (the cap is `MAX_LISTED`, 20): after fixing them, run
+     the script again, or add `--out FILE` to get all of them (write it in the run's scratch or output directory, never
+     beside the Arazzo document or inside the target repo's source). Fix the ones that are defects in the emitted
+     document; a fix that would change the approved mapping goes back to the user. Never report success while
+     `other.count` is above zero.
    - **3**: `vacuum` is not installed. Go to step 2.
-   - **2**: the script could not lint; its one `{"error": ...}` line says why.
-     Exit 2 is never success. If the line starts with `vacuum exited`, or
-     names `--arazzo`, the document is the likely cause: fix it and rerun
-     step 1. Otherwise report the error line and stop. Step 2 and step 3 do
-     not apply to exit 2.
+   - **2**: the script could not lint; its one `{"error": ...}` line says why. Exit 2 is never success. If the line
+     starts with `vacuum exited`, or names `--arazzo`, the document is the likely cause: fix it and rerun step 1.
+     Otherwise report the error line and stop. Step 2 and step 3 do not apply to exit 2.
 
-   On exit 0 or 1, report each `known_noise.groups[]` entry as one line, and
-   do not list those findings one by one:
+   On exit 0 or 1, report each `known_noise.groups[]` entry as one line, and do not list those findings one by one:
 
    > `<count>` `arazzo-parameter` findings are known noise: the `<header>`
    > header carries the `<scheme>` security scheme, which the OpenAPI spec
    > does not declare as a parameter.
 
-   Known noise is an `arazzo-parameter` finding on a header that carries a
-   security scheme of the step's target operation (see "Authentication" in
-   the authoring reference). The script decides; never reclassify a finding
-   by hand. Relay every `notes[]` entry.
+   Known noise is an `arazzo-parameter` finding on a header that carries a security scheme of the step's target
+   operation (see "Authentication" in the authoring reference). The script decides; never reclassify a finding by hand.
+   Relay every `notes[]` entry.
 
-   A credential header the user approved at the gate for a scheme the
-   reference does not map is never known noise. Leave it in the document,
-   report its findings as unclassified auth findings, and say that validation
-   did not succeed for that reason. Never strip an approved auth header to get
-   a clean lint.
+   A credential header the user approved at the gate for a scheme the reference does not map is never known noise. Leave
+   it in the document, report its findings as unclassified auth findings, and say that validation did not succeed for
+   that reason. Never strip an approved auth header to get a clean lint.
 
-2. Only on exit 3 (no vacuum), validate with `redocly` or `spectral` if one
-   is on PATH and report its findings as they are. Nothing is classified
-   there, so success needs zero findings.
+2. Only on exit 3 (no vacuum), validate with `redocly` or `spectral` if one is on PATH and report its findings as they
+   are. Nothing is classified there, so success needs zero findings. Judge by the findings printed, never by the exit
+   code alone.
 
-3. Otherwise run a structural self-check — every referenced `operationId`
-   resolves against the OpenAPI spec, every `dependsOn` names an emitted
-   workflow, every referenced step output exists — and state explicitly that
-   no external validator ran.
+   - `redocly lint <arazzo_spec>` uses its built-in Arazzo rules. It exits 1 on an error, such as an `operationId` no
+     source description defines, and exits 0 on a clean document.
+   - `spectral lint` has no default ruleset and exits 2 without one. Pass an Arazzo ruleset, for example a file
+     containing `extends: ["spectral:arazzo"]`, with `--ruleset`. Even then it exits 0 when it reports only a hint, and
+     the ruleset does not check that an `operationId` exists, so also run the structural self-check of step 3.
+
+3. Otherwise run a structural self-check — every referenced `operationId` resolves against the OpenAPI spec, every
+   `dependsOn` names an emitted workflow, every referenced step output exists — and state explicitly that no external
+   validator ran.
 
 ## Run report
 

@@ -313,6 +313,14 @@ def summarize(noise, other, arazzo_path, openapi_path, reason=None):
     }
 
 
+def _same_file(first, second):
+    """True when both paths exist and name one file; a missing path (say an unreadable --report) is not the same."""
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        return False
+
+
 def _write_detail(out, noise, other):
     out = Path(out)
     detail = {
@@ -345,7 +353,7 @@ def _run(argv):
         if not args.out.parent.is_dir():
             raise LintError(f"--out: directory {args.out.parent} does not exist")
         for flag, path in (("--arazzo", args.arazzo), ("--openapi", args.openapi), ("--report", args.report)):
-            if path is not None and args.out.exists() and os.path.samefile(args.out, path):
+            if path is not None and _same_file(args.out, path):
                 raise LintError(f"--out {args.out} is the {flag} input file; choose a different path")
     if args.report is not None:
         try:
