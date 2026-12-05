@@ -20,7 +20,7 @@ from run_report_fixtures import FULL, SCHEMAS, SUMMARIES, Document, copy_full, p
 from runreport import render as render_module
 from runreport.model import anchor
 
-PINNED_FULL_SHA256 = "f2379db1048cd58058261c3f0edf54c055e4ff27c2e509add1e2e34c86ad0b2e"
+PINNED_FULL_SHA256 = "20d66f0794b02fe1964485a4dd4a75bf5dd41e78e034a4dbe9e1264002a6377c"
 
 DISCOVERY_ONLY = ["stack.json", "docs.json", "personas.json", "journeys.json", "access-matrix.json", "topology.json"]
 SECTION_IDS = [

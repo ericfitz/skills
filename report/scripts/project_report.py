@@ -42,7 +42,7 @@ class _AddSchema(argparse.Action):
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = _Usage(description=__doc__)
+    parser = _Usage(description=__doc__, allow_abbrev=False)
     parser.set_defaults(specs=[])
     parser.add_argument("--input", action=_AddInput, metavar="FILE", help="a run output; repeatable")
     parser.add_argument("--schema", action=_AddSchema, metavar="FILE", help="schema for the preceding --input")
@@ -110,6 +110,8 @@ def _run(argv: list[str] | None) -> int:
         write_report(output, html, guarded)
     except (OSError, ValueError, RuntimeError) as exc:
         return _fail(str(exc))
+    except Exception as exc:  # last resort: never a traceback, always one JSON error and exit 2
+        return _fail(f"unexpected {type(exc).__name__}: {exc}")
     print(f"Report saved: {output}")
     if not args.open:
         print("Browser: not requested")

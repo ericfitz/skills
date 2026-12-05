@@ -454,7 +454,7 @@ def _diagnostics(bundle: Bundle) -> list[str]:
         for index, candidate in enumerate(candidates if isinstance(candidates, list) else []):
             deps = candidate.get("depends_on", []) if isinstance(candidate, dict) else []
             for ref_index, dependency in enumerate(deps if isinstance(deps, list) else []):
-                if dependency not in ids:
+                if not isinstance(dependency, str) or dependency not in ids:
                     diagnostics.append(
                         f"{jname}:$.candidates[{index}].depends_on[{ref_index}]: "
                         f"unresolved journey identifier {dependency!r}"

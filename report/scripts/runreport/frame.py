@@ -25,9 +25,12 @@ def figures(ctx: Context) -> list[tuple[str, str]]:
         operations = f"{len(model.coverage.covered)}/{model.coverage.total}"
     else:
         operations = "spec not supplied"
-    categories = (synthesis.get("inventory") or {}).get("categories") if synthesis is not None else None
+    inventory = synthesis.get("inventory") if synthesis is not None else None
+    categories = inventory.get("categories") if isinstance(inventory, dict) else None
     dependencies = sum(
-        _count(body.get("dependencies")) for body in (categories or {}).values() if isinstance(body, dict)
+        _count(body.get("dependencies"))
+        for body in (categories if isinstance(categories, dict) else {}).values()
+        if isinstance(body, dict)
     )
     return [
         ("Journeys", str(len(model.kept)) if journeys is not None else NOT_RUN),
@@ -63,15 +66,24 @@ def _list(items: list[str]) -> str:
     return '<ul class="tight">' + "".join(f"<li>{item}</li>" for item in items) + "</ul>"
 
 
+def _whole_document(ctx: Context, loaded) -> str:
+    """The full parsed contract, closed by default. The OpenAPI spec is never embedded."""
+    if loaded.kind == "openapi":
+        return "not embedded"
+    return ctx.raw.control(loaded.data, loaded.name, "")
+
+
 def _inputs_table(ctx: Context) -> str:
     rows = "".join(
         f"<tr><td><code>{e(loaded.name)}</code></td><td>{e(loaded.kind)}</td>"
         f"<td><code>{e(loaded.sha256)}</code></td>"
-        f"<td>{'validated' if loaded.validated else 'not validated'}</td></tr>"
+        f"<td>{'validated' if loaded.validated else 'not validated'}</td>"
+        f"<td>{_whole_document(ctx, loaded)}</td></tr>"
         for loaded in ctx.model.bundle.inputs.values()
     )
     return (
-        '<div class="scroll"><table><thead><tr><th>File</th><th>Kind</th><th>SHA-256</th><th>Schema</th></tr></thead>'
+        '<div class="scroll"><table><thead><tr><th>File</th><th>Kind</th><th>SHA-256</th><th>Schema</th>'
+        "<th>Raw data</th></tr></thead>"
         f"<tbody>{rows}</tbody></table></div>"
     )
 

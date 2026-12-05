@@ -218,7 +218,8 @@ def _dangling(model: Model) -> list[str]:
                 f"$.doc_code_conflicts[{i}].requirement_id",
             )
         for i, gap in _dicts(scenarios.get("coverage_gaps")):
-            kind = {"journey": "journey", "requirement": "requirement"}.get(gap.get("axis"))  # type: ignore[arg-type]
+            axis = gap.get("axis")
+            kind = {"journey": "journey", "requirement": "requirement"}.get(axis) if isinstance(axis, str) else None
             if kind is not None:
                 check(
                     kind,

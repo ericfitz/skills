@@ -206,9 +206,20 @@ def test_unknown_finding_kind_is_other(tmp_path):
     assert "finding-other" in {c for a in body.all("article") for c in a.classes}
 
 
-def test_no_gaps_recorded(tmp_path):
+def test_gaps_say_not_run_when_nothing_that_records_a_gap_was_supplied(tmp_path):
     body = section(render(tmp_path, names=["stack.json"]), "Gaps and disagreements")
-    assert "No gaps were recorded" in body.text
+    assert "No gaps were recorded" not in body.text
+    for name in ("scenarios.json", "access-matrix.json", "summaries.json"):
+        assert "Not run" in body.text and name in body.text
+
+
+def test_no_gaps_recorded_when_a_recording_input_was_supplied(tmp_path):
+    def edit(files):
+        files["scenarios.json"]["doc_code_conflicts"] = []
+
+    html = render_edited(tmp_path, edit, names=["journeys.json", "scenarios.json", "docs.json"])
+    body = section(html, "Gaps and disagreements")
+    assert "No gaps were recorded" in body.text and "Not run" not in body.text
 
 
 def test_sections_say_not_run_without_inputs(tmp_path):

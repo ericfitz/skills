@@ -221,3 +221,20 @@ def test_prose_default_is_absent():
 def test_inline_assets_carry_no_network_reference(name):
     text = STYLE if name == "style" else SCRIPT
     assert "http" not in text and "@import" not in text and "url(" not in text
+
+
+def test_open_drawer_pins_a_visible_close_control_inside_itself():
+    wide = STYLE[STYLE.index("@media(min-width:900px){details.raw[open]") :]
+    wide = wide[: wide.index("footer{")]
+    assert "details.raw[open]>summary{position:fixed" in wide
+    assert 'details.raw[open]>summary::after{content:"Close"' in wide
+    # The pinned summary stays focusable: it is never hidden or taken out of the tab order.
+    summary_rule = wide[wide.index("details.raw[open]>summary{") :].split("}")[0]
+    assert "display:none" not in summary_rule and "visibility:hidden" not in summary_rule
+    # The control sits over the drawer's own column, so it cannot be covered by it.
+    assert "width:min(560px,45vw)" in summary_rule and "right:0" in summary_rule
+
+
+def test_drawer_close_control_is_the_summary_element(tmp_path):
+    html = RawData().control({"id": "J1"}, "journeys.json", "/candidates/0")
+    assert html.index("<summary>") < html.index('class="raw-body"')

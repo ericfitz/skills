@@ -68,6 +68,20 @@ def gaps_section(ctx: Context) -> str:
     conflicts = _conflicts(ctx)
     parts = [ctx.summary("gaps", f"{len(findings)} findings and {len(conflicts)} recorded disagreements.")]
     if not findings and not conflicts:
+        bundle = ctx.model.bundle
+        missing = [
+            label
+            for label, supplied in (
+                ("scenarios.json", "scenarios" in bundle.inputs),
+                ("access-matrix.json", "access-matrix" in bundle.inputs),
+                ("summaries.json", ctx.prose.status == "used"),
+            )
+            if not supplied
+        ]
+        if len(missing) == 3:
+            return (
+                parts[0] + f"<p>Not run: {e(', '.join(missing))} were not supplied, so no gaps could be recorded.</p>"
+            )
         return parts[0] + "<p>No gaps were recorded.</p>"
     if findings:
         parts.append(f"<h3>Findings</h3>{''.join(findings)}")

@@ -45,7 +45,7 @@ def test_schema_pairs_with_the_preceding_input(full, tmp_path):
     argv = ["--input", str(full / "stack.json"), "--schema", str(pairs(full, ["stack.json"])[0][1])]
     argv += ["--input", str(full / "docs.json"), "--out", str(out)]
     assert cli.main(argv) == 0
-    rows = {r.all("td")[0].text: r.all("td")[-1].text for r in Document(out.read_text()).root.all("tr") if r.all("td")}
+    rows = {r.all("td")[0].text: r.all("td")[3].text for r in Document(out.read_text()).root.all("tr") if r.all("td")}
     states = {v for k, v in rows.items() if "stack" in k}, {v for k, v in rows.items() if "docs" in k}
     assert states == ({"validated"}, {"not validated"})
 
