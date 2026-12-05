@@ -65,7 +65,6 @@ def _matrix(ctx: Context) -> tuple[str, bool]:
     matrix = bundle.data("access-matrix")
     if not isinstance(matrix, dict):
         return "<p>Not run: access-matrix.json was not supplied, so no access matrix is shown.</p>", False
-    bundle = ctx.model.bundle
     cells = [(i, c) for i, c in enumerate(matrix.get("cells") or []) if isinstance(c, dict)]
     by_pair: dict[tuple[object, object], dict] = {}
     for _, cell in cells:
@@ -82,9 +81,8 @@ def _matrix(ctx: Context) -> tuple[str, bool]:
             x for _, c in mine for key in ("evidence", "doc_evidence") for x in c.get(key) or [] if isinstance(x, str)
         ]
         record = {"persona_id": pid, "cells": [c for _, c in mine], "evidence": evidence}
-        raw = ctx.raw.control(
-            record, bundle.inputs["access-matrix"].name, "/cells[" + ",".join(str(i) for i, _ in mine) + "]"
-        )
+        pointer = ", ".join(f"/cells/{i}" for i, _ in mine) or "/cells"
+        raw = ctx.raw.control(record, bundle.inputs["access-matrix"].name, pointer)
         who = ctx.link("persona", pid, label)
         body.append(f'<tr id="{e(matrix_id(pid))}"><th scope="row">{who}</th>{tds}<td>{raw}</td></tr>')
     stray = sorted({str(c.get("persona_id")) for _, c in cells if c.get("persona_id") not in rows})

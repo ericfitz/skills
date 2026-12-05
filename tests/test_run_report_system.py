@@ -74,8 +74,40 @@ def test_null_and_absent_fields_read_differently(tmp_path):
     body = Document(render_edited(tmp_path, edit)).section("Stack and topology")
     r1, r2 = (next(tr for tr in body.all("tr") if tr.attrs.get("id") == anchor("requirement", r)) for r in ("R1", "R2"))
     assert "not supplied" in r1.text and "none recorded" in r2.text
-    assert "null (recorded)" in r2.text and "null (recorded)" not in r1.text
+    assert "no value recorded" in r2.text and "no value recorded" not in r1.text
     assert "Runtimes: not supplied" in body.text
+
+
+def test_null_never_reads_as_json_in_the_page(tmp_path):
+    page = Document(render(tmp_path))
+    assert "null (recorded)" not in page.root.text
+    assert not [td for td in page.root.all("td") if td.text.strip() == "None"]
+    health = [tr for tr in page.root.all("tr") if "upstream_health" in tr.text]
+    assert health and any("no declaration found" in tr.text for tr in health)
+
+
+def test_anchored_rows_in_closed_details_can_be_revealed(tmp_path):
+    page = Document(render(tmp_path))
+
+    def drawers_above(target):
+        found, stack = [], [(page.root, [])]
+        while stack:
+            node, above = stack.pop()
+            if node is target:
+                found = above
+                break
+            for child in node.children:
+                if hasattr(child, "children"):
+                    stack.append((child, [*above, node] if node.tag == "details" else above))
+        return found
+
+    anchored = [e for e in page.root.all() if e.attrs.get("id", "").startswith("dependency-")]
+    wrapped = [drawers_above(e) for e in anchored]
+    assert any(wrapped)
+    for drawers in wrapped:
+        assert all("raw" not in d.classes and "open" not in d.attrs for d in drawers)
+    for raw in (d for d in page.root.all("details") if "raw" in d.classes):
+        assert not [e for e in raw.all() if "id" in e.attrs]
 
 
 def test_requirement_rows_are_anchored_inside_stack_section(tmp_path):

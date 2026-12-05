@@ -1,6 +1,7 @@
 """Personas and access, the journey route map and cards, and gaps and disagreements."""
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -346,7 +347,9 @@ def test_every_matrix_row_has_a_closed_raw_control_with_cell_evidence(tmp_path):
         row = page.by_id(f"matrix-{pid}")
         raws = [d for d in row.all("details") if "raw" in d.classes]
         assert len(raws) == 1 and "open" not in raws[0].attrs
-        assert "access-matrix.json" in raws[0].text and "/cells[" in raws[0].text
+        assert "access-matrix.json" in raws[0].text
+        src = next(p for p in raws[0].all("p") if "raw-src" in p.classes).text
+        assert re.fullmatch(r"access-matrix\.json · /cells/\d+(, /cells/\d+)*", src)
     assert "internal/authz/policy.go:34" in page.by_id("matrix-P1").text
     cells = page.by_id("matrix-P1").all("td")[:3]
     assert all("Raw data" not in td.text for td in cells)

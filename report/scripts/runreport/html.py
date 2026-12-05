@@ -39,15 +39,16 @@ def evidence_of(record: object) -> list[str]:
 class RawData:
     """The only place contract JSON, contract names, pointers and file:line evidence reach the page."""
 
-    def control(self, record: object, contract: str, pointer: str) -> str:
+    def control(self, record: object, contract: str, pointer: str, note: str | None = None) -> str:
         evidence = evidence_of(record)
         listing = (
             '<ul class="raw-evidence">' + "".join(f"<li>{e(item)}</li>" for item in evidence) + "</ul>"
             if evidence
             else ""
         )
+        source = " · ".join(e(part) for part in (contract, pointer, note) if part is not None)
         body = json.dumps(record, indent=2, ensure_ascii=False, default=str)
         return (
             '<details class="raw"><summary>Raw data</summary><div class="raw-body">'
-            f'<p class="raw-src">{e(contract)} · {e(pointer)}</p>{listing}<pre>{e(body)}</pre></div></details>'
+            f'<p class="raw-src">{source}</p>{listing}<pre>{e(body)}</pre></div></details>'
         )

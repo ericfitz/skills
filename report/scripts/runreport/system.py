@@ -25,12 +25,12 @@ def dicts(value: object) -> list[tuple[int, dict]]:
 
 
 def shown(record: dict, key: str) -> str:
-    """Absent, recorded null and empty read differently; the result is escaped."""
+    """Absent, null and empty read as "not supplied", "no value recorded" and "none recorded"; the result is escaped."""
     if key not in record:
         return "not supplied"
     value = record[key]
     if value is None:
-        return "null (recorded)"
+        return "no value recorded"
     if isinstance(value, list):
         return ", ".join(e(v) for v in value) if value else "none recorded"
     if isinstance(value, bool):
@@ -49,8 +49,8 @@ def row(cells: list[str], identifier: str | None = None) -> str:
     return f"<tr{ident}>{''.join(f'<td>{c}</td>' for c in cells)}</tr>"
 
 
-def raw_at(ctx: Context, kind: str, record: object, *pointer: object) -> str:
-    return ctx.raw.control(record, ctx.model.bundle.inputs[kind].name, _pointer(*pointer))
+def raw_at(ctx: Context, kind: str, record: object, *pointer: object, note: str | None = None) -> str:
+    return ctx.raw.control(record, ctx.model.bundle.inputs[kind].name, _pointer(*pointer), note)
 
 
 def not_run(what: str) -> str:
@@ -296,7 +296,13 @@ def dependencies_section(ctx: Context) -> str:
                 str(len(dicts(body.get("dependencies")))) if isinstance(body, dict) else "0",
                 shown(body, "status") if isinstance(body, dict) else "not supplied",
                 raw_at(
-                    ctx, kind, {k: v for k, v in body.items() if k != "dependencies"}, "inventory", "categories", name
+                    ctx,
+                    kind,
+                    {k: v for k, v in body.items() if k != "dependencies"},
+                    "inventory",
+                    "categories",
+                    name,
+                    note="dependencies omitted; each is listed in its own row",
                 )
                 if isinstance(body, dict)
                 else "",
@@ -425,7 +431,9 @@ def dependencies_section(ctx: Context) -> str:
         for j, cond in dicts(entry.get("conditions")):
             expectation = cond.get("expectation")
             if isinstance(expectation, dict):
-                expected = e(expectation.get("value", "not supplied"))
+                expected = shown(expectation, "value")
+            elif "expectation" in cond and expectation is None:
+                expected = "no declaration found"
             else:
                 expected = shown(cond, "expectation")
             subject = cond.get("subject_id")

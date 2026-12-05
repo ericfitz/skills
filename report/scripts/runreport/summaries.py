@@ -124,6 +124,9 @@ def load_summaries(path: Path | None, model: Model) -> Prose:
             if not model.exists(known, key):
                 prose.replaced.append(f"{group} {key}: unknown id {known}:{key}")
                 continue
+            if group == "journeys" and key in model.trimmed:
+                prose.replaced.append(f"journeys {key}: journey is trimmed; summaries are shown for kept journeys only")
+                continue
             accepted = accept(f"{group} {key}", entry, entry["text"])
             if accepted is not None:
                 target[key] = accepted

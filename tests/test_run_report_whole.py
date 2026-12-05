@@ -20,7 +20,7 @@ from run_report_fixtures import FULL, SCHEMAS, SUMMARIES, Document, copy_full, p
 from runreport import render as render_module
 from runreport.model import anchor
 
-PINNED_FULL_SHA256 = "89e500b1fba9d0b4b4c53f7e3b108d460d51aae43adb00d74bacd5e43c78df1b"
+PINNED_FULL_SHA256 = "ef5f18ef253c35919016f4083856faef57ea3b43720cc2c903b8f1fa52e49708"
 
 DISCOVERY_ONLY = ["stack.json", "docs.json", "personas.json", "journeys.json", "access-matrix.json", "topology.json"]
 SECTION_IDS = [
@@ -291,7 +291,11 @@ def test_malformed_unvalidated_input_degrades_one_section(tmp_path, monkeypatch)
     found = [e for e in page.root.all() if "render-failure" in e.classes]
     assert len(found) == 1 and "KeyError" in found[0].text
     assert found[0] in page.by_id("exposure").all()
-    assert page.by_id("journeys").all("details") and "exposure" in page.by_id("not-covered").text.lower()
+    assert page.by_id("journeys").all("details")
+    block = page.by_id("not-covered").all()
+    heading = next(i for i, x in enumerate(block) if x.tag == "h3" and x.text == "Sections that could not be rendered")
+    items = next(x for x in block[heading:] if x.tag == "ul")
+    assert [li.text for li in items.all("li")] == ["exposure"]
 
 
 def test_render_is_deterministic_and_pinned(tmp_path):
@@ -300,3 +304,55 @@ def test_render_is_deterministic_and_pinned(tmp_path):
     assert first == second
     digest = hashlib.sha256(first.encode("utf-8")).hexdigest()
     assert digest == PINNED_FULL_SHA256, digest
+
+
+def _contract(directory, name):
+    path = directory / name
+    text = path.read_text(encoding="utf-8")
+    if name.endswith(".json"):
+        return json.loads(text)
+    if name.endswith((".yaml", ".yml")):
+        return yaml.safe_load(text)
+    body = text.rsplit("```json\n", 1)[1]
+    return json.loads(body.split("\n```", 1)[0])
+
+
+def _resolve(document, pointer):
+    for token in pointer.split("/")[1:]:
+        token = token.replace("~1", "/").replace("~0", "~")
+        document = document[int(token)] if isinstance(document, list) else document[token]
+    return document
+
+
+def test_every_raw_control_points_at_its_record(tmp_path):
+    page = Document(render(tmp_path, summaries=FULL / "summaries.json"))
+    pointer_form = re.compile(r"^(/([^/~]|~[01])*)*$")
+    checked = derived = 0
+    for control in (d for d in page.root.all("details") if "raw" in d.classes):
+        source = next(p for p in control.all("p") if "raw-src" in p.classes).text
+        parts = source.split(" · ")
+        contract, pointer = parts[0], parts[1]
+        note = parts[2] if len(parts) > 2 else None
+        shown = json.loads(next(iter(control.all("pre"))).text)
+        if contract == "summaries (accepted findings)":
+            derived += 1
+            continue
+        pointers = pointer.split(", ")
+        assert all(pointer_form.match(p) for p in pointers), source
+        document = _contract(tmp_path / "in", contract)
+        if (
+            contract.startswith("access-matrix")
+            and "persona_id" in shown
+            and "cells" in shown
+            and "contract_version" not in shown
+        ):
+            for k, p in enumerate(pointers):
+                assert _resolve(document, p) == shown["cells"][k], source
+        else:
+            value = _resolve(document, pointer)
+            if note and note.startswith("dependencies omitted"):
+                value = {k: v for k, v in value.items() if k != "dependencies"}
+            assert value == shown, source
+        checked += 1
+    assert derived == 2
+    assert checked >= 90

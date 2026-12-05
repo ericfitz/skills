@@ -211,6 +211,50 @@ def test_default_and_explicit_title_and_determinism(tmp_path):
     assert Document(render(tmp_path / "c", title="Mine")).root.all("title")[0].text == "Mine"
 
 
+def test_uncovered_operations_collapse_when_long(tmp_path):
+    from run_report_fixtures import copy_full, pairs
+
+    from runreport.inputs import InputSpec, load_bundle
+    from runreport.render import render_report
+
+    plain = Document(render(tmp_path / "plain")).by_id("uncovered-operations")
+    assert "2 of 5 operations are reached by no workflow." in plain.text
+    assert not plain.all("details") and len(plain.all("li")) == 2
+
+    copy_full(tmp_path / "long")
+    spec = json.loads((FULL / "openapi.json").read_text(encoding="utf-8"))
+    for n in range(12):
+        spec["paths"][f"/extra/{n}"] = {"get": {"responses": {"200": {"description": "ok"}}}}
+    spec_path = tmp_path / "long" / "big-openapi.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+    bundle = load_bundle([InputSpec(p, s) for p, s in pairs(tmp_path / "long")], spec_path)
+    model = build_model(bundle)
+    page = Document(render_report(model, Prose("absent"), None))
+    block = page.by_id("uncovered-operations")
+    assert "14 of 17 operations are reached by no workflow." in block.text
+    drawers = block.all("details")
+    assert len(drawers) == 1 and "open" not in drawers[0].attrs
+    assert next(iter(drawers[0].all("summary"))).text == "All 14 operations no workflow reaches"
+    assert len(drawers[0].all("li")) == 14
+
+
+def test_templated_lede_names_only_supplied_counts(tmp_path):
+    from runreport.frame import headline_and_lede
+
+    from run_report_fixtures import copy_full, pairs
+    from runreport.inputs import InputSpec, load_bundle
+
+    copy_full(tmp_path, ["journeys.md"])
+    bundle = load_bundle([InputSpec(p, s) for p, s in pairs(tmp_path, ["journeys.md"])], None)
+    ctx = Context(build_model(bundle), Prose("absent"), RawData(), [])
+    assert headline_and_lede(ctx)[1] == "This run produced 3 journeys, 4 personas, 2 clusters."
+
+
+def test_inline_script_reveals_link_targets():
+    for needle in ('"hashchange"', "getElementById", '"DETAILS"', "scrollIntoView"):
+        assert needle in SCRIPT
+
+
 def test_figures_function_is_ordered(tmp_path):
     assert next(label for label, _ in figures(_context(tmp_path))) == "Journeys"
 

@@ -10,21 +10,18 @@ if TYPE_CHECKING:
     from .render import Context
 
 NOT_RUN = "not run"
+_INLINE_OPERATIONS = 10
 
 
 def _count(value: object) -> int:
     return len(value) if isinstance(value, list) else 0
 
 
-def figures(ctx: Context) -> list[tuple[str, str]]:
+def _counts(ctx: Context) -> list[tuple[str, int | None]]:
+    """The six count figures in page order; None when the producing output was not supplied."""
     bundle, model = ctx.model.bundle, ctx.model
-    journeys = bundle.journeys()
     synthesis = bundle.synthesis()
     scenarios = bundle.data("scenarios")
-    if model.coverage is not None:
-        operations = f"{len(model.coverage.covered)}/{model.coverage.total}"
-    else:
-        operations = "spec not supplied"
     inventory = synthesis.get("inventory") if synthesis is not None else None
     categories = inventory.get("categories") if isinstance(inventory, dict) else None
     dependencies = sum(
@@ -32,18 +29,25 @@ def figures(ctx: Context) -> list[tuple[str, str]]:
         for body in (categories if isinstance(categories, dict) else {}).values()
         if isinstance(body, dict)
     )
+    journeys = bundle.journeys() is not None
     return [
-        ("Journeys", str(len(model.kept)) if journeys is not None else NOT_RUN),
-        ("Personas", str(len(model.ids["persona"])) if bundle.personas() is not None else NOT_RUN),
-        ("Clusters", str(len(model.ids["cluster"])) if journeys is not None else NOT_RUN),
-        ("Dependencies", str(dependencies) if synthesis is not None else NOT_RUN),
-        (
-            "Scenarios",
-            str(_count(scenarios.get("scenarios"))) if isinstance(scenarios, dict) else NOT_RUN,
-        ),
-        ("Arazzo workflows", str(len(model.workflows)) if "arazzo" in bundle.inputs else NOT_RUN),
-        ("Operations covered", operations),
+        ("Journeys", len(model.kept) if journeys else None),
+        ("Personas", len(model.ids["persona"]) if bundle.personas() is not None else None),
+        ("Clusters", len(model.ids["cluster"]) if journeys else None),
+        ("Dependencies", dependencies if synthesis is not None else None),
+        ("Scenarios", _count(scenarios.get("scenarios")) if isinstance(scenarios, dict) else None),
+        ("Arazzo workflows", len(model.workflows) if "arazzo" in bundle.inputs else None),
     ]
+
+
+def figures(ctx: Context) -> list[tuple[str, str]]:
+    model = ctx.model
+    if model.coverage is not None:
+        operations = f"{len(model.coverage.covered)}/{model.coverage.total}"
+    else:
+        operations = "spec not supplied"
+    shown = [(label, NOT_RUN if n is None else str(n)) for label, n in _counts(ctx)]
+    return [*shown, ("Operations covered", operations)]
 
 
 def headline_and_lede(ctx: Context) -> tuple[str, str]:
@@ -52,8 +56,7 @@ def headline_and_lede(ctx: Context) -> tuple[str, str]:
     prose = ctx.prose
     if prose.headline is not None and prose.lede is not None:
         return prose.headline, prose.lede
-    shown = dict(figures(ctx))
-    ran = [f"{value} {label.lower()}" for label, value in shown.items() if value[:1].isdigit() and "/" not in value]
+    ran = [f"{n} {label.lower()}" for label, n in _counts(ctx) if n is not None]
     lede = (
         "This run produced " + ", ".join(ran) + "."
         if ran
@@ -118,10 +121,17 @@ def not_covered_section(ctx: Context) -> str:
     if bundle.notes:
         block("Source notes", _list([e(note) for note in bundle.notes]))
     if model.coverage is not None:
-        if model.coverage.uncovered:
+        uncovered = model.coverage.uncovered
+        if uncovered:
+            items = _list([f"<code>{e(model.coverage.display(op))}</code>" for op in uncovered])
+            if len(uncovered) > _INLINE_OPERATIONS:
+                items = (
+                    f"<details><summary>All {len(uncovered)} operations no workflow reaches</summary>{items}</details>"
+                )
             block(
                 "Operations no workflow reaches",
-                _list([f"<code>{e(op.label)}</code>" for op in model.coverage.uncovered]),
+                f'<div id="uncovered-operations"><p>{len(uncovered)} of {model.coverage.total} operations '
+                f"are reached by no workflow.</p>{items}</div>",
             )
     else:
         journeys = bundle.data("journeys") if isinstance(bundle.data("journeys"), dict) else bundle.journeys()

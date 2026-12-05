@@ -138,3 +138,13 @@ def test_every_object_level_of_the_schema_is_closed():
     found = list(objects(schema))
     assert len(found) >= 14
     assert [p for p, n in found if n.get("additionalProperties") is not False] == []
+
+
+def test_a_summary_for_a_trimmed_journey_is_replaced_and_listed(tmp_path):
+    def edit(data):
+        data["journeys"]["J3"] = {"text": "Trimmed one.", "cites": []}
+
+    prose = load_summaries(_with(tmp_path, edit), model)
+    assert "J3" not in prose.journeys
+    assert prose.replaced == ["journeys J3: journey is trimmed; summaries are shown for kept journeys only"]
+    assert set(prose.journeys) == {"J1", "J2", "J4"}

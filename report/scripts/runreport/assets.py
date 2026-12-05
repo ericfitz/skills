@@ -88,4 +88,6 @@ footer{color:var(--mute);font-size:14px;border-top:1px solid var(--rule)}
 
 SCRIPT = """document.addEventListener("toggle",function(ev){var t=ev.target;if(!t.matches||!t.matches("details.raw")||!t.open){return}document.querySelectorAll("details.raw[open]").forEach(function(d){if(d!==t){d.removeAttribute("open")}})},true);
 document.addEventListener("keydown",function(ev){if(ev.key!=="Escape"){return}document.querySelectorAll("details.raw[open]").forEach(function(d){d.removeAttribute("open")})});
+function reveal(){var id;try{id=decodeURIComponent(location.hash.slice(1))}catch(err){return}if(!id){return}var t=document.getElementById(id);if(!t){return}var opened=false;for(var p=t.parentElement;p;p=p.parentElement){if(p.tagName==="DETAILS"&&!p.open&&!p.classList.contains("raw")){p.open=true;opened=true}}if(opened){t.scrollIntoView()}}
+window.addEventListener("hashchange",reveal);reveal();
 """
