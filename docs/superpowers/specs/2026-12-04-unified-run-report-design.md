@@ -10,8 +10,7 @@ run directory, the target repo's `docs/`, and wherever the integration plan was 
 Nothing ties them together. The goal is one offline HTML page a human reads top to bottom to
 learn what was found: friendly prose by default, with the raw contract data one click away.
 
-The shape and style follow the TMI journeys page Eric supplied
-(`https://claude.ai/artifact/Nqo7MamnuAaf4VXxuXh8qY`): a colored top band with a headline,
+The shape and style follow the TMI journeys page Eric supplied: a colored top band with a headline,
 lede and a figures row; a sticky section nav; a route map of journeys colored by cluster;
 journey cards grouped by cluster with expandable details; a findings list; tables for
 workflows and plan counts; a "not covered" closing section.
