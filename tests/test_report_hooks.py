@@ -76,3 +76,12 @@ def test_architecture_has_three_optional_edges():
     text = (REPO / "docs/ARCHITECTURE.md").read_text(encoding="utf-8")
     for node in ("i_design", "i_chaos", "o_arazzo"):
         assert f'{node} -. "run-end report, optional" .-> r_project' in text
+
+
+def test_versions():
+    want = {"report": "0.1.0", "discover": "2.0.0", "test-integration": "1.4.0", "test-api-workflows": "0.3.0"}
+    for plugin, version in want.items():
+        for manifest in (".claude-plugin", ".codex-plugin"):
+            assert (
+                json.loads((REPO / plugin / manifest / "plugin.json").read_text(encoding="utf-8"))["version"] == version
+            )
