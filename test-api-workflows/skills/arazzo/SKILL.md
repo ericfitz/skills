@@ -102,6 +102,11 @@ hint counts.
 
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/arazzo_lint.py --arazzo <arazzo_spec> --openapi <openapi_spec>
 
+   When the repo has its own Arazzo ruleset (for example a spectral or vacuum
+   ruleset file), run `vacuum lint --format json` with that ruleset yourself
+   and pass its JSON report with `--report`; the script then classifies that
+   report and does not run vacuum.
+
    It prints one JSON summary and exits with one of:
 
    - **0**: no finding other than known noise. Report success.
@@ -109,14 +114,17 @@ hint counts.
      listed findings (rule (`code`), severity, line, message). Only the first
      `other.listed` findings appear (the cap is `MAX_LISTED`, 20): after
      fixing them, run the script again, or add `--out FILE` to get all of
-     them. Fix the ones that are
+     them (write it in the run's scratch or output directory, never beside
+     the Arazzo document or inside the target repo's source). Fix the ones that are
      defects in the emitted document; a fix that
      would change the approved mapping goes back to the user. Never report
      success while `other.count` is above zero.
    - **3**: `vacuum` is not installed. Go to step 2.
    - **2**: the script could not lint; its one `{"error": ...}` line says why.
-     Report that line and go to step 2, saying that the vacuum classification
-     did not run.
+     Exit 2 is never success. If the line starts with `vacuum exited`, or
+     names `--arazzo`, the document is the likely cause: fix it and rerun
+     step 1. Otherwise report the error line and stop. Step 2 and step 3 do
+     not apply to exit 2.
 
    On exit 0 or 1, report each `known_noise.groups[]` entry as one line, and
    do not list those findings one by one:
@@ -136,7 +144,7 @@ hint counts.
    did not succeed for that reason. Never strip an approved auth header to get
    a clean lint.
 
-2. Without the script's result, validate with `redocly` or `spectral` if one
+2. Only on exit 3 (no vacuum), validate with `redocly` or `spectral` if one
    is on PATH and report its findings as they are. Nothing is classified
    there, so success needs zero findings.
 
@@ -157,6 +165,8 @@ and end as this skill does without it.
 
 - Never report the document as valid while a lint finding other than known
   auth-header noise remains.
+- Exit 2 from the lint script is never success. Fallback validators apply
+  only on exit 3 (vacuum absent).
 - Never invent operations: a step that cannot bind to the OpenAPI spec is
   surfaced at the gate, not fabricated.
 - Journeys the user removed or dropped at the gate stay out of the document.

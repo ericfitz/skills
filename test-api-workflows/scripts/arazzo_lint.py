@@ -18,6 +18,7 @@ Without --report the script runs vacuum itself. Read-only: nothing is written un
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -253,16 +254,42 @@ def _row(finding):
     }
 
 
-def summarize(noise, other, arazzo_path, openapi_path, source_count):
+_REMOTE_URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+
+
+def skip_reason(arazzo, arazzo_path, openapi_path):
+    """Why auth classification must be skipped (every finding becomes "other"), or None when it may run."""
+    sources = arazzo.get("sourceDescriptions")
+    count = len(sources) if isinstance(sources, list) else 0
+    if count != 1:
+        return f"auth classification skipped: {count} source descriptions declared, exactly 1 required"
+    source = sources[0]
+    if not isinstance(source, dict) or source.get("type", "openapi") != "openapi":
+        kind = source.get("type") if isinstance(source, dict) else None
+        return f"auth classification skipped: the source description is not an openapi source (type {kind!r})"
+    url = source.get("url")
+    if not isinstance(url, str) or not url:
+        return "auth classification skipped: the source description has no url to tie to --openapi"
+    if _REMOTE_URL.match(url):
+        return f"auth classification skipped: the source description url {url} is remote, not tied to --openapi"
+    target = Path(arazzo_path).parent / url
+    try:
+        same = target.exists() and os.path.samefile(target, openapi_path)
+    except OSError:
+        same = False
+    if not same:
+        return f"auth classification skipped: the source description url {url} is not the --openapi file {openapi_path}"
+    return None
+
+
+def summarize(noise, other, arazzo_path, openapi_path, reason=None):
     groups = {}
     for _finding, scheme, header in noise:
         groups[(scheme, header)] = groups.get((scheme, header), 0) + 1
     by_rule = {}
     for finding in other:
         by_rule[finding["code"]] = by_rule.get(finding["code"], 0) + 1
-    notes = []
-    if source_count != 1:
-        notes.append(f"auth classification skipped: {source_count} source descriptions declared, exactly 1 required")
+    notes = [reason] if reason else []
     return {
         "validator": "vacuum",
         "arazzo": str(arazzo_path),
@@ -314,21 +341,33 @@ def _run(argv):
         raise LintError(f"--arazzo {args.arazzo}: not an Arazzo document (no workflows array)")
     if not isinstance(openapi.get("paths"), dict):
         raise LintError(f"--openapi {args.openapi}: not an OpenAPI document (no paths mapping)")
-    if args.out is not None and not args.out.parent.is_dir():
-        raise LintError(f"--out: directory {args.out.parent} does not exist")
+    if args.out is not None:
+        if not args.out.parent.is_dir():
+            raise LintError(f"--out: directory {args.out.parent} does not exist")
+        for flag, path in (("--arazzo", args.arazzo), ("--openapi", args.openapi), ("--report", args.report)):
+            if path is not None and args.out.exists() and os.path.samefile(args.out, path):
+                raise LintError(f"--out {args.out} is the {flag} input file; choose a different path")
     if args.report is not None:
         try:
             text = args.report.read_text(encoding="utf-8")
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             raise LintError(f"cannot read --report {args.report}: {exc}") from exc
         label = str(args.report)
-    else:
+    if args.out is not None:
+        try:
+            args.out.unlink(missing_ok=True)  # a failed run must not leave a previous run's file looking current
+        except OSError as exc:
+            raise LintError(f"--out: cannot replace {args.out}: {exc}") from exc
+    if args.report is None:
         text = run_vacuum(args.arazzo)
         label = "vacuum output"
     findings = parse_report(text, label)
-    noise, other = classify(findings, arazzo, openapi, args.arazzo.name)
-    sources = arazzo.get("sourceDescriptions")
-    summary = summarize(noise, other, args.arazzo, args.openapi, len(sources) if isinstance(sources, list) else 0)
+    reason = skip_reason(arazzo, args.arazzo, args.openapi)
+    if reason is None:
+        noise, other = classify(findings, arazzo, openapi, args.arazzo.name)
+    else:
+        noise, other = [], list(findings)
+    summary = summarize(noise, other, args.arazzo, args.openapi, reason)
     if args.out is not None:
         _write_detail(args.out, noise, other)
     print(json.dumps(summary, indent=2))
@@ -342,6 +381,8 @@ def main(argv=None):
         code, message = 3, str(exc)
     except LintError as exc:
         code, message = 2, str(exc)
+    except Exception as exc:  # exit 1 means "other findings", so no crash may reach it
+        code, message = 2, f"unexpected {type(exc).__name__}: {(str(exc).splitlines() or [''])[0]}"
     json.dump({"error": message}, sys.stderr)
     sys.stderr.write("\n")
     return code

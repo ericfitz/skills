@@ -74,7 +74,11 @@ A finding is known noise only when all of these hold. Anything else is "other".
 4. The document declares exactly one source description, whose `type` is `openapi` or absent, and the step's
    `operationId` (plain or `$sourceDescriptions.<name>.<id>`) or `operationPath`
    (`{$sourceDescriptions.<name>.url}#/paths/...`) resolves to exactly one operation in the OpenAPI spec. A
-   qualified `operationId` or an `operationPath` must name that one source description.
+   qualified `operationId` or an `operationPath` must name that one source description. **[controller ruling]
+   fail closed on spec mismatch**: the source description's `url`, resolved against the Arazzo document's
+   directory, must be an existing local path that is the same file as `--openapi`. A remote `http(s)` url, a
+   missing file or a different file skips classification entirely: every finding is "other" and `notes[]` gives
+   the reason. A single source of `type: arazzo` also skips with a `notes[]` reason.
 5. That operation's effective security (its own `security` when present, including `[]`, otherwise the root
    `security`) names a scheme in `components.securitySchemes` whose header equals the parameter name:
    `type: http` with `scheme` bearer or basic gives `Authorization`; `type: apiKey` with `in: header` gives its
@@ -93,8 +97,11 @@ on every step. A fixture document built that way lints to exactly the three auth
 ### Other validators
 
 `redocly` and `spectral` do not produce `arazzo-parameter`, and nothing is classified for them. The skill tries
-the script first; on exit 3 (no vacuum) or 2 (could not lint) it falls back to `redocly` or `spectral`, reports
+the script first; on exit 3 (no vacuum) it falls back to `redocly` or `spectral`, reports
 their findings as they are and requires zero. The structural self-check stays the last resort.
+**[controller ruling] exit 2 is never success**: if the error line starts with `vacuum exited` or names `--arazzo`,
+the skill fixes the document and reruns the script; otherwise it reports the error and stops. The fallback
+validators never apply to exit 2.
 
 ## Stated limitations
 
@@ -112,7 +119,9 @@ their findings as they are and requires zero. The structural self-check stays th
 ## State
 
 The script is stateless and read-only apart from `--out`. A second run gives the same output and replaces the
-`--out` file. Overlapping runs do not interact. There are no leftovers from a failed run.
+`--out` file. `--out` is refused (exit 2) when it is the same file as `--arazzo`, `--openapi` or `--report`.
+Once the inputs validate, any previous `--out` file is removed before vacuum runs, so a failed run leaves no
+file that looks current. Overlapping runs on one `--out` path race and the last writer wins; give each run its own.
 
 ## What does not change
 

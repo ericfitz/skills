@@ -391,6 +391,126 @@ def test_out_in_a_missing_directory_is_refused(tmp_path):
     assert "--out: directory" in _error(proc) and "does not exist" in _error(proc)
 
 
+# ---- final-review fixes (#143)
+
+
+def _mixed_copy(tmp_path, openapi_name="openapi.yaml", openapi=None, arazzo=None):
+    """The mixed Arazzo document next to a spec copy, so its relative source url resolves."""
+    spec = tmp_path / openapi_name
+    spec.write_text(yaml.safe_dump(_yaml(OPENAPI) if openapi is None else openapi), encoding="utf-8")
+    doc = tmp_path / MIXED.name
+    doc.write_text(yaml.safe_dump(_yaml(MIXED) if arazzo is None else arazzo), encoding="utf-8")
+    return doc, spec
+
+
+def test_matching_spec_copy_keeps_classification(tmp_path):
+    doc, spec = _mixed_copy(tmp_path)
+    proc = _cli("--arazzo", doc, "--openapi", spec, "--report", MIXED_REPORT)
+    summary = json.loads(proc.stdout)
+    assert (summary["known_noise"]["count"], summary["notes"]) == (3, [])
+
+
+def test_source_url_that_is_not_the_openapi_file_skips_classification(tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    spec = other / "spec-copy.yaml"
+    openapi = _yaml(OPENAPI)
+    openapi["paths"]["/health"]["get"].pop("security", None)  # a copy that differs from the real target
+    spec.write_text(yaml.safe_dump(openapi), encoding="utf-8")
+    doc, _unused = _mixed_copy(tmp_path)
+    proc = _cli("--arazzo", doc, "--openapi", spec, "--report", MIXED_REPORT)
+    summary = json.loads(proc.stdout)
+    assert proc.returncode == 1
+    assert (summary["known_noise"]["count"], summary["other"]["count"]) == (0, 8)
+    assert len(summary["notes"]) == 1 and "openapi.yaml" in summary["notes"][0] and "--openapi" in summary["notes"][0]
+
+
+def test_missing_source_file_skips_classification(tmp_path):
+    doc, spec = _mixed_copy(tmp_path)
+    spec.rename(tmp_path / "renamed.yaml")
+    proc = _cli("--arazzo", doc, "--openapi", tmp_path / "renamed.yaml", "--report", MIXED_REPORT)
+    summary = json.loads(proc.stdout)
+    assert summary["known_noise"]["count"] == 0 and len(summary["notes"]) == 1
+
+
+@pytest.mark.parametrize("url", ["https://example.com/openapi.yaml", "http://example.com/o.yaml", "file:///x/o.yaml"])
+def test_remote_source_url_skips_classification(tmp_path, url):
+    arazzo = _yaml(MIXED)
+    arazzo["sourceDescriptions"][0]["url"] = url
+    doc, spec = _mixed_copy(tmp_path, arazzo=arazzo)
+    proc = _cli("--arazzo", doc, "--openapi", spec, "--report", MIXED_REPORT)
+    summary = json.loads(proc.stdout)
+    assert (summary["known_noise"]["count"], summary["other"]["count"]) == (0, 8)
+    assert len(summary["notes"]) == 1 and "remote" in summary["notes"][0]
+
+
+def test_single_non_openapi_source_says_why_it_skipped(tmp_path):
+    arazzo = _yaml(MIXED)
+    arazzo["sourceDescriptions"][0]["type"] = "arazzo"
+    doc, spec = _mixed_copy(tmp_path, arazzo=arazzo)
+    summary = json.loads(_cli("--arazzo", doc, "--openapi", spec, "--report", MIXED_REPORT).stdout)
+    assert summary["known_noise"]["count"] == 0
+    assert len(summary["notes"]) == 1 and "not an openapi source" in summary["notes"][0]
+
+
+def test_non_utf8_report_is_exit_two(tmp_path):
+    report = tmp_path / "bad.json"
+    report.write_bytes(b"[\xff\xfe]")
+    proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, "--report", report)
+    assert proc.returncode == 2
+    assert "cannot read --report" in _error(proc) and "Traceback" not in proc.stderr
+
+
+def test_unexpected_exception_is_exit_two_with_one_json_line(monkeypatch, capsys):
+    def boom(*_args):
+        raise RuntimeError("kaboom")
+
+    monkeypatch.setattr(arazzo_lint, "classify", boom)
+    code = arazzo_lint.main(["--arazzo", str(MIXED), "--openapi", str(OPENAPI), "--report", str(MIXED_REPORT)])
+    captured = capsys.readouterr()
+    assert code == 2 and captured.out == ""
+    assert json.loads(captured.err.strip())["error"] == "unexpected RuntimeError: kaboom"
+
+
+@pytest.mark.parametrize("flag", ["--arazzo", "--openapi", "--report"])
+def test_out_that_is_an_input_file_is_refused_and_left_intact(tmp_path, flag):
+    doc, spec = _mixed_copy(tmp_path)
+    report = tmp_path / "report.json"
+    report.write_text(MIXED_REPORT.read_text(encoding="utf-8"), encoding="utf-8")
+    paths = {"--arazzo": doc, "--openapi": spec, "--report": report}
+    before = paths[flag].read_bytes()
+    proc = _cli("--arazzo", doc, "--openapi", spec, "--report", report, "--out", paths[flag])
+    assert proc.returncode == 2
+    assert flag in _error(proc) and "input file" in _error(proc)
+    assert paths[flag].read_bytes() == before
+
+
+def test_out_that_is_an_input_file_via_another_path_is_refused(tmp_path):
+    doc, spec = _mixed_copy(tmp_path)
+    alias = tmp_path / "." / "openapi.yaml"
+    proc = _cli("--arazzo", doc, "--openapi", spec, "--report", MIXED_REPORT, "--out", alias)
+    assert proc.returncode == 2 and "--openapi" in _error(proc)
+
+
+def test_failed_run_removes_the_previous_out_file(tmp_path):
+    out = tmp_path / "detail.json"
+    assert _cli("--arazzo", MIXED, "--openapi", OPENAPI, "--report", MIXED_REPORT, "--out", out).returncode == 1
+    assert out.exists()
+    bad = tmp_path / "bad.json"
+    bad.write_text("{}", encoding="utf-8")
+    proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, "--report", bad, "--out", out)
+    assert proc.returncode == 2
+    assert not out.exists()
+
+
+def test_input_validation_failure_keeps_the_previous_out_file(tmp_path):
+    out = tmp_path / "detail.json"
+    out.write_text("previous", encoding="utf-8")
+    proc = _cli("--arazzo", tmp_path / "nope.yaml", "--openapi", OPENAPI, "--report", MIXED_REPORT, "--out", out)
+    assert proc.returncode == 2
+    assert out.read_text(encoding="utf-8") == "previous"
+
+
 # ---- unrecognized input is rejected (exit 2, one JSON error line, nothing on stdout)
 
 

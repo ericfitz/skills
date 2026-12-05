@@ -124,11 +124,18 @@ finding is known noise only when all of these hold:
 - its `source`, when present, names this Arazzo document;
 - it points at an `in: header` step parameter of this document;
 - the document has exactly one source description, whose `type` is `openapi`
-  or absent; a qualified `operationId` or `operationPath` names that source
-  description; and the step's operation resolves to one operation in the
-  OpenAPI spec;
+  or absent, and whose `url` is a local path (relative to the Arazzo
+  document) to the same file as the OpenAPI spec given to the script (a
+  remote `http(s)` url or a different file skips classification, every
+  finding is then reported as real, and `notes[]` says why); a qualified
+  `operationId` or `operationPath` names that source description; and the
+  step's operation resolves to one operation in the OpenAPI spec;
 - the header is the one a scheme in that operation's effective security
   travels in, by the table above (header names compare case-insensitively).
+
+Only inline step-level header parameters classify. Workflow-level
+`parameters` and `reference:` forms come out as real findings, so emit auth
+headers inline on each step.
 
 So an `Authorization` header on an operation with `security: []`, a credential
 header for a scheme the operation does not use, and any undeclared header that

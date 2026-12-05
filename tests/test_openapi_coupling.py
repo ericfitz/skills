@@ -120,6 +120,7 @@ class TestArazzoAuthLint(unittest.TestCase):
             " --arazzo <arazzo_spec> --openapi <openapi_spec>"
         )
         self.assertIn(command, validation)
+        self.assertIn("Fallback validators apply only on exit 3 (vacuum absent)", _flat(self.skill))
         self.assertTrue((REPO / "test-api-workflows" / "scripts" / "arazzo_lint.py").is_file())
         for needle in (
             "zero findings other than known auth-header noise",
@@ -137,6 +138,12 @@ class TestArazzoAuthLint(unittest.TestCase):
             "or add `--out FILE` to get all of them",
             "Never strip an approved auth header to get a clean lint",
             "success needs zero findings",
+            "Exit 2 is never success",
+            "starts with `vacuum exited`",
+            "Step 2 and step 3 do not apply to exit 2",
+            "Only on exit 3 (no vacuum), validate with",
+            "write it in the run's scratch or output directory, never beside the Arazzo document",
+            "run `vacuum lint --format json` with that ruleset yourself and pass its JSON report with `--report`",
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, validation)
@@ -187,6 +194,9 @@ class TestArazzoAuthLint(unittest.TestCase):
             "scripts/arazzo_lint.py",
             "exactly one source description, whose `type` is `openapi` or absent",
             "a qualified `operationId` or `operationPath` names that source description",
+            "a remote `http(s)` url or a different file skips classification",
+            "Only inline step-level header parameters classify",
+            "emit auth headers inline on each step",
         ):
             with self.subTest(needle=needle):
                 self.assertIn(_flat(needle), _flat(auth))
