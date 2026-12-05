@@ -53,6 +53,16 @@ A candidate whose `status` is `trimmed` is skipped and never mapped:
   (created ids, tokens, cursors). Default `successCriteria` is a
   `$statusCode` check against the 2xx code the spec declares for that
   operation.
+- Every step carries a non-empty `description` saying what the call does in
+  the journey; the linter warns on a step without one.
+- Credentials follow the authoring reference's "Authentication" section. When
+  the operation's effective `security` names an HTTP bearer or basic scheme,
+  an oauth2 or openIdConnect scheme, or an apiKey scheme sent in a header, pass
+  the credential as an `in: header` step parameter fed from a workflow input;
+  never write a credential value into the document. An operation with no
+  effective security gets no credential parameter. A scheme the reference does
+  not map (apiKey in query or cookie, mutualTLS, any other type) is called out
+  at the gate for the user to decide.
 - The skip criterion is "not API-shaped", not the persona's kind: automation personas
   (CI, integrations, API clients) are usually API-shaped and are mapped like any other.
 - A journey that is **not API-shaped** (a CLI or UI actor with no operation
@@ -63,16 +73,18 @@ A candidate whose `status` is `trimmed` is skipped and never mapped:
 Before writing anything, present the full mapping as a table — journey →
 proposed steps → operations — with unmapped steps and skipped journeys called
 out explicitly. When the block has `clusters`, group the table by cluster, in
-cluster order. The user approves, edits, or drops entries. Nothing is
-emitted until they respond.
+cluster order. Name the security scheme each workflow authenticates with and
+the workflow input that carries its credential. The user approves, edits, or
+drops entries. Nothing is emitted until they respond.
 
 ## Emission
 
 - Write to the `arazzo_spec` path from the config (default `arazzo.yaml` at
   the repo root, the spec's recommended entry-document name).
-- Document header: `arazzo: 1.0.1`. `info` from the repo's name and version;
-  `sourceDescriptions` pointing at the OpenAPI spec by relative path with
-  `type: openapi`.
+- Document header: `arazzo: 1.0.1`. `info` from the repo's name and version,
+  with a non-empty `summary` and `description`; exactly one
+  `sourceDescriptions` entry, pointing at the OpenAPI spec by relative path
+  with `type: openapi`.
 - If the target file already exists, summarize what would change and ask
   before overwriting.
 - If a committed `apis.yaml` exists at the repo root without an Arazzo entry,
@@ -80,11 +92,52 @@ emitted until they respond.
 
 ## Validation
 
-After emission, validate the document with `redocly`, `spectral`, or `vacuum`
-if one is on PATH, and report its findings. Otherwise run a structural
-self-check — every referenced `operationId` resolves against the OpenAPI
-spec, every `dependsOn` names an emitted workflow, every referenced step
-output exists — and state explicitly that no external validator ran.
+After emission, lint the document. Validation succeeds only with zero findings
+other than known auth-header noise. Severity does not matter: a warning or a
+hint counts.
+
+1. Run the lint script. It runs `vacuum` itself and checks its own inputs:
+
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/arazzo_lint.py --arazzo <arazzo_spec> --openapi <openapi_spec>
+
+   It prints one JSON summary and exits with one of:
+
+   - **0**: no finding other than known noise. Report success.
+   - **1**: `other.count` findings remain. Report `other.by_rule` and the
+     listed findings (rule, severity, line, message). Fix the ones that are
+     defects in the emitted document and run the script again; a fix that
+     would change the approved mapping goes back to the user. Never report
+     success while `other.count` is above zero.
+   - **3**: `vacuum` is not installed. Go to step 2.
+   - **2**: the script could not lint; its one `{"error": ...}` line says why.
+     Report that line and go to step 2, saying that the vacuum classification
+     did not run.
+
+   On exit 0 or 1, report each `known_noise.groups[]` entry as one line, and
+   do not list those findings one by one:
+
+   > `<count>` `arazzo-parameter` findings are known noise: the `<header>`
+   > header carries the `<scheme>` security scheme, which the OpenAPI spec
+   > does not declare as a parameter.
+
+   Known noise is an `arazzo-parameter` finding on a header that carries a
+   security scheme of the step's target operation (see "Authentication" in
+   the authoring reference). The script decides; never reclassify a finding
+   by hand. Relay every `notes[]` entry.
+
+   A credential header the user approved at the gate for a scheme the
+   reference does not map is never known noise. Leave it in the document,
+   report its findings as unclassified auth findings, and say that validation
+   did not succeed for that reason.
+
+2. Without the script's result, validate with `redocly` or `spectral` if one
+   is on PATH and report its findings as they are. Nothing is classified
+   there, so success needs zero findings.
+
+3. Otherwise run a structural self-check — every referenced `operationId`
+   resolves against the OpenAPI spec, every `dependsOn` names an emitted
+   workflow, every referenced step output exists — and state explicitly that
+   no external validator ran.
 
 ## Run report
 
@@ -96,6 +149,8 @@ and end as this skill does without it.
 
 ## Rules
 
+- Never report the document as valid while a lint finding other than known
+  auth-header noise remains.
 - Never invent operations: a step that cannot bind to the OpenAPI spec is
   surfaced at the gate, not fabricated.
 - Journeys the user removed or dropped at the gate stay out of the document.

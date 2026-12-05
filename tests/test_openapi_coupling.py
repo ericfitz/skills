@@ -1,11 +1,18 @@
 # tests/test_openapi_coupling.py
+import json
 import sys
 import unittest
 from pathlib import Path
 
+import yaml
+
 sys.dont_write_bytecode = True
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "test-api-workflows" / "scripts"))
+
+import arazzo_lint
+
 INIT = REPO / "test-api-workflows" / "skills" / "init" / "SKILL.md"
 ARAZZO = REPO / "test-api-workflows" / "skills" / "arazzo" / "SKILL.md"
 AUTHORING = REPO / "test-api-workflows" / "references" / "arazzo-authoring.md"
@@ -89,6 +96,137 @@ class TestArazzoSkill(unittest.TestCase):
 
     def test_arazzo_never_touches_cats_tooling(self):
         self.assertNotIn("cats_tool.py", ARAZZO.read_text(encoding="utf-8"))
+
+
+def _section(text, start, end):
+    return text[text.index(start) : text.index(end)]
+
+
+def _flat(text):
+    return " ".join(text.split())
+
+
+class TestArazzoAuthLint(unittest.TestCase):
+    """Issue #143: auth headers backed by a security scheme are known lint noise, everything else is a finding."""
+
+    def setUp(self):
+        self.skill = ARAZZO.read_text(encoding="utf-8")
+        self.reference = AUTHORING.read_text(encoding="utf-8")
+
+    def test_validation_runs_the_lint_script_and_requires_zero_other_findings(self):
+        validation = _flat(_section(self.skill, "## Validation", "## Run report"))
+        command = (
+            "uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/arazzo_lint.py"
+            " --arazzo <arazzo_spec> --openapi <openapi_spec>"
+        )
+        self.assertIn(command, validation)
+        self.assertTrue((REPO / "test-api-workflows" / "scripts" / "arazzo_lint.py").is_file())
+        for needle in (
+            "zero findings other than known auth-header noise",
+            "a warning or a hint counts",
+            "Never report success while `other.count` is above zero",
+            "`known_noise.groups[]`",
+            "`arazzo-parameter` findings are known noise: the `<header>`",
+            "header carries the `<scheme>` security scheme",
+            "never reclassify a finding by hand",
+            "for a scheme the reference does not map is never known noise. Leave it in the document",
+            "say that validation did not succeed for that reason",
+            "`notes[]`",
+            "success needs zero findings",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, validation)
+
+    def test_validation_names_every_exit_code_the_script_documents(self):
+        validation = _section(self.skill, "## Validation", "## Run report")
+        codes = [line.split()[0] for line in arazzo_lint._EPILOG.splitlines()[1:] if line.strip()]
+        self.assertEqual(codes, ["0", "1", "2", "3"])
+        for code in codes:
+            with self.subTest(code=code):
+                self.assertIn(f"- **{code}**:", validation)
+
+    def test_summary_fields_the_skill_names_are_the_ones_the_script_prints(self):
+        summary = arazzo_lint.summarize([], [], "a.yaml", "o.yaml", 1)
+        self.assertEqual(set(summary["known_noise"]), {"count", "groups"})
+        self.assertEqual(set(summary["other"]), {"count", "by_rule", "listed", "findings"})
+        self.assertIn("notes", summary)
+
+    def test_mapping_gate_and_emission_cover_credentials_and_linted_fields(self):
+        mapping = _flat(_section(self.skill, "## Mapping", "## Human gate"))
+        self.assertIn("Every step carries a non-empty `description`", mapping)
+        self.assertIn('authoring reference\'s "Authentication" section', mapping)
+        self.assertIn("never write a credential value into the document", mapping)
+        self.assertIn("no effective security gets no credential parameter", mapping)
+        self.assertIn("an oauth2 or openIdConnect scheme", mapping)
+        self.assertIn("(apiKey in query or cookie, mutualTLS, any other type) is called out at the gate", mapping)
+        gate = _flat(_section(self.skill, "## Human gate", "## Emission"))
+        self.assertIn("security scheme each workflow authenticates with", gate)
+        emission = _flat(_section(self.skill, "## Emission", "## Validation"))
+        self.assertIn("non-empty `summary` and `description`", emission)
+        self.assertIn("exactly one `sourceDescriptions` entry", emission)
+
+    def test_reference_authentication_section_matches_the_script(self):
+        auth = _section(self.reference, "## Authentication", "## Mapping doctrine")
+        for needle in (
+            "components.securitySchemes",
+            "| `type: http`, `scheme: bearer` | `Authorization`",
+            "| `type: http`, `scheme: basic` | `Authorization`",
+            "| `type: oauth2`, `type: openIdConnect` | `Authorization`",
+            "| `type: apiKey`, `in: header` | the scheme's `name`",
+            "(`apiKey` in query or cookie, `mutualTLS`, an unrecognized type) | not mapped",
+            "`security: []` means none",
+            "### Known lint noise",
+            "`arazzo-parameter`",
+            "scripts/arazzo_lint.py",
+            "exactly one source description, whose `type` is `openapi` or absent",
+            "a qualified `operationId` or `operationPath` names that source description",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(_flat(needle), _flat(auth))
+        quoted = 'parameter "authorization" in header is not declared by the target operation'
+        self.assertIn(quoted, auth)
+        self.assertIsNotNone(arazzo_lint._MESSAGE.match(quoted))
+        self.assertEqual(arazzo_lint.RULE, "arazzo-parameter")
+        mapped = (
+            ({"type": "http", "scheme": "bearer"}, "Authorization"),
+            ({"type": "http", "scheme": "basic"}, "Authorization"),
+            ({"type": "oauth2"}, "Authorization"),
+            ({"type": "openIdConnect"}, "Authorization"),
+            ({"type": "apiKey", "in": "header", "name": "X-Api-Key"}, "X-Api-Key"),
+        )
+        for scheme, header in mapped:
+            with self.subTest(scheme=scheme):
+                self.assertEqual(arazzo_lint._scheme_header(scheme), header)
+        unmapped = (
+            {"type": "mutualTLS"},
+            {"type": "apiKey", "in": "query", "name": "k"},
+            {"type": "apiKey", "in": "cookie", "name": "k"},
+            {"type": "http", "scheme": "digest"},
+            {"type": "somethingNew"},
+        )
+        for scheme in unmapped:
+            with self.subTest(scheme=scheme):
+                self.assertIsNone(arazzo_lint._scheme_header(scheme))
+
+    def test_reference_shapes_carry_the_fields_the_linter_requires(self):
+        skeleton = _section(self.reference, "## Document skeleton", "## Step shape")
+        self.assertIn("\n  summary: ", skeleton)
+        self.assertIn("\n  description: ", skeleton)
+        blocks = self.reference.split("```yaml\n")[1:]
+        auth_example = yaml.safe_load(
+            _section(self.reference, "## Authentication", "### Known lint noise").split("```yaml\n")[1].split("```")[0]
+        )
+        self.assertEqual(auth_example["steps"][0]["parameters"][0]["name"], "Authorization")
+        self.assertTrue(auth_example["steps"][0]["description"])
+        worked = yaml.safe_load(blocks[-1].split("```")[0])
+        for step in worked[0]["steps"]:
+            self.assertTrue(step.get("description"), step["stepId"])
+
+    def test_requirements_name_the_lint_script(self):
+        data = json.loads((REPO / "test-api-workflows" / "requirements.json").read_text(encoding="utf-8"))
+        why = {tool["name"]: tool["why"] for tool in data["tools"]}
+        self.assertIn("scripts/arazzo_lint.py", why["uv"])
+        self.assertIn("classifies auth-header lint noise", why["vacuum"])
 
 
 if __name__ == "__main__":

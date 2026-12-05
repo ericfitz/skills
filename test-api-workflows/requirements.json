@@ -5,7 +5,7 @@
     {
       "name": "uv",
       "required": true,
-      "why": "init runs scripts/find_specs.py via `uv run`",
+      "why": "init runs scripts/find_specs.py and arazzo runs scripts/arazzo_lint.py via `uv run`",
       "probe": ["uv", "--version"],
       "install": {
         "macos": "brew install uv",
@@ -25,7 +25,7 @@
     {
       "name": "vacuum",
       "required": false,
-      "why": "preferred external validator for OpenAPI candidates and emitted specs",
+      "why": "preferred external validator for OpenAPI candidates; arazzo lints the emitted document with it and classifies auth-header lint noise, which redocly and spectral cannot",
       "probe": ["vacuum", "version"],
       "install": {
         "macos": "brew install daveshanley/vacuum/vacuum",
