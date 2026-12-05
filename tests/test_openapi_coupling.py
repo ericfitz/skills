@@ -132,6 +132,10 @@ class TestArazzoAuthLint(unittest.TestCase):
             "for a scheme the reference does not map is never known noise. Leave it in the document",
             "say that validation did not succeed for that reason",
             "`notes[]`",
+            "rule (`code`)",
+            "Only the first `other.listed` findings appear (the cap is `MAX_LISTED`, 20)",
+            "or add `--out FILE` to get all of them",
+            "Never strip an approved auth header to get a clean lint",
             "success needs zero findings",
         ):
             with self.subTest(needle=needle):
@@ -158,7 +162,8 @@ class TestArazzoAuthLint(unittest.TestCase):
         self.assertIn("never write a credential value into the document", mapping)
         self.assertIn("no effective security gets no credential parameter", mapping)
         self.assertIn("an oauth2 or openIdConnect scheme", mapping)
-        self.assertIn("(apiKey in query or cookie, mutualTLS, any other type) is called out at the gate", mapping)
+        self.assertIn("than bearer or basic such as digest, any other type) is called out at the gate", mapping)
+        self.assertIn("pick one mapped scheme and name it at the gate", mapping)
         gate = _flat(_section(self.skill, "## Human gate", "## Emission"))
         self.assertIn("security scheme each workflow authenticates with", gate)
         emission = _flat(_section(self.skill, "## Emission", "## Validation"))
@@ -173,8 +178,10 @@ class TestArazzoAuthLint(unittest.TestCase):
             "| `type: http`, `scheme: basic` | `Authorization`",
             "| `type: oauth2`, `type: openIdConnect` | `Authorization`",
             "| `type: apiKey`, `in: header` | the scheme's `name`",
-            "(`apiKey` in query or cookie, `mutualTLS`, an unrecognized type) | not mapped",
+            "(`apiKey` in query or cookie, `mutualTLS`, `http` with another scheme such as `digest`, an unrecognized type) | not mapped",
             "`security: []` means none",
+            "`http` with another scheme such as `digest`",
+            "its `source`, when present, names this Arazzo document",
             "### Known lint noise",
             "`arazzo-parameter`",
             "scripts/arazzo_lint.py",
@@ -212,13 +219,13 @@ class TestArazzoAuthLint(unittest.TestCase):
         skeleton = _section(self.reference, "## Document skeleton", "## Step shape")
         self.assertIn("\n  summary: ", skeleton)
         self.assertIn("\n  description: ", skeleton)
-        blocks = self.reference.split("```yaml\n")[1:]
         auth_example = yaml.safe_load(
             _section(self.reference, "## Authentication", "### Known lint noise").split("```yaml\n")[1].split("```")[0]
         )
         self.assertEqual(auth_example["steps"][0]["parameters"][0]["name"], "Authorization")
         self.assertTrue(auth_example["steps"][0]["description"])
-        worked = yaml.safe_load(blocks[-1].split("```")[0])
+        worked_section = self.reference[self.reference.index("### Worked example") :]
+        worked = yaml.safe_load(worked_section.split("```yaml\n")[1].split("```")[0])
         for step in worked[0]["steps"]:
             self.assertTrue(step.get("description"), step["stepId"])
 

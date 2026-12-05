@@ -85,7 +85,7 @@ For each scheme it names:
 | `type: http`, `scheme: basic` | `Authorization`, `in: header`, `value: 'Basic {$inputs.basicCredentials}'` (the base64 `user:password` pair) |
 | `type: oauth2`, `type: openIdConnect` | `Authorization`, `in: header`, `value: 'Bearer {$inputs.token}'` (RFC 6750: the access token travels as a bearer token) |
 | `type: apiKey`, `in: header` | the scheme's `name`, `in: header`, `value: $inputs.apiKey` |
-| anything else (`apiKey` in query or cookie, `mutualTLS`, an unrecognized type) | not mapped: raise it at the gate |
+| anything else (`apiKey` in query or cookie, `mutualTLS`, `http` with another scheme such as `digest`, an unrecognized type) | not mapped: raise it at the gate |
 
 When the operation offers alternative schemes, pick one mapped scheme and name
 it at the gate. An operation with no effective security gets no credential
@@ -121,6 +121,7 @@ finding is known noise only when all of these hold:
 
 - its rule is `arazzo-parameter` and its message is the one above, for a
   header;
+- its `source`, when present, names this Arazzo document;
 - it points at an `in: header` step parameter of this document;
 - the document has exactly one source description, whose `type` is `openapi`
   or absent; a qualified `operationId` or `operationPath` names that source

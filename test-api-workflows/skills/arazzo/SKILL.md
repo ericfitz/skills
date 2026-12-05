@@ -61,8 +61,10 @@ A candidate whose `status` is `trimmed` is skipped and never mapped:
   the credential as an `in: header` step parameter fed from a workflow input;
   never write a credential value into the document. An operation with no
   effective security gets no credential parameter. A scheme the reference does
-  not map (apiKey in query or cookie, mutualTLS, any other type) is called out
-  at the gate for the user to decide.
+  not map (apiKey in query or cookie, mutualTLS, `http` with a scheme other
+  than bearer or basic such as digest, any other type) is called out at the
+  gate for the user to decide. When an operation offers alternative schemes,
+  pick one mapped scheme and name it at the gate.
 - The skip criterion is "not API-shaped", not the persona's kind: automation personas
   (CI, integrations, API clients) are usually API-shaped and are mapped like any other.
 - A journey that is **not API-shaped** (a CLI or UI actor with no operation
@@ -104,8 +106,11 @@ hint counts.
 
    - **0**: no finding other than known noise. Report success.
    - **1**: `other.count` findings remain. Report `other.by_rule` and the
-     listed findings (rule, severity, line, message). Fix the ones that are
-     defects in the emitted document and run the script again; a fix that
+     listed findings (rule (`code`), severity, line, message). Only the first
+     `other.listed` findings appear (the cap is `MAX_LISTED`, 20): after
+     fixing them, run the script again, or add `--out FILE` to get all of
+     them. Fix the ones that are
+     defects in the emitted document; a fix that
      would change the approved mapping goes back to the user. Never report
      success while `other.count` is above zero.
    - **3**: `vacuum` is not installed. Go to step 2.
@@ -128,7 +133,8 @@ hint counts.
    A credential header the user approved at the gate for a scheme the
    reference does not map is never known noise. Leave it in the document,
    report its findings as unclassified auth findings, and say that validation
-   did not succeed for that reason.
+   did not succeed for that reason. Never strip an approved auth header to get
+   a clean lint.
 
 2. Without the script's result, validate with `redocly` or `spectral` if one
    is on PATH and report its findings as they are. Nothing is classified
