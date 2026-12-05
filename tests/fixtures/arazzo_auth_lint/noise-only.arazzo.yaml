@@ -1,0 +1,68 @@
+arazzo: 1.0.1
+info:
+  title: Orders workflows
+  summary: Order journeys for the Orders API
+  description: Workflows generated from the confirmed journeys doc.
+  version: 1.0.0
+sourceDescriptions:
+  - name: api
+    url: openapi.yaml
+    type: openapi
+workflows:
+  - workflowId: place-order
+    summary: Place an order
+    description: A shopper pays and receives an order id.
+    inputs:
+      type: object
+      properties:
+        token:
+          type: string
+        apiKey:
+          type: string
+    steps:
+      - stepId: create-order
+        description: Create the order from the cart
+        operationId: createOrder
+        parameters:
+          - name: Authorization
+            in: header
+            value: "Bearer {$inputs.token}"
+          - name: X-Request-Id
+            in: header
+            value: req-1
+        requestBody:
+          contentType: application/json
+          payload:
+            cartId: cart-1
+        successCriteria:
+          - condition: $statusCode == 201
+        outputs:
+          orderId: $response.body#/id
+      - stepId: fetch-order
+        description: Read the order back
+        operationId: getOrder
+        parameters:
+          - name: authorization
+            in: header
+            value: "Bearer {$inputs.token}"
+          - name: orderId
+            in: path
+            value: $steps.create-order.outputs.orderId
+        successCriteria:
+          - condition: $statusCode == 200
+      - stepId: list-reports
+        description: List the reports with the API key
+        operationPath: '{$sourceDescriptions.api.url}#/paths/~1reports/get'
+        parameters:
+          - name: X-Api-Key
+            in: header
+            value: $inputs.apiKey
+        successCriteria:
+          - condition: $statusCode == 200
+      - stepId: check-health
+        description: Check liveness without credentials
+        operationId: getHealth
+        successCriteria:
+          - condition: $statusCode == 200
+    outputs:
+      orderId: $steps.create-order.outputs.orderId

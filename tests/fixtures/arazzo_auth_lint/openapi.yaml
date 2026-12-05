@@ -1,0 +1,79 @@
+openapi: 3.0.3
+info:
+  title: Orders API
+  version: 1.0.0
+  description: Test fixture. Auth is modeled only through components.securitySchemes.
+servers:
+  - url: https://api.example.test
+security:
+  - bearerAuth: []
+paths:
+  /orders:
+    post:
+      operationId: createOrder
+      summary: Create an order
+      parameters:
+        - name: X-Request-Id
+          in: header
+          required: false
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cartId:
+                  type: string
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+  /orders/{orderId}:
+    get:
+      operationId: getOrder
+      summary: Fetch an order
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+  /reports:
+    get:
+      operationId: listReports
+      summary: List reports
+      security:
+        - apiKeyAuth: []
+      responses:
+        "200":
+          description: OK
+  /health:
+    get:
+      operationId: getHealth
+      summary: Liveness probe
+      security: []
+      responses:
+        "200":
+          description: OK
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-Api-Key
