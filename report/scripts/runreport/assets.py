@@ -44,11 +44,16 @@ a{color:inherit}
 .mapbox{overflow-x:auto;border:1px solid var(--rule);border-radius:10px;background:var(--panel)}
 .routemap{display:block}
 .station{fill:var(--c);stroke:var(--bg);stroke-width:3}
-.track{fill:none;stroke:var(--mute);stroke-width:2;opacity:.7}
+.track{fill:none;stroke:var(--c,var(--mute));stroke-width:2;opacity:.7}
+.track.back{stroke-dasharray:5 4}
+.routemap text.name{font-size:12px;fill:var(--mute)}
+.legend span.back::before{background:none;border-top:2px dashed var(--mute);height:0;border-radius:0}
 svg text{font:13px system-ui,sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:4px}
 td.access{min-width:9em}
-.access-allowed .access-value{color:var(--ink)}
+.access-allowed .access-value{color:light-dark(#00704a,#3ccf8e)}
+.access-conditional .access-value{color:light-dark(#8a6d1f,#d9b45a)}
 .access-denied .access-value,.flag{color:var(--coral)}
+.access-unknown .access-value,.access-other .access-value{color:var(--mute)}
 .access-value{font-weight:600}
 .condition{display:block;font-size:13px;color:var(--mute)}
 .finding,.conflict{border-bottom:1px solid var(--rule);padding:12px 0}

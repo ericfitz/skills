@@ -54,3 +54,21 @@ def layered(nodes: list[str], edges: list[tuple[str, str]]) -> dict[str, tuple[i
         placed[node] = (column, rows.get(column, 0))
         rows[column] = rows.get(column, 0) + 1
     return placed
+
+
+def track_path(source: tuple[int, int], needed: tuple[int, int], forward: bool) -> str:
+    """SVG path data for one depends-on edge, drawn from the needed station to the dependent one.
+
+    forward: the needed station sits in an earlier column, which is every edge the layout used. Any other
+    edge closes a cycle: it bows above its row, or to the right when both stations share a column, so it
+    never retraces a forward track or runs through the stations between its ends. source == needed is a loop.
+    """
+    (x1, y1), (x2, y2) = source, needed
+    if source == needed:
+        return f"M {x1} {y1} C {x1 + 40} {y1 - 50} {x1 - 40} {y1 - 50} {x1} {y1}"
+    if forward:
+        mid = (x1 + x2) // 2
+        return f"M {x2} {y2} C {mid} {y2} {mid} {y1} {x1} {y1}"
+    if x1 == x2:
+        return f"M {x2} {y2} C {x2 + 70} {y2} {x1 + 70} {y1} {x1} {y1}"
+    return f"M {x2} {y2} C {x2} {y2 - 40} {x1} {y1 - 40} {x1} {y1}"

@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .html import e
-from .layout import layered
+from .html import clip, e
+from .layout import layered, track_path
 from .model import anchor
 from .people import accepted_html, css_token
 
 if TYPE_CHECKING:
     from .render import Context
 
-_COL, _ROW, _PAD_X, _PAD_Y = 180, 64, 70, 40
+_COL, _ROW, _PAD_X, _PAD_Y = 190, 84, 95, 40
 
 
 def _cluster_class(ctx: Context, journey_id: str) -> str:
@@ -35,6 +35,8 @@ def _edges(ctx: Context) -> list[tuple[str, str]]:
 
 def route_map(ctx: Context) -> str:
     nodes, edges = ctx.model.kept, _edges(ctx)
+    if not nodes:
+        return "<p>No journeys were kept.</p>"
     placed = layered(nodes, edges)
     width = max((c for c, _ in placed.values()), default=0) * _COL + _PAD_X * 2
     height = max((r for _, r in placed.values()), default=0) * _ROW + _PAD_Y * 2 + 20
@@ -43,23 +45,28 @@ def route_map(ctx: Context) -> str:
         column, row = placed[node]
         return _PAD_X + column * _COL, _PAD_Y + row * _ROW
 
-    tracks = []
+    tracks, any_back = [], False
     for source, needed in edges:
-        (x1, y1), (x2, y2) = at(source), at(needed)
-        if source == needed:
-            d = f"M {x1} {y1} C {x1 + 40} {y1 - 50} {x1 - 40} {y1 - 50} {x1} {y1}"
-        else:
-            mid = (x1 + x2) // 2
-            d = f"M {x2} {y2} C {mid} {y2} {mid} {y1} {x1} {y1}"
-        tracks.append(f'<path class="track" d="{d}"/>')
+        forward = placed[needed][0] < placed[source][0]
+        any_back = any_back or not forward
+        classes = f"track {_cluster_class(ctx, source)}" + ("" if forward else " back")
+        tracks.append(f'<path class="{classes}" d="{track_path(at(source), at(needed), forward)}"/>')
     stations = []
     for node in nodes:
         x, y = at(node)
-        record = ctx.model.ids["journey"][node]
+        name = ctx.model.ids["journey"][node].get("name")
+        name = name if isinstance(name, str) else None
+        full = f"{node} {name}" if name is not None else node
+        name_line = (
+            f'<text class="name" x="{x}" y="{y + 46}" text-anchor="middle">{e(clip(name, 24))}</text>'
+            if name is not None
+            else ""
+        )
         stations.append(
-            f'<a href="#{e(anchor("journey", node))}" aria-label="{e(record.get("name", node))}">'
+            f'<a href="#{e(anchor("journey", node))}" aria-label="{e(full)}"><title>{e(full)}</title>'
             f'<circle class="station {_cluster_class(ctx, node)}" cx="{x}" cy="{y}" r="11"/>'
-            f'<text class="id" x="{x}" y="{y + 30}" text-anchor="middle">{e(node)}</text></a>'
+            f'<text class="id" x="{x}" y="{y + 30}" text-anchor="middle">{e(clip(node, 22))}</text>'
+            f"{name_line}</a>"
         )
     label = f"Route map of {len(nodes)} journeys and {len(edges)} dependencies"
     legend = [
@@ -68,8 +75,10 @@ def route_map(ctx: Context) -> str:
     ]
     if any(ctx.model.cluster_of.get(n) is None for n in nodes):
         legend.append('<span class="cu">Unclustered</span>')
+    if any_back:
+        legend.append('<span class="back">Dependency that closes a cycle</span>')
     return (
-        f'<div class="legend">{"".join(legend)}</div><div class="mapbox"><svg class="routemap" role="img" '
+        f'<div class="legend">{"".join(legend)}</div><div class="mapbox"><svg class="routemap" role="group" '
         f'aria-label="{e(label)}" viewBox="0 0 {width} {height}" width="{width}" height="{height}">'
         f"{''.join(tracks)}{''.join(stations)}</svg></div>"
     )

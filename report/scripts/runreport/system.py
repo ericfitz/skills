@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .html import e
-from .layout import layered
+from .html import clip, e
+from .layout import layered, track_path
 from .model import _pointer, anchor
 
 if TYPE_CHECKING:
     from .render import Context
 
-_COL, _ROW, _PAD_X, _PAD_Y = 200, 56, 80, 36
+_COL, _ROW, _PAD_X, _PAD_Y = 200, 72, 80, 36
 _STATUS_ORDER = ("gap", "partial", "not_assessable", "covered")
 _LINK_WORDING = {
     "reachable": "reachable",
@@ -229,6 +229,11 @@ def _synth_kind(ctx: Context) -> str:
 
 
 def _graph(ctx: Context, synthesis: dict, drawn: list[tuple[str, str]], edges: list[tuple[str, str]]) -> str:
+    first: dict[str, str] = {}
+    for node, label in drawn:
+        first.setdefault(node, label)
+    drawn = list(first.items())
+    edges = list(dict.fromkeys(edges))
     nodes = [node for node, _ in drawn]
     placed = layered(nodes, edges)
     width = max((c for c, _ in placed.values()), default=0) * _COL + _PAD_X * 2
@@ -238,24 +243,28 @@ def _graph(ctx: Context, synthesis: dict, drawn: list[tuple[str, str]], edges: l
         column, row_ = placed[node]
         return _PAD_X + column * _COL, _PAD_Y + row_ * _ROW
 
-    tracks = []
+    tracks, any_back = [], False
     for source, needed in edges:
         if source not in placed or needed not in placed or source == needed:
             continue
-        (x1, y1), (x2, y2) = at(source), at(needed)
-        mid = (x1 + x2) // 2
-        tracks.append(f'<path class="track" d="M {x2} {y2} C {mid} {y2} {mid} {y1} {x1} {y1}"/>')
+        forward = placed[needed][0] < placed[source][0]
+        any_back = any_back or not forward
+        tracks.append(
+            f'<path class="track{"" if forward else " back"}" d="{track_path(at(source), at(needed), forward)}"/>'
+        )
     stations = []
     for node, label in drawn:
         x, y = at(node)
+        full = node if label == node else f"{node} {label}"
         stations.append(
-            f'<a href="#{e(anchor("dependency", node))}" aria-label="{e(label)}">'
+            f'<a href="#{e(anchor("dependency", node))}" aria-label="{e(full)}"><title>{e(full)}</title>'
             f'<circle class="station cu" cx="{x}" cy="{y}" r="9"/>'
-            f'<text x="{x}" y="{y + 26}" text-anchor="middle">{e(node)}</text></a>'
+            f'<text x="{x}" y="{y + 26}" text-anchor="middle">{e(clip(node, 26))}</text></a>'
         )
     label = f"Dependency graph of {len(nodes)} components and non-package dependencies"
+    note = "<p>A dashed line is a dependency that closes a cycle.</p>" if any_back else ""
     return (
-        f'<div class="mapbox"><svg class="routemap" role="img" aria-label="{e(label)}" '
+        f'{note}<div class="mapbox"><svg class="routemap" role="group" aria-label="{e(label)}" '
         f'viewBox="0 0 {width} {height}" width="{width}" height="{height}">'
         f"{''.join(tracks)}{''.join(stations)}</svg></div>"
     )

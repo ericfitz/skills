@@ -10,6 +10,11 @@ def e(value: object) -> str:
     return escape(str(value), quote=True).replace("\r", "&#13;")
 
 
+def clip(text: str, limit: int) -> str:
+    """text, or its first limit - 1 characters and an ellipsis when it is longer than limit. Not escaped."""
+    return text if len(text) <= limit else text[: limit - 1] + "\u2026"
+
+
 def details(summary_html: str, body_html: str, identifier: str | None = None) -> str:
     """A closed <details>. Both arguments are already-escaped HTML."""
     ident = f' id="{e(identifier)}"' if identifier else ""

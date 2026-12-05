@@ -2,6 +2,8 @@
 
 import base64
 import hashlib
+import json
+import re
 import sys
 from pathlib import Path
 
@@ -48,7 +50,7 @@ def test_shell_has_band_nav_and_ordered_sections(tmp_path):
     keys = [key for key, _, _ in render_module.SECTIONS]
     assert [a.attrs["href"] for a in nav.all("a")] == ["#overview"] + [f"#{k}" for k in keys]
     assert [s.attrs["id"] for s in page.root.all("section")] == keys
-    assert len(page.root.all("h1")) == 1 and len(page.root.all("title")) == 1
+    assert len(page.root.all("h1")) == 1 and len(page.root.all("head")[0].all("title")) == 1
 
 
 def test_csp_pins_the_inline_style_and_script(tmp_path):
@@ -238,3 +240,14 @@ def test_open_drawer_pins_a_visible_close_control_inside_itself():
 def test_drawer_close_control_is_the_summary_element(tmp_path):
     html = RawData().control({"id": "J1"}, "journeys.json", "/candidates/0")
     assert html.index("<summary>") < html.index('class="raw-body"')
+
+
+def test_every_access_value_has_a_color():
+    schema = json.loads((REPO / "discover/references/contracts/access-matrix.schema.json").read_text())
+    values = schema["properties"]["cells"]["items"]["properties"]["access"]["enum"]
+    colors = {}
+    for value in [*values, "other"]:
+        match = re.search(rf"\.access-{value} \.access-value[^{{]*\{{[^}}]*?color:([^;}}]+)", STYLE)
+        assert match, value
+        colors[value] = match.group(1)
+    assert len({colors["allowed"], colors["conditional"], colors["denied"]}) == 3

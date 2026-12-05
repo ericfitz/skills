@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_report_fixtures import FULL, Document, copy_full, pairs, render
 
 from runreport.inputs import InputSpec, load_bundle
-from runreport.layout import layered
+from runreport.layout import layered, track_path
 from runreport.model import build_model
 from runreport.render import render_report
 from runreport.summaries import load_summaries
@@ -71,15 +71,90 @@ def test_route_map_survives_a_cycle(tmp_path):
     assert len(layered(["J1", "J2"], [("J1", "J2"), ("J2", "J1")])) == 2
 
 
+def test_track_path_shapes():
+    assert track_path((190, 40), (0, 40), True) == "M 0 40 C 95 40 95 40 190 40"
+    assert track_path((95, 40), (95, 40), False) == "M 95 40 C 135 -10 55 -10 95 40"
+    assert track_path((95, 40), (95, 208), False) == "M 95 208 C 165 208 165 40 95 40"
+    assert track_path((95, 40), (285, 40), False) == "M 285 40 C 285 0 95 0 95 40"
+    assert track_path((190, 40), (0, 40), True) != track_path((190, 40), (0, 40), False)
+
+
 def test_route_map_stations_and_tracks(tmp_path):
     svg = section(render(tmp_path), "Journeys").all("svg")[0]
-    assert svg.attrs["role"] == "img" and svg.attrs["aria-label"]
+    assert svg.attrs["role"] == "group" and svg.attrs["aria-label"]
     stations = [c for c in svg.all("circle") if "station" in c.classes]
     assert len(stations) == 3
-    wrapped = [a.attrs["href"] for a in svg.all("a") if a.all("circle")]
-    assert wrapped == ["#journey-J1", "#journey-J2", "#journey-J4"]
-    assert len([p for p in svg.all("path") if "track" in p.classes]) == 2
-    assert [s.classes & {"c0", "c1"} for s in stations] == [{"c0"}, {"c0"}, {"c1"}]
+    links = [a for a in svg.all("a") if a.all("circle")]
+    assert [a.attrs["href"] for a in links] == ["#journey-J1", "#journey-J2", "#journey-J4"]
+    assert [a.attrs["aria-label"] for a in links] == [
+        "J1 Create an order",
+        "J2 Cancel an order",
+        "J4 Settle shipped orders",
+    ]
+    for a in links:
+        assert len(a.all("title")) == 1
+        assert {t.classes.pop() for t in a.all("text")} == {"id", "name"}
+    tracks = [p for p in svg.all("path") if "track" in p.classes]
+    assert len(tracks) == 2
+    assert [t.classes & {"c0", "c1"} for t in tracks] == [{"c0"}, {"c1"}]
+    assert not [t for t in tracks if "back" in t.classes]
+
+
+def test_cycle_closing_tracks_are_dashed_and_bowed(tmp_path):
+    def edit(files):
+        next(c for c in files["journeys.json"]["candidates"] if c["id"] == "J1")["depends_on"] = ["J2"]
+
+    body = section(render_edited(tmp_path / "a", edit), "Journeys")
+    svg = body.all("svg")[0]
+    tracks = [p for p in svg.all("path") if "track" in p.classes]
+    assert len(tracks) == 3
+    back = [t for t in tracks if "back" in t.classes]
+    assert len(back) == 1
+    centers = {a.attrs["aria-label"].split()[0]: c for a in svg.all("a") for c in a.all("circle")}
+    point = {k: (int(c.attrs["cx"]), int(c.attrs["cy"])) for k, c in centers.items()}
+    # The layout keeps J1 -> J2 (J1 comes first); J2 depending on J1 is the edge that closes the cycle.
+    assert back[0].attrs["d"] == track_path(point["J2"], point["J1"], False)
+    assert "closes a cycle" in body.all("div")[0].text
+    plain = section(render(tmp_path / "b"), "Journeys")
+    assert "closes a cycle" not in plain.text
+
+
+def test_long_ids_and_names_are_clipped_with_the_full_text_kept(tmp_path):
+    long_id, long_name = "J4-" + "x" * 40, "N" * 60
+
+    def edit(files):
+        data = files["journeys.json"]
+        for c in data["candidates"]:
+            if c["id"] == "J4":
+                c["id"], c["name"] = long_id, long_name
+        data["clusters"][1]["journey_ids"] = [long_id]
+
+    svg = section(render_edited(tmp_path, edit, names=["journeys.json"]), "Journeys").all("svg")[0]
+    link = next(a for a in svg.all("a") if long_id in a.attrs["aria-label"])
+    ident = next(t for t in link.all("text") if "id" in t.classes)
+    name = next(t for t in link.all("text") if "name" in t.classes)
+    assert len(ident.text) == 22 and ident.text.endswith("\u2026")
+    assert len(name.text) == 24 and name.text.endswith("\u2026")
+    assert long_id in link.all("title")[0].text and long_name in link.all("title")[0].text
+    assert long_id in link.attrs["aria-label"] and long_name in link.attrs["aria-label"]
+
+
+def test_zero_kept_journeys_render_without_a_map(tmp_path):
+    def none(files):
+        files["journeys.json"]["candidates"] = []
+        files["journeys.json"]["clusters"] = []
+
+    def trimmed(files):
+        for c in files["journeys.json"]["candidates"]:
+            c["status"], c["trim_reason"] = "trimmed", "Cut for the test"
+
+    for name, edit in (("a", none), ("b", trimmed)):
+        page = Document(render_edited(tmp_path / name, edit, names=["journeys.json"]))
+        body = page.section("Journeys")
+        assert not body.all("svg") and "No journeys were kept" in body.text
+        assert not [x for x in page.root.all() if "render-failure" in x.classes]
+    rows = [r for r in body.all("tr") if r.attrs.get("id", "").startswith("journey-")]
+    assert len(rows) == 4
 
 
 def test_journey_cards_grouped_by_cluster_with_cross_links(tmp_path):

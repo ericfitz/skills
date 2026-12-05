@@ -292,3 +292,47 @@ def test_arazzo_table_flags_duplicate_ids_and_unnamed_operations(tmp_path):
     assert len(flagged) == 1 and "id" not in flagged[0].attrs
     tail = section.text.split("Steps naming an operation the spec lacks", 1)[1]
     assert "names no operation" in tail and "bare" in tail and "sub" not in tail
+
+
+def _graph_svg(html):
+    return Document(html).section("Dependencies and health").all("svg")[0]
+
+
+def test_dependency_graph_draws_each_node_and_edge_once(tmp_path):
+    def edit(files):
+        data = files["synthesis.exposure.json"]
+        data["components"].append({"id": "service:postgres-primary", "name": "PG again", "role": "x"})
+        data["graph"]["edges"].append(dict(data["graph"]["edges"][0]))
+
+    svg = _graph_svg(render_edited(tmp_path, edit))
+    assert len([c for c in svg.all("circle") if "station" in c.classes]) == 3
+    assert len([p for p in svg.all("path") if "track" in p.classes]) == 4
+
+
+def test_dependency_graph_marks_cycle_closing_edges_and_groups_links(tmp_path):
+    sentence = "A dashed line is a dependency that closes a cycle."
+    html = render_edited(tmp_path / "a", lambda f: None)
+    svg = _graph_svg(html)
+    assert svg.attrs["role"] == "group"
+    tracks = [p for p in svg.all("path") if "track" in p.classes]
+    assert len(tracks) == 4 and len([t for t in tracks if "back" in t.classes]) == 2
+    assert all(a.all("title") for a in svg.all("a"))
+    assert sentence in Document(html).section("Dependencies and health").text
+
+    def one_edge(files):
+        files["synthesis.exposure.json"]["graph"]["edges"] = files["synthesis.exposure.json"]["graph"]["edges"][:1]
+
+    html = render_edited(tmp_path / "b", one_edge)
+    assert sentence not in Document(html).section("Dependencies and health").text
+
+
+def test_dependency_graph_labels_are_clipped(tmp_path):
+    long_id = "network:" + "n" * 40
+
+    def edit(files):
+        files["synthesis.exposure.json"]["inventory"]["categories"]["network"]["dependencies"][0]["id"] = long_id
+
+    svg = _graph_svg(render_edited(tmp_path, edit))
+    link = next(a for a in svg.all("a") if long_id in a.all("title")[0].text)
+    text = link.all("text")[0].text
+    assert len(text) == 26 and text.endswith("\u2026")
