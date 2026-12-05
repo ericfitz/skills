@@ -21,6 +21,7 @@ from depscanlib.report import build_scan
 from reportlib.inputs import Artifact
 from resiliencelib.modes import load_modes
 from resiliencelib.render import CHECKED_LINE, UNCHECKED_LINE
+from stderr_json import last_error
 
 
 class Element:
@@ -321,21 +322,12 @@ def test_schema_invalid_input_exits_2_and_preserves_output(cli, data, contract_f
     assert output.read_bytes() == b"previous report"
 
 
-def _last_error(text):
-    """The last non-empty stderr line must be a JSON object with an "error" key; return that object."""
-    lines = [line for line in text.splitlines() if line.strip()]
-    assert lines, "stderr is empty"
-    parsed = json.loads(lines[-1])
-    assert isinstance(parsed, dict) and "error" in parsed, lines[-1]
-    return parsed
-
-
 def test_unreadable_and_non_json_inputs_exit_2(cli, contract_file, tmp_path, capsys):
     assert cli.main([str(tmp_path / "missing.json")]) == 2
-    _last_error(capsys.readouterr().err)
+    last_error(capsys.readouterr().err)
     contract_file.write_text("{", encoding="utf-8")
     assert cli.main([str(contract_file)]) == 2
-    _last_error(capsys.readouterr().err)
+    last_error(capsys.readouterr().err)
     assert not (contract_file.parent / "resilience.html").exists()
 
 

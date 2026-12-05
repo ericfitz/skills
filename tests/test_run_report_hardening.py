@@ -17,20 +17,12 @@ from runreport.inputs import InputSpec, load_bundle
 from runreport.model import build_model
 from runreport.render import render_report
 from runreport.summaries import load_summaries
+from stderr_json import last_error
 
 
 @pytest.fixture(autouse=True)
 def _no_traceback_variable(monkeypatch):
     monkeypatch.delenv("RUN_REPORT_TRACEBACK", raising=False)
-
-
-def _last_error(text):
-    """The last non-empty stderr line must be a JSON object with an "error" key; return that object."""
-    lines = [line for line in text.splitlines() if line.strip()]
-    assert lines, "stderr is empty"
-    parsed = json.loads(lines[-1])
-    assert isinstance(parsed, dict) and "error" in parsed, lines[-1]
-    return parsed
 
 
 def _render_unvalidated(tmp_path, name, edit, names=None):
@@ -119,14 +111,14 @@ def test_traceback_also_covers_expected_input_errors(tmp_path, monkeypatch, caps
     text = capsys.readouterr().err
     err = text.strip().splitlines()
     assert "Traceback" in "\n".join(err[:-1])
-    assert _last_error(text)["error"]
+    assert last_error(text)["error"]
 
 
 @pytest.mark.parametrize("flag", ["--inp", "--ou", "--sum", "--check", "--op"])
 def test_abbreviated_flags_exit_2(tmp_path, flag, capsys):
     copy_full(tmp_path / "in", ["stack.json"])
     assert cli.main([flag, str(tmp_path / "in" / "stack.json"), "--out", str(tmp_path / "r.html")]) == 2
-    _last_error(capsys.readouterr().err)
+    last_error(capsys.readouterr().err)
     assert not (tmp_path / "r.html").exists()
 
 
