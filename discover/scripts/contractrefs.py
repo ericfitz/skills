@@ -3,7 +3,8 @@ access-matrix contracts.
 
 Pure functions over parsed JSON. Each returns a list of "<json path>: <message>"
 strings (empty means consistent), quotes ids with repr, and never raises: a
-value of the wrong type is one "<path>: expected <type>" error and is skipped.
+value of the wrong type is one "<path>: expected <type>" error and is skipped,
+and an absent required key is one "<path>: missing" error.
 Schema validation stays in validate.py; these run after it passes.
 
 Stdlib only, no imports from other project modules.
@@ -40,11 +41,16 @@ def _persona_ids(personas):
     return set()
 
 
+def _absent_or(doc, key, expected):
+    """The message for a required key with no usable value: "missing" when the key is absent."""
+    return "missing" if key not in doc else f"expected {expected}"
+
+
 def _list_field(doc, key, path, errors):
-    """The list at doc[key], or None after recording an "expected array" error."""
+    """The list at doc[key], or None after recording a "missing" or "expected array" error."""
     value = doc.get(key)
     if not isinstance(value, list):
-        errors.append(f"{path}.{key}: expected array")
+        errors.append(f"{path}.{key}: {_absent_or(doc, key, 'array')}")
         return None
     return value
 
@@ -53,7 +59,7 @@ def _string_id(entry, path, errors):
     """entry["id"] when it is a string; otherwise record the error and return None."""
     value = entry.get("id")
     if not isinstance(value, str):
-        errors.append(f"{path}.id: expected string")
+        errors.append(f"{path}.id: {_absent_or(entry, 'id', 'string')}")
         return None
     return value
 
@@ -189,7 +195,7 @@ def _cluster_errors(clusters, candidates, candidate_ids):
             seen.add(cid)
         members = cluster.get("journey_ids")
         if not isinstance(members, list):
-            errors.append(f"{here}.journey_ids: expected array")
+            errors.append(f"{here}.journey_ids: {_absent_or(cluster, 'journey_ids', 'array')}")
             continue
         for j, member in enumerate(members):
             if not isinstance(member, str):
@@ -229,12 +235,12 @@ def matrix_errors(matrix, personas, journeys):
         jid = cell.get("journey_id")
         pair_ok = True
         if not isinstance(pid, str):
-            errors.append(f"{here}.persona_id: expected string")
+            errors.append(f"{here}.persona_id: {_absent_or(cell, 'persona_id', 'string')}")
             pair_ok = False
         elif resolve_personas and pid not in known_personas:
             errors.append(f"{here}.persona_id: unknown persona id {pid!r}")
         if not isinstance(jid, str):
-            errors.append(f"{here}.journey_id: expected string")
+            errors.append(f"{here}.journey_id: {_absent_or(cell, 'journey_id', 'string')}")
             pair_ok = False
         elif jid not in all_journeys:
             errors.append(f"{here}.journey_id: unknown journey id {jid!r}")

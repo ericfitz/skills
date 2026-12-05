@@ -336,6 +336,70 @@ def test_malformed_ids_in_sub_entries(P, J, M):
     assert matrix_errors(M, P, load("journeys"))
 
 
+# Missing versus wrong type (#145)
+
+
+def at(errors, path):
+    """Every error recorded at exactly this path."""
+    return [e for e in errors if e.startswith(f"{path}: ")]
+
+
+def test_missing_required_list_reads_missing(P, J, M):
+    del P["personas"]
+    assert at(persona_errors(P), "$.personas") == ["$.personas: missing"]
+    kept = load("journeys")
+    del J["clusters"][0]["journey_ids"]
+    assert at(journey_errors(J), "$.clusters[0].journey_ids") == ["$.clusters[0].journey_ids: missing"]
+    del J["candidates"]
+    assert at(journey_errors(J), "$.candidates") == ["$.candidates: missing"]
+    del M["cells"]
+    assert at(matrix_errors(M, load("personas"), kept), "$.cells") == ["$.cells: missing"]
+
+
+def test_wrong_type_list_still_reads_expected_array(P, J, M):
+    P["personas"] = None
+    assert at(persona_errors(P), "$.personas") == ["$.personas: expected array"]
+    kept = load("journeys")
+    J["clusters"][0]["journey_ids"] = "J1"
+    assert at(journey_errors(J), "$.clusters[0].journey_ids") == ["$.clusters[0].journey_ids: expected array"]
+    J["candidates"] = {}
+    assert at(journey_errors(J), "$.candidates") == ["$.candidates: expected array"]
+    M["cells"] = "x"
+    assert at(matrix_errors(M, load("personas"), kept), "$.cells") == ["$.cells: expected array"]
+
+
+def test_missing_required_id_reads_missing(P, J, M):
+    del P["personas"][0]["id"]
+    assert at(persona_errors(P), "$.personas[0].id") == ["$.personas[0].id: missing"]
+    kept = load("journeys")
+    del J["candidates"][0]["id"]
+    del J["clusters"][0]["id"]
+    errs = journey_errors(J)
+    assert at(errs, "$.candidates[0].id") == ["$.candidates[0].id: missing"]
+    assert at(errs, "$.clusters[0].id") == ["$.clusters[0].id: missing"]
+    del M["cells"][0]["persona_id"]
+    del M["cells"][1]["journey_id"]
+    errs = matrix_errors(M, load("personas"), kept)
+    assert at(errs, "$.cells[0].persona_id") == ["$.cells[0].persona_id: missing"]
+    assert at(errs, "$.cells[1].journey_id") == ["$.cells[1].journey_id: missing"]
+
+
+def test_wrong_type_id_still_reads_expected_string(P, J, M):
+    P["personas"][0]["id"] = None
+    assert at(persona_errors(P), "$.personas[0].id") == ["$.personas[0].id: expected string"]
+    kept = load("journeys")
+    J["candidates"][0]["id"] = 7
+    J["clusters"][0]["id"] = ["C1"]
+    errs = journey_errors(J)
+    assert at(errs, "$.candidates[0].id") == ["$.candidates[0].id: expected string"]
+    assert at(errs, "$.clusters[0].id") == ["$.clusters[0].id: expected string"]
+    M["cells"][0]["persona_id"] = 7
+    M["cells"][1]["journey_id"] = None
+    errs = matrix_errors(M, load("personas"), kept)
+    assert at(errs, "$.cells[0].persona_id") == ["$.cells[0].persona_id: expected string"]
+    assert at(errs, "$.cells[1].journey_id") == ["$.cells[1].journey_id: expected string"]
+
+
 # CLI
 
 
