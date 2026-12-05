@@ -50,7 +50,7 @@ def route_map(ctx: Context) -> str:
         forward = placed[needed][0] < placed[source][0]
         any_back = any_back or not forward
         classes = f"track {_cluster_class(ctx, source)}" + ("" if forward else " back")
-        tracks.append(f'<path class="{classes}" d="{track_path(at(source), at(needed), forward)}"/>')
+        tracks.append(f'<path class="{classes}" d="{track_path(at(source), at(needed), forward, col=_COL)}"/>')
     stations = []
     for node in nodes:
         x, y = at(node)

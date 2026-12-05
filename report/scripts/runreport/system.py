@@ -251,11 +251,11 @@ def _graph(ctx: Context, synthesis: dict, drawn: list[tuple[str, str]], edges: l
             continue
         forward = placed[needed][0] < placed[source][0]
         any_back = any_back or not forward
-        tracks.append(
-            f'<path class="track{"" if forward else " back"}" d="{track_path(at(source), at(needed), forward)}"/>'
-        )
+        d = track_path(at(source), at(needed), forward, col=_COL)
+        tracks.append(f'<path class="track{"" if forward else " back"}" d="{d}"/>')
     # relates_to joins one real-world thing seen from two categories, usually recorded both ways: draw it once.
     seen_pairs: set[frozenset[str]] = set()
+    depends_pairs = {frozenset(pair) for pair in depends}
     for a, b, kind in edges:
         pair = frozenset((a, b))
         if kind != "relates_to" or a == b or a not in placed or b not in placed or pair in seen_pairs:
@@ -264,7 +264,9 @@ def _graph(ctx: Context, synthesis: dict, drawn: list[tuple[str, str]], edges: l
         source, needed = (a, b) if placed[b][0] <= placed[a][0] else (b, a)
         forward = placed[needed][0] < placed[source][0]
         any_relates = True
-        tracks.append(f'<path class="track relates" d="{track_path(at(source), at(needed), forward)}"/>')
+        # A pair that is also a dependency would lie on the solid track: bow the dotted one off it.
+        d = track_path(at(source), at(needed), forward, col=_COL, bow=pair in depends_pairs)
+        tracks.append(f'<path class="track relates" d="{d}"/>')
     stations = []
     for node, label in drawn:
         x, y = at(node)

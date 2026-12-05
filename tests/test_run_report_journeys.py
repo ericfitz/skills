@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_report_fixtures import FULL, Document, copy_full, pairs, render
 
 from runreport.inputs import InputSpec, load_bundle
-from runreport.layout import layered, track_path
+from runreport.layout import LABEL_MAX_PX, layered, track_path
 from runreport.model import build_model
 from runreport.render import render_report
 from runreport.summaries import load_summaries
@@ -75,11 +75,58 @@ def test_route_map_survives_a_cycle(tmp_path):
 
 
 def test_track_path_shapes():
-    assert track_path((190, 40), (0, 40), True) == "M 0 40 C 95 40 95 40 190 40"
-    assert track_path((95, 40), (95, 40), False) == "M 95 40 C 135 -10 55 -10 95 40"
-    assert track_path((95, 40), (95, 208), False) == "M 95 208 C 165 208 165 40 95 40"
-    assert track_path((95, 40), (285, 40), False) == "M 285 40 C 285 0 95 0 95 40"
-    assert track_path((190, 40), (0, 40), True) != track_path((190, 40), (0, 40), False)
+    assert track_path((190, 40), (0, 40), True, col=190) == "M 0 40 C 95 40 95 40 190 40"
+    assert track_path((95, 40), (95, 40), False, col=190) == "M 95 40 C 135 -10 55 -10 95 40"
+    assert track_path((95, 40), (285, 40), False, col=190) == "M 285 40 C 285 0 95 0 95 40"
+    assert track_path((190, 40), (0, 40), True, col=190) != track_path((190, 40), (0, 40), False, col=190)
+    # Same column: out to the right of the lower station, up the gap, back in above the upper station's labels.
+    assert track_path((95, 40), (95, 208), False, col=190) == (
+        "M 95 208 C 148 208 201 208 201 200 C 201 200 201 48 201 48 C 201 40 148 40 95 40"
+    )
+    # A bowed forward or back track never coincides with the plain one.
+    assert track_path((190, 40), (0, 40), True, col=190, bow=True) != track_path((190, 40), (0, 40), True, col=190)
+    assert track_path((95, 40), (285, 40), False, col=190, bow=True) != track_path((95, 40), (285, 40), False, col=190)
+
+
+def _sample(d, steps=40):
+    """Points along an 'M x y C ...' path of cubic segments."""
+    nums = [float(n) for n in d.replace("M", " ").replace("C", " ").split()]
+    start, rest = nums[:2], nums[2:]
+    assert len(rest) % 6 == 0
+    points, (x0, y0) = [tuple(start)], start
+    for i in range(0, len(rest), 6):
+        x1, y1, x2, y2, x3, y3 = rest[i : i + 6]
+        for k in range(1, steps + 1):
+            t, u = k / steps, 1 - k / steps
+            points.append(
+                (
+                    u**3 * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t**3 * x3,
+                    u**3 * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t**3 * y3,
+                )
+            )
+        x0, y0 = x3, y3
+    return points
+
+
+@pytest.mark.parametrize("col", [190, 200])
+@pytest.mark.parametrize("rows", [2, 3, 5])
+@pytest.mark.parametrize("needed_is_lower", [True, False])
+@pytest.mark.parametrize("bow", [False, True])
+def test_same_column_back_edge_clears_the_station_labels(col, rows, needed_is_lower, bow):
+    x, top, pitch = 95, 40, 84
+    ys = [top + i * pitch for i in range(rows)]
+    upper, lower = (x, ys[0]), (x, ys[-1])
+    source, needed = (upper, lower) if needed_is_lower else (lower, upper)
+    d = track_path(source, needed, False, col=col, bow=bow)
+    half_label = LABEL_MAX_PX / 2
+    points = _sample(d)
+    for y in ys:  # every station between the ends, both ends included; the label band runs below the station
+        in_band = [px for px, py in points if y + 14 <= py <= y + 52]
+        if y != ys[-1]:  # the track never reaches below its lower station, so that label band is not crossed
+            assert in_band, "the track must pass the band"
+        assert all(px - x >= half_label for px in in_band)
+    assert max(px for px, _ in points) - x <= col  # it stays within the gap, not past the next column
+    assert points[0] == (needed[0], needed[1]) and points[-1] == (source[0], source[1])
 
 
 def test_route_map_stations_and_tracks(tmp_path):
@@ -132,7 +179,7 @@ def test_cycle_closing_tracks_are_dashed_and_bowed(tmp_path):
     centers = {a.attrs["aria-label"].split()[0]: c for a in svg.all("a") for c in a.all("circle")}
     point = {k: (int(c.attrs["cx"]), int(c.attrs["cy"])) for k, c in centers.items()}
     # The layout keeps J1 -> J2 (J1 comes first); J2 depending on J1 is the edge that closes the cycle.
-    assert back[0].attrs["d"] == track_path(point["J2"], point["J1"], False)
+    assert back[0].attrs["d"] == track_path(point["J2"], point["J1"], False, col=190)
     assert "closes a cycle" in body.all("div")[0].text
     plain = section(render(tmp_path / "b"), "Journeys")
     assert "closes a cycle" not in plain.text

@@ -4,6 +4,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "report" / "scripts"))
@@ -396,3 +398,40 @@ def test_dependency_graph_labels_are_clipped(tmp_path):
     link = next(a for a in svg.all("a") if long_id in a.all("title")[0].text)
     text = link.all("text")[0].text
     assert len(text) == 26 and text.endswith("\u2026")
+
+
+def _endpoints(d):
+    nums = [float(n) for n in d.replace("M", " ").replace("C", " ").split()]
+    return (nums[0], nums[1]), (nums[-2], nums[-1])
+
+
+def test_relates_to_over_a_depends_on_pair_is_bowed_off_the_solid_track(tmp_path):
+    html = render_edited(tmp_path, lambda f: None)
+    tracks = [p for p in _graph_svg(html).all("path") if "track" in p.classes]
+    solid = [t for t in tracks if "relates" not in t.classes]
+    relates = [t for t in tracks if "relates" in t.classes]
+    assert len(solid) == 1 and len(relates) == 2  # component:api depends on service:postgres-primary
+    doubled = [t for t in relates if set(_endpoints(t.attrs["d"])) == set(_endpoints(solid[0].attrs["d"]))]
+    assert len(doubled) == 1
+    assert doubled[0].attrs["d"] != solid[0].attrs["d"]
+    assert len({t.attrs["d"] for t in tracks}) == 3
+    assert "A dotted line joins two records" in Document(html).section("Dependencies and health").text
+
+
+@pytest.mark.parametrize("kind", ["calls", 7, None])
+def test_an_edge_with_an_unknown_kind_is_diagnosed_listed_and_not_drawn(tmp_path, kind):
+    def edit(files):
+        graph = files["synthesis.exposure.json"]["graph"]
+        edge = {"from": "network:postgres-5432", "to": "component:api", "lifecycle": "run"}
+        if kind is not None:
+            edge["kind"] = kind
+        graph["edges"].append(edge)
+
+    base = render_edited(tmp_path / "a", lambda f: None)
+    html = render_edited(tmp_path / "b", edit)
+    count = lambda h: len([p for p in _graph_svg(h).all("path") if "track" in p.classes])  # noqa: E731
+    assert count(html) == count(base)
+    text = Document(html).root.text
+    assert f"synthesis.exposure.json:$.graph.edges[8].kind: unknown edge kind {kind!r}; edge not drawn" in text
+    assert "All edges (9)" in Document(html).section("Dependencies and health").text
+    assert "unknown edge kind" not in Document(base).root.text

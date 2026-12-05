@@ -29,11 +29,11 @@ def _counts(ctx: Context) -> list[tuple[str, int | None]]:
         for body in (categories if isinstance(categories, dict) else {}).values()
         if isinstance(body, dict)
     )
-    journeys = bundle.journeys() is not None
+    has_journeys = bundle.journeys() is not None
     return [
-        ("Journeys", len(model.kept) if journeys else None),
+        ("Journeys", len(model.kept) if has_journeys else None),
         ("Personas", len(model.ids["persona"]) if bundle.personas() is not None else None),
-        ("Clusters", len(model.ids["cluster"]) if journeys else None),
+        ("Clusters", len(model.ids["cluster"]) if has_journeys else None),
         ("Dependencies", dependencies if synthesis is not None else None),
         ("Scenarios", _count(scenarios.get("scenarios")) if isinstance(scenarios, dict) else None),
         ("Arazzo workflows", len(model.workflows) if "arazzo" in bundle.inputs else None),

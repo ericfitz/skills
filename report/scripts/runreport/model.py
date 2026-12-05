@@ -261,6 +261,13 @@ def _dangling(model: Model) -> list[str]:
                     name,
                     f"$.scenarios[{i}].exposed_journeys[{j}].journey_id",
                 )
+    synthesis = bundle.synthesis()
+    if synthesis is not None:
+        name = next(bundle.inputs[k].name for k in ("synthesis-exposure", "synthesis") if k in bundle.inputs)
+        graph = synthesis.get("graph")
+        for i, edge in _dicts(graph.get("edges") if isinstance(graph, dict) else None):
+            if edge.get("kind") not in ("depends_on", "relates_to"):
+                out.append(f"{name}:$.graph.edges[{i}].kind: unknown edge kind {edge.get('kind')!r}; edge not drawn")
     arazzo = bundle.inputs.get("arazzo")
     if arazzo is not None:
         for workflow in model.workflows:

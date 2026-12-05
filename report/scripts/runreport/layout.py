@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+# Widest station label: 26 characters (the longest clip) at the 13px of `svg text` in assets.py, about 0.6em a glyph.
+LABEL_MAX_PX = 203
+_LEAD = 8  # a same-column track turns within this many px of its station rows, above the label band that follows
+
 
 def layered(nodes: list[str], edges: list[tuple[str, str]]) -> dict[str, tuple[int, int]]:
     """(column, row) per node. Edges are (from, depends_on).
@@ -56,19 +60,35 @@ def layered(nodes: list[str], edges: list[tuple[str, str]]) -> dict[str, tuple[i
     return placed
 
 
-def track_path(source: tuple[int, int], needed: tuple[int, int], forward: bool) -> str:
+def track_path(source: tuple[int, int], needed: tuple[int, int], forward: bool, *, col: int, bow: bool = False) -> str:
     """SVG path data for one depends-on edge, drawn from the needed station to the dependent one.
 
-    forward: the needed station sits in an earlier column, which is every edge the layout used. Any other
-    edge closes a cycle: it bows above its row, or to the right when both stations share a column, so it
-    never retraces a forward track or runs through the stations between its ends. source == needed is a loop.
+    col: the column pitch of the caller's map. forward: the needed station sits in an earlier column, which is
+    every edge the layout used. Any other edge closes a cycle: it bows above its row, or through the gap to the
+    right when both stations share a column, so it never retraces a forward track. source == needed is a loop.
+    bow: draw a distinct curve for a second record over the same pair, so it never lies on the plain track.
+
+    A same-column track leaves one station rightward, runs vertically at x + max(col / 2, half a label + 5) and
+    enters the other from the right within _LEAD px of its row. Labels sit below a station, centered, at most
+    LABEL_MAX_PX (203) wide, so the vertical run keeps at least half of that (102 px) clear of every label band
+    between the ends and under the upper one. When col is under about 210 the run also meets the neighbor
+    column's longest labels; that is the price of keeping its own column's labels clear.
     """
     (x1, y1), (x2, y2) = source, needed
     if source == needed:
         return f"M {x1} {y1} C {x1 + 40} {y1 - 50} {x1 - 40} {y1 - 50} {x1} {y1}"
     if forward:
         mid = (x1 + x2) // 2
-        return f"M {x2} {y2} C {mid} {y2} {mid} {y1} {x1} {y1}"
+        lift = -34 if bow else 0
+        return f"M {x2} {y2} C {mid} {y2 + lift} {mid} {y1 + lift} {x1} {y1}"
     if x1 == x2:
-        return f"M {x2} {y2} C {x2 + 70} {y2} {x1 + 70} {y1} {x1} {y1}"
-    return f"M {x2} {y2} C {x2} {y2 - 40} {x1} {y1 - 40} {x1} {y1}"
+        run = max(col // 2, LABEL_MAX_PX // 2 + 5) + (24 if bow else 0)
+        xo, half = x1 + run, run // 2
+        s = 1 if y1 > y2 else -1
+        ya, yb = y2 + s * _LEAD, y1 - s * _LEAD
+        return (
+            f"M {x2} {y2} C {x2 + half} {y2} {xo} {y2} {xo} {ya} "
+            f"C {xo} {ya} {xo} {yb} {xo} {yb} C {xo} {y1} {x1 + half} {y1} {x1} {y1}"
+        )
+    lift = -70 if bow else -40
+    return f"M {x2} {y2} C {x2} {y2 + lift} {x1} {y1 + lift} {x1} {y1}"
