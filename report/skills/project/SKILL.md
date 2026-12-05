@@ -1,0 +1,103 @@
+---
+name: project
+description: Render the saved outputs of a run (discovery contracts, test plans, Arazzo, OpenAPI) as one offline HTML report with plain-language summaries and raw contract data one click away. Use when saved outputs need a readable report, or when another skill hands over its run directory. Reads only the files it is handed; runs no discovery.
+argument-hint: "--input <file> [--schema <schema>]... [--openapi <file>] [--out <file.html>] [--title <text>] [--no-open]"
+---
+
+# project
+
+Render the outputs of one run as a single self-contained HTML page: an overview,
+the personas and access matrix, journeys, gaps, stack and topology,
+dependencies, exposure and resilience, test plans and Arazzo workflows, and a
+list of what was not run. Raw contract data stays one click away.
+
+## Usage
+
+    /report:project --input <file> [--schema <schema>]... [--openapi <file>] [--out <file.html>] [--title <text>] [--no-open]
+
+An invoking skill hands over the same list by name: the files, each optionally
+with its schema path, plus the optional OpenAPI file, output path, title and
+`--no-open`.
+
+## Inputs
+
+Inputs are explicit. Never search a repository or a temp directory for them,
+never read the target's source, and never run discovery: this skill reads
+only the files it was handed. `--schema` belongs to the nearest preceding
+`--input`. A file without a schema is rendered and marked "not validated".
+
+Kinds are recognized by file name:
+
+| File name | Kind |
+|---|---|
+| `stack.json` | stack |
+| `docs.json` | docs |
+| `personas.json` | personas |
+| `access-matrix.json` | access matrix |
+| `journeys.json` | journeys |
+| `journeys.md` | journeys document (last fenced `json` block) |
+| `topology.json` | topology |
+| `synthesis.json`, `synthesis.exposure.json` | dependency synthesis |
+| `exposure.json` | exposure |
+| `resilience.json` | resilience |
+| `scenarios.json` | integration test scenarios |
+| `chaos-plan.json` | chaos plan |
+| `arazzo.yaml`, `*.arazzo.yaml` | Arazzo workflows |
+| the `--openapi` file | OpenAPI spec |
+
+Any other `.json` file is recognized by its keys; anything unrecognized is
+listed in the report and skipped.
+
+## Output location
+
+Use the caller's `--out`. Otherwise write `run-report.html` in the run directory
+the invoking skill handed over. With neither, use a fresh directory from
+`mktemp -d "${TMPDIR:-/tmp}/run-report-XXXXXX"`. Never write inside the target
+repository.
+
+## Summaries
+
+The page opens each section with a plain-language summary. Ask the harness for
+one subagent on its smallest fast model tier (examples, not requirements: Haiku
+on Claude Code through the subagent model override, GPT Luna, Gemini
+Hydrogen). Hand it the input paths,
+`${CLAUDE_PLUGIN_ROOT}/references/contracts/summaries.schema.json`, the example
+at `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/summaries.example.json`
+and this cite table. It writes `summaries.json` beside the report output, reads
+only those files, and replies with the path.
+
+| Cite prefix | Resolves to |
+|---|---|
+| `journey:` | `journeys.candidates[].id` |
+| `persona:` | `personas.personas[].id` |
+| `cluster:` | `journeys.clusters[].id` |
+| `scenario:` | `scenarios.scenarios[].id` |
+| `chaos:` | `chaos-plan.scenarios[].id` |
+| `workflow:` | Arazzo `workflows[].workflowId` |
+| `requirement:` | `docs.requirements[].id` |
+| anything else | a synthesis id: `graph.nodes[].id`, `components[].id` or a dependency id |
+
+**No-subagent fallback:** If your harness cannot choose a model or dispatch a subagent, write the summaries file yourself in the main session, from the saved contracts only.
+
+## Check
+
+Validate the summaries before rendering:
+
+    uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/project_report.py" --input <file> [--schema <schema>]... [--openapi <file>] --summaries <summaries.json> --check-summaries
+
+Exit 1 prints the errors: dispatch once more, handing over the errors. If it
+fails again, render without `--summaries` and say so in the reply. Unresolved
+cites need no action: the renderer replaces them and lists each one.
+
+## Render
+
+    uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/project_report.py" --input <file> [--schema <schema>]... [--openapi <file>] [--summaries <summaries.json>] --out <file.html> [--title <text>] --open
+
+Pass `--open` unless the caller gave `--no-open`. Exit 2 means nothing was
+written: report the error and do not relocate the output.
+
+## Reply
+
+Reply with the saved path, the browser status, which outputs were not run,
+which inputs were unrecognized or not validated, and how many summaries were
+replaced. The report embeds contract data as supplied.

@@ -58,6 +58,14 @@
       }
     },
     {
+      "name": "report",
+      "category": "development",
+      "source": {
+        "source": "local",
+        "path": "./report"
+      }
+    },
+    {
       "name": "environment",
       "category": "development",
       "source": {

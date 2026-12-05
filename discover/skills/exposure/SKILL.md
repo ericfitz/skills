@@ -30,6 +30,8 @@ Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/exposure.example.j
 Scripts: `${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py`, `${CLAUDE_PLUGIN_ROOT}/scripts/exposure.py`,
 `${CLAUDE_PLUGIN_ROOT}/scripts/exposure_report.py`, `${CLAUDE_PLUGIN_ROOT}/scripts/validate.py`
 
+When the invoking skill asks for this contract's schema, also reply with the absolute path of `${CLAUDE_PLUGIN_ROOT}/references/contracts/exposure.schema.json`.
+
 Run each script as `uv run --script <path> ...`; where `uv` is unavailable, `python3 <path> ...` runs the same file.
 A script failure prints one `{"error": ...}` JSON object on stderr and exits 2; fix the cause it names and re-run
 that step. `validate.py` exits 1 on an invalid document (printing one error per line) and

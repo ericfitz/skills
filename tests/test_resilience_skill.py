@@ -215,7 +215,7 @@ class TestRegistration(unittest.TestCase):
         readme = (REPO / "README.md").read_text(encoding="utf-8")
         bullet = next(line for line in readme.splitlines() if line.startswith("- **resilience**"))
         self.assertIn("expected signal", bullet)
-        self.assertIn("Ten plugins", readme)
+        self.assertIn("Eleven plugins", readme)
 
 
 class TestArchitectureAndRequirements(unittest.TestCase):

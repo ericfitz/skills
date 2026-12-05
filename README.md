@@ -1,6 +1,6 @@
 # skills
 
-efitz's personal agent-skills marketplace (`estack`). Ten plugins,
+efitz's personal agent-skills marketplace (`estack`). Eleven plugins,
 each bundling one or more skills, installable into **Claude Code** or
 **OpenAI Codex CLI** — the repo carries native manifests for both harnesses.
 Invoke a skill as `/<plugin>:<skill>`.
@@ -188,6 +188,11 @@ plan reports the conflict and both readings. Output conforms to
 
 Prose-driven with human gates; validators are used when installed. `arazzo` reads
 the `docs/journeys.md` written by `/test-integration:integration-test-plan`.
+
+### report — unified run report
+
+- **project** — Render the saved outputs of a run (discovery contracts, scenario and chaos plans, Arazzo, OpenAPI) as one offline HTML page: a plain-language summary per section, journeys, access matrix, dependencies, exposure and resilience, test plans, and a list of what was not run, with raw contract data one click away. Reads only the files it is handed; runs no discovery. Requires `uv`.
+- **profile** — Shortcut: `/profile` (Claude Code, when no other command has that name) or `/report:profile`; Codex: namespaced form only. Runs the `discover` skills `stack`, `docs`, `personas`, `journeys`, `access-matrix` and `topology`, saves the six contracts and their schema paths, then renders them with `project`. Needs the `discover` plugin.
 
 ### environment
 

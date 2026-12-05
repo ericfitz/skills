@@ -22,6 +22,8 @@ Validate the synthesis you were handed with `python3 ${CLAUDE_PLUGIN_ROOT}/scrip
 Scripts: `${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py`, `${CLAUDE_PLUGIN_ROOT}/scripts/resilience_evidence.py`,
 `${CLAUDE_PLUGIN_ROOT}/scripts/resilience_check.py`, `${CLAUDE_PLUGIN_ROOT}/scripts/resilience_report.py`
 
+When the invoking skill asks for this contract's schema, also reply with the absolute path of `${CLAUDE_PLUGIN_ROOT}/references/contracts/resilience.schema.json`.
+
 Run each script as `uv run --script <path> ...`; where `uv` is unavailable, `python3 <path> ...` runs the same file.
 A script failure prints one `{"error": ...}` JSON object on stderr and exits 2; the checker prints one error per line on stdout and exits 1.
 

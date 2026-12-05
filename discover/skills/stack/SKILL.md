@@ -16,6 +16,8 @@ Reference: `${CLAUDE_PLUGIN_ROOT}/references/ecosystems.md`
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/stack.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/stack.example.json`
 
+When the invoking skill asks for this contract's schema, also reply with the absolute path of `${CLAUDE_PLUGIN_ROOT}/references/contracts/stack.schema.json`.
+
 ## Usage
 
     /discover:stack [path]     # default: current directory

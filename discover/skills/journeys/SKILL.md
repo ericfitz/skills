@@ -14,6 +14,8 @@ Reference: `${CLAUDE_PLUGIN_ROOT}/references/journey-sources.md`
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/journeys.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/journeys.example.json`
 
+When the invoking skill asks for this contract's schema, also reply with the absolute path of `${CLAUDE_PLUGIN_ROOT}/references/contracts/journeys.schema.json`.
+
 ## Usage
 
     /discover:journeys [path]

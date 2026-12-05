@@ -338,7 +338,7 @@ class TestRegistration(unittest.TestCase):
     def test_readme_documents_the_plugin(self):
         text = (REPO / "README.md").read_text(encoding="utf-8")
         self.assertIn("### discover", text)
-        self.assertIn("Ten plugins", text)
+        self.assertIn("Eleven plugins", text)
         for skill in ALL_SKILLS:
             with self.subTest(skill=skill):
                 self.assertIn(f"**{skill}**", text)

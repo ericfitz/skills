@@ -20,6 +20,8 @@ Definitions: `${CLAUDE_PLUGIN_ROOT}/references/definitions.md`
 Merge script: `${CLAUDE_PLUGIN_ROOT}/scripts/depgraph.py`
 Health script: `${CLAUDE_PLUGIN_ROOT}/scripts/health.py`
 
+When the invoking skill asks for this contract's schema, also reply with the absolute path of `${CLAUDE_PLUGIN_ROOT}/references/contracts/synthesis.schema.json`.
+
 ## Usage
 
     /discover:synthesize [path] [--ref <branch>]

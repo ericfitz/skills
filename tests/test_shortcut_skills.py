@@ -8,19 +8,35 @@ REPO = Path(__file__).resolve().parents[1]
 
 # The single statement of each shortcut's chain.
 SHORTCUTS = {
-    ("discover", "dependency-model"): ["synthesize", "dependency-report"],
+    ("discover", "dependency-model"): ["discover:synthesize", "discover:dependency-report"],
     ("discover", "project-profile"): [
-        "stack",
-        "docs",
-        "personas",
-        "journeys",
-        "access-matrix",
-        "topology",
-        "project-report",
+        "discover:stack",
+        "discover:docs",
+        "discover:personas",
+        "discover:journeys",
+        "discover:access-matrix",
+        "discover:topology",
+        "discover:project-report",
     ],
-    ("test-api-fuzzing", "api-fuzz"): ["init", "run", "report", "analyze"],
-    ("test-api-workflows", "api-workflows"): ["init", "arazzo"],
+    ("report", "profile"): [
+        "discover:stack",
+        "discover:docs",
+        "discover:personas",
+        "discover:journeys",
+        "discover:access-matrix",
+        "discover:topology",
+        "report:project",
+    ],
+    ("test-api-fuzzing", "api-fuzz"): [
+        "test-api-fuzzing:init",
+        "test-api-fuzzing:run",
+        "test-api-fuzzing:report",
+        "test-api-fuzzing:analyze",
+    ],
+    ("test-api-workflows", "api-workflows"): ["test-api-workflows:init", "test-api-workflows:arazzo"],
 }
+# Shortcuts allowed to chain skills of another plugin.
+CROSS_PLUGIN = {("report", "profile")}
 # Backticked plugin:skill tokens in the body.
 REF = re.compile(r"`/?([a-z0-9-]+):([a-z0-9-]+)`")
 
@@ -39,21 +55,23 @@ class TestShortcutSkills(unittest.TestCase):
                 self.assertRegex(front, rf"(?m)^name: {re.escape(name)}$")
                 self.assertRegex(front, r"(?m)^disable-model-invocation: true$")
 
-    def test_names_only_skills_in_its_own_plugin(self):
-        for (plugin, name), _ in SHORTCUTS.items():
+    def test_names_only_existing_skills_of_its_chain(self):
+        for (plugin, name), chain in SHORTCUTS.items():
             with self.subTest(shortcut=name):
                 _, body = split(plugin, name)
-                refs = REF.findall(body)
+                refs = [(p, s) for p, s in REF.findall(body) if (p, s) != (plugin, name)]
                 self.assertTrue(refs, "no skill references found")
                 for ref_plugin, ref_skill in refs:
-                    self.assertEqual(ref_plugin, plugin)
-                    self.assertTrue((REPO / plugin / "skills" / ref_skill / "SKILL.md").is_file())
+                    self.assertIn(f"{ref_plugin}:{ref_skill}", chain)
+                    self.assertTrue((REPO / ref_plugin / "skills" / ref_skill / "SKILL.md").is_file())
+                    if (plugin, name) not in CROSS_PLUGIN:
+                        self.assertEqual(ref_plugin, plugin)
 
     def test_chain_order_is_pinned(self):
         for (plugin, name), chain in SHORTCUTS.items():
             with self.subTest(shortcut=name):
                 _, body = split(plugin, name)
-                seen = list(dict.fromkeys(skill for _, skill in REF.findall(body) if skill != name))
+                seen = list(dict.fromkeys(f"{p}:{s}" for p, s in REF.findall(body) if (p, s) != (plugin, name)))
                 self.assertEqual(seen, chain)
 
     def test_only_shortcuts_disable_model_invocation(self):
@@ -67,6 +85,12 @@ class TestShortcutSkills(unittest.TestCase):
     def test_project_profile_hands_topology_the_stack_contract(self):
         _, body = split("discover", "project-profile")
         self.assertIn("`discover:topology` with `[path]` and the stack contract", " ".join(body.split()))
+
+    def test_report_profile_hands_topology_and_access_matrix_their_contracts(self):
+        _, body = split("report", "profile")
+        flat = " ".join(body.split())
+        self.assertIn("`discover:topology` with `[path]` and the stack contract", flat)
+        self.assertIn("`discover:access-matrix` with `[path]` and the stack, docs, personas and journeys", flat)
 
     def test_project_profile_hands_access_matrix_all_four_contracts(self):
         _, body = split("discover", "project-profile")

@@ -48,6 +48,7 @@ declare -a PLUGINS=(
   "discover:development:access-matrix,config,dependency-model,dependency-report,docs,exposure,journeys,network,package,personas,platform,project-profile,project-report,resilience,security,service,stack,synthesize,topology"
   "test-integration:development:chaos-plan,conventions,critique,integration-test-plan,state"
   "test-api-workflows:development:api-workflows,arazzo,init"
+  "report:development:profile,project"
   "environment:development:check"
   "session:productivity:go,handoff"
 )
@@ -128,6 +129,7 @@ declare -a SCRIPTS=(
   "discover/scripts/docs_fanout.py"
   "test-integration/scripts/chaos_plan.py"
   "test-integration/scripts/chaos_report.py"
+  "report/scripts/project_report.py"
 )
 for s in "${SCRIPTS[@]}"; do
   if [ -f "$s" ]; then ok "$s exists"; else bad "$s missing"; fi

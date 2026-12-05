@@ -152,6 +152,18 @@ flowchart LR
   i_design -. "docs/journeys.md" .-> x_expo
   x_expo -. "synthesis.exposure.json, optional" .-> x_res
 
+  subgraph report["report — unified run report"]
+    r_project["project — one offline HTML run report"]
+    r_profile["profile"]
+  end
+  r_profile -- "orchestrates" --> p_stack
+  r_profile -- "orchestrates" --> p_docs
+  r_profile -- "orchestrates" --> p_personas
+  r_profile -- "orchestrates" --> p_journeys
+  r_profile -- "orchestrates" --> p_matrix
+  r_profile -- "orchestrates" --> p_topo
+  r_profile -- "saved contracts and schema paths" --> r_project
+
   envchk -. "requirements.json" .-> discover
   envchk -. "requirements.json" .-> itest
   envchk -. "requirements.json" .-> openapi
@@ -273,6 +285,13 @@ the scan's run dir instead, so the checked-out tree is never touched, and `--out
 | `analyze` | Triage of true positives into real bug / spec gap / false-positive candidate, evidence-backed | remediation plan | `latest.db` |
 | `fp` | Declarative false-positive rules, added only after a mandatory dry run | committed rules file | `latest.db` for the dry run |
 | `api-fuzz` | Shortcut: a whole fuzzing pass, running `init` when `.local/cats/config.yaml` is missing, then `run`, `report` and `analyze` (user-invoked only) | run database, reports, remediation plan | — (runs the skills it chains) |
+
+### report
+
+| Skill | Value produced | Outputs | Consumes |
+|---|---|---|---|
+| `project` | One offline HTML run report: overview, personas and access, journeys, gaps, stack and topology, dependencies, exposure and resilience, test plans, Arazzo workflows, and what was not run; plain-language summaries from a small model, raw contract data one click away | One self-contained HTML file; `summaries.json` beside it | Any saved discovery or planning output handed to it, each optionally with its schema path; optional OpenAPI file |
+| `profile` | Shortcut: runs the six project discovery skills, saves their contracts, then renders them with `project` (user-invoked only) | The six contracts and the HTML report | — (runs the skills it chains; needs `discover`) |
 
 ### Self-contained plugins
 

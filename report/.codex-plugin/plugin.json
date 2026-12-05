@@ -1,0 +1,9 @@
+{
+  "name": "report",
+  "version": "0.1.0",
+  "description": "Run report toolkit: render every saved discovery and planning output of a run as one offline HTML page with plain-language summaries and raw contract data one click away (project), and profile a project end to end before rendering it (profile). Reads only the files it is handed; runs no discovery.",
+  "author": {
+    "name": "efitz"
+  },
+  "skills": "./skills/"
+}

@@ -15,6 +15,8 @@ Reference: `${CLAUDE_PLUGIN_ROOT}/references/doc-sources.md`
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/docs.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/docs.example.json`
 
+When the invoking skill asks for this contract's schema, also reply with the absolute path of `${CLAUDE_PLUGIN_ROOT}/references/contracts/docs.schema.json`.
+
 ## Usage
 
     /discover:docs [path] [--budget N]
