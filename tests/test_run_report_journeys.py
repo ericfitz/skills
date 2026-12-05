@@ -81,21 +81,31 @@ def test_track_path_shapes():
     assert track_path((190, 40), (0, 40), True, col=190) != track_path((190, 40), (0, 40), False, col=190)
     # Same column: out to the right of the lower station, up the gap, back in above the upper station's labels.
     assert track_path((95, 40), (95, 208), False, col=190) == (
-        "M 95 208 C 148 208 201 208 201 200 C 201 200 201 48 201 48 C 201 40 148 40 95 40"
+        "M 95 208 C 148 208 201 208 201 200 L 201 48 C 201 40 148 40 95 40"
     )
     # A bowed forward or back track never coincides with the plain one.
     assert track_path((190, 40), (0, 40), True, col=190, bow=True) != track_path((190, 40), (0, 40), True, col=190)
-    assert track_path((95, 40), (285, 40), False, col=190, bow=True) != track_path((95, 40), (285, 40), False, col=190)
+
+
+def test_a_bowed_back_edge_across_columns_is_rejected():
+    with pytest.raises(ValueError, match="bow"):
+        track_path((95, 40), (285, 40), False, col=190, bow=True)
 
 
 def _sample(d, steps=40):
-    """Points along an 'M x y C ...' path of cubic segments."""
-    nums = [float(n) for n in d.replace("M", " ").replace("C", " ").split()]
-    start, rest = nums[:2], nums[2:]
-    assert len(rest) % 6 == 0
-    points, (x0, y0) = [tuple(start)], start
-    for i in range(0, len(rest), 6):
-        x1, y1, x2, y2, x3, y3 = rest[i : i + 6]
+    """Points along an 'M x y' path of C (cubic) and L (line) segments."""
+    tokens = d.split()
+    assert tokens[0] == "M"
+    (x0, y0), i = (float(tokens[1]), float(tokens[2])), 3
+    points = [(x0, y0)]
+    while i < len(tokens):
+        command = tokens[i]
+        count = {"C": 6, "L": 2}[command]
+        nums = [float(n) for n in tokens[i + 1 : i + 1 + count]]
+        i += 1 + count
+        if command == "L":
+            nums = [x0, y0, nums[0], nums[1], nums[0], nums[1]]  # a line is a cubic with its controls on it
+        x1, y1, x2, y2, x3, y3 = nums
         for k in range(1, steps + 1):
             t, u = k / steps, 1 - k / steps
             points.append(

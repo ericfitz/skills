@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from .html import clip, e
-from .layout import layered, track_path
+from .layout import layered, run_offset, track_path
 from .model import _pointer, anchor
 
 if TYPE_CHECKING:
@@ -240,6 +240,7 @@ def _graph(ctx: Context, synthesis: dict, drawn: list[tuple[str, str]], edges: l
     placed = layered(nodes, depends)
     width = max((c for c, _ in placed.values()), default=0) * _COL + _PAD_X * 2
     height = max((r for _, r in placed.values()), default=0) * _ROW + _PAD_Y * 2 + 20
+    right = 0  # rightmost x a same-column track reaches
 
     def at(node: str) -> tuple[int, int]:
         column, row_ = placed[node]
@@ -252,6 +253,8 @@ def _graph(ctx: Context, synthesis: dict, drawn: list[tuple[str, str]], edges: l
         forward = placed[needed][0] < placed[source][0]
         any_back = any_back or not forward
         d = track_path(at(source), at(needed), forward, col=_COL)
+        if at(source)[0] == at(needed)[0]:
+            right = max(right, at(source)[0] + run_offset(_COL))
         tracks.append(f'<path class="track{"" if forward else " back"}" d="{d}"/>')
     # relates_to joins one real-world thing seen from two categories, usually recorded both ways: draw it once.
     seen_pairs: set[frozenset[str]] = set()
@@ -265,7 +268,10 @@ def _graph(ctx: Context, synthesis: dict, drawn: list[tuple[str, str]], edges: l
         forward = placed[needed][0] < placed[source][0]
         any_relates = True
         # A pair that is also a dependency would lie on the solid track: bow the dotted one off it.
-        d = track_path(at(source), at(needed), forward, col=_COL, bow=pair in depends_pairs)
+        bow = pair in depends_pairs and (forward or at(source)[0] == at(needed)[0])
+        d = track_path(at(source), at(needed), forward, col=_COL, bow=bow)
+        if at(source)[0] == at(needed)[0]:
+            right = max(right, at(source)[0] + run_offset(_COL, bow))
         tracks.append(f'<path class="track relates" d="{d}"/>')
     stations = []
     for node, label in drawn:
@@ -276,6 +282,7 @@ def _graph(ctx: Context, synthesis: dict, drawn: list[tuple[str, str]], edges: l
             f'<circle class="station cu" cx="{x}" cy="{y}" r="9"/>'
             f'<text x="{x}" y="{y + 26}" text-anchor="middle">{e(clip(node, 26))}</text></a>'
         )
+    width = max(width, right + _PAD_X // 4)  # a same-column run sits right of its column: keep it inside the SVG
     label = f"Dependency graph of {len(nodes)} components and non-package dependencies"
     note = "<p>A dashed line is a dependency that closes a cycle.</p>" if any_back else ""
     if any_relates:

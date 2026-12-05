@@ -121,7 +121,7 @@ def _index_synthesis(model: Model) -> None:
     synthesis = model.bundle.synthesis()
     if synthesis is None:
         return
-    name = next(model.bundle.inputs[k].name for k in ("synthesis-exposure", "synthesis") if k in model.bundle.inputs)
+    name = model.bundle.inputs[model.bundle.synthesis_kind()].name
 
     def add(record: dict, pointer: str) -> None:
         if isinstance(record.get("id"), str):
@@ -229,7 +229,9 @@ def _dangling(model: Model) -> list[str]:
         for i, gap in _dicts(scenarios.get("coverage_gaps")):
             axis = gap.get("axis")
             kind = {"journey": "journey", "requirement": "requirement"}.get(axis) if isinstance(axis, str) else None
-            if kind is not None:
+            if kind is None:
+                out.append(f"{name}:$.coverage_gaps[{i}].axis: unknown axis {axis!r}; id not linked")
+            else:
                 check(
                     kind,
                     journeys_present if kind == "journey" else docs_present,
@@ -263,7 +265,7 @@ def _dangling(model: Model) -> list[str]:
                 )
     synthesis = bundle.synthesis()
     if synthesis is not None:
-        name = next(bundle.inputs[k].name for k in ("synthesis-exposure", "synthesis") if k in bundle.inputs)
+        name = bundle.inputs[bundle.synthesis_kind()].name
         graph = synthesis.get("graph")
         for i, edge in _dicts(graph.get("edges") if isinstance(graph, dict) else None):
             if edge.get("kind") not in ("depends_on", "relates_to"):

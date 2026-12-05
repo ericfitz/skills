@@ -46,6 +46,9 @@ def route_map(ctx: Context) -> str:
         return _PAD_X + column * _COL, _PAD_Y + row * _ROW
 
     tracks, any_back = [], False
+    # Every edge here is a layout edge (different columns, forward) or one that closes a cycle, which also spans
+    # columns (the layout puts the needed station's column right of the dependent's): never a same-column run
+    # that would leave the SVG, so the width needs no extension (unlike the dependency graph in system.py).
     for source, needed in edges:
         forward = placed[needed][0] < placed[source][0]
         any_back = any_back or not forward

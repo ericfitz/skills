@@ -401,7 +401,7 @@ def test_dependency_graph_labels_are_clipped(tmp_path):
 
 
 def _endpoints(d):
-    nums = [float(n) for n in d.replace("M", " ").replace("C", " ").split()]
+    nums = [float(n) for n in d.replace("M", " ").replace("C", " ").replace("L", " ").split()]
     return (nums[0], nums[1]), (nums[-2], nums[-1])
 
 
@@ -435,3 +435,42 @@ def test_an_edge_with_an_unknown_kind_is_diagnosed_listed_and_not_drawn(tmp_path
     assert f"synthesis.exposure.json:$.graph.edges[8].kind: unknown edge kind {kind!r}; edge not drawn" in text
     assert "All edges (9)" in Document(html).section("Dependencies and health").text
     assert "unknown edge kind" not in Document(base).root.text
+
+
+def _path_xs(d):
+    return [float(n) for n in d.replace("M", " ").replace("C", " ").replace("L", " ").split()][0::2]
+
+
+def test_every_track_fits_inside_the_viewbox_when_all_stations_share_a_column(tmp_path):
+    def edit(files):
+        edges = files["synthesis.exposure.json"]["graph"]["edges"]
+        edges[:] = [ed for ed in edges if ed["kind"] == "relates_to"]
+
+    svg = _graph_svg(render_edited(tmp_path, edit))
+    width = float(svg.attrs["viewbox"].split()[2])
+    xs = [x for p in svg.all("path") if "track" in p.classes for x in _path_xs(p.attrs["d"])]
+    assert len(svg.all("path")) == 2 and max(xs) > 80 + 100  # the same-column runs leave the station column
+    assert max(xs) <= width and min(xs) >= 0
+
+
+def test_diagnostic_names_the_synthesis_file_the_report_reads(tmp_path):
+    from run_report_fixtures import FULL
+
+    (tmp_path / "synthesis.json").write_text((FULL / "synthesis.exposure.json").read_text())
+    (tmp_path / "synthesis.exposure.json").write_text((FULL / "synthesis.exposure.json").read_text())
+    bundle = load_bundle([InputSpec(tmp_path / n, None) for n in ("synthesis.json", "synthesis.exposure.json")], None)
+    bundle.inputs["synthesis-exposure"].data = []  # as if that file did not hold an object
+    bundle.synthesis()["graph"]["edges"][0]["kind"] = "calls"
+    model = build_model(bundle)
+    assert [m for m in model.diagnostics if "unknown edge kind" in m] == [
+        "synthesis.json:$.graph.edges[0].kind: unknown edge kind 'calls'; edge not drawn"
+    ]
+
+
+def test_an_unknown_coverage_gap_axis_is_diagnosed_and_still_listed(tmp_path):
+    def edit(files):
+        files["scenarios.json"]["coverage_gaps"][0]["axis"] = "persona"
+
+    html = render_edited(tmp_path, edit)
+    assert "scenarios.json:$.coverage_gaps[0].axis: unknown axis 'persona'" in Document(html).root.text
+    assert "persona" in Document(html).section("Test plans").text

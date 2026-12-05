@@ -197,6 +197,10 @@ class Bundle:
         data = self.data("personas")
         return data if isinstance(data, dict) else None
 
+    def synthesis_kind(self) -> str:
+        """The input key synthesis() reads from; the caller has checked that one is a mapping."""
+        return next(k for k in ("synthesis-exposure", "synthesis") if isinstance(self.data(k), dict))
+
     def synthesis(self) -> dict | None:
         for kind in ("synthesis-exposure", "synthesis"):
             data = self.data(kind)
