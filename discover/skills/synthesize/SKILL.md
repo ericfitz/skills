@@ -42,6 +42,15 @@ then invoke the six discovery skills **by name** — `/discover:service`,
 script by path, and never reach into a discovery skill's internals; invoke
 each skill by name and take its envelope.
 
+## Output location
+
+Save the contract as `<run_dir>/synthesis.json`, in the run dir the shared scan
+printed (the directory the six envelopes are saved in), and reply with that path
+and the summary, never the contract text. This skill always has a run dir: if
+you were handed the envelopes without it, run `depscan.py` with `--write` again
+on the same path and `--ref`, which prints the same run dir. A second run
+replaces the file. Never write into the target repo.
+
 ## Procedure
 
 1. Gather the six envelopes. For each discovery skill whose output you were
@@ -162,7 +171,7 @@ each skill by name and take its envelope.
    unchanged from the merged inventory. A `failed` category stays `failed` — never flattened to an
    empty list, because that would assert absence where a scan merely broke.
 
-6. Emit the contract: `contract_version` (`1.1.0`), `target`, `ref` (from the
+6. Assemble the contract: `contract_version` (`1.1.0`), `target`, `ref` (from the
    envelopes; omit it for a working-tree run), the `inventory`, `components`
    and `graph` from step 2 unchanged, the `health` array from steps 3-4, and
    top-level `assumptions` holding only the cross-cutting ones: those you
@@ -170,7 +179,10 @@ each skill by name and take its envelope.
    level. Per-category assumptions live at
    `inventory.categories.<cat>.assumptions` (most of them do); they stay
    there, unchanged and not copied up, and `dependency-report` reads both locations.
-   Follow with a short prose summary: service and component
+   Save it as `<run_dir>/synthesis.json` and validate the saved file
+   (`validate.py synthesis <run_dir>/synthesis.json`, exit 0 = valid); fix what
+   it names and save again until it passes. Then reply with the path and a
+   short prose summary: service and component
    count, condition count by `kind`, any category whose status is
    `failed`, and every category whose scan confidence is not `high`.
 

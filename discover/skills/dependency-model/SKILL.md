@@ -14,9 +14,9 @@ discovery output, then render it as a document.
 
 1. Invoke `discover:synthesize` with `[path] [--ref <branch>]`. It runs
    topology and the six dependency discovery skills itself, merges
-   them, and emits the `synthesis` contract.
+   them, saves the `synthesis` contract as `synthesis.json` in its run dir and replies with that path.
 2. Invoke `discover:dependency-report` with the same `[path] [--ref <branch>]`
-   plus `[--out <file.md>]`. Hand it the synthesis contract from step 1 so it
+   plus `[--out <file.md>]`. Hand it the `synthesis.json` path from step 1 so it
    does not run `discover:synthesize` again. Report the path of the document
    it wrote.
 

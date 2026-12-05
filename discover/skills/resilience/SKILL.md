@@ -40,8 +40,7 @@ exposed).
 ## Procedure
 
 1. Obtain the `synthesis` contract: the `--synthesis` file, the one you were
-   handed, or invoke `synthesize` by name with the same `--ref` and take what
-   it emits. Never invoke the discovery skills yourself and never run another
+   handed, or invoke `synthesize` by name with the same `--ref` and take the `synthesis.json` path it reports: it saves the contract in the run dir, so never rewrite it from the reply. Never invoke the discovery skills yourself and never run another
    plugin's scripts by path. Validate it with `validate.py synthesis`.
 
 2. Scripted scan: `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py <path> [--ref <ref>] --write`; it prints the run

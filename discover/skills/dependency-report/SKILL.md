@@ -31,7 +31,7 @@ parent directory does not exist, with a message naming the path. An existing
 file there is overwritten, as the defaults are.
 
 Bootstrap: if you were not handed a `synthesis` contract, invoke `synthesize`
-by name, passing the same `--ref`, and take the contract it emits. `synthesize` in turn invokes
+by name, passing the same `--ref`, and read the `synthesis.json` it saves (it replies with the path, not the contract text). `synthesize` in turn invokes
 `discover:topology` and the six discovery skills by name to build one — never
 invoke any of them yourself, and never run the inventory script by
 path.
@@ -39,7 +39,7 @@ path.
 ## Procedure
 
 1. Obtain the contract. Take the `synthesis` contract you were handed, or
-   invoke `synthesize` by name and take the contract it emits.
+   invoke `synthesize` by name and read the saved `synthesis.json` whose path it reports.
 
 2. Assemble the sections of the document, in order — the document
    itself is written after step 4's verification, not here:

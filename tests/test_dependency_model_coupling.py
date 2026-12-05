@@ -446,5 +446,44 @@ class TestPackageRecordsLoadingSites(unittest.TestCase):
         assert_phrase_not_in(self, "`scan: null`", text)
 
 
+class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
+    def test_synthesize_has_an_output_location_clause(self):
+        text = collapse_ws(body(skill_path("synthesize")))
+        self.assertLess(text.index("## Output location"), text.index("## Procedure"))
+        for needle in (
+            "Save the contract as `<run_dir>/synthesis.json`",
+            "reply with that path and the summary, never the contract text",
+            "Never write into the target repo",
+            "validate the saved file (`validate.py synthesis <run_dir>/synthesis.json`",
+            "Then reply with the path and a short prose summary",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, text)
+        self.assertNotIn("6. Emit the contract", text)
+
+    def test_discover_consumers_read_the_saved_file(self):
+        expected = {
+            "resilience": ["take the `synthesis.json` path it reports"],
+            "dependency-report": [
+                "read the `synthesis.json` it saves",
+                "read the saved `synthesis.json` whose path it reports",
+            ],
+            "dependency-model": ["Hand it the `synthesis.json` path from step 1"],
+        }
+        for name, needles in expected.items():
+            text = collapse_ws(body(skill_path(name)))
+            for needle in needles:
+                with self.subTest(skill=name, needle=needle):
+                    self.assertIn(needle, text)
+            for stale in ("take what it emits", "take the contract it emits"):
+                with self.subTest(skill=name, stale=stale):
+                    self.assertNotIn(stale, text)
+
+    def test_architecture_names_the_saved_synthesis_file(self):
+        arch = (REPO / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
+        row = next(line for line in arch.splitlines() if line.startswith("| `synthesize` |"))
+        self.assertIn("`synthesis` contract at `<run_dir>/synthesis.json`", row)
+
+
 if __name__ == "__main__":
     unittest.main()
