@@ -35,7 +35,7 @@
     {
       "name": "redocly",
       "required": false,
-      "why": "validator for OpenAPI and Arazzo documents when vacuum is absent",
+      "why": "validator for OpenAPI and Arazzo documents; init's only external Arazzo validator, and arazzo's fallback when vacuum is absent",
       "probe": ["redocly", "--version"],
       "install": {
         "macos": "npm i -g @redocly/cli",

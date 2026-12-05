@@ -140,8 +140,8 @@ Severity does not matter: a warning or a hint counts.
    - `redocly lint <arazzo_spec>` uses its built-in Arazzo rules. It exits 1 on an error, such as an `operationId` no
      source description defines, and exits 0 on a clean document.
    - `spectral lint` has no default ruleset and exits 2 without one. Pass an Arazzo ruleset, for example a file
-     containing `extends: ["spectral:arazzo"]`, with `--ruleset`. Even then it exits 0 when it reports only a hint, and
-     the ruleset does not check that an `operationId` exists, so also run the structural self-check of step 3.
+     containing `extends: ["spectral:arazzo"]`, with `--ruleset`. Even then it exits 0 on warnings and hints, and the
+     ruleset does not check that an `operationId` exists, so also run the structural self-check of step 3.
 
 3. Otherwise run a structural self-check — every referenced `operationId` resolves against the OpenAPI spec, every
    `dependsOn` names an emitted workflow, every referenced step output exists — and state explicitly that no external
