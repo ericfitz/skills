@@ -474,7 +474,7 @@ def test_empty_parser_error_message_does_not_crash(tmp_path, monkeypatch):
         raise arazzo_lint.yaml.YAMLError()
 
     monkeypatch.setattr(arazzo_lint.yaml, "safe_load", boom)
-    with pytest.raises(arazzo_lint.LintError, match="cannot read --arazzo .*: YAMLError"):
+    with pytest.raises(arazzo_lint.LintError, match=r"cannot read --arazzo .*: YAMLError"):
         arazzo_lint._load_document(MIXED, "--arazzo")
 
 
