@@ -19,6 +19,11 @@ from runreport.render import render_report
 from runreport.summaries import load_summaries
 
 
+@pytest.fixture(autouse=True)
+def _no_traceback_variable(monkeypatch):
+    monkeypatch.delenv("RUN_REPORT_TRACEBACK", raising=False)
+
+
 def _render_unvalidated(tmp_path, name, edit, names=None):
     """Render with no schema handed in, after `edit(data)` mutates the parsed JSON of file `name`."""
     copy_full(tmp_path, names)
@@ -76,6 +81,35 @@ def test_unexpected_exception_exits_2_with_one_json_object(tmp_path, monkeypatch
     err = capsys.readouterr().err.strip().splitlines()
     assert len(err) == 1 and "unexpected" in json.loads(err[0])["error"]
     assert not (tmp_path / "r.html").exists()
+
+
+@pytest.mark.parametrize("value", [None, "", "0", "1", "yes"])
+def test_traceback_is_printed_only_when_asked(tmp_path, monkeypatch, capsys, value):
+    copy_full(tmp_path / "in", ["stack.json"])
+    if value is not None:
+        monkeypatch.setenv("RUN_REPORT_TRACEBACK", value)
+
+    def boom(*_args, **_kwargs):
+        raise TypeError("unexpected")
+
+    monkeypatch.setattr(cli, "build_model", boom)
+    argv = ["--input", str(tmp_path / "in" / "stack.json"), "--out", str(tmp_path / "r.html")]
+    assert cli.main(argv) == 2
+    err = capsys.readouterr().err.strip().splitlines()
+    assert "unexpected" in json.loads(err[-1])["error"]
+    if value in (None, "", "0"):
+        assert len(err) == 1
+    else:
+        text = "\n".join(err[:-1])
+        assert "Traceback (most recent call last)" in text and "TypeError: unexpected" in text
+
+
+def test_traceback_also_covers_expected_input_errors(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RUN_REPORT_TRACEBACK", "1")
+    assert cli.main(["--input", str(tmp_path / "x.json"), "--out", str(tmp_path / "r.html")]) == 2
+    err = capsys.readouterr().err.strip().splitlines()
+    assert "Traceback" in "\n".join(err[:-1])
+    assert "error" in json.loads(err[-1])
 
 
 @pytest.mark.parametrize("flag", ["--inp", "--ou", "--sum", "--check", "--op"])

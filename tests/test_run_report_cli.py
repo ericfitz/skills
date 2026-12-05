@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import stat
 import sys
 from pathlib import Path
 from unittest.mock import Mock
@@ -25,6 +26,11 @@ def args(directory, names=None):
         if schema is not None:
             out += ["--schema", str(schema)]
     return out
+
+
+@pytest.fixture(autouse=True)
+def _no_traceback_variable(monkeypatch):
+    monkeypatch.delenv("RUN_REPORT_TRACEBACK", raising=False)
 
 
 @pytest.fixture
@@ -186,3 +192,49 @@ def test_unrecognized_input_is_listed_not_fatal(full, tmp_path):
     out = tmp_path / "r.html"
     assert cli.main([*args(full), "--input", str(stray), "--out", str(out)]) == 0
     assert "notes.txt" in out.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(("mask", "expected"), [(0o022, 0o644), (0o077, 0o600), (0o002, 0o664)])
+def test_report_mode_follows_the_umask(full, tmp_path, mask, expected):
+    out = tmp_path / "r.html"
+    old = os.umask(mask)
+    try:
+        assert cli.main([*args(full, ["stack.json"]), "--out", str(out)]) == 0
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(out.stat().st_mode) == expected
+
+
+def test_rerun_resets_the_mode_of_an_existing_report(full, tmp_path):
+    out = tmp_path / "r.html"
+    out.write_text("old", encoding="utf-8")
+    out.chmod(0o600)
+    old = os.umask(0o022)
+    try:
+        assert cli.main([*args(full, ["stack.json"]), "--out", str(out)]) == 0
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(out.stat().st_mode) == 0o644
+
+
+def test_check_summaries_with_a_missing_file_exits_1(full, tmp_path, capsys):
+    before = set(tmp_path.iterdir())
+    argv = [*args(full, ["stack.json"]), "--summaries", str(tmp_path / "missing.json"), "--check-summaries"]
+    assert cli.main(argv) == 1
+    assert "cannot read summaries" in json.loads(capsys.readouterr().err)["errors"][0]
+    assert set(tmp_path.iterdir()) == before
+
+
+@pytest.mark.parametrize("flag", ["--bogus", "--no-open", "--schema-dir"])
+def test_unknown_flags_exit_2(full, tmp_path, capsys, flag):
+    out = tmp_path / "r.html"
+    assert cli.main([*args(full, ["stack.json"]), "--out", str(out), flag]) == 2
+    err = capsys.readouterr().err.strip().splitlines()
+    assert len(err) == 1 and "unrecognized arguments" in json.loads(err[0])["error"]
+    assert not out.exists()
+
+
+def test_help_states_exit_codes_and_the_traceback_variable(capsys):
+    assert cli.main(["--help"]) == 0
+    out = capsys.readouterr().out
+    assert "RUN_REPORT_TRACEBACK" in out and "Exit 1" in out and "Exit 2" in out

@@ -88,7 +88,7 @@
    "id": "profile-report",
    "entry_point": "/report:project",
    "evidence": [
-    "report/scripts/project_report.py:76",
+    "report/scripts/project_report.py:97",
     "README.md:88"
    ],
    "expect_resolved": true,

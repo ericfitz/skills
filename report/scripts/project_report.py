@@ -7,7 +7,9 @@
 
 import argparse
 import json
+import os
 import sys
+import traceback
 import webbrowser
 from pathlib import Path
 
@@ -41,8 +43,23 @@ class _AddSchema(argparse.Action):
         namespace.specs[-1][1] = Path(values).expanduser()
 
 
+_EPILOG = """\
+Exit codes:
+  Exit 0  the report was saved, or the summaries file is valid.
+  Exit 1  the summaries file is invalid or unreadable (with --check-summaries); one JSON object with "errors" on stderr.
+  Exit 2  usage error, unreadable input, or an unexpected failure; one JSON object with "error" on stderr.
+
+Set RUN_REPORT_TRACEBACK=1 to print the traceback of an exit-2 error to stderr before the JSON error line.
+"""
+
+
 def _parser() -> argparse.ArgumentParser:
-    parser = _Usage(description=__doc__, allow_abbrev=False)
+    parser = _Usage(
+        description=__doc__,
+        epilog=_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        allow_abbrev=False,
+    )
     parser.set_defaults(specs=[])
     parser.add_argument("--input", action=_AddInput, metavar="FILE", help="a run output; repeatable")
     parser.add_argument("--schema", action=_AddSchema, metavar="FILE", help="schema for the preceding --input")
@@ -53,6 +70,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--open", action="store_true", help="open the saved report in the default browser")
     parser.add_argument("--check-summaries", action="store_true", help="validate --summaries and write nothing")
     return parser
+
+
+def _traceback_wanted() -> bool:
+    return os.environ.get("RUN_REPORT_TRACEBACK", "") not in ("", "0")
 
 
 def _fail(message: str) -> int:
@@ -109,8 +130,12 @@ def _run(argv: list[str] | None) -> int:
         html = render_report(model, load_summaries(summaries, model), args.title)
         write_report(output, html, guarded)
     except (OSError, ValueError, RuntimeError) as exc:
+        if _traceback_wanted():
+            traceback.print_exc(file=sys.stderr)
         return _fail(str(exc))
-    except Exception as exc:  # last resort: never a traceback, always one JSON error and exit 2
+    except Exception as exc:  # last resort: always one JSON error and exit 2; traceback only on request
+        if _traceback_wanted():
+            traceback.print_exc(file=sys.stderr)
         return _fail(f"unexpected {type(exc).__name__}: {exc}")
     print(f"Report saved: {output}")
     if not args.open:
