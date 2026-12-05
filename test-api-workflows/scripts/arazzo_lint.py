@@ -41,8 +41,8 @@ MAX_LISTED = 20
 SEVERITIES = {0: "error", 1: "warn", 2: "info", 3: "hint"}
 HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 _MESSAGE = re.compile(r'^parameter "(?P<name>[^"]+)" in header is not declared by the target operation$')
-_OPERATION_PATH = re.compile(r"^\{\$sourceDescriptions\.[^.}]+\.url\}#(?P<pointer>/.*)$")
-_QUALIFIED_ID = re.compile(r"^\$sourceDescriptions\.[^.]+\.(?P<id>.+)$")
+_OPERATION_PATH = re.compile(r"^\{\$sourceDescriptions\.(?P<source>[^.}]+)\.url\}#(?P<pointer>/.*)$")
+_QUALIFIED_ID = re.compile(r"^\$sourceDescriptions\.(?P<source>[^.]+)\.(?P<id>.+)$")
 
 
 class LintError(Exception):
@@ -63,7 +63,7 @@ def _load_document(path, label):
         text = Path(path).read_text(encoding="utf-8")
         doc = json.loads(text) if str(path).endswith(".json") else yaml.safe_load(text)
     except (OSError, ValueError, yaml.YAMLError) as exc:
-        raise LintError(f"cannot read {label} {path}: {str(exc).splitlines()[0]}") from exc
+        raise LintError(f"cannot read {label} {path}: {(str(exc).splitlines() or [type(exc).__name__])[0]}") from exc
     if not isinstance(doc, dict):
         raise LintError(f"{label} {path}: expected a mapping at the top level")
     return doc
@@ -132,11 +132,13 @@ def _walk(doc, keys):
     return node
 
 
-def _operation(step, openapi):
+def _operation(step, openapi, source_name):
     """The OpenAPI operation object a step targets, or None when it cannot be resolved to exactly one."""
     operation_id = step.get("operationId")
     if isinstance(operation_id, str):
         qualified = _QUALIFIED_ID.match(operation_id)
+        if qualified and qualified.group("source") != source_name:
+            return None
         wanted = qualified.group("id") if qualified else operation_id
         paths = openapi.get("paths")
         found = [
@@ -150,7 +152,7 @@ def _operation(step, openapi):
     operation_path = step.get("operationPath")
     if isinstance(operation_path, str):
         match = _OPERATION_PATH.match(operation_path)
-        if not match:
+        if not match or match.group("source") != source_name:
             return None
         keys = [part.replace("~1", "/").replace("~0", "~") for part in match.group("pointer").split("/")[1:]]
         if len(keys) != 3 or keys[0] != "paths" or keys[2] not in HTTP_METHODS:
@@ -195,6 +197,9 @@ def classify(findings, arazzo, openapi, arazzo_name):
     noise, other = [], []
     sources = arazzo.get("sourceDescriptions")
     single_source = isinstance(sources, list) and len(sources) == 1
+    source = sources[0] if single_source else None
+    if not isinstance(source, dict) or source.get("type", "openapi") != "openapi":
+        single_source = False
     for finding in findings:
         match = _known_noise(finding, arazzo, openapi, arazzo_name) if single_source else None
         if match is None:
@@ -223,7 +228,7 @@ def _known_noise(finding, arazzo, openapi, arazzo_name):
     name = parameter.get("name")
     if parameter.get("in") != "header" or not isinstance(name, str) or name.lower() != message.group("name").lower():
         return None
-    operation = _operation(step, openapi)
+    operation = _operation(step, openapi, arazzo["sourceDescriptions"][0].get("name"))
     if operation is None:
         return None
     hit = auth_headers(operation, openapi).get(name.lower())
@@ -283,8 +288,6 @@ def summarize(noise, other, arazzo_path, openapi_path, source_count):
 
 def _write_detail(out, noise, other):
     out = Path(out)
-    if not out.parent.is_dir():
-        raise LintError(f"--out: directory {out.parent} does not exist")
     detail = {
         "known_noise": [{**_row(finding), "scheme": scheme, "header": header} for finding, scheme, header in noise],
         "other": [_row(finding) for finding in other],
@@ -311,6 +314,8 @@ def _run(argv):
         raise LintError(f"--arazzo {args.arazzo}: not an Arazzo document (no workflows array)")
     if not isinstance(openapi.get("paths"), dict):
         raise LintError(f"--openapi {args.openapi}: not an OpenAPI document (no paths mapping)")
+    if args.out is not None and not args.out.parent.is_dir():
+        raise LintError(f"--out: directory {args.out.parent} does not exist")
     if args.report is not None:
         try:
             text = args.report.read_text(encoding="utf-8")

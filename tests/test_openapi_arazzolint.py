@@ -194,6 +194,20 @@ def _mut_bad_operation_path(f, arazzo, openapi):
     step["operationPath"] = "https://api.example.test/openapi.yaml#/paths/~1orders/post"
 
 
+def _mut_qualified_id_names_another_source(f, arazzo, openapi):
+    arazzo["workflows"][0]["steps"][0]["operationId"] = "$sourceDescriptions.bogus.createOrder"
+
+
+def _mut_operation_path_names_another_source(f, arazzo, openapi):
+    step = arazzo["workflows"][0]["steps"][0]
+    del step["operationId"]
+    step["operationPath"] = "{$sourceDescriptions.bogus.url}#/paths/~1orders/post"
+
+
+def _mut_source_is_an_arazzo_document(f, arazzo, openapi):
+    arazzo["sourceDescriptions"][0]["type"] = "arazzo"
+
+
 def _mut_two_sources(f, arazzo, openapi):
     arazzo["sourceDescriptions"].append({"name": "other", "url": "other.yaml", "type": "openapi"})
 
@@ -227,6 +241,9 @@ OTHER_CASES = [
     _mut_duplicate_operation_id,
     _mut_step_targets_a_workflow,
     _mut_bad_operation_path,
+    _mut_qualified_id_names_another_source,
+    _mut_operation_path_names_another_source,
+    _mut_source_is_an_arazzo_document,
     _mut_two_sources,
     _mut_no_security_schemes,
     _mut_swagger_2,
@@ -450,6 +467,25 @@ def test_usage_errors_exit_two_without_a_traceback(args):
     assert proc.returncode == 2
     assert _error(proc).startswith("usage: ")
     assert "Traceback" not in proc.stderr
+
+
+def test_empty_parser_error_message_does_not_crash(tmp_path, monkeypatch):
+    def boom(_text):
+        raise arazzo_lint.yaml.YAMLError()
+
+    monkeypatch.setattr(arazzo_lint.yaml, "safe_load", boom)
+    with pytest.raises(arazzo_lint.LintError, match="cannot read --arazzo .*: YAMLError"):
+        arazzo_lint._load_document(MIXED, "--arazzo")
+
+
+def test_out_directory_is_checked_before_vacuum_runs(tmp_path):
+    # No vacuum on PATH: a late --out check would exit 3, the early one exits 2.
+    empty = tmp_path / "empty-bin"
+    empty.mkdir()
+    env = {**os.environ, "PATH": str(empty)}
+    proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, "--out", tmp_path / "no" / "d.json", env=env)
+    assert proc.returncode == 2
+    assert "--out: directory" in _error(proc)
 
 
 def test_help_states_the_exit_code_table():

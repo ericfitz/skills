@@ -71,9 +71,10 @@ A finding is known noise only when all of these hold. Anything else is "other".
 2. `source`, when present, names the Arazzo document.
 3. `path` resolves in the Arazzo document to a step parameter with `in: header` whose `name` equals the name in
    the message, compared case-insensitively (vacuum lowercases it).
-4. The document declares exactly one source description, and the step's `operationId` (plain or
-   `$sourceDescriptions.<name>.<id>`) or `operationPath` (`{$sourceDescriptions.<name>.url}#/paths/...`) resolves
-   to exactly one operation in the OpenAPI spec.
+4. The document declares exactly one source description, whose `type` is `openapi` or absent, and the step's
+   `operationId` (plain or `$sourceDescriptions.<name>.<id>`) or `operationPath`
+   (`{$sourceDescriptions.<name>.url}#/paths/...`) resolves to exactly one operation in the OpenAPI spec. A
+   qualified `operationId` or an `operationPath` must name that one source description.
 5. That operation's effective security (its own `security` when present, including `[]`, otherwise the root
    `security`) names a scheme in `components.securitySchemes` whose header equals the parameter name:
    `type: http` with `scheme` bearer or basic gives `Authorization`; `type: apiKey` with `in: header` gives its
