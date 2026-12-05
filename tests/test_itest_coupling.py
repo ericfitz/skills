@@ -122,6 +122,38 @@ class TestCrossPluginCoupling(unittest.TestCase):
                 self.assertIn("Never write into the target repo", text)
                 self.assertLess(text.index("## Output location"), text.index("## Procedure"))
 
+    def test_critique_emits_an_empty_assessed_list_as_output_location_says(self):
+        raw = (REPO / "test-integration" / "skills" / "critique" / "SKILL.md").read_text(encoding="utf-8")
+        flat = " ".join(raw.split())
+        step1 = flat.split("1. Select the integration and e2e test files.", 1)[1].split("2. Read each file", 1)[0]
+        self.assertIn("empty `assessed` list: emit it as Output location says", step1)
+        self.assertNotIn("emit an empty `assessed` list", flat)
+
+    def test_phase1_creates_the_run_dir_first_and_stack_saves_there(self):
+        text = PLAN.read_text(encoding="utf-8")
+        phase1 = " ".join(text[text.index("## Phase 1") : text.index("## Phase 2")].split())
+        self.assertLess(phase1.index("mktemp -d"), phase1.index("Invoke `discover:stack`"))
+        self.assertIn("Hand it the run dir: it saves its contract as `<run_dir>/stack.json`", phase1)
+
+    def test_phase3_reply_carries_each_saved_files_path(self):
+        text = PLAN.read_text(encoding="utf-8")
+        raw3 = text[text.index("## Phase 3") : text.index("## Phase 4")]
+        phase3 = " ".join(raw3.split())
+        self.assertIn("each saved file's path and a short summary (the journeys subagent saves two files)", phase3)
+        self.assertNotIn("and the subagent\n", raw3)
+
+    def test_phase6_names_a_missing_saved_file_and_reruns_its_phase(self):
+        text = PLAN.read_text(encoding="utf-8")
+        intro = text[text.index("## Phase 6") :].split("1. **Boundary selection.**", 1)[0]
+        intro = " ".join(intro.split())
+        for needle in (
+            "If one of the four is absent, name the missing file and re-run that Phase 3 discovery",
+            "never rebuild a contract from a subagent's summary",
+            "never start step 1 without all four",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, intro)
+
     def test_approved_journeys_wording_is_gone(self):
         self.assertNotIn("approved journeys", PLAN.read_text(encoding="utf-8"))
 

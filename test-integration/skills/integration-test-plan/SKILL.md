@@ -37,15 +37,17 @@ documentation phase's batch readers and the Phase 3 subagents cannot ask anythin
 
 ## Phase 1 — Stack gate
 
-Invoke `discover:stack` for the target path, and ask it for its schema path. Every other
-phase depends on knowing the ecosystem, and its contract carries the repo inventory that all
-later phases use.
+First create a run dir with `mktemp -d "${TMPDIR:-/tmp}/integration-test-plan-XXXXXX"`,
+outside the repository. It is the run dir of this phase and of every discovery phase
+below.
+
+Invoke `discover:stack` for the target path, and ask it for its schema path. Hand it the
+run dir: it saves its contract as `<run_dir>/stack.json`, which the Run report step hands
+on. Every other phase depends on knowing the ecosystem, and its contract carries the repo
+inventory that all later phases use.
 
 If its `confidence` is `low`, say so before continuing — everything downstream inherits
 that uncertainty.
-
-Then create a run dir with `mktemp -d "${TMPDIR:-/tmp}/integration-test-plan-XXXXXX"`,
-outside the repository, and hand it to every discovery phase below as its run dir.
 
 ## Phase 2 — Documentation gate
 
@@ -85,9 +87,9 @@ the path of the saved `docs` contract, and the run dir:
 
 Instruct each to invoke its skill **by name**, handed the run dir, and to ask each
 discover skill it invokes for its schema path. Each skill saves its contract in the run
-dir under the file name in the table, and the subagent
-replies with the path and a short summary, never the contract text: the contracts are
-too large to pass through a conversation. The reply also carries
+dir under the file name in the table, and the subagent replies with each saved file's
+path and a short summary (the journeys subagent saves two files), never the contract
+text: the contracts are too large to pass through a conversation. The reply also carries
 the schema path each discover skill reported, and the main session keeps it for the Run
 report step. Phase 5 reads the saved `personas.json` and `journeys.json`, and Phase 6
 reads the saved `topology.json`, `conventions.json`, `critique.json` and `state.json`,
@@ -174,9 +176,12 @@ discovery.
 
 Before step 1, read `<run_dir>/topology.json`, `<run_dir>/conventions.json`,
 `<run_dir>/critique.json` and `<run_dir>/state.json` with the file tools, in the main
-session. `standup_notes` is in the topology contract, `integration_separation` in the
-conventions contract, the state affordances in the state contract, and the verdicts the
-gap map uses in the critique contract.
+session. If one of the four is absent, name the missing file and re-run that Phase 3
+discovery, handed the run dir, before going on: never rebuild a contract from a
+subagent's summary, and never start step 1 without all four. `standup_notes` is in the
+topology contract, `integration_separation` in the conventions contract, the state
+affordances in the state contract, and the verdicts the gap map uses in the critique
+contract.
 
 Work through these nine steps in order, presenting each and checking before moving on.
 

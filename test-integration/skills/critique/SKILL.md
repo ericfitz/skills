@@ -42,8 +42,9 @@ scratchpad when it is large). Never write into the target repo.
 
 ## Procedure
 
-1. Select the integration and e2e test files. If there are none, emit an empty
-   `assessed` list and say so plainly. That is a finding, not a failure.
+1. Select the integration and e2e test files. If there are none, the contract has an
+   empty `assessed` list: emit it as Output location says, and say so plainly. That is a
+   finding, not a failure.
 2. Read each file completely. Partial reads produce wrong verdicts about mocking and
    shared state.
 3. For each file, record issues using **only** the eight `type` values defined in the
