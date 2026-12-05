@@ -9,6 +9,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "report" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import pytest
 from run_report_fixtures import FULL, SUMMARIES, pairs
 
 from runreport.inputs import InputSpec, load_bundle
@@ -86,3 +87,54 @@ def test_schema_errors_and_unresolved_cites_helpers():
     assert schema_errors(FULL / "nope.json")
     assert unresolved_cites(SUMMARIES / "bad-cite.json", model) == ["journey:J99", "service:nope"]
     assert unresolved_cites(FULL / "summaries.json", model) == []
+
+
+def _with(tmp_path, edit):
+    data = json.loads((FULL / "summaries.json").read_text(encoding="utf-8"))
+    edit(data)
+    path = tmp_path / "s.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def _stray_top(data):
+    data["overview"] = "x"
+
+
+def _stray_section_key(data):
+    data["sections"]["stack"]["extra"] = 1
+
+
+def _stray_journey_key(data):
+    data["journeys"]["J1"]["extra"] = 1
+
+
+def _stray_persona_key(data):
+    data["personas"]["P1"]["extra"] = 1
+
+
+def _stray_finding_key(data):
+    data["findings"][0]["persona"] = "P1"
+
+
+@pytest.mark.parametrize(
+    "edit", [_stray_top, _stray_section_key, _stray_journey_key, _stray_persona_key, _stray_finding_key]
+)
+def test_unrecognized_keys_are_rejected_at_every_level(tmp_path, edit):
+    assert schema_errors(_with(tmp_path, edit))
+    assert load_summaries(_with(tmp_path, edit), model).status == "malformed"
+
+
+def test_every_object_level_of_the_schema_is_closed():
+    schema = json.loads((REPO / "report/references/contracts/summaries.schema.json").read_text(encoding="utf-8"))
+
+    def objects(node, path="$"):
+        if isinstance(node, dict):
+            if node.get("type") == "object" and "properties" in node:
+                yield path, node
+            for key, value in node.items():
+                yield from objects(value, f"{path}/{key}")
+
+    found = list(objects(schema))
+    assert len(found) >= 14
+    assert [p for p, n in found if n.get("additionalProperties") is not False] == []
