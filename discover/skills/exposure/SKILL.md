@@ -19,8 +19,8 @@ and absence is not evidence of non-exposure.
 run dir and nothing is written into the target; the only files written are the
 run-dir files listed below (`graphify-out/graph.json`, `graph.calls.json`,
 `exposure.resolution.json`, `exposure.json`, `exposure.review.json`,
-`synthesis.exposure.json`), the contracts saved in the run dir by the discovery
-skills this skill invokes (`synthesis.json`, `journeys.json` and whatever
+`synthesis.exposure.json`), the contracts saved in the run dir in steps 2 and 3
+(`synthesis.json`, `journeys.json` and whatever
 `discover:journeys` saves beside it), the HTML report, and the `cache/last_query_stamp`
 files that `graphify path` and `graphify explain` write beside whichever graph
 file they are given (`<run_dir>/graphify-out/cache/` and a temporary directory).
