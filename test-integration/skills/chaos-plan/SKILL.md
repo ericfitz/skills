@@ -119,6 +119,13 @@ collected), else the `--profile` value when given.
    nothing to test), whether a profile was supplied, and both paths. Limited scenarios are the
    `by_status.not_assessable` count in the generator's summary line (step 5), not a field of the plan.
 
+10. **Run report.** Optional. When `report:project` is an available skill, invoke it by name, handing it
+    `<plan_dir>` as the run directory, `<plan_path>` with
+    `${CLAUDE_PLUGIN_ROOT}/references/contracts/chaos-plan.schema.json`, and the resilience, synthesis and
+    exposure files this run used, each with the schema path its discover skill reported in this session, or
+    without one when none was reported. Report the saved report path. When `report:project` is not an
+    available skill, say: "The run report was skipped: the `report` plugin is not installed." and end as this skill does without it.
+
 ## What the plan says
 
 The checker enforces the structural rules among these (identity, status, basis, ordering, targets, injection

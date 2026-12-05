@@ -106,6 +106,9 @@ flowchart LR
   i_design -- "orchestrates" --> i_crit
   i_design -- "orchestrates" --> i_state
   i_design -. "doc/code conflicts, offered" .-> gh
+  i_design -. "run-end report, optional" .-> r_project
+  i_chaos -. "run-end report, optional" .-> r_project
+  o_arazzo -. "run-end report, optional" .-> r_project
   x_res -- "resilience" --> i_chaos
   x_synth -- "synthesis" --> i_chaos
   x_expo -. "exposure, optional" .-> i_chaos
@@ -181,7 +184,7 @@ from its contract rather than re-reading the documents. `docs` deep-reads 150 do
 `test-integration:integration-test-plan` orchestrates skills in both `discover` and `test-integration`, where
 `localization:backfill` and `discover:synthesize` each orchestrate only within their own plugin. It runs
 the two gates in sequence, fans the remaining five phases out concurrently, holds a
-human confirmation gate, and emits the `scenario` contract. Its durable side effect is
+human confirmation gate, and emits the `scenario` contract. It always saves the `scenario` contract as `scenarios.json` in its run directory; its durable side effect in the repository is
 `docs/journeys.md` — the confirmed personas and clustered journeys, with the `discover:journeys` contract (and the confirmed `personas` contract under its `personas` key) in
 a fenced JSON block at the end. Its confirmation gate confirms personas together with the journeys. That file is the handoff to `test-api-workflows:arazzo`, which is
 why the arazzo skill can skip discovery entirely.
@@ -248,18 +251,18 @@ the scan's run dir instead, so the checked-out tree is never touched, and `--out
 
 | Skill | Value produced | Outputs | Consumes |
 |---|---|---|---|
-| `integration-test-plan` | A prioritized integration-test scenario plan, with a chosen boundary, a gap map, and recorded doc/code conflicts | `scenario` contract, printed plan, `docs/journeys.md` (confirmed personas and clustered journeys) | orchestrates the five project skills (`stack`, `docs`, `topology`, `personas`, `journeys`) and the three below |
+| `integration-test-plan` | A prioritized integration-test scenario plan, with a chosen boundary, a gap map, and recorded doc/code conflicts | `scenario` contract (always saved as `scenarios.json` in the run directory), printed plan, `docs/journeys.md` (confirmed personas and clustered journeys) | orchestrates the five project skills (`stack`, `docs`, `topology`, `personas`, `journeys`) and the three below; optionally hands its run to `report:project` at the end |
 | `conventions` | How tests are written and run here — frameworks, runner commands, unit/integration separation, house style | `conventions` contract | `stack`; `docs` optional |
 | `critique` | Which existing tests mislead — over-mocking, implementation-detail assertions, non-determinism; keep/repair/replace/delete per test | `critique` contract | `stack`; `docs` optional |
 | `state` | How test state can be established and torn down — writable stores, factories, seeds, test-only endpoints | `state` contract | `stack`; `docs` optional |
-| `chaos-plan` | A chaos test plan with one scenario per dependency and failure mode, ordered by the journeys that reach each dependency, and an embedded run protocol; it executes nothing | `chaos-plan` contract and `chaos-plan.html`, written to the work directory the skill reports (beside the resilience file only when that directory is outside the repository; otherwise a `mktemp -d` directory) | `resilience` and `synthesis` contracts; `exposure` contract optional; an environment profile supplied by the dev owner |
+| `chaos-plan` | A chaos test plan with one scenario per dependency and failure mode, ordered by the journeys that reach each dependency, and an embedded run protocol; it executes nothing | `chaos-plan` contract and `chaos-plan.html`, written to the work directory the skill reports (beside the resilience file only when that directory is outside the repository; otherwise a `mktemp -d` directory) | `resilience` and `synthesis` contracts; `exposure` contract optional; an environment profile supplied by the dev owner; optionally hands its run to `report:project` at the end |
 
 ### test-api-workflows
 
 | Skill | Value produced | Outputs | Consumes |
 |---|---|---|---|
 | `init` | The project's OpenAPI and Arazzo spec locations, discovered and verified | `.local/openapi/config.yaml` | `.local/cats/config.yaml` as a spec hint, when present |
-| `arazzo` | Confirmed (kept) journeys expressed as an Arazzo 1.0 workflow spec bound to real operations; trimmed journeys are skipped | `arazzo.yaml` | `docs/journeys.md`, `.local/openapi/config.yaml` |
+| `arazzo` | Confirmed (kept) journeys expressed as an Arazzo 1.0 workflow spec bound to real operations; trimmed journeys are skipped | `arazzo.yaml` | `docs/journeys.md`, `.local/openapi/config.yaml`; optionally hands its run to `report:project` at the end |
 | `api-workflows` | Shortcut: an Arazzo spec in one command, running `init` when no OpenAPI spec is recorded, then `arazzo` (user-invoked only) | `.local/openapi/config.yaml` when created, `arazzo.yaml` | `docs/journeys.md`, or the journeys doc path given |
 
 ### test-api-fuzzing

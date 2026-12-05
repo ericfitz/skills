@@ -162,11 +162,11 @@ by key union; `synthesize` and `dependency-report` consume that merged output. R
 
 ### test-integration — integration test design
 
-- **integration-test-plan** — Orchestrates the whole workflow: discovers stack, documented requirements, deployment shape, personas, customer journeys, test conventions, existing-test quality, and state affordances, then synthesizes a prioritized scenario plan. The confirmation gate confirms the personas and the clustered journeys.
+- **integration-test-plan** — Orchestrates the whole workflow: discovers stack, documented requirements, deployment shape, personas, customer journeys, test conventions, existing-test quality, and state affordances, then synthesizes a prioritized scenario plan. The confirmation gate confirms the personas and the clustered journeys. When the `report` plugin is installed it ends by handing its run to `report:project` for an offline HTML run report.
 - **conventions** — Determine how tests are written and run: frameworks, runner commands, how integration tests are separated from unit tests, house style, and reusable fixtures.
 - **critique** — Assess existing integration tests for over-mocking, implementation-detail assertions, non-determinism, shared state, and missing failure paths; recommends keep, repair, replace, or delete for each.
 - **state** — Discover how test state can be established: writable stores, factories and builders, seed tooling, test-only endpoints, ID generation, and teardown affordances.
-- **chaos-plan** — Plan failure testing of a system's run-time dependencies: one scenario per dependency and failure mode, with targets, injection methods, expected signals, pass criteria, a priority from the journeys that reach the dependency, and an embedded run protocol for the agent that later executes it. It generates a plan and runs nothing. Takes the saved `resilience` and `synthesis` contracts and optionally the `exposure` contract (or obtains them by invoking `discover:synthesize`, `discover:resilience` and `discover:exposure` by name), plus an environment profile the dev owner supplies. Emits the `chaos-plan` contract (`chaos-plan.json`) and an HTML report (`chaos-plan.html`).
+- **chaos-plan** — Plan failure testing of a system's run-time dependencies: one scenario per dependency and failure mode, with targets, injection methods, expected signals, pass criteria, a priority from the journeys that reach the dependency, and an embedded run protocol for the agent that later executes it. It generates a plan and runs nothing. Takes the saved `resilience` and `synthesis` contracts and optionally the `exposure` contract (or obtains them by invoking `discover:synthesize`, `discover:resilience` and `discover:exposure` by name), plus an environment profile the dev owner supplies. Emits the `chaos-plan` contract (`chaos-plan.json`) and an HTML report (`chaos-plan.html`). When the `report` plugin is installed it ends by handing the run to `report:project`.
 
 Requires the `discover` plugin. Discovery is read-only: nothing is built,
 booted, or run, and every unproven inference is carried into the plan as an
@@ -179,7 +179,7 @@ plan reports the conflict and both readings. Output conforms to
 
 - **init** — Locate and record the project's OpenAPI spec (and any Arazzo doc) in `.local/openapi/config.yaml`, verifying each before writing.
 - **api-workflows** — Shortcut: `/api-workflows` (Claude Code, when no other command has that name) or `/test-api-workflows:api-workflows`; Codex: namespaced form only. Runs `init` when no OpenAPI spec is recorded, then `arazzo`.
-- **arazzo** — Turn the confirmed customer-journeys doc into an Arazzo 1.0 workflow spec, mapping each journey's steps onto real operations in the OpenAPI spec.
+- **arazzo** — Turn the confirmed customer-journeys doc into an Arazzo 1.0 workflow spec, mapping each journey's steps onto real operations in the OpenAPI spec. When the `report` plugin is installed it ends by handing the result to `report:project`.
 
 Prose-driven with human gates; validators are used when installed. `arazzo` reads
 the `docs/journeys.md` written by `/test-integration:integration-test-plan`.

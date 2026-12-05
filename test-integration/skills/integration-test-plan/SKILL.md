@@ -85,7 +85,9 @@ the path of the saved `docs` contract, and the run dir:
 Instruct each to invoke its skill **by name**, handed the run dir. Each subagent saves
 its contracts there (`personas.json` and `journeys.json` for the journeys subagent) and
 replies with the path and a short summary, never the contract text: the contracts are
-too large to pass through a conversation. Phase 5 reads the saved personas and journeys
+too large to pass through a conversation. When the invoked discover skill reports the
+absolute path of its contract's schema (it does when asked for it), the reply also carries
+that schema path, and the main session keeps it for the Run report step. Phase 5 reads the saved personas and journeys
 files from the run dir with the file tools, in the main session.
 
 If `conventions` and `critique` disagree about which tests are integration tests,
@@ -167,7 +169,7 @@ discovery.
 
 ## Phase 6 — Synthesis
 
-Work through these eight steps in order, presenting each and checking before moving on.
+Work through these nine steps in order, presenting each and checking before moving on.
 
 1. **Boundary selection.** Combine `standup_notes`, `integration_separation`, and the
    state affordances into one chosen boundary. State it explicitly with its rationale,
@@ -238,6 +240,16 @@ Work through these eight steps in order, presenting each and checking before mov
    - **Neither** — the conflicts stay in the emitted plan and nowhere else.
 
    This exists so an inconsistency found in passing is not lost when the session ends.
+9. **Run report.** Optional. When `report:project` is an available skill, invoke it by name,
+   handing it the run directory and these files, each with its producer's schema path:
+   `<run_dir>/stack.json`, `<run_dir>/docs.json`, `<run_dir>/personas.json`,
+   `<run_dir>/journeys.json` and `<run_dir>/topology.json`, each with the schema path its
+   discover skill reported in Phase 3 (a file whose schema path was not reported is handed
+   without one); `<run_dir>/scenarios.json` with
+   `${CLAUDE_PLUGIN_ROOT}/references/contracts/scenario.schema.json`; and the target
+   repository's `docs/journeys.md` with the journeys schema path. Report the saved report
+   path. When `report:project` is not an available skill, say: "The run report was skipped: the `report` plugin is not installed."
+   and end as this skill does without it.
 
 ## Rules
 

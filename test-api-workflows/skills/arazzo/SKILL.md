@@ -86,6 +86,14 @@ self-check — every referenced `operationId` resolves against the OpenAPI
 spec, every `dependsOn` names an emitted workflow, every referenced step
 output exists — and state explicitly that no external validator ran.
 
+## Run report
+
+Optional. When `report:project` is an available skill, invoke it by name, handing it the journeys doc (with
+the journeys schema path only when this session already holds it, since no schema belongs to this plugin),
+the Arazzo file just written, and the `openapi_spec` path from `.local/openapi/config.yaml` as the OpenAPI
+spec. Report the saved report path. When `report:project` is not an available skill, say: "The run report was skipped: the `report` plugin is not installed."
+and end as this skill does without it.
+
 ## Rules
 
 - Never invent operations: a step that cannot bind to the OpenAPI spec is
