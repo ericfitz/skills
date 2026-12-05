@@ -360,6 +360,17 @@ def test_the_labeled_repo_gate_input_matches_the_tree():
     assert check_expect_text(root, gate) == []
 
 
+def test_every_repo_gate_journey_carries_one_non_code_distractor():
+    root = Path(__file__).resolve().parents[1]
+    gate = json.loads((root / "tests" / "fixtures" / "exposure" / "gate_skills.json").read_text(encoding="utf-8"))
+    for journey in gate["journeys"]:
+        file = journey["expect_node"]["file"]
+        others = [e for e in journey["evidence"] if e.rsplit(":", 1)[0] != file]
+        assert len(others) == 1, journey["id"]
+        path = others[0].rsplit(":", 1)[0]
+        assert path.endswith(".md") and (root / path).is_file(), journey["id"]
+
+
 def test_measure_never_records_the_checkout_name(repo, tmp_path):
     named = build_repo(tmp_path / "skills-wt-checkout-name", FIXTURE_FILES)
     r = measure(named, fixture_gate(), tmp_path / "work", build=fake_build, runner=bfs_runner)

@@ -125,6 +125,39 @@ class TestScenarioContract(unittest.TestCase):
         }
         self.assertEqual(validate(old, self.schema), [])
 
+    def _example(self):
+        return json.loads((CONTRACTS / "examples" / "scenario.example.json").read_text(encoding="utf-8"))
+
+    def test_validate_rejects_bad_conflicts_and_gaps(self):
+        cases = [
+            ("doc_code_conflicts", lambda items: items[0].__setitem__("verdict", "stale"), "not in enum"),
+            (
+                "doc_code_conflicts",
+                lambda items: items[0].pop("requirement_id"),
+                "missing required property 'requirement_id'",
+            ),
+            ("doc_code_conflicts", lambda items: items[0].__setitem__("doc_claim", 5), "expected type string"),
+            ("doc_code_conflicts", lambda items: items.__setitem__(0, "R1"), "expected type object"),
+            ("coverage_gaps", lambda items: items[0].__setitem__("axis", "persona"), "not in enum"),
+            ("coverage_gaps", lambda items: items[0].__setitem__("verdict", "fine"), "not in enum"),
+            ("coverage_gaps", lambda items: items[0].pop("id"), "missing required property 'id'"),
+            ("coverage_gaps", lambda items: items[0].__setitem__("note", 5), "expected type string"),
+        ]
+        for key, edit, needle in cases:
+            with self.subTest(key=key, needle=needle):
+                doc = self._example()
+                edit(doc[key])
+                errors = validate(doc, self.schema)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn(f"$.{key}[0]", errors[0])
+                self.assertIn(needle, errors[0])
+
+    def test_validate_rejects_non_array_conflicts_and_gaps(self):
+        for key in ("doc_code_conflicts", "coverage_gaps"):
+            with self.subTest(key=key):
+                doc = self._example() | {key: {}}
+                self.assertEqual(validate(doc, self.schema), [f"$.{key}: expected type array, got dict"])
+
     def test_scenario_carries_placement_and_runner(self):
         required = self.scenario["required"]
         self.assertIn("placement", required)

@@ -39,6 +39,9 @@ CANDIDATES = {
 }
 GATES = ("base", "wide", "repo")  # the two fixtures and this repository with tests/fixtures/exposure/gate_skills.json
 REPO_LABEL = "skills"  # the public name of this repository, recorded for the repo gate
+# Each journey in gate_skills.json carries one Markdown evidence entry (README.md:88) on purpose: it is a
+# non-code distractor the resolver must ignore, and its line number is never read. Code evidence pointers
+# such as project_report.py:<line> are read and must track their function when the code moves.
 GATE_INPUT = Path(__file__).resolve().parent / "fixtures" / "exposure" / "gate_skills.json"
 THRESHOLDS = {
     "sites": 0.90,
