@@ -119,7 +119,11 @@ def test_graph_omits_packages_and_states_their_count(tmp_path):
 def test_health_conditions_and_cycles_listed(tmp_path):
     body = Document(render(tmp_path)).section("Dependencies and health")
     assert "package:a-1.0.0 → package:b-2.0.0" in body.text
-    assert "upstream_health" in body.text and "timeout: 5s" in body.text and "internal/db/pool.go:44" in body.text
+    assert "upstream_health" in body.text and "timeout: 5s" in body.text
+    health = next(tr for tr in body.all("tr") if len(tr.all("td")) == 6 and "timeout: 5s" in tr.all("td")[3].text)
+    assert "internal/db/pool.go:44" not in "".join(td.text for td in health.all("td")[:-1])
+    raw = next(d for d in health.all("details") if "raw" in d.classes)
+    assert "internal/db/pool.go:44" in [li.text for li in raw.all("li")]
     hrefs = [a.attrs["href"] for a in body.all("a")]
     assert "#dependency-network.3a.postgres-5432" in hrefs
 
@@ -261,3 +265,9 @@ def test_no_duplicate_ids_and_all_dependency_hrefs_resolve(tmp_path):
         if a.attrs.get("href", "").startswith(tuple("#" + w for w in wanted)) and a.attrs["href"][1:] not in set(ids)
     ]
     assert missing == []
+
+
+def test_stack_raw_control_uses_whole_document_pointer(tmp_path):
+    body = Document(render(tmp_path)).section("Stack and topology")
+    sources = [p.text for p in body.all("p") if "raw-src" in p.classes]
+    assert "stack.json · " in sources and "stack.json · /" not in sources

@@ -95,7 +95,7 @@ def _stack_block(ctx: Context) -> str:
         ("Confidence", shown(stack, "confidence")),
     ]
     items = [f"{e(label)}: {value}" for label, value in facts]
-    return "<h3>Stack</h3>" + _list(items) + raw_at(ctx, "stack", stack, "")
+    return "<h3>Stack</h3>" + _list(items) + raw_at(ctx, "stack", stack)
 
 
 def _topology_block(ctx: Context) -> str:
@@ -431,7 +431,6 @@ def dependencies_section(ctx: Context) -> str:
                         ctx.link("dependency", subject) if isinstance(subject, str) else shown(cond, "subject_id"),
                         expected,
                         " ".join(required) or "none recorded",
-                        shown(cond, "evidence"),
                         raw_at(ctx, kind, cond, "health", i, "conditions", j),
                     ]
                 )
@@ -439,7 +438,7 @@ def dependencies_section(ctx: Context) -> str:
     parts.append(
         "<h3>Health conditions</h3>"
         + (
-            table(["Service", "Kind", "Subject", "Expectation", "Required for", "Evidence", "Raw data"], hrows)
+            table(["Service", "Kind", "Subject", "Expectation", "Required for", "Raw data"], hrows)
             if hrows
             else "<p>No health conditions recorded.</p>"
         )
