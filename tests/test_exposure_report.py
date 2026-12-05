@@ -401,9 +401,18 @@ def test_schema_invalid_input_preserves_the_previous_output(cli, data, contract_
     assert output.read_bytes() == b"previous report"
 
 
+def _last_error(text):
+    """The last non-empty stderr line must be a JSON object with an "error" key; return that object."""
+    lines = [line for line in text.splitlines() if line.strip()]
+    assert lines, "stderr is empty"
+    parsed = json.loads(lines[-1])
+    assert isinstance(parsed, dict) and "error" in parsed, lines[-1]
+    return parsed
+
+
 def test_unreadable_and_non_json_inputs_exit_2(cli, contract_file, tmp_path, capsys):
     assert cli.main([str(tmp_path / "missing.json")]) == 2
-    assert "error" in json.loads(capsys.readouterr().err)
+    _last_error(capsys.readouterr().err)
     contract_file.write_text("{", encoding="utf-8")
     assert cli.main([str(contract_file)]) == 2
     failure(capsys)

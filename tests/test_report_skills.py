@@ -177,11 +177,8 @@ WRAPPED = [
 def test_skill_prose_lines_fit_their_wrap_width(name, width):
     lines = (REPO / name).read_text(encoding="utf-8").splitlines()
     start = lines.index("---", 1) + 1
-    stop = len(lines)
-    if name.endswith("chaos-plan/SKILL.md"):
-        stop = next((i for i, line in enumerate(lines) if line.startswith("## What the plan says")), len(lines))
     too_long = []
-    for number in range(start, stop):
+    for number in range(start, len(lines)):
         line = lines[number]
         stripped = line.strip()
         if line.startswith("|"):

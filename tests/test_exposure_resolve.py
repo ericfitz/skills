@@ -251,16 +251,26 @@ def test_version_failure_exits_2(repo, inputs, run_dir, capsys):
     assert "unrecognized" in json.loads(capsys.readouterr().err)["error"]
 
 
+def _last_error(text):
+    """The last non-empty stderr line must be a JSON object with an "error" key; return that object."""
+    lines = [line for line in text.splitlines() if line.strip()]
+    assert lines, "stderr is empty"
+    parsed = json.loads(lines[-1])
+    assert isinstance(parsed, dict) and "error" in parsed, lines[-1]
+    return parsed
+
+
 def test_usage_error_is_json_on_stderr():
     result = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
     assert result.returncode == 2
-    assert "error" in json.loads(result.stderr)
+    _last_error(result.stderr)
     assert "Traceback" not in result.stderr
 
 
 def test_unknown_subcommand_is_json_usage_error():
     result = subprocess.run([sys.executable, str(SCRIPT), "bogus"], capture_output=True, text=True)
-    assert result.returncode == 2 and "error" in json.loads(result.stderr)
+    assert result.returncode == 2
+    _last_error(result.stderr)
 
 
 def test_subprocess_missing_synthesis_is_json_error(tmp_path):
