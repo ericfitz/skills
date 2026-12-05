@@ -136,3 +136,108 @@ def test_duplicate_workflow_ids_stay_distinct_in_the_list(tmp_path):
     built = build_model(_bundle(tmp_path))
     assert len(built.workflows) == len(doc["workflows"])
     assert built.pointers[("workflow", doc["workflows"][0]["workflowId"])][1] == "/workflows/0"
+    assert (
+        "shop.arazzo.yaml:$.workflows[4].workflowId: duplicate workflow identifier 'J1' "
+        "(first at $.workflows[0].workflowId)"
+    ) in built.diagnostics
+
+
+def test_step_workflow_references_are_checked(tmp_path):
+    import yaml
+
+    copy_full(tmp_path)
+    path = tmp_path / "shop.arazzo.yaml"
+    doc = yaml.safe_load(path.read_text())
+    doc["workflows"][3]["steps"] += [
+        {"stepId": "sub", "workflowId": "nope"},
+        {"stepId": "ok", "workflowId": "J1"},
+        {"stepId": "rt", "workflowId": "$sourceDescriptions.other.x"},
+    ]
+    path.write_text(yaml.safe_dump(doc))
+    built = build_model(_bundle(tmp_path))
+    lines = [d for d in built.diagnostics if "steps[" in d]
+    assert lines == ["shop.arazzo.yaml:$.workflows[3].steps[1].workflowId: unresolved workflow identifier 'nope'"]
+    assert built.coverage.unknown_steps == (("health-probe", "probe", "getHealthz"),)
+
+
+def _set(name, edit):
+    return (name, edit)
+
+
+def _first_exposed(data):
+    k = next(i for i, s in enumerate(data["scenarios"]) if s.get("exposed_journeys"))
+    data["scenarios"][k]["exposed_journeys"][0]["journey_id"] = "J77"
+    return k
+
+
+def _chaos_exposed_line():
+    import json
+
+    data = json.loads((FULL / "chaos-plan.json").read_text())
+    k = next(i for i, s in enumerate(data["scenarios"]) if s.get("exposed_journeys"))
+    return f"chaos-plan.json:$.scenarios[{k}].exposed_journeys[0].journey_id: unresolved journey identifier 'J77'"
+
+
+def _assign(path, value):
+    def edit(data):
+        target = data
+        for token in path[:-1]:
+            target = target[token]
+        target[path[-1]] = value
+
+    return edit
+
+
+DANGLING = [
+    (
+        "scenarios.json",
+        _assign(["doc_code_conflicts", 0, "requirement_id"], "R77"),
+        "scenarios.json:$.doc_code_conflicts[0].requirement_id: unresolved requirement identifier 'R77'",
+    ),
+    (
+        "scenarios.json",
+        _assign(["coverage_gaps", 0, "id"], "J77"),
+        "scenarios.json:$.coverage_gaps[0].id: unresolved journey identifier 'J77'",
+    ),
+    (
+        "exposure.json",
+        _assign(["links", 0, "journey_id"], "J77"),
+        "exposure.json:$.links[0].journey_id: unresolved journey identifier 'J77'",
+    ),
+    (
+        "resilience.json",
+        _assign(["findings", 0, "dependency_id"], "service:gone"),
+        "resilience.json:$.findings[0].dependency_id: unresolved dependency identifier 'service:gone'",
+    ),
+    (
+        "chaos-plan.json",
+        _assign(["scenarios", 0, "dependency_id"], "service:gone"),
+        "chaos-plan.json:$.scenarios[0].dependency_id: unresolved dependency identifier 'service:gone'",
+    ),
+    ("chaos-plan.json", _first_exposed, _chaos_exposed_line()),
+]
+
+
+@pytest.mark.parametrize(("name", "edit", "expected"), DANGLING)
+def test_every_dangling_reference_kind_is_diagnosed(tmp_path, name, edit, expected):
+    import json
+
+    copy_full(tmp_path)
+    path = tmp_path / name
+    data = json.loads(path.read_text())
+    edit(data)
+    path.write_text(json.dumps(data))
+    assert expected in build_model(_bundle(tmp_path)).diagnostics
+
+
+def test_arazzo_depends_on_references_are_diagnosed(tmp_path):
+    import yaml
+
+    copy_full(tmp_path)
+    path = tmp_path / "shop.arazzo.yaml"
+    doc = yaml.safe_load(path.read_text())
+    doc["workflows"][1]["dependsOn"] = ["J1", "nope", "$sourceDescriptions.x.y"]
+    path.write_text(yaml.safe_dump(doc))
+    diagnostics = build_model(_bundle(tmp_path)).diagnostics
+    assert "shop.arazzo.yaml:$.workflows[1].dependsOn[1]: unresolved workflow identifier 'nope'" in diagnostics
+    assert not any("dependsOn[2]" in d for d in diagnostics)

@@ -183,14 +183,17 @@ def arazzo_section(ctx: Context) -> str:
     rows = []
     for w in model.workflows:
         ident = None
+        name_cell = f"<code>{e(w.workflow_id)}</code>"
         if w.workflow_id not in seen:
             seen.add(w.workflow_id)
             ident = anchor("workflow", w.workflow_id)
+        else:
+            name_cell += ' <span class="pill flag">duplicate id</span>'
         needs = [e(d) if d.startswith("$") else ctx.link("workflow", d) for d in w.depends_on]
         rows.append(
             row(
                 [
-                    f"<code>{e(w.workflow_id)}</code>",
+                    name_cell,
                     "failure path" if w.kind == "failure" else "happy path",
                     str(len(w.steps)),
                     " ".join(needs) or "none",
@@ -208,7 +211,8 @@ def arazzo_section(ctx: Context) -> str:
         parts.append("<p>none</p>")
     else:
         items = [
-            f"{ctx.link('workflow', wf)} step <code>{e(step)}</code>: <code>{e(op)}</code>"
+            f"{ctx.link('workflow', wf)} step <code>{e(step)}</code>: "
+            + (f"<code>{e(op)}</code>" if op else "names no operation")
             for wf, step, op in model.coverage.unknown_steps
         ]
         parts.append('<ul class="tight">' + "".join(f"<li>{i}</li>" for i in items) + "</ul>")

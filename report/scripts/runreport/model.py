@@ -149,13 +149,21 @@ def _index_simple(model: Model, kind_input: str, key: str, anchor_kind: str) -> 
             model._add(anchor_kind, record["id"], record, name, _pointer(key, i))
 
 
-def _index_workflows(model: Model) -> None:
+def _index_workflows(model: Model) -> list[str]:
     bundle = model.bundle
+    lines: list[str] = []
     arazzo = bundle.inputs.get("arazzo")
     if arazzo is not None:
         model.workflows = read_workflows(arazzo.data, arazzo.name, model.ids["journey"])
         raw = arazzo.data["workflows"]  # read_workflows verified the shape
+        first_index: dict[str, int] = {}
         for workflow in model.workflows:
+            first = first_index.setdefault(workflow.workflow_id, workflow.index)
+            if first != workflow.index:
+                lines.append(
+                    f"{arazzo.name}:$.workflows[{workflow.index}].workflowId: duplicate workflow identifier "
+                    f"{workflow.workflow_id!r} (first at $.workflows[{first}].workflowId)"
+                )
             model._add(
                 "workflow",
                 workflow.workflow_id,
@@ -167,7 +175,8 @@ def _index_workflows(model: Model) -> None:
                 model.workflows_of_journey.setdefault(workflow.journey_id, []).append(workflow.workflow_id)
     spec = bundle.inputs.get("openapi")
     if spec is not None:
-        model.coverage = coverage(model.workflows, read_operations(spec.data, spec.name))
+        model.coverage = coverage(model.workflows, read_operations(spec.data, spec.name, lines))
+    return lines
 
 
 def _index_links(model: Model) -> None:
@@ -259,6 +268,10 @@ def _dangling(model: Model) -> list[str]:
                 # A "$sourceDescriptions..." runtime expression names a workflow in another document.
                 if not dependency.startswith("$"):
                     check("workflow", True, dependency, arazzo.name, f"$.workflows[{workflow.index}].dependsOn[{j}]")
+            for j, step in enumerate(workflow.steps):
+                ref = step.workflow_ref
+                if ref is not None and not ref.startswith("$"):
+                    check("workflow", True, ref, arazzo.name, f"$.workflows[{workflow.index}].steps[{j}].workflowId")
     return out
 
 
@@ -270,9 +283,9 @@ def build_model(bundle: Bundle) -> Model:
     _index_simple(model, "docs", "requirements", "requirement")
     _index_simple(model, "scenarios", "scenarios", "scenario")
     _index_simple(model, "chaos-plan", "scenarios", "chaos")
-    _index_workflows(model)
+    api_lines = _index_workflows(model)
     _index_links(model)
-    model.diagnostics = [*bundle.diagnostics, *_dangling(model)]
+    model.diagnostics = [*bundle.diagnostics, *_dangling(model), *api_lines]
     return model
 
 

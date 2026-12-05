@@ -151,3 +151,79 @@ def test_used_by_with_duplicate_workflow_ids():
     cov = coverage(wfs, operations)
     assert [o.label for o in cov.used_by(wfs[0])] == ["createOrder"]
     assert [o.label for o in cov.used_by(wfs[1])] == ["getOrder"]
+
+
+def _spec(paths):
+    return {"paths": paths}
+
+
+def _one(step):
+    return read_workflows({"workflows": [_wf("w", [step])]}, "a.yaml", [])
+
+
+def test_operation_path_is_percent_decoded():
+    ops = read_operations(_spec({"/a/{id}": {"get": {}}}), "s")
+    cov = coverage(_one({"stepId": "s1", "operationPath": "x#/paths/~1a~1%7Bid%7D/get"}), ops)
+    assert cov.unknown_steps == () and len(cov.covered) == 1
+
+
+def test_a_literal_percent_path_key_still_matches():
+    ops = read_operations(_spec({"/a%20b": {"get": {}}}), "s")
+    cov = coverage(_one({"stepId": "s1", "operationPath": "x#/paths/~1a%20b/get"}), ops)
+    assert cov.unknown_steps == () and len(cov.covered) == 1
+
+
+def test_malformed_path_items_are_skipped_and_reported():
+    spec = _spec(
+        {
+            "/a": "oops",
+            "x-ext": {"get": {}},
+            "notapath": {"get": {}},
+            "/b": {"get": None, "post": "s", "put": {}},
+            "/r": {"$ref": "#/x"},
+        }
+    )
+    lines: list[str] = []
+    assert [o.label for o in read_operations(spec, "s", lines)] == ["PUT /b"]
+    prefixes = [
+        "s:$.paths['/a']: expected object",
+        "s:$.paths['notapath']: not a path",
+        "s:$.paths['/b'].get: expected object",
+        "s:$.paths['/b'].post: expected object",
+        "s:$.paths['/r']: path item is a $ref",
+    ]
+    assert len(lines) == len(prefixes)
+    assert all(line.startswith(prefix) for line, prefix in zip(lines, prefixes, strict=True))
+    assert not any("x-ext" in line for line in lines)
+    assert [o.label for o in read_operations(spec, "s")] == ["PUT /b"]
+
+
+def test_duplicate_operation_ids_are_reported_and_the_first_wins():
+    spec = _spec(
+        {
+            "/c": {"get": {"operationId": "dup"}},
+            "/d": {"get": {"operationId": "dup"}},
+            "/e": {"get": {"operationId": "only"}},
+        }
+    )
+    lines: list[str] = []
+    ops = read_operations(spec, "s", lines)
+    assert lines == [
+        "s:$.paths['/d'].get.operationId: duplicate operationId 'dup' (first at GET /c); "
+        "a step naming it is matched to the first"
+    ]
+    cov = coverage(_one({"stepId": "s1", "operationId": "dup"}), ops)
+    assert [(o.method, o.path) for o in cov.covered] == [("GET", "/c")]
+    assert [cov.display(o) for o in ops] == ["dup (GET /c)", "dup (GET /d)", "only"]
+
+
+def test_a_step_that_invokes_a_workflow_is_not_an_unknown_operation():
+    steps = [
+        {"stepId": "s1", "workflowId": "other"},
+        {"stepId": "s2"},
+        {"stepId": "s3", "operationId": "nope"},
+    ]
+    wfs = read_workflows({"workflows": [_wf("w", steps)]}, "a.yaml", [])
+    cov = coverage(wfs, [])
+    assert cov.unknown_steps == (("w", "s2", ""), ("w", "s3", "nope"))
+    assert wfs[0].steps[0].workflow_ref == "other"

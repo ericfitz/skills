@@ -271,3 +271,24 @@ def test_stack_raw_control_uses_whole_document_pointer(tmp_path):
     body = Document(render(tmp_path)).section("Stack and topology")
     sources = [p.text for p in body.all("p") if "raw-src" in p.classes]
     assert "stack.json · " in sources and "stack.json · /" not in sources
+
+
+def test_arazzo_table_flags_duplicate_ids_and_unnamed_operations(tmp_path):
+    import copy
+
+    import yaml
+
+    copy_full(tmp_path, [*NAMES, "openapi.json"])
+    path = tmp_path / "shop.arazzo.yaml"
+    doc = yaml.safe_load(path.read_text())
+    doc["workflows"].append(copy.deepcopy(doc["workflows"][0]))
+    doc["workflows"][3]["steps"] += [{"stepId": "bare"}, {"stepId": "sub", "workflowId": "J1"}]
+    path.write_text(yaml.safe_dump(doc))
+    bundle = load_bundle([InputSpec(p, None) for p, _ in pairs(tmp_path, NAMES)], tmp_path / "openapi.json")
+    model = build_model(bundle)
+    page = Document(render_report(model, load_summaries(None, model)))
+    section = page.section("Arazzo workflows")
+    flagged = [r for r in rows_of(section) if "duplicate id" in r.text]
+    assert len(flagged) == 1 and "id" not in flagged[0].attrs
+    tail = section.text.split("Steps naming an operation the spec lacks", 1)[1]
+    assert "names no operation" in tail and "bare" in tail and "sub" not in tail
