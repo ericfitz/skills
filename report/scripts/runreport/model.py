@@ -106,7 +106,7 @@ def _index_journeys(model: Model) -> None:
 def _index_personas(model: Model) -> None:
     bundle = model.bundle
     doc = bundle.inputs.get("journeys-doc")
-    if doc is not None and bundle._doc_personas() is not None:
+    if doc is not None and bundle.embedded_personas() is not None:
         name, base = doc.name, ("personas", "personas")
     elif "personas" in bundle.inputs and bundle.personas() is not None:
         name, base = bundle.inputs["personas"].name, ("personas",)

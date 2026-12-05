@@ -1,6 +1,7 @@
 """Input loading, recognition and validation for the run report."""
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -15,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_report_fixtures import FULL, SCHEMAS, copy_full, pairs
 from runreport import inputs
 from runreport.inputs import InputSpec, ReportInputError, load_bundle
+from runreport.model import build_model
 
 DISCOVER = REPO / "discover" / "references" / "contracts"
 JSON_KINDS = [k for k in inputs.KINDS if k in inputs.SIGNATURES]
@@ -320,10 +322,93 @@ def test_schema_ref_resolves_inside_the_schema_directory(tmp_path):
         load_bundle([InputSpec(tmp_path / "synthesis.json", escaping)])
 
 
-def test_schema_for_an_unrecognized_file_is_ignored(tmp_path):
+@pytest.mark.parametrize("name", ["shop.arazzo.yaml", "extra.json", "notes.txt"])
+def test_a_schema_path_must_be_readable_for_every_input(tmp_path, name):
+    if name == "shop.arazzo.yaml":
+        copy_full(tmp_path, [name])
+    else:
+        (tmp_path / name).write_text('{"a": 1}', encoding="utf-8")
+    with pytest.raises(ReportInputError, match=r"does-not-exist\.json: cannot read input"):
+        load_bundle([InputSpec(tmp_path / name, tmp_path / "does-not-exist.json")])
+
+
+def test_a_schema_that_cannot_be_applied_is_noted(tmp_path):
+    copy_full(tmp_path, ["shop.arazzo.yaml"])
     (tmp_path / "extra.json").write_text('{"a": 1}', encoding="utf-8")
-    bundle = load_bundle([InputSpec(tmp_path / "extra.json", tmp_path / "does-not-exist.json")])
+    schema = SCHEMAS["stack.json"]
+    bundle = load_bundle([InputSpec(tmp_path / "shop.arazzo.yaml", schema), InputSpec(tmp_path / "extra.json", schema)])
+    assert bundle.inputs["arazzo"].validated is False
     assert [p.name for p in bundle.unrecognized] == ["extra.json"]
+    assert bundle.notes == [
+        "shop.arazzo.yaml: schema stack.schema.json was not applied; Arazzo is read structurally, without a schema",
+        "extra.json: schema stack.schema.json was not applied; the input was not recognized",
+    ]
+
+
+def test_journeys_doc_is_recognized_under_any_name(tmp_path):
+    shutil.copyfile(FULL / "journeys.md", tmp_path / "customer-journeys.md")
+    bundle = load_bundle([InputSpec(tmp_path / "customer-journeys.md", SCHEMAS["journeys.md"])])
+    assert bundle.inputs["journeys-doc"].name == "customer-journeys.md"
+    assert bundle.inputs["journeys-doc"].validated is True
+    assert bundle.unrecognized == []
+    copy_full(tmp_path, ["journeys.json", "personas.json"])
+    bundle = load_bundle(
+        [
+            InputSpec(tmp_path / "customer-journeys.md"),
+            InputSpec(tmp_path / "journeys.json"),
+            InputSpec(tmp_path / "personas.json"),
+        ]
+    )
+    assert (
+        "journeys: using customer-journeys.md (confirmed); journeys.json supplies trimmed candidates only"
+        in bundle.notes
+    )
+    assert "personas: using the personas embedded in customer-journeys.md (confirmed)" in bundle.notes
+
+
+def test_renamed_journeys_doc_links_workflows(tmp_path):
+    shutil.copyfile(FULL / "journeys.md", tmp_path / "customer-journeys.md")
+    copy_full(tmp_path, ["shop.arazzo.yaml"])
+    model = build_model(
+        load_bundle([InputSpec(tmp_path / "customer-journeys.md"), InputSpec(tmp_path / "shop.arazzo.yaml")])
+    )
+    assert {w.workflow_id: w.journey_id for w in model.workflows} == {
+        "J1": "J1",
+        "J2-cancel-order": "J2",
+        "J2-cancel-failure": "J2",
+        "health-probe": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "# notes\nno block here\n",
+        "```yaml\na: 1\n```\n",
+        '```json\n{"a": 1}\n```\n',
+        "```json\n[1]\n```\n",
+        "```json\n{not json\n```\n",
+        '```json\n{"candidates": []',
+    ],
+)
+def test_other_markdown_stays_unrecognized(tmp_path, body):
+    (tmp_path / "notes.md").write_text(body, encoding="utf-8")
+    bundle = load_bundle([InputSpec(tmp_path / "notes.md")])
+    assert [p.name for p in bundle.unrecognized] == ["notes.md"]
+
+
+def test_a_recognized_renamed_doc_is_still_validated(tmp_path):
+    block = json.dumps({"contract_version": "9.9.9", "candidates": [], "sources_read": []})
+    (tmp_path / "customer-journeys.md").write_text(f"# J\n\n```json\n{block}\n```\n", encoding="utf-8")
+    with pytest.raises(ReportInputError, match=r"customer-journeys\.md:\$\.contract_version: unsupported version"):
+        load_bundle([InputSpec(tmp_path / "customer-journeys.md")])
+
+
+def test_duplicate_journey_id_is_reported_once(tmp_path):
+    copy_full(tmp_path, ["journeys.json"])
+    _edit_json(tmp_path / "journeys.json", lambda d: d["candidates"].append(dict(d["candidates"][0])))
+    bundle = _load(tmp_path, ["journeys.json"], openapi=False)
+    assert len([d for d in bundle.diagnostics if "duplicate" in d and "'J1'" in d]) == 1
 
 
 def test_reference_diagnostics_name_id_and_file(tmp_path):

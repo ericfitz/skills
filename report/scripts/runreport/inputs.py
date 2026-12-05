@@ -164,7 +164,8 @@ class Bundle:
         loaded = self.inputs.get(kind)
         return loaded.data if loaded is not None else None
 
-    def _doc_personas(self) -> dict | None:
+    def embedded_personas(self) -> dict | None:
+        """The personas embedded in the journeys document block, else None."""
         doc = self.data("journeys-doc")
         if isinstance(doc, dict) and isinstance(doc.get("personas"), dict):
             return doc["personas"]
@@ -190,7 +191,7 @@ class Bundle:
 
     def personas(self) -> dict | None:
         """Personas embedded in the used journeys.md block, else personas.json."""
-        embedded = self._doc_personas()
+        embedded = self.embedded_personas()
         if embedded is not None:
             return embedded
         data = self.data("personas")
@@ -281,19 +282,19 @@ def _load_schema(path: Path) -> dict:
     return schema
 
 
-def _check(kind: str, name: str, data: object, schema: Path | None) -> bool:
+def _check(kind: str, name: str, data: object, schema_path: Path | None, schema_doc: dict | None) -> bool:
     """Validate data against its handed-in schema (or its required keys) and version. True when a schema passed."""
     if not isinstance(data, dict):
         errors = [f"$: expected type object, got {type(data).__name__}"]
     else:
         errors = [f"$: missing required property {key!r}" for key in SIGNATURES[kind] if key not in data]
-    if schema is not None and not errors:
+    if schema_path is not None and schema_doc is not None and not errors:
         try:
-            errors = validate(data, _load_schema(schema), "$", base_dir=schema.resolve().parent)
+            errors = validate(data, schema_doc, "$", base_dir=schema_path.resolve().parent)
         except ReportInputError:
             raise
         except (ValueError, OSError) as exc:
-            raise ReportInputError(f"{schema}: {exc}") from exc
+            raise ReportInputError(f"{schema_path}: {exc}") from exc
     if errors:
         extra = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
         raise ReportInputError(f"{name}:{errors[0]}{extra}")
@@ -304,7 +305,7 @@ def _check(kind: str, name: str, data: object, schema: Path | None) -> bool:
             f"{name}:$.contract_version: unsupported version {version!r}; "
             f"expected one of {', '.join(repr(v) for v in supported)}"
         )
-    return schema is not None
+    return schema_doc is not None
 
 
 def _is_arazzo(data: object) -> bool:
@@ -322,14 +323,28 @@ def _load_one(spec: InputSpec) -> LoadedInput | Path:
     path = spec.path
     name = path.name
     suffix = path.suffix.lower()
-    if suffix not in _TEXT_SUFFIXES or (suffix == ".md" and name != "journeys.md"):
+    schema_doc = _load_schema(spec.schema) if spec.schema is not None else None
+    if suffix not in _TEXT_SUFFIXES:
         return path
     resolved, raw, text = _read(path)
     digest = hashlib.sha256(raw).hexdigest()
     if suffix == ".md":
-        data = _last_json_block(text, name)
+        if name == "journeys.md":
+            data = _last_json_block(text, name)
+        else:
+            try:
+                data = _last_json_block(text, name)
+            except ReportInputError:
+                return path
+            if not isinstance(data, dict) or not all(key in data for key in SIGNATURES["journeys-doc"]):
+                return path
         return LoadedInput(
-            "journeys-doc", name, resolved, digest, data, _check("journeys-doc", name, data, spec.schema)
+            "journeys-doc",
+            name,
+            resolved,
+            digest,
+            data,
+            _check("journeys-doc", name, data, spec.schema, schema_doc),
         )
     if suffix in _YAML_SUFFIXES:
         data = _parse_yaml(text, name)
@@ -345,7 +360,7 @@ def _load_one(spec: InputSpec) -> LoadedInput | Path:
         kind = _by_keys(data)
     if kind is None:
         return path
-    return LoadedInput(kind, name, resolved, digest, data, _check(kind, name, data, spec.schema))
+    return LoadedInput(kind, name, resolved, digest, data, _check(kind, name, data, spec.schema, schema_doc))
 
 
 def _load_openapi(path: Path) -> LoadedInput:
@@ -361,12 +376,22 @@ def load_bundle(specs: list[InputSpec], openapi: Path | None = None) -> Bundle:
     inputs: dict[str, LoadedInput] = {}
     origin: dict[str, Path] = {}
     unrecognized: list[Path] = []
+    unapplied: list[str] = []
     discovery_count = 0
     for spec in specs:
         result = _load_one(spec)
         if isinstance(result, Path):
             unrecognized.append(result)
+            if spec.schema is not None:
+                unapplied.append(
+                    f"{spec.path.name}: schema {spec.schema.name} was not applied; the input was not recognized"
+                )
             continue
+        if result.kind == "arazzo" and spec.schema is not None:
+            unapplied.append(
+                f"{spec.path.name}: schema {spec.schema.name} was not applied; "
+                "Arazzo is read structurally, without a schema"
+            )
         key = result.kind
         if key == "discovery":
             discovery_count += 1
@@ -379,17 +404,21 @@ def load_bundle(specs: list[InputSpec], openapi: Path | None = None) -> Bundle:
         inputs["openapi"] = _load_openapi(openapi)
     bundle = Bundle(inputs, unrecognized)
     _add_notes(bundle)
+    bundle.notes.extend(unapplied)
     bundle.diagnostics = _diagnostics(bundle)
     return bundle
 
 
 def _add_notes(bundle: Bundle) -> None:
-    if "journeys-doc" in bundle.inputs and "journeys" in bundle.inputs:
-        bundle.notes.append("journeys: using journeys.md (confirmed); journeys.json supplies trimmed candidates only")
-    if bundle._doc_personas() is not None and "personas" in bundle.inputs:
-        bundle.notes.append("personas: using the personas embedded in journeys.md (confirmed)")
-    if "synthesis-exposure" in bundle.inputs and "synthesis" in bundle.inputs:
-        bundle.notes.append("synthesis: using synthesis.exposure.json")
+    doc = bundle.inputs.get("journeys-doc")
+    plain = bundle.inputs.get("journeys")
+    if doc is not None and plain is not None:
+        bundle.notes.append(f"journeys: using {doc.name} (confirmed); {plain.name} supplies trimmed candidates only")
+    if doc is not None and bundle.embedded_personas() is not None and "personas" in bundle.inputs:
+        bundle.notes.append(f"personas: using the personas embedded in {doc.name} (confirmed)")
+    exposure = bundle.inputs.get("synthesis-exposure")
+    if exposure is not None and "synthesis" in bundle.inputs:
+        bundle.notes.append(f"synthesis: using {exposure.name}")
 
 
 def _identifier_diagnostics(records: object, filename: str, group: str, label: str) -> tuple[set[str], list[str]]:
@@ -440,11 +469,9 @@ def _diagnostics(bundle: Bundle) -> list[str]:
     journeys = bundle.journeys()
     journeys_input = bundle.inputs.get("journeys-doc") or bundle.inputs.get("journeys")
     personas = bundle.personas()
-    embedded = bundle._doc_personas() is not None
+    embedded = bundle.embedded_personas() is not None
     if journeys is not None and journeys_input is not None:
         jname = journeys_input.name
-        _, dup = _identifier_diagnostics(journeys.get("candidates"), jname, "candidates", "journey")
-        diagnostics.extend(dup)
         candidates = journeys.get("candidates")
         ids = (
             {c["id"] for c in candidates if isinstance(c, dict) and isinstance(c.get("id"), str)}

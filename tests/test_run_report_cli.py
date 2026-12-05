@@ -71,7 +71,10 @@ def test_usage_errors_are_one_json_object(argv, needle, capsys):
     assert needle in json.loads(err)["error"] and err.count("\n") == 1
 
 
-@pytest.mark.parametrize("case", ["malformed", "missing", "schema-invalid", "bad-schema"])
+@pytest.mark.parametrize(
+    "case",
+    ["malformed", "missing", "schema-invalid", "bad-schema", "bad-schema-arazzo", "bad-schema-unrecognized"],
+)
 def test_invalid_input_exits_2_and_preserves_output(full, tmp_path, case, capsys, monkeypatch):
     opener = Mock()
     monkeypatch.setattr(cli.webbrowser, "open", opener)
@@ -86,6 +89,11 @@ def test_invalid_input_exits_2_and_preserves_output(full, tmp_path, case, capsys
         data = json.loads((full / "stack.json").read_text())
         data["primary_language"] = 5
         (full / "stack.json").write_text(json.dumps(data), encoding="utf-8")
+    elif case == "bad-schema-arazzo":
+        argv += ["--input", str(full / "shop.arazzo.yaml"), "--schema", str(full / "nope.schema.json")]
+    elif case == "bad-schema-unrecognized":
+        (full / "extra.json").write_text('{"a": 1}', encoding="utf-8")
+        argv += ["--input", str(full / "extra.json"), "--schema", str(full / "nope.schema.json")]
     else:
         argv += ["--input", str(full / "docs.json"), "--schema", str(full / "nope.schema.json")]
     assert cli.main(argv) == 2
