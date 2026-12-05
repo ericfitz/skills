@@ -1,0 +1,263 @@
+"""Stack, dependencies, exposure, test-plan and Arazzo sections."""
+
+import json
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "report" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from run_report_fixtures import Document, copy_full, pairs, render
+
+from runreport.inputs import InputSpec, load_bundle
+from runreport.model import anchor, build_model
+from runreport.render import SECTIONS, render_report
+from runreport.summaries import SECTION_KEYS, load_summaries
+
+NAMES = [
+    "stack.json",
+    "topology.json",
+    "docs.json",
+    "journeys.json",
+    "synthesis.exposure.json",
+    "exposure.json",
+    "resilience.json",
+    "scenarios.json",
+    "chaos-plan.json",
+    "shop.arazzo.yaml",
+]
+
+
+def render_edited(tmp_path, edit, names=NAMES, openapi="openapi.json"):
+    copy_full(tmp_path, names)
+    files = {n: json.loads((tmp_path / n).read_text()) for n in names if n.endswith(".json")}
+    edit(files)
+    for name, data in files.items():
+        (tmp_path / name).write_text(json.dumps(data), encoding="utf-8")
+    if openapi:
+        copy_full(tmp_path, [openapi])
+    bundle = load_bundle(
+        [InputSpec(p, None) for p, _ in pairs(tmp_path, names)], tmp_path / openapi if openapi else None
+    )
+    model = build_model(bundle)
+    return render_report(model, load_summaries(None, model))
+
+
+def within(element, identifier):
+    return any(child.attrs.get("id") == identifier for child in [element, *element.all()])
+
+
+def rows_of(element):
+    return list(element.all("tr"))
+
+
+def test_all_nine_sections_registered_in_order():
+    assert [k for k, _, _ in SECTIONS] == list(SECTION_KEYS[1:])
+
+
+def test_stack_and_topology_values_from_the_fixture(tmp_path):
+    text = Document(render(tmp_path)).section("Stack and topology").text
+    for value in ("go", "87.5", "go build ./...", "go1.22", "api", "HTTP service", "db", "migrations"):
+        assert value in text
+    assert "environment variables" in text and "service-with-dependencies" in text and "stripe" in text
+
+
+def test_null_and_absent_fields_read_differently(tmp_path):
+    def edit(files):
+        files["docs.json"]["requirements"][0].pop("actors")
+        files["docs.json"]["requirements"][0]["acceptance_criteria"] = []
+        files["docs.json"]["requirements"][1]["actors"] = []
+        files["stack.json"].pop("runtimes")
+
+    body = Document(render_edited(tmp_path, edit)).section("Stack and topology")
+    r1, r2 = (next(tr for tr in body.all("tr") if tr.attrs.get("id") == anchor("requirement", r)) for r in ("R1", "R2"))
+    assert "not supplied" in r1.text and "none recorded" in r2.text
+    assert "null (recorded)" in r2.text and "null (recorded)" not in r1.text
+    assert "Runtimes: not supplied" in body.text
+
+
+def test_requirement_rows_are_anchored_inside_stack_section(tmp_path):
+    page = Document(render(tmp_path))
+    row = page.by_id(anchor("requirement", "R1"))
+    assert row is not None and within(page.by_id("stack"), anchor("requirement", "R1"))
+    assert "must" in row.text and "normative" in row.text and "cancel an order" in row.text
+
+
+def test_unavailable_deferred_and_open_questions_listed(tmp_path):
+    text = Document(render(tmp_path)).section("Stack and topology").text
+    assert "Confluence space ORDERS" in text and "docs/api/orders.md" in text and "exactly 24 hours" in text
+
+
+def test_blocks_say_not_run_independently(tmp_path):
+    body = Document(render_edited(tmp_path, lambda f: None, names=["stack.json"], openapi=None)).section(
+        "Stack and topology"
+    )
+    assert body.text.count("Not run") == 2 and "stack.json" not in body.text.split("Not run")[1][:40]
+
+
+def test_dependency_rows_are_anchored_and_details_closed(tmp_path):
+    page = Document(render(tmp_path))
+    body = page.section("Dependencies and health")
+    ids = [i for i in page.ids() if i.startswith("dependency-")]
+    assert len(ids) == 7 and "dependency-component.3a.api" in ids
+    assert all(within(body, i) for i in ids)
+    assert all("open" not in d.attrs for d in body.all("details"))
+    assert len([d for d in body.all("details") if "raw" not in d.classes]) >= 4
+
+
+def test_graph_omits_packages_and_states_their_count(tmp_path):
+    body = Document(render(tmp_path)).section("Dependencies and health")
+    svg = body.all("svg")[0]
+    assert "package:" not in svg.text and "service:postgres-primary" in svg.text
+    assert "4 packages" in body.text
+    edges = next(d for d in body.all("details") if "All edges" in d.text)
+    assert len(rows_of(edges)) == 1 + 8
+
+
+def test_health_conditions_and_cycles_listed(tmp_path):
+    body = Document(render(tmp_path)).section("Dependencies and health")
+    assert "package:a-1.0.0 → package:b-2.0.0" in body.text
+    assert "upstream_health" in body.text and "timeout: 5s" in body.text and "internal/db/pool.go:44" in body.text
+    hrefs = [a.attrs["href"] for a in body.all("a")]
+    assert "#dependency-network.3a.postgres-5432" in hrefs
+
+
+def test_large_inventory_renders_every_row(tmp_path):
+    def edit(files):
+        deps = files["synthesis.exposure.json"]["inventory"]["categories"]["package"]["dependencies"]
+        template = deps[0]
+        deps.extend({**template, "id": f"package:bulk-{n}", "name": f"bulk-{n}"} for n in range(3000))
+
+    page = Document(render_edited(tmp_path, edit))
+    assert len([i for i in page.ids() if i.startswith("dependency-package.3a.bulk-")]) == 3000
+    assert "could not be rendered" not in page.root.text
+    assert "3004 packages" in page.section("Dependencies and health").text
+
+
+def test_exposure_wording_never_reads_as_safe(tmp_path):
+    body = Document(render(tmp_path)).section("Exposure and resilience")
+    j4 = next(h for h in body.all("h4") if "J4" in h.text)
+    table = next(s for s in _following(body, j4) if s.tag == "div" and "scroll" in s.classes)
+    assert "not reached (not proof of absence)" in table.text
+    assert "safe" not in body.text.lower()
+    assert "reachable" in body.text and "unresolved" in body.text
+    assert "links: total 3" in body.text
+
+
+def _following(parent, element):
+    siblings = parent.all()
+    return siblings[siblings.index(element) + 1 :]
+
+
+def test_resilience_findings_grouped_by_status(tmp_path):
+    body = Document(render(tmp_path)).section("Exposure and resilience")
+    headings = [h.text for h in body.all("h4") if "(" in h.text]
+    assert [h.split(" (")[0] for h in headings] == ["gap", "partial", "covered"]
+    assert any("network:postgres-5432/unreachable" in tr.text for tr in body.all("tr"))
+
+
+def test_scenarios_grouped_by_journey_with_cross_cutting(tmp_path):
+    page = Document(render(tmp_path))
+    body = page.section("Test plans")
+    headings = list(body.all("h4"))
+    texts = [h.text for h in headings]
+    assert any(t.startswith("J2") for t in texts) and "Cross-cutting" in texts
+    assert "Real: api, postgres" in body.text and "Stubbed: stripe" in body.text
+    s1 = page.by_id(anchor("scenario", "S1"))
+    assert "#requirement-R1" in [a.attrs["href"] for a in s1.all("a")]
+    j2 = next(h for h in headings if h.text.startswith("J2"))
+    assert "#journey-J2" in [a.attrs["href"] for a in j2.all("a")]
+    after = _following(body, next(h for h in headings if h.text == "Cross-cutting"))
+    assert any(tr.attrs.get("id") == "scenario-S2" for tr in after)
+    assert page.by_id("scenario-S2") is not None
+
+
+def test_coverage_gaps_sorted_by_priority(tmp_path):
+    body = Document(render(tmp_path)).section("Test plans")
+    ids = [tr.all("td")[0].text for tr in body.all("tr") if tr.all("td") and tr.all("td")[0].text in {"R2", "J4"}]
+    assert ids == ["R2", "J4"]
+    gap = next(tr for tr in body.all("tr") if tr.all("td") and tr.all("td")[0].text == "R2")
+    assert gap.all("a")[0].attrs["href"] == "#requirement-R2"
+
+
+def test_chaos_rows_link_dependency_and_journeys(tmp_path):
+    page = Document(render(tmp_path))
+    chaos = json.loads((REPO / "tests/fixtures/run_report/full/chaos-plan.json").read_text())["scenarios"]
+    first = chaos[0]
+    row = page.by_id(anchor("chaos", first["id"]))
+    assert row.tag == "tr" and first["failure_mode"] in row.text
+    assert str(first["priority"]["rank"]) in row.text and first["priority"]["criticality"] in row.text
+    with_journeys = next(s for s in chaos if s["exposed_journeys"])
+    cells = page.by_id(anchor("chaos", with_journeys["id"]))
+    hrefs = [a.attrs["href"] for a in cells.all("a")]
+    assert f"#journey-{with_journeys['exposed_journeys'][0]['journey_id']}" in hrefs
+    assert f"#dependency-{with_journeys['dependency_id'].replace(':', '.3a.')}" in hrefs
+
+
+def test_plans_blocks_degrade_independently(tmp_path):
+    body = Document(
+        render_edited(tmp_path / "a", lambda f: None, names=[n for n in NAMES if n != "chaos-plan.json"])
+    ).section("Test plans")
+    assert "Not run: chaos-plan.json" in body.text and "Cross-cutting" in body.text
+    body = Document(
+        render_edited(tmp_path / "b", lambda f: None, names=[n for n in NAMES if n != "scenarios.json"])
+    ).section("Test plans")
+    assert "Not run: scenarios.json" in body.text and "Chaos scenarios" in body.text
+    assert "Not run: chaos-plan.json" not in body.text
+
+
+def test_arazzo_table_kinds_links_and_unknown_steps(tmp_path):
+    page = Document(render(tmp_path))
+    body = page.section("Arazzo workflows")
+    rows = [tr for tr in body.all("tr") if tr.attrs.get("id", "").startswith("workflow-")]
+    assert len(rows) == 4
+    failure = page.by_id("workflow-J2-cancel-failure")
+    assert "failure path" in failure.text and "#journey-J2" in [a.attrs["href"] for a in failure.all("a")]
+    assert "happy path" in page.by_id("workflow-J1").text
+    assert "unlinked" in page.by_id("workflow-health-probe").text
+    assert "#workflow-J1" in [a.attrs["href"] for a in page.by_id("workflow-J2-cancel-order").all("a")]
+    lacks = body.text.split("Steps naming an operation the spec lacks")[1]
+    assert "getHealthz" in lacks
+
+
+def test_arazzo_without_spec(tmp_path):
+    body = Document(render_edited(tmp_path, lambda f: None, openapi=None)).section("Arazzo workflows")
+    assert "OpenAPI spec not supplied" in body.text
+
+
+def test_sections_say_not_run_without_inputs(tmp_path):
+    page = Document(render_edited(tmp_path, lambda f: None, names=["journeys.json"], openapi=None))
+    for title in ("Dependencies and health", "Test plans", "Arazzo workflows"):
+        assert "Not run" in page.section(title).text
+
+
+def test_every_row_has_a_closed_raw_control(tmp_path):
+    page = Document(render(tmp_path))
+    for title in (
+        "Stack and topology",
+        "Dependencies and health",
+        "Exposure and resilience",
+        "Test plans",
+        "Arazzo workflows",
+    ):
+        body = page.section(title)
+        for tr in body.all("tr"):
+            if tr.all("td"):
+                controls = [d for d in tr.all("details") if "raw" in d.classes]
+                assert len(controls) == 1 and "open" not in controls[0].attrs, (title, tr.text[:60])
+        assert all("open" not in d.attrs for d in body.all("details"))
+
+
+def test_no_duplicate_ids_and_all_dependency_hrefs_resolve(tmp_path):
+    page = Document(render(tmp_path))
+    ids = page.ids()
+    assert len(ids) == len(set(ids))
+    wanted = ("dependency-", "scenario-", "workflow-", "chaos-", "requirement-")
+    missing = [
+        a.attrs["href"]
+        for a in page.root.all("a")
+        if a.attrs.get("href", "").startswith(tuple("#" + w for w in wanted)) and a.attrs["href"][1:] not in set(ids)
+    ]
+    assert missing == []

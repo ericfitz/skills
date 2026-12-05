@@ -13,7 +13,9 @@ from .journeys import journeys_section
 from .model import Model, anchor
 from .page import render_page
 from .people import personas_section
+from .plans import arazzo_section, plans_section
 from .summaries import Prose
+from .system import dependencies_section, exposure_section, stack_section
 
 _GENERIC_TITLES = {"readme", "read me", "overview", "documentation", "getting started"}
 _SECTION_ERRORS = (KeyError, TypeError, AttributeError, IndexError, ValueError)
@@ -91,11 +93,16 @@ class Context:
         return self.raw.control(self.model.ids[kind][identifier], located[0], located[1])
 
 
-# (key, heading, function). Later tasks register the other sections ahead of "not-covered".
+# (key, heading, function), in page order.
 SECTIONS: list[tuple[str, str, Callable[[Context], str]]] = [
     ("personas", "Personas and access", personas_section),
     ("journeys", "Journeys", journeys_section),
     ("gaps", "Gaps and disagreements", gaps_section),
+    ("stack", "Stack and topology", stack_section),
+    ("dependencies", "Dependencies and health", dependencies_section),
+    ("exposure", "Exposure and resilience", exposure_section),
+    ("plans", "Test plans", plans_section),
+    ("arazzo", "Arazzo workflows", arazzo_section),
     ("not-covered", "Not covered and not run", not_covered_section),
 ]
 
