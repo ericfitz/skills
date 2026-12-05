@@ -45,9 +45,11 @@ class _AddSchema(argparse.Action):
 
 _EPILOG = """\
 Exit codes:
-  Exit 0  the report was saved, or the summaries file is valid.
-  Exit 1  the summaries file is invalid or unreadable (with --check-summaries); one JSON object with "errors" on stderr.
-  Exit 2  usage error, unreadable input, or an unexpected failure; one JSON object with "error" on stderr.
+  Exit 0  The report was written; or, with --check-summaries, the summaries file is valid. Output on stdout.
+  Exit 1  Only with --check-summaries: the summaries file is missing, unreadable, not JSON or schema-invalid.
+          One {"errors": [...]} JSON line on stderr.
+  Exit 2  A usage error; or an input, schema, OpenAPI file or destination that is unreadable or invalid.
+          Nothing was written. One {"error": "..."} JSON line on stderr.
 
 Set RUN_REPORT_TRACEBACK=1 to print the traceback of an exit-2 error to stderr before the JSON error line.
 """

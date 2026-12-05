@@ -238,3 +238,10 @@ def test_help_states_exit_codes_and_the_traceback_variable(capsys):
     assert cli.main(["--help"]) == 0
     out = capsys.readouterr().out
     assert "RUN_REPORT_TRACEBACK" in out and "Exit 1" in out and "Exit 2" in out
+
+
+def test_usage_errors_print_no_traceback_even_when_asked(monkeypatch, capsys):
+    monkeypatch.setenv("RUN_REPORT_TRACEBACK", "1")
+    assert cli.main(["--bogus"]) == 2
+    err = capsys.readouterr().err.strip().splitlines()
+    assert len(err) == 1 and "Traceback" not in err[0] and "usage" in json.loads(err[0])["error"]
