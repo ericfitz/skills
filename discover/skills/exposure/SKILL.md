@@ -19,7 +19,9 @@ and absence is not evidence of non-exposure.
 run dir and nothing is written into the target; the only files written are the
 run-dir files listed below (`graphify-out/graph.json`, `graph.calls.json`,
 `exposure.resolution.json`, `exposure.json`, `exposure.review.json`,
-`synthesis.exposure.json`), the HTML report, and the `cache/last_query_stamp`
+`synthesis.exposure.json`), the contracts saved in the run dir by the discovery
+skills this skill invokes (`synthesis.json`, `journeys.json` and whatever
+`discover:journeys` saves beside it), the HTML report, and the `cache/last_query_stamp`
 files that `graphify path` and `graphify explain` write beside whichever graph
 file they are given (`<run_dir>/graphify-out/cache/` and a temporary directory).
 Overlapping runs in one run dir are not supported: the run dir is keyed by
@@ -62,9 +64,10 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
 
 3. Journeys: when `<scan_root>/docs/journeys.md` exists the script reads its
    last `json` block (the confirmed set) and ignores any journeys file.
-   Otherwise invoke `discover:journeys` by name and write its contract with the
-   file-writing tool as exact JSON to
-   `<run_dir>/journeys.json`; the links are then reported as candidates, not
+   Otherwise invoke `discover:journeys` by name, handing it the run dir. It
+   saves its contract as `<run_dir>/journeys.json` and replies with that path
+   and a summary: pass the saved file to step 4 as it is, and never rewrite
+   the contract from the reply. The links are then reported as candidates, not
    confirmed journeys.
    Journeys whose `status` is `trimmed` are not analyzed.
 

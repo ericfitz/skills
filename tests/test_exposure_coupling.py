@@ -163,9 +163,24 @@ def test_skill_says_rerunning_link_redoes_steps_8_through_11():
     assert "redo steps 8 through 11" in prose()
 
 
-def test_skill_writes_saved_contracts_with_the_file_writing_tool_as_exact_json():
+def test_skill_writes_the_synthesis_contract_with_the_file_writing_tool_as_exact_json():
+    step2 = prose().split("2. Obtain the `synthesis` contract", 1)[1].split("3. Journeys:", 1)[0]
+    assert step2.count("with the file-writing tool as exact JSON") == 1
+
+
+def test_skill_hands_journeys_the_run_dir_and_reads_the_saved_file():
     text = prose()
-    assert text.count("with the file-writing tool as exact JSON") >= 2
+    step3 = text.split("3. Journeys:", 1)[1].split("4. Resolve:", 1)[0]
+    for phrase in (
+        "invoke `discover:journeys` by name, handing it the run dir",
+        "saves its contract as `<run_dir>/journeys.json`",
+        "never rewrite the contract from the reply",
+        "reported as candidates, not confirmed journeys",
+    ):
+        assert phrase in step3, phrase
+    assert "file-writing tool" not in step3
+    intro = text.split("## Usage", 1)[0]
+    assert "`synthesis.json`, `journeys.json` and whatever `discover:journeys` saves beside it" in intro
 
 
 def test_skill_vocabulary_matches_the_validators():
