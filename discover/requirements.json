@@ -33,7 +33,7 @@
     {
       "name": "uv",
       "required": false,
-      "why": "stack and project-report run dependency-free bundled scripts via uv run --script, docs runs docs_fanout.py and personas, journeys and access-matrix run validate.py the same way with the same python3 fallback, and the five file-scanning dependency skills run the bundled depscan.py the same way, and the resilience and exposure scripts run the same way with the same python3 fallback; each skill documents a python3 fallback when uv is unavailable",
+      "why": "stack runs dependency-free bundled scripts via uv run --script, docs runs docs_fanout.py and personas, journeys and access-matrix run validate.py the same way with the same python3 fallback, and the five file-scanning dependency skills run the bundled depscan.py the same way, and the resilience and exposure scripts run the same way with the same python3 fallback; each skill documents a python3 fallback when uv is unavailable",
       "probe": [
         "uv",
         "--version"

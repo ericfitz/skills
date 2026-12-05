@@ -56,7 +56,7 @@ them, and `scripts/install.sh` only adds the new ones.
 | `deps` | `dependencies` |
 | `loc` | `localization` |
 | `env` | `environment` |
-| `profile`, `dependency-model` | `discover` (`profile:report` is now `discover:project-report`; `dependency-model:report` is now `discover:dependency-report`) |
+| `profile`, `dependency-model` | `discover` (`profile:report` is now `report:project`; `dependency-model:report` is now `discover:dependency-report`) |
 | `itest:design` (skill) | `test-integration:integration-test-plan` |
 | `dev` | `sem`, in the `ericfitz/old-skills` marketplace |
 
@@ -128,18 +128,13 @@ rules are committed.
 - **docs** — Read the documentary record (PRDs, requirements, specs, ADRs, wiki pages) and extract requirements, user-workflow evidence, domain vocabulary, and invariants. Deep-reads 150 documents by default (`--budget N` changes it), fanning the reading out to subagent batch readers; without subagents it falls back to a 25-document inline read.
 - **journeys** — Identify the key workflows users actually perform, mined from documentation, routes, CLI commands, and UI entry points, ranked by business criticality with dependency edges. Journeys reference personas, are grouped into clusters, are no longer capped, and near-duplicates are marked trimmed rather than dropped.
 - **personas** — Identify the kinds of users a system has, human (end user, admin, operator, auditor) and automation (CI pipelines, service accounts, integrations, scheduled jobs, API clients, agents), each with its use cases and `file:line` evidence. Read-only. Emits the `personas` contract.
-- **project-profile** — Shortcut: `/project-profile` (Claude Code, when no other command has that name) or `/discover:project-profile`; Codex: namespaced form only. Runs `stack`, `docs`, `personas`, `journeys`, `access-matrix` and `topology`, saves the six contracts, then renders one offline HTML report with `project-report`.
-- **project-report** — Turn saved project contracts (`personas.json` and `access-matrix.json` are optional) and optional explicit JSON, text or Markdown support into one offline HTML report with expandable evidence, tables and diagrams. Honors an explicit output path and requests browser opening unless `--no-open` is supplied.
 - **stack** — Identify what a codebase is built with: languages, runtimes, package managers, build commands, and monorepo layout.
 - **topology** — Determine how the system deploys and what it depends on: components, real dependencies, third-party services, configuration, startup order, and standup difficulty.
 
-The project skills (`stack`, `docs`, `topology`, `personas`, `journeys`, `access-matrix`, `project-report`) are read-only inference backed by `scripts/profile_inventory.py`, a deterministic
+The project skills (`stack`, `docs`, `topology`, `personas`, `journeys`, `access-matrix`) are read-only inference backed by `scripts/profile_inventory.py`, a deterministic
 repo census. Discovery skills emit versioned JSON contracts under
 `references/contracts/`; those contracts are the supported interface for other
-plugins. `project-report` consumes saved contracts without running discovery. Its default
-destination is `<artifact_dir>/project-report.html`; `--out ~/Downloads/name.html`
-uses that exact location. Destination failures stop generation; browser-opening
-failures are reported separately after the report is saved.
+plugins. To run them and render one offline HTML report, use `/report:profile`.
 
 - **package** — Inventory the libraries the project ships with, across every ecosystem syft catalogues, with declared/locked/installed resolution and the dependency edges between them, and record where first-party code loads a library dynamically.
 - **service** — Identify out-of-project services: databases, caches, queues, object stores, search engines, and APIs, with how each is brought up and what config points at it.

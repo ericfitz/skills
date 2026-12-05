@@ -40,7 +40,6 @@ flowchart LR
     p_personas["personas"]
     p_journeys["journeys"]
     p_matrix["access-matrix"]
-    p_report["project-report — saved artifacts only"]
     x_pkg["package"]
     x_svc["service"]
     x_cfg["config"]
@@ -90,12 +89,6 @@ flowchart LR
   p_docs -- "docs" --> p_matrix
   p_personas -- "personas" --> p_matrix
   p_journeys -- "journeys" --> p_matrix
-  p_stack -- "saved stack.json" --> p_report
-  p_docs -- "saved docs.json" --> p_report
-  p_topo -- "saved topology.json" --> p_report
-  p_journeys -- "saved journeys.json" --> p_report
-  p_personas -. "saved personas.json, optional" .-> p_report
-  p_matrix -. "saved access-matrix.json, optional" .-> p_report
 
   p_stack -- "stack" --> i_conv
   p_stack -- "stack" --> i_crit
@@ -176,11 +169,7 @@ and produces none; it is a preflight, not a stage.
 
 ### Reading the core chain
 
-`discover:project-report` consumes four required saved project contracts (`stack`, `docs`, `journeys`, `topology`), two optional ones (`personas`, `access-matrix`, rendered when present and noted as not supplied when absent), and optional explicitly
-supplied JSON, text or Markdown support. It writes a portable offline HTML report
-with in-page artifact provenance and evidence, without invoking discovery or
-reading referenced source paths. It honors the requested output destination and
-reports browser-opening failures separately from successful generation.
+`report:project` consumes whatever saved discovery or planning output it is handed, each optionally with its schema path, and an optional OpenAPI file. It writes one portable offline HTML run report without invoking discovery or reading the target repository; an output that was not supplied renders as "not run".
 
 `discover:stack` is the gate. Its contract carries the repo inventory produced by
 `profile_inventory.py`, so no downstream skill re-runs the census. `discover:docs` is the
@@ -223,7 +212,6 @@ it needs handed to it, blank when it needs nothing from another skill.
 | `personas` | The kinds of users the system has, human and automation, each with use cases and `file:line` evidence — **candidates for a human to confirm** | `personas` contract | `stack`, `docs` |
 | `journeys` | The workflows users actually perform, ranked, grouped into clusters, each naming a persona, with dependency edges; near-duplicates are marked `trimmed`, not dropped — **candidates for a human to confirm** | `journeys` contract | `stack`, `docs`, `personas` |
 | `access-matrix` | Which persona may perform which kept journey: each cell `allowed`, `denied`, `conditional` or `unknown`, with evidence and a flag where documents and code disagree | `access-matrix` contract | `stack`, `docs`, `personas`, `journeys` |
-| `project-report` | A human summary with expandable evidence, tables and offline diagrams | One self-contained HTML file | Saved `stack`, `docs`, `journeys`, `topology`; optional saved `personas`, `access-matrix`; optional explicit support files |
 | `package` | The libraries the system ships with, with declared/locked/installed resolution and the dependency edges between them | `discovery` contract, `package` category | `topology`, `ids.json`, `depscan.py` index (dynamic-loading sites); `syft` |
 | `service` | Out-of-project services — databases, caches, queues, object stores, search, APIs — with how each is brought up and how it is declared to fail | `discovery` contract, `service` category | `topology`, `ids.json`, `depscan.py` index |
 | `config` | The configuration the system must be supplied with, with what reads each key and what it declares as required or defaulted | `discovery` contract, `config` category | `topology`, `ids.json`, `depscan.py` index |
@@ -234,7 +222,6 @@ it needs handed to it, blank when it needs nothing from another skill.
 | `dependency-report` | Renders the `synthesis` contract into a human-readable document — inventory by category, health definitions, dependency graph, cycles, and assumptions, and states any scan confidence that is not `high` | `docs/dependencies.md` (`<run_dir>/dependencies.md` for a `--ref` run, or the file named by `--out`) | `synthesis` contract |
 | `exposure` | Which user journeys reach which run-time dependencies: each journey entry point and dependency call site resolved to a node in a code graph, each link `reachable`, `not_reached` or `unresolved`, with a recorded review of the `not_reached` ones | `exposure` contract at `<run_dir>/exposure.json`, `synthesis.exposure.json` (written by `exposure enrich`; read by `discover:resilience --exposure`) and `exposure.html` in the run dir | `synthesis` contract, `journeys` contract or the confirmed `docs/journeys.md` (journeys marked `trimmed` are not analyzed); `graphify` |
 | `resilience` | What the system does, and what an operator would see, when each run-time dependency degrades or fails: per dependency and failure mode, the handling found (cited to `file:line`), the requirement, a status, and a remediation item with an expected signal | `resilience` contract at `<run_dir>/resilience.json`, and an HTML report | `synthesis` contract, `depscan.py` index, optional `synthesis.exposure.json` |
-| `project-profile` | Shortcut: one offline HTML profile of a project, chaining `stack`, `docs`, `personas`, `journeys`, `access-matrix`, `topology`, then `project-report` (user-invoked only) | The six saved project contracts in a temp artifact directory, plus the HTML report | — (runs the skills it chains) |
 | `dependency-model` | Shortcut: the whole dependency model in one command, chaining `synthesize` then `dependency-report` (user-invoked only) | `synthesis` contract and the `dependency-report` document (`docs/dependencies.md` unless `--ref` or `--out`) | — (runs the skills it chains) |
 
 All six discovery skills emit the same `discovery` envelope with exactly one key
@@ -310,7 +297,7 @@ These have no cross-plugin edges. Internal orchestration is noted where it exist
 
 | Goal | Start here | Then |
 |---|---|---|
-| Understand an unfamiliar repo | `/project-profile` | Runs `/discover:stack`, `docs`, `personas`, `journeys`, `access-matrix`, `topology` and `project-report`; or run `/discover:stack` then `docs`, `topology`, `personas` or `journeys` as needed |
+| Understand an unfamiliar repo | `/profile` | Runs the six `discover` skills (`stack`, `docs`, `personas`, `journeys`, `access-matrix`, `topology`) then `report:project`; or run `/discover:stack` then `docs`, `topology`, `personas` or `journeys` as needed |
 | See who may do what | `/discover:access-matrix` | Runs `/discover:stack`, `docs`, `personas` and `journeys` when handed no contracts; emits the `access-matrix` contract |
 | Design an integration test suite | `/test-integration:integration-test-plan` | It runs the whole `discover` + `test-integration` chain and gates on your confirmation |
 | Generate an Arazzo workflow spec | `/test-integration:integration-test-plan` | `/api-workflows`, or `/test-api-workflows:init` then `/test-api-workflows:arazzo` — arazzo needs the confirmed `docs/journeys.md` |

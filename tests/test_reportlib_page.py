@@ -1,8 +1,6 @@
-"""The shared report page shell and HTML helpers, plus a byte-identity pin on the profile report."""
+"""The shared report page shell and HTML helpers."""
 
-import hashlib
 import inspect
-import json
 import re
 import sys
 from pathlib import Path
@@ -10,26 +8,6 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parents[1] / "discover" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from reportlib.assets import SCRIPT, STYLE
-from reportlib.inputs import Artifact, ProfileBundle
-from reportlib.render import render_report
-
-PINNED_PROFILE_SHA256 = "e2e27603c450b77ca32a36f7709ff8ad1e85b43b4a4841b74419050d13ea9ad1"
-
-
-def _artifact(name, data):
-    text = json.dumps(data, ensure_ascii=False, indent=2)
-    return Artifact(
-        name, Path("/synthetic") / name, hashlib.sha256(text.encode()).hexdigest(), "application/json", text, data
-    )
-
-
-def _example_bundle():
-    directory = SCRIPTS.parent / "references" / "contracts" / "examples"
-    contracts = {}
-    for name in ("stack", "docs", "journeys", "topology"):
-        data = json.loads((directory / f"{name}.example.json").read_text())
-        contracts[name] = _artifact(f"{name}.json", data)
-    return ProfileBundle(contracts, [], [])
 
 
 def _page(**overrides):
@@ -44,11 +22,6 @@ def _page(**overrides):
     }
     args.update(overrides)
     return render_page(**args)
-
-
-def test_profile_report_bytes_are_unchanged():
-    digest = hashlib.sha256(render_report(_example_bundle()).encode()).hexdigest()
-    assert digest == PINNED_PROFILE_SHA256
 
 
 def test_render_page_shell():

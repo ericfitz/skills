@@ -13,7 +13,6 @@ PROFILE_SKILLS: tuple[str, ...] = (
     "docs",
     "journeys",
     "personas",
-    "project-report",
     "stack",
     "topology",
 )
@@ -28,7 +27,7 @@ DEPENDENCY_SKILLS: tuple[str, ...] = (
     "synthesize",
 )
 # User-invoked shortcuts that chain skills of one origin; they belong to neither list.
-SHORTCUT_SKILLS: tuple[str, ...] = ("dependency-model", "project-profile")
+SHORTCUT_SKILLS: tuple[str, ...] = ("dependency-model",)
 PROFILE_SCHEMAS = ("access-matrix", "docs", "journeys", "personas", "stack", "topology")
 DEPENDENCY_SCHEMAS = (
     "config",

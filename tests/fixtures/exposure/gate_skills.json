@@ -86,14 +86,14 @@
   },
   {
    "id": "profile-report",
-   "entry_point": "/discover:project-report",
+   "entry_point": "/report:project",
    "evidence": [
-    "discover/scripts/profile_report.py:20",
+    "report/scripts/project_report.py:76",
     "README.md:88"
    ],
    "expect_resolved": true,
    "expect_node": {
-    "file": "discover/scripts/profile_report.py",
+    "file": "report/scripts/project_report.py",
     "name": "main"
    },
    "expect_text": "def main"

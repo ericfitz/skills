@@ -135,3 +135,29 @@ def test_architecture_names_the_report_plugin():
     assert "subgraph report[" in text
     assert 'r_profile -- "saved contracts and schema paths" --> r_project' in text
     assert "### report" in text
+
+
+def test_discover_no_longer_ships_the_retired_skills_or_script():
+    for path in (
+        "discover/skills/project-report",
+        "discover/skills/project-profile",
+        "discover/scripts/profile_report.py",
+        "discover/scripts/reportlib/render.py",
+    ):
+        assert not (REPO / path).exists(), path
+    text = (REPO / "discover" / "scripts" / "reportlib" / "inputs.py").read_text(encoding="utf-8")
+    assert "load_profile" not in text and "contractrefs" not in text and "def read_artifact" in text
+
+
+def test_no_doc_or_manifest_names_the_retired_skills():
+    for path in (
+        "README.md",
+        "docs/ARCHITECTURE.md",
+        ".claude-plugin/marketplace.json",
+        "discover/.claude-plugin/plugin.json",
+        "discover/requirements.json",
+        "scripts/verify-marketplace.sh",
+    ):
+        text = (REPO / path).read_text(encoding="utf-8")
+        assert "project-report" not in text and "project-profile" not in text, path
+    assert "`profile:report` is now `report:project`" in (REPO / "README.md").read_text(encoding="utf-8")

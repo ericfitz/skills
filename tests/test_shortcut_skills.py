@@ -9,15 +9,6 @@ REPO = Path(__file__).resolve().parents[1]
 # The single statement of each shortcut's chain.
 SHORTCUTS = {
     ("discover", "dependency-model"): ["discover:synthesize", "discover:dependency-report"],
-    ("discover", "project-profile"): [
-        "discover:stack",
-        "discover:docs",
-        "discover:personas",
-        "discover:journeys",
-        "discover:access-matrix",
-        "discover:topology",
-        "discover:project-report",
-    ],
     ("report", "profile"): [
         "discover:stack",
         "discover:docs",
@@ -82,20 +73,13 @@ class TestShortcutSkills(unittest.TestCase):
                 found.add((skill.parts[-4], skill.parts[-2]))
         self.assertEqual(found, set(SHORTCUTS))
 
-    def test_project_profile_hands_topology_the_stack_contract(self):
-        _, body = split("discover", "project-profile")
-        self.assertIn("`discover:topology` with `[path]` and the stack contract", " ".join(body.split()))
-
     def test_report_profile_hands_topology_and_access_matrix_their_contracts(self):
         _, body = split("report", "profile")
         flat = " ".join(body.split())
         self.assertIn("`discover:topology` with `[path]` and the stack contract", flat)
         self.assertIn("`discover:access-matrix` with `[path]` and the stack, docs, personas and journeys", flat)
 
-    def test_project_profile_hands_access_matrix_all_four_contracts(self):
-        _, body = split("discover", "project-profile")
-        flat = " ".join(body.split())
-        self.assertIn("`discover:access-matrix` with `[path]` and the stack, docs, personas and journeys", flat)
+    def test_access_matrix_invokes_only_the_inputs_it_was_not_handed(self):
         _, matrix = split("discover", "access-matrix")
         self.assertIn("invoke only the inputs you were not handed", " ".join(matrix.split()))
 

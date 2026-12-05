@@ -13,7 +13,7 @@ sys.path.insert(0, str(SCRIPTS))
 def test_public_names_replace_the_private_one():
     from reportlib.output import resolve_destination, write_report  # noqa: F401
 
-    for name in ("profile_report.py", "resilience_report.py", "exposure_report.py"):
+    for name in ("resilience_report.py", "exposure_report.py"):
         assert not re.search(r"(?<![a-z])_destination\b", (SCRIPTS / name).read_text(encoding="utf-8")), name
 
 

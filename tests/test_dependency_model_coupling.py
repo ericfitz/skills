@@ -312,7 +312,7 @@ class TestRegistration(unittest.TestCase):
         text = (REPO / "scripts" / "verify-marketplace.sh").read_text(encoding="utf-8")
         self.assertIn(
             '"discover:development:access-matrix,config,dependency-model,dependency-report,docs,exposure,journeys,network,package,personas,platform,'
-            'project-profile,project-report,resilience,security,service,stack,synthesize,topology"',
+            'resilience,security,service,stack,synthesize,topology"',
             text,
         )
         self.assertIn("discover/scripts/depscan.py", text)
