@@ -26,11 +26,11 @@ Bootstraps `.local/openapi/config.yaml` (machine-local, gitignored):
 
        uv run python ${CLAUDE_PLUGIN_ROOT}/scripts/find_specs.py [path]
 
-   It searches only `*.yaml`/`*.yml`/`*.json` files for strong spec markers,
-   verifies every candidate — with `vacuum`, `redocly`, or `spectral` when one
-   is installed, a structural parse otherwise — and prints JSON findings,
-   best candidates first. Do not read arbitrary repo files yourself looking
-   for specs; the script is the search.
+   It searches only `*.yaml`/`*.yml`/`*.json` files for strong spec markers, verifies every candidate — an OpenAPI one
+   with `vacuum`, `redocly`, or `spectral` when one is installed, an Arazzo one with `redocly` when installed (`vacuum`
+   and `spectral` are not used there: see `VALIDATORS` in the script), a structural parse otherwise — and prints JSON
+   findings, best candidates first. Do not read arbitrary repo files yourself looking for specs; the script is the
+   search.
 
    If `.local/cats/config.yaml` exists, read its spec path as an additional
    hint and verify it the same way. Never invoke the test-api-fuzzing plugin's scripts.

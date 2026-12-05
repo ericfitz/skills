@@ -136,6 +136,39 @@ class TestVerify(TempTree):
         self.assertFalse(entry["valid"])
 
 
+class TestValidatorSelection(TempTree):
+    def _stubs(self, *names):
+        bindir = self.root / "bin"
+        bindir.mkdir()
+        for name in names:
+            stub = bindir / name
+            stub.write_text("#!/bin/sh\nexit 0\n")
+            stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
+        return {"PATH": str(bindir)}
+
+    def test_vacuum_judges_openapi_only(self):
+        kinds = {name: kinds for name, kinds, _build in find_specs.VALIDATORS}
+        self.assertEqual(kinds["vacuum"], ("openapi",))
+
+    def test_vacuum_is_preferred_for_openapi(self):
+        p = self.write("openapi.yaml", MINIMAL_OPENAPI_YAML)
+        with patch.dict(os.environ, self._stubs("vacuum", "redocly", "spectral")):
+            entry = find_specs.verify(p, self.root, "openapi")
+        self.assertEqual(entry["validator"], "vacuum")
+
+    def test_arazzo_skips_vacuum_and_uses_redocly_when_both_are_installed(self):
+        p = self.write("arazzo.yaml", MINIMAL_ARAZZO_YAML)
+        with patch.dict(os.environ, self._stubs("vacuum", "redocly", "spectral")):
+            entry = find_specs.verify(p, self.root, "arazzo")
+        self.assertEqual(entry["validator"], "redocly")
+
+    def test_arazzo_with_only_vacuum_stays_structural(self):
+        p = self.write("arazzo.yaml", MINIMAL_ARAZZO_YAML)
+        with patch.dict(os.environ, self._stubs("vacuum")):
+            entry = find_specs.verify(p, self.root, "arazzo")
+        self.assertEqual((entry["validator"], entry["valid"]), ("structural", True))
+
+
 class TestDiscoverAndMain(TempTree):
     def test_ordering_valid_first_then_shallow(self):
         self.write("deep/nested/openapi.yaml", MINIMAL_OPENAPI_YAML)

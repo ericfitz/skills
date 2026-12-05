@@ -25,7 +25,7 @@
     {
       "name": "vacuum",
       "required": false,
-      "why": "preferred external validator for OpenAPI candidates; arazzo lints the emitted document with it and classifies auth-header lint noise, which redocly and spectral cannot",
+      "why": "preferred external validator for OpenAPI candidates in init (not used for Arazzo candidates there, since a standalone run needs the source OpenAPI file and flags auth headers); arazzo lints the emitted document with it and classifies auth-header lint noise, which redocly and spectral cannot",
       "probe": ["vacuum", "version"],
       "install": {
         "macos": "brew install daveshanley/vacuum/vacuum",

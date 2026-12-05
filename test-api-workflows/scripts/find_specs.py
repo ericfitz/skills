@@ -36,6 +36,11 @@ MARKERS = {
 }
 
 # name, kinds it can judge, argv builder. First installed match wins.
+# vacuum (0.43.0) does lint Arazzo, but only judges OpenAPI here. A standalone `vacuum lint arazzo.yaml` resolves the
+# document's sourceDescriptions: a url that is missing or remote makes it exit 2 ("Unable to process spec") on a
+# well-formed document, and its arazzo-parameter rule flags every auth header the OpenAPI spec models as a
+# securityScheme, so a valid document exits 1. verify() would report both as invalid; arazzo_lint.py, which
+# classifies that noise and fails closed, is the Arazzo lint path instead.
 VALIDATORS = (
     ("vacuum", ("openapi",), lambda p: ["vacuum", "lint", str(p)]),
     ("redocly", ("openapi", "arazzo"), lambda p: ["redocly", "lint", str(p)]),
