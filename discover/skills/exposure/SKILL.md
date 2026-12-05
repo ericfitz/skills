@@ -51,24 +51,33 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
    `min_version` in `${CLAUDE_PLUGIN_ROOT}/requirements.json`, stop and print
    the install command declared there.
 
-2. Obtain the `synthesis` contract: the one you were handed, or invoke
-   `discover:synthesize` by name with the same `--ref` and take what it emits.
-   Find the run dir, the directory `synthesize` saved its envelopes in; this
-   prints it and writes nothing into the repo:
+2. Obtain the `synthesis` contract. Find the run dir, the directory
+   `synthesize` saves its envelopes and its contract in; this prints it and
+   writes nothing into the repo:
 
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py <path> [--ref <ref>] --write
 
-   Then `mkdir -p <run_dir>` and write the contract to `<run_dir>/synthesis.json`
-   with the file-writing tool as exact JSON (validate it with `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis <run_dir>/synthesis.json`).
+   Handed no contract, invoke `discover:synthesize` by name with the same
+   `--ref`. It saves its contract as `<run_dir>/synthesis.json` and replies
+   with that path and a summary: use the saved file as it is, and never
+   rewrite the contract from the reply. If the path it reports is in another
+   directory, the ref moved between the two scans: use the reported file's
+   directory as the run dir.
+   Handed a contract instead, `mkdir -p <run_dir>` and put it at
+   `<run_dir>/synthesis.json`: copy a file with `cp` (unless it is already
+   that file), or write a contract handed as text with the file-writing tool
+   as exact JSON.
+   Either way, validate it with `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis <run_dir>/synthesis.json`.
    The scan root is `<path>`, or `<run_dir>/snapshot` for a `--ref` run.
 
 3. Journeys: when `<scan_root>/docs/journeys.md` exists the script reads its
    last `json` block (the confirmed set) and ignores any journeys file.
-   Otherwise invoke `discover:journeys` by name, handing it the run dir. It
-   saves its contract as `<run_dir>/journeys.json` and replies with that path
-   and a summary: pass the saved file to step 4 as it is, and never rewrite
-   the contract from the reply. The links are then reported as candidates, not
-   confirmed journeys.
+   Otherwise invoke `discover:journeys` by name, handing it the run dir and
+   `<scan_root>` as its path (for a `--ref` run that is the snapshot, never the
+   live tree). It saves its contract as `<run_dir>/journeys.json` and replies
+   with that path and a summary: pass the saved file to step 4 as it is, and
+   never rewrite the contract from the reply. The links are then reported as
+   candidates, not confirmed journeys.
    Journeys whose `status` is `trimmed` are not analyzed.
 
 4. Resolve:

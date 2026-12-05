@@ -726,3 +726,18 @@ def test_architecture_does_not_claim_the_output_is_always_beside_the_resilience_
     assert "written to the work directory the skill reports" in flat
     assert "only when that directory is outside the repository" in flat and "`mktemp -d` directory" in flat
     assert "written beside the resilience file |" not in flat
+
+
+def test_step_two_takes_the_synthesis_path_that_synthesize_reports():
+    step2 = text().split("2. **Work dir and inputs.**", 1)[1].split("3. **Exposure.**", 1)[0]
+    for phrase in (
+        "When the synthesis file is still missing, invoke `discover:synthesize` by name",
+        "it saves its contract as `synthesis.json` in its own run dir and replies with that path and a summary",
+        "take the path it reports as the synthesis file and never rewrite the contract from the reply",
+        "with `--synthesis <synthesis.json>` and take the `resilience.json` path it reports",
+    ):
+        assert phrase in step2, phrase
+    assert "file-writing tool" not in step2
+    assert "<work_dir>/synthesis.json" not in raw()
+    step3 = text().split("3. **Exposure.**", 1)[1].split("4. **Environment profile.**", 1)[0]
+    assert "hand it the synthesis file so that it does not run `discover:synthesize` again" in step3

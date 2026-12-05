@@ -163,16 +163,27 @@ def test_skill_says_rerunning_link_redoes_steps_8_through_11():
     assert "redo steps 8 through 11" in prose()
 
 
-def test_skill_writes_the_synthesis_contract_with_the_file_writing_tool_as_exact_json():
+def test_skill_reads_the_synthesis_that_synthesize_saved():
     step2 = prose().split("2. Obtain the `synthesis` contract", 1)[1].split("3. Journeys:", 1)[0]
-    assert step2.count("with the file-writing tool as exact JSON") == 1
+    for phrase in (
+        "invoke `discover:synthesize` by name with the same `--ref`",
+        "saves its contract as `<run_dir>/synthesis.json`",
+        "never rewrite the contract from the reply",
+        "use the reported file's directory as the run dir",
+        "copy a file with `cp` (unless it is already that file)",
+        "write a contract handed as text with the file-writing tool as exact JSON",
+    ):
+        assert phrase in step2, phrase
+    assert "take what it emits" not in step2
+    assert step2.count("file-writing tool") == 1
 
 
 def test_skill_hands_journeys_the_run_dir_and_reads_the_saved_file():
     text = prose()
     step3 = text.split("3. Journeys:", 1)[1].split("4. Resolve:", 1)[0]
     for phrase in (
-        "invoke `discover:journeys` by name, handing it the run dir",
+        "invoke `discover:journeys` by name, handing it the run dir and `<scan_root>` as its path",
+        "for a `--ref` run that is the snapshot, never the live tree",
         "saves its contract as `<run_dir>/journeys.json`",
         "never rewrite the contract from the reply",
         "reported as candidates, not confirmed journeys",

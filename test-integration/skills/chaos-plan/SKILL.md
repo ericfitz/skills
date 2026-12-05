@@ -50,18 +50,20 @@ collected), else the `--profile` value when given.
        mkdir -p <work_dir>
 
    Then the inputs: use the files given. A missing synthesis file is looked for as `synthesis.json` beside the
-   resilience file. When a file is still missing, invoke `discover:synthesize` by name (same path and `--ref`) and ask
-   it for its schema path, write the emitted contract as exact JSON with the file-writing tool to
-   `<work_dir>/synthesis.json`, then, when there is no resilience file, invoke `discover:resilience` by name, asking it
-   for its schema path, with `--synthesis <work_dir>/synthesis.json` and take the `resilience.json` path it reports. The
-   plan and report still go to `<work_dir>`.
+   resilience file. When the synthesis file is still missing, invoke `discover:synthesize` by name (same path and
+   `--ref`) and ask it for its schema path: it saves its contract as `synthesis.json` in its own run dir and replies
+   with that path and a summary, so take the path it reports as the synthesis file and never rewrite the contract
+   from the reply. Then, when there is no resilience file, invoke `discover:resilience` by name, asking it for its
+   schema path, with `--synthesis <synthesis.json>` and take the `resilience.json` path it reports. The plan and
+   report still go to `<work_dir>`.
 
 3. **Exposure.** `--exposure` is the exposure contract `exposure.json`, not `synthesis.exposure.json`. Use the file
    given. When none is given, ask the user once whether to run `discover:exposure` (by name, asking it for its schema
    path; it needs `graphify`) or to continue without journey ordering. If the user says to run it, first check that
    `discover:exposure` is an available skill; if it is not, omit `--exposure` and say journey ordering is unavailable.
-   When it runs, take the `exposure.json` path it reports and pass that file as `--exposure`. Without an exposure file,
-   omit `--exposure` and say in the summary that scenarios are ordered by status alone.
+   When it runs, hand it the synthesis file so that it does not run `discover:synthesize` again, then take the
+   `exposure.json` path it reports and pass that file as `--exposure`. Without an exposure file, omit `--exposure`
+   and say in the summary that scenarios are ordered by status alone.
 
 4. **Environment profile.** When the user gave `--profile <file>`, start from that file, still ask
    the questions the file leaves empty, and, if any answer is added, write a new `<work_dir>/profile.json`
