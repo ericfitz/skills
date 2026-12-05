@@ -85,3 +85,13 @@ def test_versions():
             assert (
                 json.loads((REPO / plugin / manifest / "plugin.json").read_text(encoding="utf-8"))["version"] == version
             )
+
+
+def test_discover_skills_are_asked_for_their_schema_path():
+    itest = flat(HOOKS["integration-test-plan"])
+    assert "`discover:stack` for the target path, and ask it for its schema path" in itest
+    assert "and ask it for its schema path" in itest.split("Phase 2")[1].split("Phase 3")[0]
+    assert "ask each discover skill it invokes for its schema path" in itest
+    assert "Phases 1 to 3" in itest
+    chaos = flat(HOOKS["chaos-plan"])
+    assert chaos.count("for its schema path") == 3

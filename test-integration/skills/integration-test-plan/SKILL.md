@@ -37,7 +37,7 @@ documentation phase's batch readers and the Phase 3 subagents cannot ask anythin
 
 ## Phase 1 — Stack gate
 
-Invoke `discover:stack` for the target path. Every other phase depends on knowing the
+Invoke `discover:stack` for the target path, and ask it for its schema path. Every other phase depends on knowing the
 ecosystem, and its contract carries the repo inventory that all later phases use.
 
 If its `confidence` is `low`, say so before continuing — everything downstream inherits
@@ -49,7 +49,7 @@ outside the repository, and hand it to every discovery phase below as its run di
 ## Phase 2 — Documentation gate
 
 Invoke `discover:docs` here, in the main session, handing it the `stack` contract, the
-run dir, and any external pointers the user gave in Phase 0. It runs in the main session
+run dir, and any external pointers the user gave in Phase 0, and ask it for its schema path. It runs in the main session
 because it dispatches its own batch readers, which a subagent cannot do. It returns the
 path of the saved `docs` contract and a summary rather than the contract itself.
 
@@ -82,13 +82,14 @@ the path of the saved `docs` contract, and the run dir:
 | critique | `test-integration:critique` | critique contract |
 | state | `test-integration:state` | state contract |
 
-Instruct each to invoke its skill **by name**, handed the run dir. Each subagent saves
+Instruct each to invoke its skill **by name**, handed the run dir, and to ask each
+discover skill it invokes for its schema path. Each subagent saves
 its contracts there (`personas.json` and `journeys.json` for the journeys subagent) and
 replies with the path and a short summary, never the contract text: the contracts are
-too large to pass through a conversation. When the invoked discover skill reports the
-absolute path of its contract's schema (it does when asked for it), the reply also carries
-that schema path, and the main session keeps it for the Run report step. Phase 5 reads the saved personas and journeys
-files from the run dir with the file tools, in the main session.
+too large to pass through a conversation. The reply also carries
+the schema path each discover skill reported, and the main session keeps it for the Run
+report step. Phase 5 reads the saved personas and journeys files from the run dir with
+the file tools, in the main session.
 
 If `conventions` and `critique` disagree about which tests are integration tests,
 report the disagreement in the plan. Do not silently pick a side.
@@ -244,12 +245,12 @@ Work through these nine steps in order, presenting each and checking before movi
    handing it the run directory and these files, each with its producer's schema path:
    `<run_dir>/stack.json`, `<run_dir>/docs.json`, `<run_dir>/personas.json`,
    `<run_dir>/journeys.json` and `<run_dir>/topology.json`, each with the schema path its
-   discover skill reported in Phase 3 (a file whose schema path was not reported is handed
+   discover skill reported in Phases 1 to 3 (a file whose schema path was not reported is handed
    without one); `<run_dir>/scenarios.json` with
    `${CLAUDE_PLUGIN_ROOT}/references/contracts/scenario.schema.json`; and the target
-   repository's `docs/journeys.md` with the journeys schema path. Report the saved report
-   path. When `report:project` is not an available skill, say: "The run report was skipped: the `report` plugin is not installed."
-   and end as this skill does without it.
+   repository's `docs/journeys.md` with the journeys schema path when held. Report the saved
+   report path. When `report:project` is not an available skill, say:
+   "The run report was skipped: the `report` plugin is not installed." and end as this skill does without it.
 
 ## Rules
 
