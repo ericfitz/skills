@@ -16,8 +16,9 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import runfiles  # noqa: E402
 from bumplib import contracts, dispatch, orchestrate  # noqa: E402
+
+import runfiles  # noqa: E402
 
 
 def _categorize(argv):
