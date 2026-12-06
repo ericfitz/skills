@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
 import secrets
+import stat
 import subprocess
 import sys
 import tempfile
@@ -290,7 +292,7 @@ def test_a_tool_file_is_paired_by_name_alone(target):
     run = new_run(target)
     runfiles.sealed_path(run, "syft.json").write_text('{"artifacts": []}', encoding="utf-8")
     assert runfiles.read_json(run, "syft.json") == {"artifacts": []}
-    written = runfiles.write_json(run, "graph.calls.json", {"nodes": []})
+    written = runfiles.write_json(run, "arazzo.vacuum.json", {"nodes": []})
     assert json.loads(written.read_text(encoding="utf-8")) == {"nodes": []}
 
 
@@ -505,13 +507,6 @@ def test_a_killed_writer_cleans_up_the_part_file(target, monkeypatch):
     assert not [p for p in run.directory.iterdir() if p.name.startswith(".tmp-")]
 
 
-def test_draft_names_are_recognized_by_their_own_helpers():
-    draft = "synthesis.20261206T141503Z-3fa9c1.draft.json"
-    assert runfiles.is_draft(draft) and not runfiles.is_draft("synthesis.20261206T141503Z-3fa9c1.json")
-    assert runfiles.key_of_draft(draft) == ("synthesis.json", "20261206T141503Z-3fa9c1")
-    assert runfiles.key_of_draft("synthesis.json") == ("synthesis.json", None)
-
-
 def test_read_regular_text_reads_a_file_and_refuses_a_fifo_without_blocking(tmp_path):
     import signal
 
@@ -553,3 +548,77 @@ def test_a_tool_format_file_that_is_a_scalar_is_refused(target, text):
     runfiles.claim_draft(run, "arazzo.vacuum.json").write_text(text, encoding="utf-8")
     with pytest.raises(runfiles.RunFilesError, match="not a JSON object or array"):
         runfiles.seal(run, "arazzo.vacuum.json")
+
+
+# ---------- no hard links; script-sealed rows ----------
+
+
+def _no_hard_links(monkeypatch, code=errno.EPERM):
+    def refuse(source, destination, **kwargs):
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(os, "link", refuse)
+
+
+@pytest.mark.parametrize("code", [errno.EPERM, errno.ENOTSUP, errno.EXDEV])
+def test_a_write_without_hard_links_still_creates_exclusively(target, monkeypatch, code):
+    run = new_run(target)
+    _no_hard_links(monkeypatch, code)
+    path = runfiles.write_json(run, "stack.json", {"a": 1})
+    assert json.loads(path.read_text(encoding="utf-8"))["a"] == 1
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    with pytest.raises(runfiles.RunFilesError, match="already exists"):
+        runfiles.write_json(run, "stack.json", {"a": 2})
+    assert json.loads(path.read_text(encoding="utf-8"))["a"] == 1
+    assert not [p for p in run.directory.iterdir() if p.name.startswith(".tmp-")]
+
+
+def test_a_seal_without_hard_links_still_refuses_an_existing_final(target, monkeypatch):
+    run = new_run(target)
+    _no_hard_links(monkeypatch)
+    draft = runfiles.claim_draft(run, "stack.json")
+    draft.write_text(json.dumps({"run_id": run.run_id}), encoding="utf-8")
+    sealed = runfiles.seal(run, "stack.json")
+    assert sealed.is_file() and not draft.exists()
+    runfiles.sealed_path(run, "stack.json").unlink()
+    again = runfiles.claim_draft(run, "stack.json")
+    again.write_text(json.dumps({"run_id": run.run_id}), encoding="utf-8")
+    runfiles.sealed_path(run, "stack.json").write_text("{}", encoding="utf-8")  # a final appears first
+    with pytest.raises(runfiles.RunFilesError, match="already sealed"):
+        runfiles.seal(run, "stack.json")
+    assert runfiles.sealed_path(run, "stack.json").read_text(encoding="utf-8") == "{}"
+
+
+def test_a_failed_copy_without_hard_links_leaves_no_partial_final(target, monkeypatch):
+    run = new_run(target)
+    _no_hard_links(monkeypatch)
+
+    def die(fd):
+        raise OSError(errno.EIO, "disk")
+
+    monkeypatch.setattr(os, "fsync", die)
+    with pytest.raises(OSError, match="disk"):
+        runfiles.write_json(run, "stack.json", {"a": 1})
+    assert not runfiles.sealed_path(run, "stack.json").exists()
+
+
+def test_another_link_error_is_not_swallowed(target, monkeypatch):
+    run = new_run(target)
+    _no_hard_links(monkeypatch, errno.EACCES)
+    with pytest.raises(PermissionError):
+        runfiles.write_json(run, "stack.json", {"a": 1})
+
+
+def test_cli_seal_refuses_a_script_row_and_docs_json_is_cli_sealed(target):
+    run = new_run(target)
+    draft = runfiles.claim_draft(run, "depscan.json")
+    draft.write_text(json.dumps({"run_id": run.run_id}), encoding="utf-8")
+    done = cli("seal", target, "--run", run.run_id, "depscan.json")
+    assert done.returncode == 2
+    assert "script" in json.loads(done.stderr)["error"] and "depscan.json" in json.loads(done.stderr)["error"]
+    assert draft.exists() and not runfiles.sealed_path(run, "depscan.json").exists()
+    docs = runfiles.claim_draft(run, "docs.json")
+    docs.write_text(json.dumps({"run_id": run.run_id}), encoding="utf-8")
+    sealed = cli("seal", target, "--run", run.run_id, "docs.json")
+    assert sealed.returncode == 0, sealed.stderr
+    assert runfiles.sealed_path(run, "docs.json").is_file()

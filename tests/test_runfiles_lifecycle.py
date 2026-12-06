@@ -516,7 +516,7 @@ def test_project_latest_is_the_newest_id_in_the_directory(repo):
     runs = [new_run(repo) for _ in range(3)]
     for run in (runs[1], runs[0], runs[2]):
         runfiles.write_project_json(run, "chaos-plan.json", {})
-    runfiles.write_project_text(runs[0], "chaos-plan.html", "<html></html>")
+    runfiles.write_text(runs[0], "chaos-plan.html", "<html></html>")
     assert runfiles.project_latest(repo, "chaos-plan.json") == runs[2].run_id
     assert runfiles.read_project_json(repo, "chaos-plan.json", "latest")["run_id"] == runs[2].run_id
     assert runfiles.read_project_json(repo, "chaos-plan.json", runs[0].run_id)["run_id"] == runs[0].run_id

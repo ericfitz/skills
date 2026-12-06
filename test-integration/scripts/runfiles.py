@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import json
 import os
 import re
@@ -35,7 +36,6 @@ SKILL_PATTERN = r"[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*"
 PLUGIN_PATTERN = r"[a-z0-9][a-z0-9-]*"
 REF_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._/@~^-]*"
 _NAMED_FILE = re.compile(rf"(?P<stem>.+)\.(?P<run_id>{RUN_ID_PATTERN})\.(?P<ext>[^.]+)")
-_DRAFT_FILE = re.compile(rf"(?P<stem>.+)\.(?P<run_id>{RUN_ID_PATTERN})\.draft\.(?P<ext>[^.]+)")
 _ID_ATTEMPTS = 32
 KEEP_RUNS = 5  # runs of one target that retention keeps, newest first
 KEEP_SECONDS = 24 * 60 * 60  # nothing modified within this long is deleted
@@ -55,7 +55,7 @@ class Row(NamedTuple):
     owner: str  # "plugin:skill", or "plugin" for a file any of its skills may write
     schema: str | None  # schema name in the owner plugin's contracts directory
     derived_from: tuple[str, ...]
-    sealed_by: str  # "cli", "script" or a validator's file name
+    sealed_by: str  # "cli" (runfiles.py seal), "script" (its script writes it; never sealed) or a validator file
 
 
 class Run(NamedTuple):
@@ -106,13 +106,12 @@ def _build_table() -> dict[str, Row]:
             derived=[*_ENVELOPE_FILES, "topology.json", "ids.json", "depscan.json"],
             sealed="validate.py",
         ),
-        _row("docs.json", "run", "contract", "discover:docs", schema="docs"),
+        _row("docs.json", "run", "contract", "discover:docs", schema="docs", sealed="cli"),
     ]
     for stem in ("personas", "journeys", "access-matrix"):
         rows.append(_row(f"{stem}.json", "run", "contract", f"discover:{stem}", schema=stem, sealed="validate.py"))
     rows += [
         _row("exposure.resolution.json", "run", "index", "discover:exposure", derived=["synthesis.json"]),
-        _row("graph.calls.json", "run", "tool", "discover:exposure"),
         _row(
             "exposure.json",
             "run",
@@ -228,18 +227,6 @@ def key_of(file_name: str) -> tuple[str, str | None]:
     if match is None:
         return file_name, None
     return f"{match['stem']}.{match['ext']}", match["run_id"]
-
-
-def key_of_draft(file_name: str) -> tuple[str, str | None]:
-    """``synthesis.<id>.draft.json`` is ``("synthesis.json", "<id>")``; any other name is ``(file_name, None)``."""
-    match = _DRAFT_FILE.fullmatch(file_name)
-    if match is None:
-        return file_name, None
-    return f"{match['stem']}.{match['ext']}", match["run_id"]
-
-
-def is_draft(file_name: str) -> bool:
-    return _DRAFT_FILE.fullmatch(file_name) is not None
 
 
 def _lookup(key: object) -> Row:
@@ -426,6 +413,36 @@ def _resolve_ref(target: Path, ref: str | None, root: Path) -> tuple[dict | None
     return {"name": ref, "commit": commit}, _snapshot_path(root, commit)
 
 
+_NO_HARD_LINKS = tuple(
+    {errno.EPERM, errno.ENOTSUP, errno.EXDEV, errno.ENOSYS, getattr(errno, "EOPNOTSUPP", errno.ENOTSUP)}
+)  # what a file system without hard links answers os.link with
+
+
+def _link_exclusive(source: Path, destination: Path) -> None:
+    """Make ``destination`` a second name of ``source``, refusing (FileExistsError) when it exists.
+
+    On a file system without hard links the same exclusivity comes from an O_EXCL create, a copy of the bytes and an
+    fsync; a partial copy is removed. (A reader can see that file before the copy completes; the link cannot be.)
+    """
+    try:
+        os.link(source, destination)
+        return
+    except OSError as exc:
+        if isinstance(exc, FileExistsError) or exc.errno not in _NO_HARD_LINKS:
+            raise
+    data = Path(source).read_bytes()
+    fd = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, stat.S_IMODE(os.stat(source).st_mode))
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(destination)
+        raise
+
+
 def _write_atomic(path: Path, data: bytes, *, mode: int = 0o600, replace: bool = True) -> None:
     """Write ``data`` to a temporary name beside ``path`` and rename; without ``replace`` an existing file refuses."""
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".part")
@@ -436,7 +453,7 @@ def _write_atomic(path: Path, data: bytes, *, mode: int = 0o600, replace: bool =
         if replace:
             os.replace(tmp_name, path)
         else:
-            os.link(tmp_name, path)
+            _link_exclusive(Path(tmp_name), path)
             os.unlink(tmp_name)
     except BaseException:
         with contextlib.suppress(FileNotFoundError):
@@ -706,7 +723,11 @@ def read_draft(run: Run, key: str) -> str:
 def seal(run: Run, key: str, *, validated_by: str | None = None) -> Path:
     """Rename the draft of ``key`` to its final name once it parses and carries this run's id."""
     row = _lookup(key)
-    if row.sealed_by not in ("cli", "script") and validated_by != row.sealed_by:
+    if row.sealed_by == "script":
+        raise RunFilesError(
+            f"{key} is written by a script of {row.owner}, not sealed by seal; run that skill with --run {run.run_id}"
+        )
+    if row.sealed_by != "cli" and validated_by != row.sealed_by:
         raise RunFilesError(
             f"{key} is sealed by {row.sealed_by}, not by seal; run {row.sealed_by} with --run {run.run_id}"
         )
@@ -719,7 +740,7 @@ def seal(run: Run, key: str, *, validated_by: str | None = None) -> Path:
         os.replace(draft, final)
         return final
     try:
-        os.link(draft, final)
+        _link_exclusive(draft, final)
     except FileExistsError:
         raise RunFilesError(f"run {run.run_id}: {final.name} is already sealed; start a new run") from None
     os.unlink(draft)
@@ -1071,11 +1092,6 @@ def read_project_json(target: Path, key: str, run: str) -> dict:
 def write_project_json(run: Run, key: str, document: dict, *, force: bool = False) -> Path:
     _project_row(key)
     return write_json(run, key, document, force=force)
-
-
-def write_project_text(run: Run, key: str, text: str, *, force: bool = False) -> Path:
-    _project_row(key)
-    return write_text(run, key, text, force=force)
 
 
 def write_project_text_for(target: Path, key: str, run_id: str, text: str, *, force: bool = False) -> Path:

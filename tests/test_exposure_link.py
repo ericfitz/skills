@@ -264,20 +264,14 @@ def test_missing_graph_json_is_a_named_error(res_path, run_dir, capsys):
     assert "graph.json" in err and "run resolve again in a new run" in err
 
 
-def test_link_ignores_a_calls_graph_that_is_really_the_raw_graph(res_path, run_dir, exposure_path):
+def test_link_derives_its_call_only_graph_and_ignores_a_stray_file_in_the_run(res_path, run_dir, exposure_path):
     assert cli(link_args(res_path)) == 0
     honest = load(exposure_path)
     assert any(hint(honest, x["journey_id"], x["dependency_id"]) for x in honest["links"])  # raw graph connects more
-    calls = run_dir / f"graph.calls.{run_dir.name}.json"
-    calls.write_bytes((run_dir / "graphify-out" / "graph.json").read_bytes())  # planted: the raw graph, not call-only
+    # a planted file under the old name is read by nothing: the call-only graph is re-derived from graph.json
+    (run_dir / f"graph.calls.{run_dir.name}.json").write_bytes((run_dir / "graphify-out" / "graph.json").read_bytes())
     assert cli(link_args(res_path)) == 0
     assert load(exposure_path) == honest
-
-
-def test_link_does_not_need_the_runs_calls_graph_file(res_path, run_dir, exposure_path):
-    (run_dir / f"graph.calls.{run_dir.name}.json").unlink()
-    assert cli(link_args(res_path)) == 0
-    assert exposure_path.is_file()
 
 
 def test_malformed_graph_json_exits_2(res_path, run_dir, capsys):
@@ -571,12 +565,14 @@ def test_apply_review_does_not_mutate_its_input(linked):
 
 
 def test_producer_enforces_the_cross_field_rules(res_path):
-    from exposurelib.codegraph import load_graph
+    from exposurelib.codegraph import calls_graph, load_graph
     from exposurelib.contract import ContractError, build_contract, check_contract
 
     resolution = load(res_path)
-    graph = load_graph(res_path.parent / "graphify-out" / "graph.json")
-    calls = res_path.parent / f"graph.calls.{res_path.parent.name}.json"
+    graph_json = res_path.parent / "graphify-out" / "graph.json"
+    graph = load_graph(graph_json)
+    calls = res_path.parent / "calls-for-the-test.json"
+    calls.write_text(json.dumps(calls_graph(graph_json)), encoding="utf-8")
     contract = build_contract({**resolution, "calls_graph": str(calls)}, graph, bfs_runner)
     assert check_contract(contract) == []
     broken = copy.deepcopy(contract)

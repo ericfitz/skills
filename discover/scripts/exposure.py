@@ -15,7 +15,7 @@ Every file is a run file read and written through the resolver, so each is paire
 another run's id is refused. The scan root is the run's, from its manifest.
 
 resolve reads the run's sealed synthesis.json and depscan.json, builds the code graph into the run's graphify-out
-directory, writes graph.calls.json, resolves each journey entry point and each dependency site to a graph node, and
+directory, resolves each journey entry point and each dependency site to a graph node, and
 writes exposure.resolution.json (path printed). Journeys come from a person-confirmed
 docs/journeys.md under the scan root, else from the run's sealed journeys.json. The resolution file may hold LLM
 edits, so an existing one is never replaced without --force; once exposure.json exists it is frozen and a new run is
@@ -133,7 +133,6 @@ def resolve(args, build, version) -> int:
     if out.exists():  # --force: drop the old resolution first, so a failure after the build cannot leave it
         out.unlink()  # beside a new graph.json whose node ids it no longer matches (exit 2, nothing stale)
     graph_json = build(run.scan_root, graph_dir)
-    runfiles.write_json(run, CALLS_KEY, calls_graph(graph_json), force=True)
     graph = load_graph(graph_json)
 
     resolved_journeys = []

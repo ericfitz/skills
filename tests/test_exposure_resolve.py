@@ -91,7 +91,7 @@ def test_resolve_writes_the_resolution_file(resolved, run, capsys):
     assert doc["resolution_version"] == 1
     assert doc["target"] == "/abs/path/to/fixture-repo" and doc["ref"] is None
     assert (run.directory / "graphify-out" / "graph.json").is_file()
-    assert runfiles.sealed_path(run, "graph.calls.json").is_file()
+    assert not list(run.directory.glob("graph.calls.*"))  # link derives its call-only graph in scratch
     assert set(doc["journeys"][0]) >= {"id", "name", "business_criticality", "entry_point", "evidence", "node_id",
                                        "resolved_by", "reason", "candidates"}  # fmt: skip
     assert doc["journeys"][0]["resolved_by"] == "heuristic"
@@ -405,7 +405,7 @@ def test_rerun_after_a_failed_run_leftovers_succeeds(run):
 def test_a_rerun_in_one_run_is_byte_identical(run):
     assert cli(args_for(run)) == 0
     assert cli(["link", "--run", run.run_id]) == 0
-    names = ("exposure.resolution.json", "graph.calls.json")
+    names = ("exposure.resolution.json",)
     graph = run.directory / "graphify-out" / "graph.json"
     first = {n: runfiles.sealed_path(run, n).read_bytes() for n in names} | {"graph": graph.read_bytes()}
     exposure_first = runfiles.sealed_path(run, "exposure.json").read_bytes()
@@ -418,7 +418,7 @@ def test_a_rerun_in_one_run_is_byte_identical(run):
 
 def test_resolve_force_twice_is_byte_identical(run):
     assert cli(args_for(run)) == 0
-    names = ("exposure.resolution.json", "graph.calls.json")
+    names = ("exposure.resolution.json",)
     first = {n: runfiles.sealed_path(run, n).read_bytes() for n in names}
     graph = run.directory / "graphify-out" / "graph.json"
     first_graph = graph.read_bytes()

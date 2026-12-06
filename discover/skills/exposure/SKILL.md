@@ -18,7 +18,7 @@ and absence is not evidence of non-exposure.
 
 **This skill is read-only against the target.** The code graph is built in the
 run and nothing is written into the target; the only files written are the run
-files listed below (`graphify-out/graph.json`, `graph.calls.json`,
+files listed below (`graphify-out/graph.json`,
 `exposure.resolution.json`, `exposure.json`, `exposure.review.json`,
 `synthesis.exposure.json`, `exposure.html`), the contracts sealed in the run in
 steps 2 and 3 (`synthesis.json`, `journeys.json` and whatever
@@ -93,7 +93,7 @@ There is no path flag: every file the skill reads or writes is a file of the run
 
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/exposure.py resolve --run <run_id>
 
-   It builds the graph at `<run_dir>/graphify-out/graph.json` and writes `graph.calls.json` and
+   It builds the graph at `<run_dir>/graphify-out/graph.json` and writes
    `exposure.resolution.json` in the run (the resolution's path is printed). The resolution
    file records `journey_source`, the `journeys[]` and, per dependency, its `sites[]`; it
    names no path and carries the run's id. The file may hold your edits, so a re-run
@@ -133,9 +133,9 @@ There is no path flag: every file the skill reads or writes is a file of the run
 
    It re-validates the whole resolution file, so a `node_id` outside the graph
    or a bad `resolved_by` exits 2 naming the offender: fix the file and re-run.
-   It finds the graph files in the run; when `graphify-out/graph.json` or
-   `graph.calls.json` is gone it exits 2 naming the file and saying to run resolve
-   again in a new run. It also exits 2 when the resolution's `engine.relations` are not the
+   It finds `graphify-out/graph.json` in the run and re-derives the call-only graph
+   (`graph.calls.json`) from it in the skill's scratch; when `graph.json` is gone it exits 2
+   naming the file and saying to run resolve again in a new run. It also exits 2 when the resolution's `engine.relations` are not the
    relations this tool searches (a resolution from an older version): rerun
    step 4 with `--force`.
    It writes `exposure.json` in the run (path printed) and replaces
