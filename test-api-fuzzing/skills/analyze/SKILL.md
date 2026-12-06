@@ -119,9 +119,10 @@ uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --run latest --json --sq
 ```
 
 `--run latest` is the default if the user doesn't name a specific run. Read
-`.local/cats/config.yaml`'s `spec:` value (or `spec_path` from the query
-above) and read that OpenAPI file — every disposition below needs to check
-against it.
+the `spec:` value of `.local/cats/config.yaml` (at the git top level; the
+main checkout's in a linked worktree), or `spec_path` from the query above,
+and read that OpenAPI file — every disposition below needs to check against
+it.
 
 ## 2. Pull and cluster the true positives
 

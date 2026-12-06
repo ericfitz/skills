@@ -18,7 +18,7 @@
    "id": "cats",
    "entry_point": "/test-api-fuzzing:run",
    "evidence": [
-    "test-api-fuzzing/scripts/cats_tool.py:696",
+    "test-api-fuzzing/scripts/cats_tool.py:701",
     "README.md:88"
    ],
    "expect_resolved": true,

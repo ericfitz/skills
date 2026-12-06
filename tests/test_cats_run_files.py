@@ -115,7 +115,10 @@ def test_the_whole_plugin_works_from_a_subdirectory_with_only_run_ids(tmp_path):
 
     assert list(sub.iterdir()) == []
     created = _listing(repo) - {"openapi.json", ".gitignore", "sub", "sub/dir"}
-    stray = [p for p in created if not (p == ".local" or p.startswith(".local/cats") or p.startswith("test"))]
+    local_cats = {".local", ".local/cats", ".local/cats/config.yaml", ".local/cats/results"}
+    stray = [
+        p for p in created if not (p in local_cats or p.startswith(".local/cats/results/") or p.startswith("test"))
+    ]
     assert not stray, stray
     assert not [
         p for p in created if p.startswith("test") and p not in ("test", "test/cats", "test/cats/false-positives.yaml")

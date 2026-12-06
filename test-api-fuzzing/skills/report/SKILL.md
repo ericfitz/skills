@@ -55,9 +55,9 @@ Two caveats, both real:
 
 - **The report shows the "this run never finished" banner.** `parse` only
   ever writes `run_meta.run_id` — it has no `finished_at` to stamp, because
-  that's set by the classify stage of a full `/test-api-fuzzing:run`. Follow `parse`
-  with `classify` (see `/test-api-fuzzing:fp`) against the new database if you
-  want a report without that banner.
+  only a full `/test-api-fuzzing:run` sets it, after its own parse and classify
+  succeed. `classify` (see `/test-api-fuzzing:fp`) does not clear the banner; a
+  database made by `parse` keeps it.
 - **It does not update `latest.db`.** Every command above defaults to
   `--run latest`; a database produced by a bare `parse` is invisible to that
   default until you pass its `run_id` as `--run` on every subsequent command.

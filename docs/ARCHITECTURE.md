@@ -14,7 +14,7 @@ determines whether you can build on the edge and expect it to keep working.
 | Coupling | Mechanism | Stability |
 |---|---|---|
 | **Contract** | A versioned JSON schema under `<plugin>/references/contracts/`. The producing skill emits exactly one conforming JSON object. Every producer works in a run: handed `--run <id>` it calls `runfiles.py join`, otherwise `runfiles.py open`. It saves the object as a file there and replies with the run id, the path and a summary (`stack` and `topology` also return the contract in the reply). A skill that invokes another hands it `--run <id>` and the target, never a directory. The consumer is handed `--run <id>` (or the contract), or invokes the producer itself when running standalone. | **Supported interface.** Build on these. |
-| **Artifact** | A file on disk that one skill writes and another reads from a well-known path — `docs/journeys.md`, `results_dir/latest.db`. | Stable path, but the format is owned by the writer. |
+| **Artifact** | A file on disk that one skill writes and another reads from a well-known path — `docs/journeys.md`, `.local/cats/results/latest.db`. | Stable path, but the format is owned by the writer. |
 | **Local config** | `.local/<plugin>/config.yaml` and the shared `.local/repos.json` / `.local/gh-projects.json`. Provisioned out of band or by an `init` skill; consumer skills read, never write. | Per-repo and machine-local; never committed except where noted. |
 
 Two conventions hold across every composed skill:

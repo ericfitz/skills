@@ -17,8 +17,8 @@ following it exactly. Same output contract (the compact summary).
 
 If `.local/cats/config.yaml` is missing, `cats_tool.py` exits 2 with
 "No .local/cats/config.yaml for <root>. Run /test-api-fuzzing:init to create one." — check for
-the file yourself first, and if it's missing, point the user at `/test-api-fuzzing:init`
-instead of dispatching the agent.
+the file yourself first (at the git top level, the main checkout's in a linked worktree), and if
+it's missing, point the user at `/test-api-fuzzing:init` instead of dispatching the agent.
 
 ## Dispatch
 

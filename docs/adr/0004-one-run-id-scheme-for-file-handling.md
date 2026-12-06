@@ -138,5 +138,5 @@ Calls made by the planning agent under the no-questions rule; not yet confirmed 
 12. `init` no longer offers to edit `.gitignore`; `init` and `run` print a note when the results directory is not
     ignored.
 
-Flags that left this plugin beyond the list under "Removed": `--db` became `--run <id>|latest`; `parse --report`
+Flags that left this plugin beyond the list under "Flags and arguments removed": `--db` became `--run <id>|latest`; `parse --report`
 became `parse --run <id>`; `classify --rules` became `--draft` on standard input.
