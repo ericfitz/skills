@@ -46,7 +46,7 @@
    "id": "refresh-gh",
    "entry_point": "refresh_gh_projects.py",
    "evidence": [
-    "issues/scripts/refresh_gh_projects.py:295",
+    "issues/scripts/refresh_gh_projects.py:297",
     "README.md:88"
    ],
    "expect_resolved": true,
