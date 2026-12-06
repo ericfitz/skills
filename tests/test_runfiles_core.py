@@ -394,9 +394,12 @@ def test_skill_names_are_checked(target):
         with pytest.raises(runfiles.RunFilesError, match="<plugin>:<skill>"):
             runfiles.open_run(target, skill=bad)
     run = new_run(target)
-    with pytest.raises(runfiles.RunFilesError, match="<plugin>:<skill>"):
-        runfiles.scratch(run, "../x")
-    assert runfiles.scratch(run, "discover:stack") == run.directory / "work" / "discover.stack"
+    for bad in ("../x", "a.b", "", "discover:stack", "Docs"):
+        with pytest.raises(runfiles.RunFilesError, match="bare skill name"):
+            runfiles.scratch(run, bad)
+    path = runfiles.scratch(run, "docs")
+    assert path == run.directory / "work" / "docs" and path.is_dir()
+    assert (path.parent.stat().st_mode & 0o777) == 0o700 and (path.stat().st_mode & 0o777) == 0o700
 
 
 def test_project_rows_live_under_local_in_the_target(target):
@@ -415,3 +418,86 @@ def test_cli_errors_are_one_json_object_exit_2(target):
     assert done.stdout == ""
     assert list(json.loads(done.stderr)) == ["error"]
     assert cli().returncode == 2
+
+
+def test_a_filesystem_error_is_one_json_error_exit_2(target):
+    run = new_run(target)
+    (target / ".local").write_text("not a directory", encoding="utf-8")
+    done = cli("draft", target, "--run", run.run_id, "chaos-plan.json")
+    assert done.returncode == 2 and done.stdout == ""
+    message = json.loads(done.stderr)["error"]
+    assert ".local" in message and "file system error" in message
+
+
+def test_an_unwritable_root_is_one_json_error_exit_2(target):
+    root = runfiles.default_root()
+    root.mkdir(mode=0o700)
+    root.chmod(0o500)
+    try:
+        done = cli("open", target, "--skill", "discover:stack")
+    finally:
+        root.chmod(0o700)
+    assert done.returncode == 2
+    assert str(root.name) in json.loads(done.stderr)["error"]
+
+
+@pytest.mark.parametrize("which", ["root", "runs"])
+def test_a_root_or_runs_directory_others_can_reach_is_refused(which, target):
+    run = new_run(target)
+    path = run.root if which == "root" else run.root / "runs"
+    path.chmod(0o755)
+    for call in (lambda: new_run(target), lambda: runfiles.load_run(run.run_id)):
+        with pytest.raises(runfiles.RunFilesError, match=rf"{re.escape(str(path))}.*chmod 700 {re.escape(str(path))}"):
+            call()
+    path.chmod(0o770)
+    with pytest.raises(runfiles.RunFilesError, match="chmod 700"):
+        new_run(target)
+    path.chmod(0o700)
+    assert new_run(target).run_id
+
+
+def test_nan_is_not_written(target):
+    run = new_run(target)
+    for bad in (float("nan"), float("inf")):
+        with pytest.raises(runfiles.RunFilesError, match="cannot be written as JSON"):
+            runfiles.write_json(run, "stack.json", {"x": bad})
+    assert not runfiles.sealed_path(run, "stack.json").exists()
+
+
+def test_parent_directories_are_created_0700(target):
+    run = new_run(target)
+    claimed = runfiles.claim_draft(run, "chaos-plan.json")
+    for directory in (claimed.parent, claimed.parent.parent):
+        assert (directory.stat().st_mode & 0o777) == 0o700
+
+
+def test_a_failed_open_leaves_an_empty_run_directory(target, monkeypatch):
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(runfiles, "_write_atomic", fail)
+    with pytest.raises(OSError, match="disk full"):
+        new_run(target)
+    leftovers = list((runfiles.default_root() / "runs").iterdir())
+    assert len(leftovers) == 1 and list(leftovers[0].iterdir()) == []
+
+
+def test_a_killed_writer_leaves_only_a_part_file(target, monkeypatch):
+    run = new_run(target)
+
+    def die(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "chmod", die)
+    with pytest.raises(KeyboardInterrupt):
+        runfiles.write_json(run, "stack.json", {"a": 1})
+    monkeypatch.undo()
+    assert not runfiles.sealed_path(run, "stack.json").exists()
+    assert not [p for p in run.directory.iterdir() if p.name.startswith(".tmp-")]
+
+
+def test_draft_names_are_recognized_by_their_own_helpers():
+    draft = "synthesis.20261206T141503Z-3fa9c1.draft.json"
+    assert runfiles.is_draft(draft) and not runfiles.is_draft("synthesis.20261206T141503Z-3fa9c1.json")
+    assert runfiles.key_of_draft(draft) == ("synthesis.json", "20261206T141503Z-3fa9c1")
+    assert runfiles.key_of_draft("synthesis.json") == ("synthesis.json", None)

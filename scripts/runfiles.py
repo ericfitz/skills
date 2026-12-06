@@ -34,6 +34,7 @@ SKILL_PATTERN = r"[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*"
 PLUGIN_PATTERN = r"[a-z0-9][a-z0-9-]*"
 REF_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._/@~^-]*"
 _NAMED_FILE = re.compile(rf"(?P<stem>.+)\.(?P<run_id>{RUN_ID_PATTERN})\.(?P<ext>[^.]+)")
+_DRAFT_FILE = re.compile(rf"(?P<stem>.+)\.(?P<run_id>{RUN_ID_PATTERN})\.draft\.(?P<ext>[^.]+)")
 _ID_ATTEMPTS = 32
 
 
@@ -223,6 +224,18 @@ def key_of(file_name: str) -> tuple[str, str | None]:
     return f"{match['stem']}.{match['ext']}", match["run_id"]
 
 
+def key_of_draft(file_name: str) -> tuple[str, str | None]:
+    """``synthesis.<id>.draft.json`` is ``("synthesis.json", "<id>")``; any other name is ``(file_name, None)``."""
+    match = _DRAFT_FILE.fullmatch(file_name)
+    if match is None:
+        return file_name, None
+    return f"{match['stem']}.{match['ext']}", match["run_id"]
+
+
+def is_draft(file_name: str) -> bool:
+    return _DRAFT_FILE.fullmatch(file_name) is not None
+
+
 def _lookup(key: object) -> Row:
     row = TABLE.get(key) if isinstance(key, str) else None
     if row is None:
@@ -335,7 +348,28 @@ def _vet_root(root: Path, target: Path | None, *, create: bool) -> Path:
         raise RunFilesError(f"root {root} is not a directory; remove it so the resolver can create its own")
     if info.st_uid != os.getuid():
         raise RunFilesError(f"root {root} is owned by uid {info.st_uid}, not {os.getuid()}; it is not this user's")
+    _vet_private(root, info)
     return root
+
+
+def _vet_private(path: Path, info=None) -> None:
+    """Refuse a directory that group or other can reach: the resolver's directories are mode 0700."""
+    info = os.stat(path) if info is None else info
+    if stat.S_IMODE(info.st_mode) & 0o077:
+        mode = oct(stat.S_IMODE(info.st_mode))
+        raise RunFilesError(f"{path} has mode {mode}, so other users can reach it; run: chmod 700 {path}")
+
+
+def _mkdirs(path: Path) -> None:
+    """Create ``path`` and any missing parents, each with mode 0700 (``mkdir(parents=True)`` ignores mode)."""
+    missing = []
+    current = Path(path)
+    while not current.exists() and current != current.parent:
+        missing.append(current)
+        current = current.parent
+    for directory in reversed(missing):
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(directory, 0o700)
 
 
 def _resolve_ref(target: Path, ref: str | None, root: Path) -> tuple[dict | None, Path]:
@@ -367,6 +401,15 @@ def _write_atomic(path: Path, data: bytes, *, mode: int = 0o600, replace: bool =
         raise
 
 
+def _dumps(document: dict, what: str) -> bytes:
+    try:
+        return (json.dumps(document, indent=2, allow_nan=False) + "\n").encode()
+    except (ValueError, TypeError) as exc:
+        raise RunFilesError(
+            f"{what} cannot be written as JSON ({exc}); NaN, Infinity and non-JSON values are refused"
+        ) from exc
+
+
 def _manifest_name(run_id: str) -> str:
     return f"run.{run_id}.json"
 
@@ -381,7 +424,7 @@ def _record_plugin(run: Run, script: str | os.PathLike | None) -> None:
     contracts = Path(script).resolve().parent.parent / "references" / "contracts"
     body = {"layout": LAYOUT, "run_id": run.run_id, "plugin": plugin, "contracts_dir": str(contracts)}
     with contextlib.suppress(FileExistsError):  # another session of the same plugin recorded it first
-        _write_atomic(record, (json.dumps(body, indent=2) + "\n").encode(), replace=False)
+        _write_atomic(record, _dumps(body, record.name), replace=False)
 
 
 def open_run(target, *, skill: str, ref: str | None = None, script=None, root: Path | None = None) -> Run:
@@ -393,6 +436,7 @@ def open_run(target, *, skill: str, ref: str | None = None, script=None, root: P
     runs = base / "runs"
     with contextlib.suppress(FileExistsError):
         os.mkdir(runs, 0o700)
+    _vet_private(runs)
     for _ in range(_ID_ATTEMPTS):
         started = _now()
         run_id = f"{started.strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(3)}"
@@ -412,7 +456,7 @@ def open_run(target, *, skill: str, ref: str | None = None, script=None, root: P
         "started_at": started.isoformat(),
         "opened_by": skill,
     }
-    _write_atomic(directory / _manifest_name(run_id), (json.dumps(manifest, indent=2) + "\n").encode())
+    _write_atomic(directory / _manifest_name(run_id), _dumps(manifest, "the manifest"))
     run = Run(run_id, directory, resolved, ref_record, scan_root, base)
     _record_plugin(run, script)
     return run
@@ -422,6 +466,8 @@ def load_run(run_id: str, *, script=None, root: Path | None = None) -> Run:
     """The existing run ``run_id``; its manifest must be this resolver's layout and agree with its directory."""
     _check_run_id(run_id)
     base = _vet_root(root if root is not None else default_root(), None, create=False)
+    if (base / "runs").is_dir():
+        _vet_private(base / "runs")
     directory = base / "runs" / run_id
     manifest_path = directory / _manifest_name(run_id)
     remedy = "update the plugin or start a new run"
@@ -500,7 +546,7 @@ def claim_draft(run: Run, key: str) -> Path:
     draft = _draft_path(run, key)
     if final.exists():
         raise RunFilesError(f"run {run.run_id}: {final.name} is already sealed; start a new run")
-    draft.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _mkdirs(draft.parent)
     try:
         fd = os.open(draft, os.O_CREAT | os.O_EXCL | os.O_WRONLY, _mode_for(row))
     except FileExistsError:
@@ -589,7 +635,7 @@ def read_text(run: Run, key: str) -> str:
 
 def _write(run: Run, row: Row, data: bytes, force: bool) -> Path:
     final = sealed_path(run, row.key)
-    final.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _mkdirs(final.parent)
     replace = force or row.kind == "rendering"
     try:
         _write_atomic(final, data, mode=_mode_for(row), replace=replace)
@@ -610,7 +656,7 @@ def write_json(run: Run, key: str, document: dict, *, force: bool = False) -> Pa
     body = dict(document)
     if row.kind != "tool":
         body["run_id"] = run.run_id
-    return _write(run, row, (json.dumps(body, indent=2) + "\n").encode(), force)
+    return _write(run, row, _dumps(body, key), force)
 
 
 def write_text(run: Run, key: str, text: str, *, force: bool = False) -> Path:
@@ -621,10 +667,11 @@ def write_text(run: Run, key: str, text: str, *, force: bool = False) -> Path:
 
 
 def scratch(run: Run, skill: str) -> Path:
-    """One skill's private scratch directory in the run, created on first use."""
-    _check_skill(skill)
-    path = run.directory / "work" / skill.replace(":", ".")
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    """``work/<skill>`` in the run, one skill's private scratch, created on first use; ``skill`` is a bare name."""
+    if not isinstance(skill, str) or re.fullmatch(r"[a-z0-9-]+", skill) is None:
+        raise RunFilesError(f"scratch skill {skill!r} must be a bare skill name (lower case letters, digits, hyphens)")
+    path = run.directory / "work" / skill
+    _mkdirs(path)
     return path
 
 
@@ -709,7 +756,7 @@ def _run_verb(args: argparse.Namespace) -> int:
     if given != run.target:
         raise RunFilesError(f"run {run.run_id} belongs to target {run.target}, not {given}; start a new run for it")
     if args.verb == "scratch":
-        print(scratch(run, args.skill))
+        print(scratch(run, args.skill.split(":", 1)[1]))
     elif args.verb == "draft":
         print(claim_draft(run, key))
     elif args.verb == "seal":
@@ -747,6 +794,9 @@ def main(argv: list[str] | None = None) -> int:
         return _run_verb(args)
     except RunFilesError as exc:
         _emit({"error": str(exc)}, sys.stderr)
+        return 2
+    except OSError as exc:
+        _emit({"error": f"file system error: {exc}; fix the path or permissions, or start a new run"}, sys.stderr)
         return 2
 
 
