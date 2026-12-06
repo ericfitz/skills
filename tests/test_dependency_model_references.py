@@ -252,6 +252,9 @@ class TestRunningDiscovery(unittest.TestCase):
             "`stack.json`",
             "`exposure.resolution.json`",
             "`refused.json`",
+            "`exposure.review.json`",
+            "`exposure.html`",
+            "`journeys.json` (saved by `discover:journeys`)",
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, section)

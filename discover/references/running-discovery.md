@@ -12,19 +12,20 @@ after it.
 1. **Run `depscan.py` once** against the target repository. Every one of the
    six skills reads this same output; the scan is not re-run per skill. It
    creates the run dir and prints it.
-2. **Invoke `discover:topology`** on the scan's `scan_root`, handing it the run dir:
-   it saves its contract as `<run_dir>/topology.json`. It supplies `real_dependencies` and
-   `external_third_parties` as starting evidence for the `service` category, and
-   establishes the repo's deployment shape that several categories' evidence
-   should be read against.
+2. **Invoke `discover:topology`** on the scan's `scan_root`, handing it the run
+   dir: it saves its contract as `<run_dir>/topology.json`. It supplies
+   `real_dependencies` and `external_third_parties` as starting evidence for the
+   `service` category, and establishes the repo's deployment shape that several
+   categories' evidence should be read against.
 3. **Run `idmap.py --write`** over `<run_dir>/topology.json`. It writes
    `<run_dir>/ids.json`, the one list of component and service ids every skill
    uses (`categories.md`, "Ids"). Without a topology contract there is no
    `ids.json`, and the skills fall back to the slug rule.
 4. **Run the six skills — in any order, or concurrently** — each reading the same
    scan output and `ids.json` and saving its own envelope as
-   `<run_dir>/<category>.json` with exactly one category populated. No skill depends on another skill's output; only on the
-   shared scan, the seed contract from step 2, and the id list from step 3.
+   `<run_dir>/<category>.json` with exactly one category populated. No skill
+   depends on another skill's output; only on the shared scan, the seed contract
+   from step 2, and the id list from step 3.
 
 ## Commands
 
@@ -57,10 +58,10 @@ inputs: `depscan.json`, `topology.json` and `ids.json` (steps 2 and 3),
 `exposure.json` and `resilience.json` (saved by `discover:exposure` and
 `discover:resilience` when they run), `syft.json` (written by `package`,
 read-only for everyone else), `snapshot/` and `refused.json` (a `--ref` run),
-and the files `discover:exposure` writes (`exposure.resolution.json`,
-`graph.calls.json`, `graphify-out/`, `journeys.json`,
-`synthesis.exposure.json`) and `dependencies.md` (`dependency-report` on a
-`--ref` run).
+`journeys.json` (saved by `discover:journeys`), the files `discover:exposure`
+writes (`exposure.resolution.json`, `graph.calls.json`, `graphify-out/`,
+`exposure.review.json`, `exposure.html`, `synthesis.exposure.json`) and
+`dependencies.md` (`dependency-report` on a `--ref` run).
 
 ## Filtering findings by path class
 
