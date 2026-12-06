@@ -114,9 +114,11 @@ def test_detectors_on_synthetic_sources(tmp_path):
 
     skill = tmp_path / "SKILL.md"
     skill.write_text(
-        "Write it Beside\nthe plan, in the Current   Directory,\nvia `--out` and MKTEMP.\n", encoding="utf-8"
+        "Write it Beside\nthe plan, in the Current   Directory,\nvia `--out` and MKTEMP.\n"
+        "Not --outdated, --output, or --out-dir.\n",
+        encoding="utf-8",
     )
-    assert found_prose(skill) == {"mktemp": 1, "--out": 1, "beside the": 1, "current directory": 1}
+    assert found_prose(skill) == {"mktemp": 1, "--out": 2, "beside the": 1, "current directory": 1}
 
     quiet = tmp_path / "quiet.sh"
     quiet.write_text("echo hello\n", encoding="utf-8")

@@ -11,6 +11,16 @@
         "macos": "brew install uv",
         "docs": "https://docs.astral.sh/uv/getting-started/installation/"
       }
+    },
+    {
+      "name": "git",
+      "required": false,
+      "why": "repository config files are looked up at the git top level, and without git they are reported not found",
+      "probe": ["git", "--version"],
+      "install": {
+        "macos": "xcode-select --install",
+        "docs": "https://git-scm.com/downloads"
+      }
     }
   ]
 }

@@ -73,7 +73,7 @@
           "scope": {
             "type": "string",
             "enum": ["repo", "home"],
-            "description": "Whether path is relative to the target repo root or the user's home directory."
+            "description": "Whether path is relative to the top level of the git repository containing the working directory or the user's home directory."
           },
           "required": {
             "type": "boolean",

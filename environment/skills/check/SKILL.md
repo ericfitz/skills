@@ -74,6 +74,10 @@ Capture stdout and the exit code regardless of which exit code comes back
 }
 ```
 
+Repository config files are looked up at the top level of the git repository
+you are in, from any subdirectory, and are reported not found outside a
+repository.
+
 `section` is one of `"tool"`, `"config"`, `"auth"`, or `"declaration"`. A
 `"declaration"` entry means a sibling `requirements.json` exists but failed
 to parse — a broken declaration, not a missing requirement.

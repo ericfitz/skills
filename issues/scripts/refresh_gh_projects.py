@@ -25,9 +25,9 @@ import contextlib
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
-import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -91,7 +91,8 @@ def _parse_git_remote(url: str) -> tuple[str | None, str | None]:
     return (m.group(1), m.group(2))
 
 
-def _git_toplevel(start: Path) -> Path | None:
+def _git_toplevel(start: Path | None) -> Path | None:
+    """The repository's top level; with ``start`` None git uses the inherited working directory."""
     try:
         out = _run(["git", "rev-parse", "--show-toplevel"], cwd=start)
     except Exception:
@@ -203,25 +204,28 @@ def _strip_cached_at(cache: dict) -> dict:
 
 
 def _atomic_write(path: Path, data: dict) -> None:
-    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=path.name, suffix=".tmp")
+    """Replace ``path`` through a staging file beside it (same file system), created exclusively, owner-only."""
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
     try:
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as f:
             f.write(json.dumps(data, indent=2) + "\n")
-        os.replace(tmp_name, str(path))
+        os.replace(str(tmp), str(path))
     except Exception:
         with contextlib.suppress(OSError):
-            os.unlink(tmp_name)
+            os.unlink(str(tmp))
         raise
 
 
 # --- orchestration -----------------------------------------------------------
 
 
-def _do_refresh(cwd: Path, verbose: bool) -> int:
+def _do_refresh(cwd: Path | None, verbose: bool) -> int:
     root = _git_toplevel(cwd)
     if root is None:
         if verbose:
-            print(f"{cwd}: not inside a git repo; nothing to refresh", file=sys.stderr)
+            where = f"--cwd {cwd}" if cwd is not None else "the working directory"
+            print(f"{where}: not inside a git repo; nothing to refresh", file=sys.stderr)
         return 0
 
     cache_path = root / LOCAL_DIR / CACHE_FILENAME
@@ -290,7 +294,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
-    cwd = Path(args.cwd) if args.cwd else Path.cwd()
+    cwd = Path(args.cwd) if args.cwd else None
     try:
         return _do_refresh(cwd, args.verbose)
     except Exception as exc:

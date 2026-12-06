@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,9 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "environment" / "scripts"))
 
 import env_check as ec
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import repobuilder
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -474,6 +478,119 @@ class TestEvaluateConfig(unittest.TestCase):
             entry = {"path": "present.json", "scope": "home", "required": True, "why": "x", "remedy": "y"}
             status, _finding = ec.evaluate_config("env", entry, repo_root=repo_root, home=home)
             self.assertEqual(status, "ok")
+
+
+class TestEvaluateConfigWithoutRepo(unittest.TestCase):
+    def test_no_repository_required_is_missing(self):
+        entry = {"path": ".local/thing.json", "scope": "repo", "required": True, "why": "x", "remedy": "y"}
+        status, finding = ec.evaluate_config("github", entry, repo_root=None, home=Path("/nonexistent-home"))
+        self.assertEqual(status, "missing")
+        self.assertEqual(finding["detail"], "not inside a git repository")
+
+    def test_no_repository_optional_is_degraded(self):
+        entry = {"path": ".local/thing.json", "scope": "repo", "required": False, "why": "x", "remedy": "y"}
+        status, finding = ec.evaluate_config("github", entry, repo_root=None, home=Path("/nonexistent-home"))
+        self.assertEqual(status, "degraded")
+        self.assertEqual(finding["detail"], "not inside a git repository")
+
+    def test_home_scope_is_unaffected_by_a_missing_repository(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "present.json").write_text("{}")
+            entry = {"path": "present.json", "scope": "home", "required": True, "why": "x", "remedy": "y"}
+            status, _finding = ec.evaluate_config("env", entry, repo_root=None, home=Path(d))
+            self.assertEqual(status, "ok")
+
+
+class TestRepoScopeRoot(unittest.TestCase):
+    """The repo-scope root is git's top level, asked of git from the inherited working directory."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name).resolve()
+        self.root = self.base / "disc"
+        _write_requirements(
+            self.root / "thing" / "requirements.json",
+            {
+                "requirements_version": "1.0.0",
+                "plugin": "thing",
+                "config": [{"path": ".local/thing.json", "scope": "repo", "required": True, "why": "x", "remedy": "y"}],
+            },
+        )
+        _plugin_marker(self.root / "thing")
+
+    def _repo(self, name: str = "repo", *, with_config: bool = True) -> Path:
+        top = repobuilder.git_init(self.base / name)
+        if with_config:
+            repobuilder.build_repo(top, {".local/thing.json": "{}"})
+        (top / "sub" / "dir").mkdir(parents=True)
+        return top
+
+    def _check(self, cwd: Path, *, path: str | None = None, ceiling: Path | None = None) -> dict:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        if path is not None:
+            env["PATH"] = path
+        if ceiling is not None:
+            env["GIT_CEILING_DIRECTORIES"] = str(ceiling)
+        script = REPO / "environment" / "scripts" / "env_check.py"
+        result = subprocess.run(
+            [sys.executable, str(script), "check", "--json", "--root", str(self.root / "thing")],
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        return json.loads(result.stdout)
+
+    def test_found_from_a_subdirectory(self):
+        top = self._repo()
+        report = self._check(top / "sub" / "dir")
+        self.assertEqual(report["missing"], [])
+
+    def test_not_found_names_the_top_level_path(self):
+        top = self._repo(with_config=False)
+        report = self._check(top / "sub" / "dir")
+        self.assertEqual(len(report["missing"]), 1)
+        detail = report["missing"][0]["detail"]
+        self.assertTrue(detail.endswith(str(top / ".local" / "thing.json")), detail)
+
+    def test_a_linked_worktree_is_checked_at_its_own_top_level(self):
+        top = self._repo()
+        (top / "tracked.txt").write_text("x")
+        subprocess.run(["git", "-C", str(top), "add", "tracked.txt"], check=True)
+        env = {
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@example.com",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@example.com",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_SYSTEM": "/dev/null",
+            "PATH": os.environ.get("PATH", ""),
+        }
+        subprocess.run(["git", "-C", str(top), "commit", "-q", "-m", "init"], check=True, env=env)
+        wt = self.base / "linked"
+        subprocess.run(["git", "-C", str(top), "worktree", "add", "-q", "-b", "wt", str(wt)], check=True, env=env)
+        # .local/thing.json exists only in the main checkout (it is untracked)
+        self.assertFalse((wt / ".local" / "thing.json").exists())
+        report = self._check(wt)
+        self.assertEqual(len(report["missing"]), 1)
+        self.assertTrue(report["missing"][0]["detail"].endswith(str(wt / ".local" / "thing.json")))
+
+    def test_outside_a_repository_is_not_found(self):
+        outside = self.base / "plain"
+        outside.mkdir()
+        report = self._check(outside, ceiling=self.base)
+        self.assertEqual(len(report["missing"]), 1)
+        self.assertEqual(report["missing"][0]["detail"], "not inside a git repository")
+
+    def test_git_absent_is_treated_as_no_repository(self):
+        top = self._repo()
+        empty_bin = self.base / "empty-bin"
+        empty_bin.mkdir()
+        report = self._check(top, path=str(empty_bin))
+        self.assertEqual(len(report["missing"]), 1)
+        self.assertEqual(report["missing"][0]["detail"], "not inside a git repository")
 
 
 # ---------------------------------------------------------------------------

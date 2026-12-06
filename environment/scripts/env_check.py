@@ -56,6 +56,8 @@ def _first_line(text: str, limit: int = 200) -> str:
     return ""
 
 
+GIT_TIMEOUT = 10
+
 _PLATFORM_KEYS = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}
 
 
@@ -341,12 +343,33 @@ def evaluate_tool(plugin: str, tool: dict) -> tuple[str, dict | None]:
     return "ok", None
 
 
-def evaluate_config(plugin: str, entry: dict, *, repo_root: Path, home: Path) -> tuple[str, dict | None]:
-    scope_root = repo_root if entry["scope"] == "repo" else home
+def _git_top_level() -> Path | None:
+    """The top level of the git repository the process is in, asked of git; None when there is none or no git."""
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=GIT_TIMEOUT
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    out = result.stdout.strip()
+    if result.returncode != 0 or not out:
+        return None
+    return Path(out)
+
+
+def evaluate_config(plugin: str, entry: dict, *, repo_root: Path | None, home: Path) -> tuple[str, dict | None]:
+    status = "missing" if entry["required"] else "degraded"
+    if entry["scope"] == "repo":
+        if repo_root is None:
+            return status, _finding(
+                plugin, "config", entry["path"], entry["why"], entry["remedy"], "not inside a git repository"
+            )
+        scope_root = repo_root
+    else:
+        scope_root = home
     target = scope_root / entry["path"]
     if target.exists():
         return "ok", None
-    status = "missing" if entry["required"] else "degraded"
     return status, _finding(plugin, "config", entry["path"], entry["why"], entry["remedy"], f"not found: {target}")
 
 
@@ -410,7 +433,7 @@ def build_report(
             "error": f"unknown plugin: {plugin_filter}",
         }
 
-    repo_root = Path.cwd() if repo_root is None else repo_root
+    repo_root = _git_top_level() if repo_root is None else repo_root
     home = Path.home() if home is None else home
     names = [plugin_filter] if plugin_filter else sorted(declarations)
 

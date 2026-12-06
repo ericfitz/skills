@@ -46,7 +46,7 @@
    "id": "refresh-gh",
    "entry_point": "refresh_gh_projects.py",
    "evidence": [
-    "issues/scripts/refresh_gh_projects.py:291",
+    "issues/scripts/refresh_gh_projects.py:295",
     "README.md:88"
    ],
    "expect_resolved": true,
@@ -60,7 +60,7 @@
    "id": "env-check",
    "entry_point": "/environment:check",
    "evidence": [
-    "environment/scripts/env_check.py:581",
+    "environment/scripts/env_check.py:604",
     "README.md:88"
    ],
    "expect_resolved": true,
@@ -237,7 +237,7 @@
    "id": "service:probe",
    "sites": [
     {
-     "site": "environment/scripts/env_check.py:299",
+     "site": "environment/scripts/env_check.py:301",
      "expect_node": {
       "file": "environment/scripts/env_check.py",
       "name": "run_probe"

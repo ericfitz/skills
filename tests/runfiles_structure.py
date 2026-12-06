@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -66,10 +67,17 @@ def found_code(path: Path) -> int:
     return sum(1 for line in lines if any(token in line for token in CODE_TOKENS))
 
 
+def _count_token(text: str, token: str) -> int:
+    """A flag token (``--out``) matches as a whole flag, so ``--outdated`` and ``--output`` are not hits."""
+    if token.startswith("--"):
+        return len(re.findall(re.escape(token) + r"(?![a-z0-9])", text))
+    return text.count(token)
+
+
 def found_prose(path: Path) -> dict[str, int]:
     """Occurrences of each prose token in ``path``, case-insensitive, with whitespace runs collapsed to one space."""
     text = " ".join(Path(path).read_text(encoding="utf-8").split()).lower()
-    counts = {token: text.count(token) for token in PROSE_TOKENS}
+    counts = {token: _count_token(text, token) for token in PROSE_TOKENS}
     return {token: n for token, n in counts.items() if n}
 
 
@@ -232,8 +240,6 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
 
 CODE: dict[str, int] = {
     "dependencies/scripts/bumplib/ecosystems/python.py": 2,
-    "environment/scripts/env_check.py": 1,
-    "issues/scripts/refresh_gh_projects.py": 3,
     "localization/scripts/check-i18n.py": 3,
     "localization/scripts/find_duplicate_localizations.py": 1,
     "session/scripts/apply-title.sh": 1,
@@ -243,7 +249,5 @@ CODE: dict[str, int] = {
 }
 
 PROSE: dict[str, dict[str, int]] = {
-    "dependencies/skills/bump/SKILL.md": {"--out": 1},
     "localization/skills/backfill/SKILL.md": {"current directory": 1},
-    "session/skills/go/SKILL.md": {"--out": 1},
 }

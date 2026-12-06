@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -99,7 +100,7 @@ esac
 
 class TestNoRepo(unittest.TestCase):
     def test_outside_git_repo_exits_zero_and_touches_nothing(self):
-        with rgp.tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d:
             root = Path(d) / "not-a-repo"
             root.mkdir()
             rc = rgp.main(["--cwd", str(root)])
@@ -109,7 +110,7 @@ class TestNoRepo(unittest.TestCase):
 
 class TestRepoNoCache(unittest.TestCase):
     def test_repo_without_cache_exits_zero_and_does_not_create_local(self):
-        with rgp.tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d:
             root = Path(d) / "repo"
             _init_git_repo(root)
             rc = rgp.main(["--cwd", str(root)])
@@ -119,11 +120,11 @@ class TestRepoNoCache(unittest.TestCase):
 
 class TestHappyPath(unittest.TestCase):
     def test_entry_rewritten_in_provisioning_shape(self):
-        with rgp.tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d:
             root = Path(d) / "repo"
             _init_git_repo(root)
             cache_path = _write_cache(root, {"proj": OLD_ENTRY})
-            with rgp.tempfile.TemporaryDirectory() as bindir:
+            with tempfile.TemporaryDirectory() as bindir:
                 _with_fake_gh(Path(bindir), _HAPPY_GH)
                 with mock.patch.dict(os.environ, {"PATH": f"{bindir}:{os.environ['PATH']}"}):
                     rc = rgp.main(["--cwd", str(root)])
@@ -181,11 +182,11 @@ EOF
     ;;
 esac
 """
-        with rgp.tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d:
             root = Path(d) / "repo"
             _init_git_repo(root)
             cache_path = _write_cache(root, {"good": OLD_ENTRY, "bad": bad_entry})
-            with rgp.tempfile.TemporaryDirectory() as bindir:
+            with tempfile.TemporaryDirectory() as bindir:
                 _with_fake_gh(Path(bindir), script)
                 with mock.patch.dict(os.environ, {"PATH": f"{bindir}:{os.environ['PATH']}"}):
                     rc = rgp.main(["--cwd", str(root)])
@@ -198,7 +199,7 @@ esac
 
 class TestMissingGh(unittest.TestCase):
     def test_gh_not_found_leaves_file_untouched(self):
-        with rgp.tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d:
             root = Path(d) / "repo"
             _init_git_repo(root)
             cache_path = _write_cache(root, {"proj": OLD_ENTRY})
@@ -226,11 +227,11 @@ class TestTimeout(unittest.TestCase):
         # take ~8s+ instead of ~5s -- the wall-clock bound below is what
         # actually pins the 5s-per-call contract, not just the outcome.
         script = "sleep 8\n"
-        with rgp.tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d:
             root = Path(d) / "repo"
             _init_git_repo(root)
             cache_path = _write_cache(root, {"proj": OLD_ENTRY})
-            with rgp.tempfile.TemporaryDirectory() as bindir:
+            with tempfile.TemporaryDirectory() as bindir:
                 _with_fake_gh(Path(bindir), script)
                 with mock.patch.dict(os.environ, {"PATH": f"{bindir}:{os.environ['PATH']}"}):
                     started = time.monotonic()
@@ -261,11 +262,11 @@ class TestSoftBudget(unittest.TestCase):
         # elapsed=999.0 for entry "b" (over budget, preserved untouched).
         entry_a = dict(OLD_ENTRY, project={"number": 1, "owner": "acme", "id": "PVT_A", "title": "A"})
         entry_b = dict(OLD_ENTRY, project={"number": 2, "owner": "acme", "id": "PVT_B", "title": "B"})
-        with rgp.tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d:
             root = Path(d) / "repo"
             _init_git_repo(root)
             cache_path = _write_cache(root, {"a": entry_a, "b": entry_b})
-            with rgp.tempfile.TemporaryDirectory() as bindir:
+            with tempfile.TemporaryDirectory() as bindir:
                 _with_fake_gh(Path(bindir), _HAPPY_GH)
                 with (
                     mock.patch.dict(os.environ, {"PATH": f"{bindir}:{os.environ['PATH']}"}),
@@ -281,14 +282,14 @@ class TestSoftBudget(unittest.TestCase):
 
 class TestReposJsonUntouched(unittest.TestCase):
     def test_repos_json_never_read_or_written(self):
-        with rgp.tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d:
             root = Path(d) / "repo"
             _init_git_repo(root)
             _write_cache(root, {"proj": OLD_ENTRY})
             repos_path = root / ".local" / "repos.json"
             repos_content = json.dumps({"proj": {"path": str(root), "github": {"owner": "acme", "repo": "proj"}}})
             repos_path.write_text(repos_content)
-            with rgp.tempfile.TemporaryDirectory() as bindir:
+            with tempfile.TemporaryDirectory() as bindir:
                 _with_fake_gh(Path(bindir), _HAPPY_GH)
                 with mock.patch.dict(os.environ, {"PATH": f"{bindir}:{os.environ['PATH']}"}):
                     rc = rgp.main(["--cwd", str(root)])
@@ -315,13 +316,13 @@ class TestUnchangedContentPreservesMtime(unittest.TestCase):
             "labels": ["bug", "enhancement"],
             "issue_types": ["Bug", "Feature"],
         }
-        with rgp.tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d:
             root = Path(d) / "repo"
             _init_git_repo(root)
             cache_path = _write_cache(root, {"proj": matching_entry})
             before_mtime = cache_path.stat().st_mtime
             before_bytes = cache_path.read_bytes()
-            with rgp.tempfile.TemporaryDirectory() as bindir:
+            with tempfile.TemporaryDirectory() as bindir:
                 _with_fake_gh(Path(bindir), _HAPPY_GH)
                 with mock.patch.dict(os.environ, {"PATH": f"{bindir}:{os.environ['PATH']}"}):
                     rc = rgp.main(["--cwd", str(root)])
@@ -332,7 +333,7 @@ class TestUnchangedContentPreservesMtime(unittest.TestCase):
 
 class TestUnparseableCacheLeftAlone(unittest.TestCase):
     def test_unparseable_json_is_not_touched(self):
-        with rgp.tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d:
             root = Path(d) / "repo"
             _init_git_repo(root)
             local = root / ".local"
@@ -346,11 +347,67 @@ class TestUnparseableCacheLeftAlone(unittest.TestCase):
 
 class TestVerbose(unittest.TestCase):
     def test_verbose_does_not_change_exit_code(self):
-        with rgp.tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d:
             root = Path(d) / "not-a-repo"
             root.mkdir()
             rc = rgp.main(["--verbose", "--cwd", str(root)])
             self.assertEqual(rc, 0)
+
+
+class TestStagingBesideTheCache(unittest.TestCase):
+    def _setup(self, d: str):
+        root = Path(d).resolve() / "repo"
+        _init_git_repo(root)
+        cache = _write_cache(root, {"proj": OLD_ENTRY})
+        bindir = Path(d) / "bin"
+        _with_fake_gh(bindir, _HAPPY_GH)
+        return root, cache, bindir
+
+    def _run_script(self, cwd: Path, bindir: Path, *args: str):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env["PATH"] = f"{bindir}{os.pathsep}{os.environ['PATH']}"
+        return subprocess.run(
+            [sys.executable, str(SCRIPT_PATH), *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=60
+        )
+
+    def test_default_resolves_the_repository_from_a_subdirectory(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, cache, bindir = self._setup(d)
+            sub = root / "a" / "b"
+            sub.mkdir(parents=True)
+            before = cache.read_bytes()
+            result = self._run_script(sub, bindir)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotEqual(cache.read_bytes(), before)
+            self.assertFalse((sub / ".local").exists())
+
+    def test_no_staging_file_is_left(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, cache, bindir = self._setup(d)
+            before = sorted(p.name for p in cache.parent.iterdir())
+            result = self._run_script(root, bindir)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotEqual(json.loads(cache.read_text()), {"proj": OLD_ENTRY})
+            self.assertEqual(sorted(p.name for p in cache.parent.iterdir()), before)
+
+    def test_a_failed_replace_leaves_the_cache_and_no_staging_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, cache, bindir = self._setup(d)
+            before = cache.read_bytes()
+            names = sorted(p.name for p in cache.parent.iterdir())
+            path = {"PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}"}
+            with mock.patch.dict(os.environ, path), mock.patch.object(rgp.os, "replace", side_effect=OSError("boom")):
+                rc = rgp.main(["--cwd", str(root)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(cache.read_bytes(), before)
+            self.assertEqual(sorted(p.name for p in cache.parent.iterdir()), names)
+            self.assertEqual(list(cache.parent.glob(".gh-projects.json.*")), [])
+
+    def test_the_rewritten_cache_is_owner_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            _root, cache, _bindir = self._setup(d)
+            rgp._atomic_write(cache, {"x": 1})
+            self.assertEqual(cache.stat().st_mode & 0o777, 0o600)
 
 
 class TestProcessLevelSmoke(unittest.TestCase):
@@ -362,7 +419,7 @@ class TestProcessLevelSmoke(unittest.TestCase):
     interpreters to pin "stdlib-only, works under bare python3"."""
 
     def _assert_clean_exit(self, python_exe: str) -> None:
-        with rgp.tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d:
             root = Path(d) / "not-a-repo"
             root.mkdir()
             result = subprocess.run(
