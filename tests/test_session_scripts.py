@@ -122,6 +122,77 @@ class TestSessionScripts(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, f"stdout: {result.stdout}\nstderr: {result.stderr}")
 
+    def _call_state_scratch(self, body, *, cwd, **env):
+        """Run ``body`` in bash with state_scratch defined as in handoff-hint.sh; returns the CompletedProcess."""
+        text = self._state_scratch_text(PLUGIN / "scripts" / "handoff-hint.sh")
+        return subprocess.run(
+            ["bash", "-c", f"{text}\n{body}"],
+            cwd=cwd,
+            env={**os.environ, **env},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    def test_a_second_call_with_one_name_replaces_the_first_directory(self):
+        with tempfile.TemporaryDirectory() as home:
+            body = 'a=$(state_scratch n) && : >"$a/f" && b=$(state_scratch n) && echo "$a" "$b" && ls "$b"'
+            result = self._call_state_scratch(body, cwd=home, XDG_STATE_HOME=home)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            first, second = result.stdout.split()[:2]
+            self.assertEqual(first, second)
+            self.assertEqual(result.stdout.split()[2:], [])  # the file the first call's directory held is gone
+
+    def test_the_sweep_keeps_other_state_and_never_follows_a_link(self):
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as outside:
+            plugin = Path(home) / "session-plugin"
+            scratch = plugin / "scratch"
+            scratch.mkdir(parents=True)
+            (plugin / "idle").mkdir()
+            (plugin / "idle" / "sid").write_text("state")
+            (Path(outside) / "keep").write_text("precious")
+            link = scratch / "old-link.1"
+            link.symlink_to(outside)
+            past = time.time() - 2 * 86400
+            os.utime(link, (past, past), follow_symlinks=False)
+            result = self._call_state_scratch("state_scratch n", cwd=home, XDG_STATE_HOME=home)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(link.is_symlink())
+            self.assertEqual((Path(outside) / "keep").read_text(), "precious")
+            self.assertEqual((plugin / "idle" / "sid").read_text(), "state")
+
+    def test_a_symlinked_scratch_base_is_refused_and_its_target_untouched(self):
+        for level in ("scratch", "session-plugin"):
+            with (
+                self.subTest(level=level),
+                tempfile.TemporaryDirectory() as home,
+                tempfile.TemporaryDirectory() as outside,
+            ):
+                target = Path(outside) / "target"
+                (target / "scratch").mkdir(parents=True)
+                os.chmod(target, 0o755)
+                os.chmod(target / "scratch", 0o755)
+                plugin = Path(home) / "session-plugin"
+                if level == "scratch":
+                    plugin.mkdir()
+                    (plugin / "scratch").symlink_to(target / "scratch")
+                else:
+                    plugin.symlink_to(target)
+                result = self._call_state_scratch("state_scratch n", cwd=home, XDG_STATE_HOME=home)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual((target / "scratch").stat().st_mode & 0o777, 0o755)
+                self.assertEqual(os.listdir(target / "scratch"), [])
+
+    def test_a_relative_state_home_is_ignored(self):
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as cwd:
+            result = self._call_state_scratch("state_scratch n", cwd=cwd, XDG_STATE_HOME="rel/state", HOME=home)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            made = Path(result.stdout.strip())
+            self.assertTrue(made.is_dir())
+            self.assertEqual(made.parent, Path(home).resolve() / ".local" / "state" / "session-plugin" / "scratch")
+            self.assertEqual(os.listdir(cwd), [])
+
     def test_state_scratch_sweeps_only_old_leftovers(self):
         script = PLUGIN / "scripts" / "handoff-hint.sh"
         with tempfile.TemporaryDirectory() as home:

@@ -62,11 +62,16 @@ except BaseException:
 # state_scratch NAME: print the path of a new private directory under the plugin's state home
 # (never a temp directory) and return 0, or print nothing and return 1. Entries of the parent
 # older than a day and a leftover of this name and pid are removed first; the plain mkdir
-# makes an existing directory a failure.
+# makes an existing directory a failure. One call per name per process: a second call
+# removes the first call's directory. A relative XDG_STATE_HOME is invalid (XDG) and ignored;
+# a symlinked plugin or scratch directory is refused rather than followed.
 state_scratch() {
-  local base=${XDG_STATE_HOME:-$HOME/.local/state}/session-plugin/scratch dir
+  local home=${XDG_STATE_HOME:-} base dir
+  [[ $home == /* ]] || home=$HOME/.local/state
+  base=$home/session-plugin/scratch
   [[ -n ${1:-} ]] || return 1
   dir=$base/$1.$$
+  [[ -L $home/session-plugin || -L $base ]] && return 1
   (umask 077 && mkdir -p "$base") 2>/dev/null || return 1
   chmod 700 "$base" 2>/dev/null || return 1
   find "$base" -mindepth 1 -maxdepth 1 -mtime +0 -exec rm -rf {} + 2>/dev/null
