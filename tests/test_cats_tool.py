@@ -13,7 +13,7 @@ from unittest import mock
 
 import cats_tool as CT
 import runfiles
-from cats_fixtures import _tmp_dir, cats_json, make_config
+from cats_fixtures import CONFIG, _tmp_dir, cats_json, make_config
 from repobuilder import git_commit_all, git_init
 from catslib import config as cfg
 from catslib import parse as P
@@ -651,6 +651,22 @@ class TestCmdInit(unittest.TestCase):
             CT.build_parser().parse_args(["init", "--results-dir", "x"])
         self.assertEqual(ctx.exception.code, 2)
 
+    def test_force_rewrites_a_config_that_carries_results_dir_and_leaves_the_rules_file(self):
+        root = self._repo()
+        self._chdir(root)
+        config_path = root / ".local" / "cats" / "config.yaml"
+        config_path.parent.mkdir(parents=True)
+        config_path.write_text("version: 1\nresults_dir: test/results/cats\n")
+        rules_path = root / CT.DEFAULT_RULES
+        rules_path.parent.mkdir(parents=True)
+        rules_path.write_bytes(b"version: 1\nrules: []\n# mine\n")
+        before = rules_path.read_bytes()
+        code, _, err = self._main("init", "--non-interactive", "--force")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("results_dir", config_path.read_text())
+        self.assertEqual(cfg.load_config(config_path).server, CT.DEFAULT_SERVER)
+        self.assertEqual(rules_path.read_bytes(), before)
+
     def test_existing_config_without_force_exits_0_and_leaves_it(self):
         root = _tmp_dir(self)
         (root / "openapi.json").write_text("{}")
@@ -1054,6 +1070,25 @@ class TestCmdParse(unittest.TestCase):
         self.assertIn("retain_raw_report: true", err)
         self.assertIn("--skip-parse", err)
         self.assertIn("failed parse", err)
+
+    def test_parse_redacts_the_configured_auth_header(self):
+        config = make_config(self, CONFIG + 'auth:\n  header: X-Api-Key\n  template: "{token}"\n')
+        raw = self._raw(config, f"cats-report.{self.SOURCE}.raw")
+        data = cats_json()
+        data["request"]["headers"] = [{"key": "X-Api-Key", "value": "plain-api-key-value"}]
+        (raw / "Test1.json").write_text(json.dumps(data))
+        code, out, err = self._parse(config, self.SOURCE)
+        self.assertEqual(code, 0, err)
+        conn = sqlite3.connect(self._fields(out)["db"])
+        try:
+            values = [
+                r[0] for r in conn.execute("SELECT header_value FROM request_headers WHERE header_key = 'X-Api-Key'")
+            ]
+            blob = "".join(str(r) for r in conn.execute("SELECT * FROM request_headers"))
+        finally:
+            conn.close()
+        self.assertTrue(values)
+        self.assertNotIn("plain-api-key-value", blob)
 
     def test_parse_twice_makes_two_databases(self):
         config = make_config(self)

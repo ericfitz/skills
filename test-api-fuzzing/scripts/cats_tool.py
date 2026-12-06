@@ -29,7 +29,7 @@ from catslib.config import (
     load_config,
     render_init_config,
 )
-from catslib.parse import parse_report
+from catslib.parse import DEFAULT_SECRET_HEADERS, parse_report
 from catslib.results import ResultsError
 from catslib.rules import RuleError, load_rules
 from catslib.runner import (
@@ -442,11 +442,16 @@ def cmd_parse(args: argparse.Namespace) -> None:
             "`retain_raw_report: true`, with `run --skip-parse`, or after a failed parse."
         )
 
-    run = runfiles.open_run(config.repo_root, skill="test-api-fuzzing:report", script=Path(__file__).resolve())
+    run = runfiles.open_run(config.repo_root, skill="test-api-fuzzing:run", script=Path(__file__).resolve())
     db_path = runfiles.sealed_path(run, results.DB_KEY)
     config.results_dir.mkdir(parents=True, exist_ok=True)
 
-    stats = parse_report(report_dir, db_path, {"run_id": run.run_id})
+    stats = parse_report(
+        report_dir,
+        db_path,
+        {"run_id": run.run_id},
+        secret_headers=DEFAULT_SECRET_HEADERS | {config.auth_header.lower()},
+    )
     print(f"run_id: {run.run_id}")
     print(f"db: {db_path}")
     print(f"parsed from: {report_dir}")
