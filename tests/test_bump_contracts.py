@@ -131,3 +131,48 @@ class TestApplyProse(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAdvisoryProse(unittest.TestCase):
+    """The bump documents state advisory `meta`, audit failures and paginated alerts (#166)."""
+
+    ROOT = Path(__file__).resolve().parent.parent / "dependencies" / "skills" / "bump"
+
+    def text(self, *parts):
+        return (self.ROOT.joinpath(*parts)).read_text()
+
+    def row(self, prefix, section="### Advisory"):
+        lines = self.text("reference", "contracts.md").splitlines()
+        start = lines.index(section) if section in lines else 0
+        return next(line for line in lines[start:] if line.startswith(prefix))
+
+    def test_contracts_advisory_table_has_meta_row(self):
+        row = self.row("| `meta` |")
+        for needle in ("needsPlan", "fixNote", "level", "fixVia"):
+            self.assertIn(needle, row)
+
+    def test_contracts_audit_row_states_findings_and_failure(self):
+        row = self.row("| `audit` |")
+        for needle in ("finding", "level", "exits 1"):
+            self.assertIn(needle, row)
+
+    def test_contracts_alerts_row_reads_every_open_alert(self):
+        self.assertIn("every open alert", self.row("| `alerts` |"))
+
+    def test_skill_states_meta_and_audit_failure(self):
+        text = self.text("SKILL.md")
+        for needle in (
+            "advisory.meta.level",
+            "advisory.meta.fixVia",
+            "cannot order",
+            "Go toolchain advisory",
+            "Go audit failed",
+        ):
+            self.assertIn(needle, text)
+        self.assertNotIn("**Audit/alerts fail**: adapters return empty", text)
+
+    def test_adding_adapters_uses_paginated_alerts(self):
+        text = self.text("reference", "adding-adapters.md")
+        self.assertIn("--paginate", text)
+        self.assertIn("state=open", text)
+        self.assertNotIn('"repos/{owner}/{repo}/dependabot/alerts"]', text)

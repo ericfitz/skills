@@ -117,6 +117,8 @@ Every verb must return **exactly** the shape defined in `contracts.md` for that 
 - Use dict for `detect`, `default-branch`, `open-pr`, `pr-status`, `merge-pr`, `validate`, `cache-clear`
 - Use list `[]` for empty `outdated` or `audit` results
 
+An `audit` adapter reports the tool's verdict on this build, not the tool's reference data: only a vulnerability the build is affected by becomes an `Advisory`, with `current` and `fixed` filled from that verdict. When the tool exits non-zero without a result, raise (`bump.py` exits 1 with a JSON error); returning `[]` would read as "no advisories". An absent tool is the only case that returns `[]`.
+
 **Do not** add extra fields or invent new shapes. The orchestrator and categorizer depend on precise contracts.
 
 ```python
@@ -294,8 +296,10 @@ def handle(verb, argv):
         if shutil.which("gh") is None:
             return []  # Empty Advisory list
 
-        result = _run(["gh", "api", "repos/{owner}/{repo}/dependabot/alerts"])
-        return parse_alerts(result.stdout if result.returncode == 0 else "[]")
+        result = _run(["gh", "api", "--paginate", "repos/{owner}/{repo}/dependabot/alerts?state=open&per_page=100"])
+        if result.returncode != 0:
+            return []
+        return parse_alerts(result.stdout)
 ```
 
 **Why?** Users may not have all tools installed. Graceful degradation (returning empty shapes) is better than errors.
