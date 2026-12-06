@@ -68,9 +68,12 @@ def test_project_flags_are_the_ones_the_parser_accepts():
         text=True,
         check=True,
     ).stdout
-    accepted = set(re.findall(r"--[a-z][a-z-]*", help_text)) | {"--no-open", "--script", "--run"}
+    accepted = set(re.findall(r"--[a-z][a-z-]*", help_text)) | {"--no-open", "--script"}
     used = set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", PROJECT.read_text(encoding="utf-8")))
-    assert used and used <= accepted, used - accepted
+    # --run is the skill's own flag: allowed on the Usage line and in the run-resolution prose, not in a script command
+    assert used and used - {"--run"} <= accepted, used - {"--run"} - accepted
+    for command in re.findall(r"project_report\.py\"?(.*)", PROJECT.read_text(encoding="utf-8")):
+        assert "--run" not in command, command
 
 
 def test_project_never_searches_and_names_the_fallback():

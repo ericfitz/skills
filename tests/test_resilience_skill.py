@@ -73,7 +73,7 @@ class TestSkillProse(unittest.TestCase):
 
     def test_worklist_command_redirects_into_the_scratch_dir(self):
         text = SKILL.read_text(encoding="utf-8")
-        self.assertIn("runfiles.py scratch --run <run_id> --skill resilience", text)
+        self.assertIn("runfiles.py scratch [path] --run <run_id> --skill discover:resilience", text)
         self.assertRegex(text, r"resilience_evidence\.py [^\n]*> <scratch>/worklist\.json")
 
     def test_finding_fields_copied_from_the_worklist(self):

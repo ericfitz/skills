@@ -28,7 +28,7 @@ def test_skill_names_the_fanout_cli_and_dispatch():
         "**No-subagent fallback:**",
         "no Task tool",
         "25-document",
-        "runfiles.py scratch --run <run_id> --skill docs",
+        "runfiles.py scratch [path] --run <run_id> --skill discover:docs",
         "<run_dir>/docs.json",
         "Never build a retrieval mechanism",
         "Never read source code",

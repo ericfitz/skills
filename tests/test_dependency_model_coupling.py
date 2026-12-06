@@ -583,7 +583,7 @@ class TestDiscoverySkillsSaveTheirOwnEnvelope(unittest.TestCase):
 
     def test_topology_hands_the_run_on_to_stack(self):
         text = collapse_ws(body(skill_path("topology")))
-        self.assertIn("`discover:stack`, invoked with `--run <run_id>`, saves its contract", text)
+        self.assertIn("`discover:stack`, invoked with `--run <run_id>` and the target, saves its contract", text)
         self.assertIn("`<run_dir>/stack.json`", text)
 
 

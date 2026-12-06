@@ -21,8 +21,9 @@ optionally with its schema path, plus the optional OpenAPI file, output path, ti
 
 Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory` it
 prints as `<run_dir>`. This skill cannot produce its inputs, so it never opens a run: with
-no `--run` it defaults to `--run latest`, the newest run for the target, and says which
-run it used.
+no `--run` it defaults to `--run latest`, so run `runfiles.py join [path] --run latest`
+(the newest run for the target), use its `directory` and say which run it used. When that
+exits 2 because no run exists, tell the user to run the producing skill first, and stop.
 
 ## Inputs
 

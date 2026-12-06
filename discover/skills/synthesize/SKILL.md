@@ -34,7 +34,7 @@ and `scan_root` it prints; otherwise run
 the ref it was opened with.
 
 Standalone invocation: if you were not handed the six discovery envelopes, run
-`depscan.py --run <run_id>` once first (unless `runfiles.py path --run <run_id> depscan.json`
+`depscan.py --run <run_id>` once first (unless `runfiles.py path [path] --run <run_id> depscan.json`
 already prints a scan; the tree to read is `scan_root`), then invoke `discover:topology`
 (which invokes `discover:stack`) with `--run <run_id>` and `scan_root` as the target — with
 `--ref` that is the snapshot, not the live tree: it saves `<run_dir>/topology.json` and
@@ -67,9 +67,9 @@ as Usage says. Never write into the target repo. A second run replaces the file.
    path. A skill that reports `status: "failed"` for its category
    still saves its file: use it as saved, do not skip it or retry the scan. If a
    skill has replied and its file is absent, name the missing file and invoke
-   that skill again: never write an envelope from a reply. A working-tree run
-   dir is the same on every run, so a `<category>.json` from an earlier run can
-   be there: use only the path each skill reports in this run, and treat a
+   that skill again: never write an envelope from a reply. A joined run
+   can already hold a `<category>.json` from an earlier invocation: use only
+   the path each skill reports in this run, and treat a
    skill whose reply names no path, or a path that is absent, as missing.
 
 2. Run `depgraph.py` over the saved envelope files, passing the topology
@@ -211,5 +211,5 @@ as Usage says. Never write into the target repo. A second run replaces the file.
 - No criticality, ranking, or blast radius judgment. `required_for[]` records
   which callers need a condition met, not how important any of them are — that
   judgment belongs to a later layer.
-- Invoke the six discovery skills, and `discover:topology`, by name with `--run <run_id>` — never by
+- Invoke the six discovery skills, and `discover:topology`, by name with `--run <run_id>` and the target — never by
   running the inventory script by path.

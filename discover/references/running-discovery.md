@@ -53,7 +53,7 @@ goes in the same run dir. It sits under the system temp dir in a directory of it
 own per run, so two sessions analysing two branches of one repo on the same machine
 never overwrite each other's output. A run's scan is written once; `--force`
 replaces it. A script that takes the scan as a path is handed the path
-`runfiles.py path --run <run_id> depscan.json` prints. Without `--run`,
+`runfiles.py path [path] --run <run_id> depscan.json` prints. Without `--run`,
 `depscan.py [path]` prints a working-tree scan on stdout and writes nothing.
 
 Skills run concurrently in that one run dir, so each writes its scratch files
@@ -132,7 +132,7 @@ Git-ignored paths are listed in the scan's `ignored[]` and passed on to syft as
 excludes, so nested worktrees of other branches, build output, and provider
 caches do not reach the package inventory.
 
-With `runfiles.py open --ref <branch>`, `depscan.py --run` extracts a `git archive`
+With `runfiles.py open --ref <branch> --skill <plugin:skill>`, `depscan.py --run` extracts a `git archive`
 snapshot of that commit (once per commit: every run of the commit shares it, and it
 is read-only) and scans that instead: only the files committed on that branch,
 whatever is checked out. It writes nothing to the repo. Every skill then reads evidence from the scan's `scan_root` (the

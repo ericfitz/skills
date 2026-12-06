@@ -54,12 +54,11 @@ that uncertainty.
 
 ## Phase 2 — Documentation gate
 
-Invoke `discover:docs` here, in the main session, handing it the `stack` contract,
-`--run <run_id>`, and any external pointers the user gave in Phase 0, and ask it for its
-schema path. It
-runs in the main session because it dispatches its own batch readers, which a subagent
-cannot do. It returns the path of the saved `docs` contract and a summary rather than the
-contract itself.
+Invoke `discover:docs` here, in the main session, handing it the `stack` contract, `--run
+<run_id>`, the target and any external pointers the user gave in Phase 0, and ask it for its
+schema path. It runs in the main session because it dispatches its own batch readers, which
+a subagent cannot do. It returns the path of the saved `docs` contract and a summary rather
+than the contract itself.
 
 This is a gate rather than a parallel peer because all five phases below read from it,
 and one shared reading of the documentary record beats five private ones. It is the

@@ -52,13 +52,13 @@ exposed).
    `runfiles.py open [path] [--ref <ref>] --skill discover:resilience` and then
    `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>` (skip it when
    the run already holds a scan). `<run_dir>` is that `directory` and the tree to read is its
-   `scan_root`. `<scan>` below is the path `runfiles.py path --run <run_id> depscan.json`
+   `scan_root`. `<scan>` below is the path `runfiles.py path [path] --run <run_id> depscan.json`
    prints. A saved index without `findings.alarm_defs` predates this skill: run the scan
    again, never read the gap as "none".
 
 3. Build the worklist; the script prints to stdout only, so redirect it:
 
-       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py scratch --run <run_id> --skill resilience
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py scratch [path] --run <run_id> --skill discover:resilience
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_evidence.py <synthesis> <scan> [--exposure <file>] > <scratch>/worklist.json
 
    `<scratch>` is the directory the first command prints.

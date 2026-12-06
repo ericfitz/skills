@@ -54,21 +54,21 @@ collected), else the `--profile` value when given.
    records the SHA-256 of the synthesis file it analyzed (`inputs.synthesis_sha256`), and step 5's `generate` exits 2
    when the synthesis file is not that file, the one found beside the resilience file included, or when the resilience
    file records no digest. Use the synthesis file `discover:resilience` analyzed, or invoke `discover:resilience` again
-   with `--run <run_id>` and `--synthesis <synthesis.json>`; never edit the digest.
+   with `--run <run_id>`, the target and `--synthesis <synthesis.json>`; never edit the digest.
 
    When `--resilience` was given and no synthesis file is given or found beside it, do not invoke `discover:synthesize`
    and use the fresh file: it can never match the recorded digest. Stop and ask the user for the synthesis.json that
    `discover:resilience` analyzed. Only if the user agrees, invoke `discover:synthesize` by name (with `--run <run_id>`
-   and the same path, asking it for its schema path), take the path it reports as the synthesis file, then invoke
-   `discover:resilience` again by name with `--run <run_id>` and `--synthesis <synthesis.json>` and use both new files.
-   If the user declines, stop without generating a plan and say why: the resilience file's synthesis file is not
-   available.
+   and the same target, asking it for its schema path), take the path it reports as the synthesis file, then invoke
+   `discover:resilience` again by name with `--run <run_id>`, the target and `--synthesis <synthesis.json>` and use both
+   new files. If the user declines, stop without generating a plan and say why: the resilience file's synthesis file is
+   not available.
 
    When no `--resilience` was given, first get the synthesis file: use the one given with `--synthesis`; when none was
-   given, invoke `discover:synthesize` by name with `--run <run_id>` and the same path and ask it for its schema path:
+   given, invoke `discover:synthesize` by name with `--run <run_id>` and the same target and ask it for its schema path:
    it saves its contract as `synthesis.json` in the run and replies with the run id, that path and a summary, so take
    the path it reports as the synthesis file and never rewrite the contract from the reply. Then invoke
-   `discover:resilience` by name, asking it for its schema path, with `--run <run_id>` and `--synthesis
+   `discover:resilience` by name, asking it for its schema path, with `--run <run_id>`, the target and `--synthesis
    <synthesis.json>` and take the `resilience.json` path it reports. The plan and report still go to `<work_dir>`.
 
 3. **Exposure.** `--exposure` is the exposure contract `exposure.json`, not `synthesis.exposure.json`. Use the file

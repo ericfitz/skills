@@ -75,7 +75,10 @@ def test_there_are_24_skills():
 @pytest.mark.parametrize("rel", SKILLS)
 def test_every_landing_1_skill_states_the_run_rule(rel):
     text = flat(rel)
-    assert "runfiles.py open" in text or "defaults to `--run latest`" in text, rel
+    if rel == "report/skills/project/SKILL.md":
+        assert "defaults to `--run latest`" in text and "runfiles.py join [path] --run latest" in text, rel
+    else:
+        assert "runfiles.py open" in text, rel
     assert "--run <id>" in text, rel
     if "report/skills/project" not in rel:
         assert "runfiles.py join" in text, rel
@@ -99,14 +102,15 @@ def test_an_invoking_skill_passes_run_and_target(rel):
         if not re.search(r"\binvok(?:e|es|ed|ing)\b", sentence, re.IGNORECASE):
             continue
         refs = [r.strip("`/") for r in SKILL_REF.findall(sentence)]
-        if not [r for r in refs if r != own]:
+        # report:project takes no target of its own: it reads the files it is handed
+        if not [r for r in refs if r != own and r != "report:project"]:
             continue
         if re.search(
             r"\b(?:never|not) (?:invoke|run)\b|\bis not\b.*\bavailable\b|\bavailable skills?\b", sentence, re.IGNORECASE
         ):
             continue
         window = " ".join(sentences[i : i + 2])
-        if "--run" not in window:
+        if "--run" not in window or not re.search(r"\btarget\b|\[path\]|<scan_root>|<path>", window):
             offenders.append(sentence[:120])
     assert not offenders, f"{rel}: {offenders}"
 
@@ -145,3 +149,98 @@ def test_a_skill_that_takes_a_run_says_how_it_joins_one(rel):
     text = flat(rel)
     assert "runfiles.py join [path] --run <id>" in text or "runfiles.py join [path] --run" in text, rel
     assert "`directory`" in text, rel
+
+
+# ---- every `runfiles.py <verb> ...` command in prose is accepted by the real CLI ----
+
+VERBS = "open|join|path|draft|seal|publish|scratch"
+TARGET_VERBS = ("path", "draft", "seal", "publish", "scratch")
+VALID_ID = "20261206T141503Z-3fa9c1"
+COMMAND_SOURCES = [*SKILLS, "discover/references/running-discovery.md"]
+
+
+def _load_resolver():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("runfiles_cli_under_test", ROOT / "discover/scripts/runfiles.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _commands(rel: str) -> list[tuple[str, str]]:
+    """(verb, argument text) of every command: indented code lines, and backtick spans (whitespace collapsed)."""
+    raw = (ROOT / rel).read_text(encoding="utf-8")
+    found = []
+    for line in raw.splitlines():
+        match = re.match(rf"^\s{{4,}}(?:python3 )?\S*runfiles\.py ({VERBS})\b(.*)$", line)
+        if match:
+            found.append((match.group(1), match.group(2).split("#", 1)[0]))
+    for match in re.finditer(rf"`(?:python3 )?\S*runfiles\.py ({VERBS})\b([^`]*)`", " ".join(raw.split())):
+        found.append((match.group(1), match.group(2)))
+    return [(verb, args) for verb, args in found if args.strip()]
+
+
+def _argv(verb: str, args: str) -> list[str]:
+    out = [verb]
+    for token in args.replace("[", " ").replace("]", " ").split():
+        if token in {"path", "<path>", "<repo>", "<scan_root>", "<target>"}:
+            token = "/tmp/target"
+        elif token in {"<run_id>", "<id>"}:
+            token = VALID_ID
+        elif token == "<plugin:skill>":
+            token = "discover:x"
+        elif token.startswith("<") and token.endswith(">"):
+            token = "main"
+        out.append(token)
+    return out
+
+
+def _check_command(resolver, verb: str, args: str) -> None:
+    argv = _argv(verb, args)
+    parsed, extra = resolver._build_parser().parse_known_args(argv)  # as resolver.main does
+    if verb in ("path", "draft", "seal", "publish"):
+        parsed.args = [*parsed.args, *extra]
+        extra = [word for word in parsed.args if word.startswith("-")]
+    assert not extra, f"unrecognized arguments: {extra}"
+    if verb in TARGET_VERBS and verb != "scratch":
+        assert len(parsed.args) == 2, f"{verb} needs [target] key: {args!r}"
+        resolver._lookup(parsed.args[-1])
+    if verb in ("open", "scratch"):
+        resolver._check_skill(parsed.skill)
+    if verb != "open" and parsed.run != "latest":
+        resolver._check_run_id(parsed.run)
+    if verb in TARGET_VERBS:
+        assert re.search(r"\[?<?path>?\]?", args) and "path" in args, f"{verb} names no target: {args!r}"
+
+
+def test_the_checker_rejects_a_bad_command():
+    resolver = _load_resolver()
+    for verb, args in (
+        ("scratch", " --run <run_id> --skill docs"),
+        ("scratch", " --run <run_id> --skill discover:docs"),
+        ("path", " --run <run_id> depscan.json"),
+        ("join", " [path] --run-id <id>"),
+        ("open", " [path]"),
+    ):
+        with pytest.raises(Exception):  # noqa: B017
+            _check_command(resolver, verb, args)
+    _check_command(resolver, "scratch", " [path] --run <run_id> --skill discover:docs")
+    _check_command(resolver, "path", " [path] --run <run_id> depscan.json")
+
+
+@pytest.mark.parametrize("rel", COMMAND_SOURCES)
+def test_every_runfiles_command_in_prose_parses_with_the_real_cli(rel):
+    resolver = _load_resolver()
+    commands = _commands(rel)
+    for verb, args in commands:
+        try:
+            _check_command(resolver, verb, args)
+        except Exception as exc:
+            raise AssertionError(f"{rel}: runfiles.py {verb}{args}: {exc}") from exc
+
+
+def test_the_extractor_finds_the_commands_it_is_meant_to_check():
+    docs = {verb for verb, _ in _commands("discover/skills/docs/SKILL.md")}
+    assert {"open", "join", "scratch"} <= docs
+    assert "path" in {verb for verb, _ in _commands("discover/skills/config/SKILL.md")}

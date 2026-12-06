@@ -35,7 +35,7 @@ Standalone invocation: if you were not handed a `stack` contract, invoke
 
 Emit the contract as your reply, with the run id, and save it as `<run_dir>/topology.json`.
 Never write it into the target repo. A second run replaces the file.
-`discover:stack`, invoked with `--run <run_id>`, saves its contract as `<run_dir>/stack.json`
+`discover:stack`, invoked with `--run <run_id>` and the target, saves its contract as `<run_dir>/stack.json`
 in the same run.
 
 ## Procedure

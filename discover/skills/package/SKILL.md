@@ -47,7 +47,7 @@ the ref it was opened with. The tree to read is `scan_root`. Scan it once per ru
 the scan, `depscan.<run_id>.json` in the run dir, which also holds everything
 else this run writes, so two sessions on two branches never overwrite each
 other. Use `python3` in place of `uv run --script` if `uv` is unavailable. If
-the run already holds a scan (`runfiles.py path --run <run_id> depscan.json`
+the run already holds a scan (`runfiles.py path [path] --run <run_id> depscan.json`
 prints its path), read that scan rather than scanning again.
 Put any scratch file (scripts, drafts, intermediates) in `<run_dir>/work/package/`, never
 in `<run_dir>` itself, which is for envelopes and shared inputs; other skills run

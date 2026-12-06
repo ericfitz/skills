@@ -64,7 +64,7 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>
 
    (`join` when handed `--run`, `open` otherwise; skip `depscan.py` when
-   `runfiles.py path --run <run_id> depscan.json` already prints a scan.)
+   `runfiles.py path [path] --run <run_id> depscan.json` already prints a scan.)
    Handed no contract and finding none in the run, invoke `discover:synthesize` by name
    with `--run <run_id>` and the target. It saves its contract as `<run_dir>/synthesis.json`
    and replies with the run id, that path and a summary: use the saved file as it is, and

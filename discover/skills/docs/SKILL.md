@@ -64,7 +64,7 @@ summary, not the JSON. Never write into the target repo.
 
 5. **Find the work dir.** This skill's scratch directory in the run:
 
-       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py scratch --run <run_id> --skill docs
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py scratch [path] --run <run_id> --skill discover:docs
 
    Call the directory it prints `<work_dir>`. `plan` refuses a work dir that already holds a
    plan, so on a second pass in the same run make a fresh subdirectory of it with `mkdir`
