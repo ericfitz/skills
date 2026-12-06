@@ -1,6 +1,8 @@
 # ADR-0001: discover:synthesize saves synthesis.json in its own run dir
 
-Status: accepted (human decision, Eric Fitzgerald, 2026-12-05, #148)
+Status: accepted (human decision, Eric Fitzgerald, 2026-12-05, #148). Partly superseded by ADR 0004 (#156): the run
+dir is no longer keyed on repository and commit, a later run never replaces an earlier run's file, and chaos-plan no
+longer passes `--synthesis`; the core below, that synthesize saves its contract and replies with a path, stands.
 
 ## Context
 `discover:synthesize` replied with the whole synthesis contract, and its consumers (exposure, chaos-plan, resilience,

@@ -85,6 +85,26 @@ Several plugins build on each other: `test-integration` runs on `discover`'s con
 those edges as a graph, says what each skill produces and consumes, and lists the
 recommended entry point for common goals.
 
+## Where generated files go
+
+The `discover`, `test-integration`, `report` and `test-api-workflows` plugins keep every file a skill generates
+under one run id (ADR 0004, [docs/adr/0004-one-run-id-scheme-for-file-handling.md](docs/adr/0004-one-run-id-scheme-for-file-handling.md)).
+This changes how you use them:
+
+- Contracts, working files and HTML reports live in a temporary run directory,
+  `<tempdir>/estack-<uid>/runs/<run_id>/`. Runs are pruned (the newest five runs of a target are kept, and nothing
+  modified in the last 24 hours is removed) and a reboot may clear the directory, so copy a report you want to keep.
+  Each script and `runfiles.py` prints the paths it writes.
+- Scripts take the target and `--run <run_id>` (or `--run latest` where a script accepts it); they no longer take a
+  path to a generated file. The removed flags are `--out`, `--run-dir`, `--work-dir`, `--write`, `--synthesis`,
+  `--resilience`, `--exposure`, `--journeys`, `--personas`, `--depscan`, `--syft-json`, `--ranked`, the report's
+  `--input`, `--schema`, `--openapi` and `--summaries`, the `arazzo` skill's journeys-document argument and
+  `arazzo_lint.py`'s `--arazzo`, `--openapi`, `--report` and `--out`.
+- Files you edit or query after the run stay at fixed places in the project: chaos plans in `.local/chaos/`
+  (a named profile is `--profile <name>`, read from `.local/chaos/profiles/<name>.json`), and the published
+  `docs/journeys.md` and `docs/dependencies.md`. `docs/resilience.html` is no longer written; the resilience report is
+  a run file.
+
 ## Plugins
 
 ### localization — i18n

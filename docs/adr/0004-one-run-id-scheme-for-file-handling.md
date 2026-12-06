@@ -56,6 +56,9 @@ The decision applied as one scheme. None of these is Eric's wording; each is a d
    target, keyed by git's commit id, not something a run generates.
 8. **Three landings.** The handoff chain (discover, test-integration, report, test-api-workflows, with the resolver)
    lands as one change; test-api-fuzzing and then localization with environment follow as their own.
+9. **Journeys precedence stays as it was** (controller ruling after the landing 1 branch review). Exposure reads the
+   person-confirmed `docs/journeys.md` when it exists and otherwise the run's sealed `journeys.json`: the plan's
+   reversal of that order would have discarded a person's trims whenever a run already held candidates.
 
 ## Supersedes
 - **ADR 0001**, where they conflict: the run dir is no longer keyed on repository and commit, a later run never
