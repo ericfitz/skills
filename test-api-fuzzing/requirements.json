@@ -28,7 +28,7 @@
       "path": ".local/cats/config.yaml",
       "scope": "repo",
       "required": false,
-      "why": "run, report, analyze, and fp all read it for spec/server/results-dir/identities; run points the user at /test-api-fuzzing:init when it's missing",
+      "why": "run, report, analyze, and fp all read it for the spec, server, and identities; run points the user at /test-api-fuzzing:init when it's missing",
       "remedy": "run /test-api-fuzzing:init in the target repo"
     }
   ]

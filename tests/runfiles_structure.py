@@ -186,7 +186,6 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
         ("--spec", "project-file"),
         ("--server", "value"),
         ("--health-url", "value"),
-        ("--results-dir", "generated"),
         ("--rules", "project-file"),
         ("--non-interactive", "value"),
         ("--force", "value"),

@@ -25,7 +25,6 @@ Useful flags (all optional):
 | `--spec PATH` | auto-discovered | OpenAPI spec, relative to repo root |
 | `--server URL` | `http://localhost:8080` | Server under test |
 | `--health-url URL` | same as `--server` | Endpoint `doctor`/preflight probes for "server is up" |
-| `--results-dir PATH` | `test/results/cats` | Where run artifacts and databases land |
 | `--rules PATH` | `test/cats/false-positives.yaml` | Committed false-positive rules file |
 | `--non-interactive` | off | Fail instead of prompting when the spec can't be found |
 | `--force` | off | Overwrite an existing config |
@@ -89,12 +88,12 @@ Every hook and `token_cmd` receives these environment variables:
 
 ## 3. Offer to update .gitignore
 
-Read the repo's `.gitignore`. If it does not already contain the results
-directory (the `--results-dir` value, e.g. `test/results/cats/`), offer to
+Results always go to `.local/cats/results/`, a fixed directory with no setting.
+Read the repo's `.gitignore`. If it does not already ignore `.local/`, offer to
 append one line for it:
 
 ```
-test/results/cats/
+.local/
 ```
 
 Only append — never rewrite or reorder the rest of the file. Skip this step

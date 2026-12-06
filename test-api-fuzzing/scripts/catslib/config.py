@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import string
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +19,6 @@ TOP_LEVEL_KEYS = {
     "spec",
     "server",
     "health_url",
-    "results_dir",
     "false_positives",
     "retain_raw_report",
     "allow_suppressing_5xx",
@@ -46,7 +46,7 @@ CATS_KEYS = {
     "extra_args",
 }
 HOOK_KEYS = {"seed", "pre_run", "post_run"}
-REQUIRED = ("spec", "server", "results_dir", "false_positives", "identities")
+REQUIRED = ("spec", "server", "false_positives", "identities")
 
 
 class ConfigError(Exception):
@@ -209,17 +209,26 @@ def load_config(path: Path) -> Config:
     version = raw.get("version", 1)
     if version not in SUPPORTED_VERSIONS:
         raise ConfigError(f"{path}: unsupported version {version!r}; supported: {sorted(SUPPORTED_VERSIONS)}")
+    # repo_root is the directory containing .local/ (resolved: callers compare paths)
+    repo_root = path.parents[2].resolve()
+    fixed = repo_root / ".local" / "cats" / "results"
+    if "results_dir" in raw:
+        value = raw["results_dir"]
+        message = (
+            f"{path}: 'results_dir' is no longer a setting: results are always written to {fixed}. Delete that line."
+        )
+        if isinstance(value, str) and value:
+            old = repo_root / value
+            q_fixed, q_old = shlex.quote(str(fixed)), shlex.quote(str(old))
+            message += f" If {old} holds earlier results, move them once: mkdir -p {q_fixed} && mv {q_old}/* {q_fixed}/"
+        raise ConfigError(message)
     _reject_unknown(raw, TOP_LEVEL_KEYS, "top level", path)
     for key in REQUIRED:
         if not raw.get(key):
             raise ConfigError(f"{path}: missing required key {key!r}")
 
-    # repo_root is the directory containing .local/
-    repo_root = path.parents[2]
-
     spec_raw = _require_str(raw["spec"], "spec", path)
     server_raw = _require_str(raw["server"], "server", path)
-    results_dir_raw = _require_str(raw["results_dir"], "results_dir", path)
     false_positives_raw = _require_str(raw["false_positives"], "false_positives", path)
 
     health_url_value = raw.get("health_url")
@@ -344,7 +353,7 @@ def load_config(path: Path) -> Config:
         spec=repo_root / spec_raw,
         server=server_raw.rstrip("/"),
         health_url=health_url_raw.rstrip("/"),
-        results_dir=repo_root / results_dir_raw,
+        results_dir=fixed,
         false_positives=repo_root / false_positives_raw,
         retain_raw_report=_require_bool(raw.get("retain_raw_report"), "retain_raw_report", path, False),
         allow_suppressing_5xx=_require_bool(raw.get("allow_suppressing_5xx"), "allow_suppressing_5xx", path, False),
@@ -387,14 +396,13 @@ rules:
 """
 
 
-def render_init_config(*, spec: str, server: str, health_url: str, results_dir: str, rules: str) -> str:
+def render_init_config(*, spec: str, server: str, health_url: str, rules: str) -> str:
     return f"""# CATS tooling configuration (machine-local; not committed).
 version: 1
 
 spec: {spec}
 server: {server}
 health_url: {health_url}
-results_dir: {results_dir}
 false_positives: {rules}
 
 # Delete the raw CATS report after a successful parse (it is large and redundant
@@ -420,7 +428,7 @@ max_connection_error_pct: 1.0
 # `cats.skip_paths` for the usual cause: an endpoint that revokes the caller's
 # own token.
 max_unauthenticated_pct: 5.0
-# How many of the most recent per-run databases (cats-results-<run_id>.db) to
+# How many of the most recent per-run databases (cats-results.<run_id>.db) to
 # keep; older ones are deleted after a successful run. Each run's database is
 # roughly 1.4 GB, so the default keeps the results directory near 7 GB while
 # still allowing run-over-run comparison across a normal fix-verify cycle.

@@ -75,7 +75,6 @@ CONFIG = """
 version: 1
 spec: openapi.json
 server: http://localhost:8080
-results_dir: results
 false_positives: fp.yaml
 identities:
   admin: {token_cmd: "printf secret-token"}

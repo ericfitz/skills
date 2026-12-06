@@ -45,7 +45,6 @@ from catslib.runner import (
 )
 
 DEFAULT_SERVER = "http://localhost:8080"
-DEFAULT_RESULTS_DIR = "test/results/cats"
 DEFAULT_RULES = "test/cats/false-positives.yaml"
 DEFAULT_TOKEN_CMD = "echo REPLACE_ME"
 
@@ -221,14 +220,12 @@ def cmd_init(args: argparse.Namespace) -> None:
     spec = args.spec or _discover_spec(repo_root, non_interactive=args.non_interactive)
     server = args.server
     health_url = args.health_url or server
-    results_dir = args.results_dir
     rules = args.rules
 
     config_text = render_init_config(
         spec=spec,
         server=server,
         health_url=health_url,
-        results_dir=results_dir,
         rules=rules,
     )
     config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -243,13 +240,9 @@ def cmd_init(args: argparse.Namespace) -> None:
         rules_path.write_text(INITIAL_RULES_YAML)
         print(f"Wrote {rules_path}")
 
-    results_path = repo_root / results_dir
+    results_path = repo_root / ".local" / "cats" / "results"
     results_path.mkdir(parents=True, exist_ok=True)
 
-    gitignore_line = results_dir.rstrip("/") + "/"
-    print()
-    print("Add this line to your .gitignore (not done automatically):")
-    print(f"  {gitignore_line}")
     print()
     print(
         f"IMPORTANT: identities.default.token_cmd is a placeholder ({DEFAULT_TOKEN_CMD!r}). "
@@ -639,7 +632,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--spec")
     p_init.add_argument("--server", default=DEFAULT_SERVER)
     p_init.add_argument("--health-url")
-    p_init.add_argument("--results-dir", default=DEFAULT_RESULTS_DIR)
     p_init.add_argument("--rules", default=DEFAULT_RULES)
     p_init.add_argument("--non-interactive", action="store_true")
     p_init.add_argument("--force", action="store_true")

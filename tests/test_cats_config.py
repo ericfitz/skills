@@ -1,3 +1,4 @@
+import shlex
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,7 +9,6 @@ MINIMAL = """
 version: 1
 spec: openapi.json
 server: http://localhost:8080
-results_dir: test/results/cats
 false_positives: test/cats/false-positives.yaml
 identities:
   admin: {token_cmd: "echo tok"}
@@ -151,9 +151,9 @@ class TestLoadConfig(unittest.TestCase):
     def test_paths_resolve_against_repo_root(self):
         p = self._write(MINIMAL)
         c = cfg.load_config(p)
-        self.assertEqual(c.repo_root, p.parents[2])
+        self.assertEqual(c.repo_root, p.parents[2].resolve())
         self.assertEqual(c.spec, c.repo_root / "openapi.json")
-        self.assertEqual(c.results_dir, c.repo_root / "test" / "results" / "cats")
+        self.assertEqual(c.results_dir, c.repo_root / ".local" / "cats" / "results")
 
     def test_health_url_defaults_to_server(self):
         self.assertEqual(cfg.load_config(self._write(MINIMAL)).health_url, "http://localhost:8080")
@@ -224,11 +224,48 @@ cats:
             cfg.load_config(self._write(body))
         self.assertIn("spec", str(ctx.exception))
 
-    def test_wrong_type_results_dir_rejected(self):
-        body = MINIMAL.replace("results_dir: test/results/cats", "results_dir: [a, b]")
+    def test_results_dir_is_always_the_fixed_directory(self):
+        c = cfg.load_config(self._write(MINIMAL))
+        root = c.config_path.parents[2].resolve()
+        self.assertEqual(c.results_dir.resolve(), root / ".local" / "cats" / "results")
+
+    def test_results_dir_key_is_rejected_with_the_fixed_directory_and_the_move(self):
+        p = self._write(MINIMAL + "results_dir: test/results/cats\n")
+        root = p.parents[2].resolve()
+        fixed = root / ".local" / "cats" / "results"
         with self.assertRaises(cfg.ConfigError) as ctx:
-            cfg.load_config(self._write(body))
-        self.assertIn("results_dir", str(ctx.exception))
+            cfg.load_config(p)
+        msg = str(ctx.exception)
+        self.assertIn("'results_dir' is no longer a setting", msg)
+        self.assertIn(str(fixed), msg)
+        old = root / "test" / "results" / "cats"
+        self.assertIn(
+            f"mkdir -p {shlex.quote(str(fixed))} && mv {shlex.quote(str(old))}/* {shlex.quote(str(fixed))}/", msg
+        )
+
+    def test_results_dir_move_command_quotes_a_root_with_a_space(self):
+        base = Path(tempfile.mkdtemp()) / "my repo"
+        (base / ".local" / "cats").mkdir(parents=True)
+        p = base / ".local" / "cats" / "config.yaml"
+        p.write_text(MINIMAL + "results_dir: old\n")
+        root = base.resolve()
+        fixed = root / ".local" / "cats" / "results"
+        with self.assertRaises(cfg.ConfigError) as ctx:
+            cfg.load_config(p)
+        msg = str(ctx.exception)
+        self.assertIn(
+            f"mkdir -p {shlex.quote(str(fixed))} && mv {shlex.quote(str(root / 'old'))}/* {shlex.quote(str(fixed))}/",
+            msg,
+        )
+        self.assertIn("'", shlex.quote(str(fixed)))
+
+    def test_results_dir_key_is_rejected_whatever_its_value(self):
+        for line in ("results_dir:", "results_dir: 5", "results_dir: [a]"):
+            with self.subTest(line=line):
+                with self.assertRaises(cfg.ConfigError) as ctx:
+                    cfg.load_config(self._write(MINIMAL + line + "\n"))
+                self.assertIn("'results_dir' is no longer a setting", str(ctx.exception))
+                self.assertNotIn("mv ", str(ctx.exception))
 
     def test_wrong_type_max_requests_per_minute_rejected(self):
         body = MINIMAL + "\ncats:\n  max_requests_per_minute: fast\n"
@@ -280,7 +317,6 @@ class TestInitTemplate(unittest.TestCase):
             spec="api/openapi.json",
             server="http://localhost:3000",
             health_url="http://localhost:3000/health",
-            results_dir="test/results/cats",
             rules="test/cats/false-positives.yaml",
         )
         with tempfile.TemporaryDirectory() as d:
@@ -293,26 +329,29 @@ class TestInitTemplate(unittest.TestCase):
         self.assertEqual(c.health_url, "http://localhost:3000/health")
         self.assertEqual(c.keep_runs, 5)
 
+    def test_init_template_has_no_results_dir_and_loads(self):
+        text = cfg.render_init_config(spec="s", server="http://h", health_url="http://h", rules="f.yaml")
+        self.assertNotIn("results_dir", text)
+        root = Path(tempfile.mkdtemp())
+        (root / ".local" / "cats").mkdir(parents=True)
+        p = root / ".local" / "cats" / "config.yaml"
+        p.write_text(text)
+        cfg.load_config(p)
+
     def test_template_documents_keep_runs(self):
-        text = cfg.render_init_config(
-            spec="s", server="http://h", health_url="http://h", results_dir="r", rules="f.yaml"
-        )
+        text = cfg.render_init_config(spec="s", server="http://h", health_url="http://h", rules="f.yaml")
         self.assertIn("keep_runs:", text)
 
     def test_template_documents_validity_gates(self):
         # Both gates are only discoverable from the generated config; a project
         # that never learns `skip_paths` exists is the one that ships a campaign
         # which logs itself out (TMI #591).
-        text = cfg.render_init_config(
-            spec="s", server="http://h", health_url="http://h", results_dir="r", rules="f.yaml"
-        )
+        text = cfg.render_init_config(spec="s", server="http://h", health_url="http://h", rules="f.yaml")
         for key in ("max_connection_error_pct:", "max_unauthenticated_pct:", "skip_paths:"):
             self.assertIn(key, text)
 
     def test_template_documents_hooks(self):
-        text = cfg.render_init_config(
-            spec="s", server="http://h", health_url="http://h", results_dir="r", rules="f.yaml"
-        )
+        text = cfg.render_init_config(spec="s", server="http://h", health_url="http://h", rules="f.yaml")
         for key in ("seed:", "pre_run:", "post_run:", "token_cmd:"):
             self.assertIn(key, text)
 

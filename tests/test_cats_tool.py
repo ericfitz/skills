@@ -425,7 +425,6 @@ class TestCmdInit(unittest.TestCase):
             "spec": None,
             "server": CT.DEFAULT_SERVER,
             "health_url": None,
-            "results_dir": CT.DEFAULT_RESULTS_DIR,
             "rules": CT.DEFAULT_RULES,
             "non_interactive": True,
             "force": False,
@@ -438,7 +437,8 @@ class TestCmdInit(unittest.TestCase):
         (root / "openapi.json").write_text("{}")
         self._chdir(root)
 
-        with redirect_stdout(io.StringIO()):
+        out = io.StringIO()
+        with redirect_stdout(out):
             CT.cmd_init(self._args())
 
         config_path = root / ".local" / "cats" / "config.yaml"
@@ -448,7 +448,13 @@ class TestCmdInit(unittest.TestCase):
 
         rules_path = root / CT.DEFAULT_RULES
         self.assertTrue(rules_path.exists())
-        self.assertTrue((root / CT.DEFAULT_RESULTS_DIR).is_dir())
+        self.assertTrue((root / ".local" / "cats" / "results").is_dir())
+        self.assertNotIn(".gitignore", out.getvalue())
+
+    def test_init_has_no_results_dir_flag(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+            CT.build_parser().parse_args(["init", "--results-dir", "x"])
+        self.assertEqual(ctx.exception.code, 2)
 
     def test_existing_config_without_force_exits_0_and_leaves_it(self):
         root = _tmp_dir(self)
