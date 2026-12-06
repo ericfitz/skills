@@ -131,7 +131,7 @@ class TestCategorize(unittest.TestCase):
         self.assertIn("Major security", out.needsPlan[0]["reason"])
 
 
-def adv(package, current="", fixed="", ids=(), location="", ecosystem="python", severity="HIGH"):
+def adv(package, current="", fixed="", ids=(), location="", ecosystem="python", severity="HIGH", meta=None):
     return c.Advisory(
         package=package,
         ecosystem=ecosystem,
@@ -140,6 +140,7 @@ def adv(package, current="", fixed="", ids=(), location="", ecosystem="python", 
         fixed=fixed,
         ids=list(ids),
         location=location,
+        meta=dict(meta or {}),
     )
 
 
@@ -402,3 +403,91 @@ class TestRenamed(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAdvisoryMeta(unittest.TestCase):
+    """`meta` notes route an advisory; versions that cannot be ordered are planned."""
+
+    NOTE = "Go toolchain advisory; raise the go or toolchain directive"
+
+    def test_needs_plan_note_routes_a_patch_fix_to_needs_plan(self):
+        a = adv("stdlib", "v1.26.4", "v1.26.6", ecosystem="go", meta={"needsPlan": self.NOTE})
+        out = cat.categorize([], [a], [], {}, set())
+        [item] = out.needsPlan
+        self.assertEqual(item["reason"], f"{self.NOTE} (v1.26.4 -> v1.26.6)")
+        self.assertEqual(out.securityFixes, [])
+
+    def test_needs_plan_note_names_a_missing_fix_and_a_missing_current(self):
+        meta = {"needsPlan": self.NOTE}
+        out = cat.categorize([], [adv("stdlib", "v1.26.4", "", ecosystem="go", meta=meta)], [], {}, set())
+        self.assertTrue(out.needsPlan[0]["reason"].endswith("(v1.26.4 -> no fixed version)"))
+        out = cat.categorize([], [adv("stdlib", "", "v1.26.6", ecosystem="go", meta=meta)], [], {}, set())
+        self.assertTrue(out.needsPlan[0]["reason"].endswith("(unknown -> v1.26.6)"))
+
+    def test_an_uncovered_project_still_wins_over_the_note(self):
+        a = adv("stdlib", "v1.26.4", "v1.26.6", ecosystem="go", location="other/go.mod", meta={"needsPlan": self.NOTE})
+        out = cat.categorize([], [a], [], {}, set(), TWO_PROJECTS[:1])
+        [item] = out.needsPlan
+        self.assertIn("a separate project this run does not cover", item["reason"])
+
+    def test_fix_note_replaces_the_no_fix_reason(self):
+        note = "fix exists above 4.17.23; npm audit does not name the version"
+        out = cat.categorize([], [adv("lodash", "4.17.15", "", meta={"fixNote": note})], [], {}, set())
+        self.assertEqual(out.needsPlan[0]["reason"], note)
+        out = cat.categorize([], [adv("lodash", "4.17.15", "")], [], {}, set())
+        self.assertEqual(out.needsPlan[0]["reason"], "security advisory with no fixed version")
+
+    def test_fix_note_is_ignored_when_a_fix_is_known(self):
+        advs = [
+            adv("qs", "", "", meta={"fixNote": "npm audit does not name the version"}),
+            adv("qs", "6.7.0", "6.16.1"),
+        ]
+        out = cat.categorize([], advs, [], {}, set())
+        [item] = out.securityFixes
+        self.assertNotIn("does not name", item["reason"])
+
+    def test_merge_keeps_the_first_value_of_a_meta_key(self):
+        advs = [
+            adv("p", "1.0.0", "1.0.1", meta={"level": "symbol"}),
+            adv("p", "1.0.0", "1.0.1", meta={"level": "module", "fixVia": "a@1.0.0"}),
+        ]
+        out = cat.categorize([], advs, [], {}, set())
+        [item] = out.securityFixes
+        self.assertEqual(item["advisory"]["meta"], {"level": "symbol", "fixVia": "a@1.0.0"})
+
+    def test_versions_that_cannot_be_ordered_are_planned_not_skipped(self):
+        for current, fixed in [
+            ("v0.0.0-20200116001909-b77594299b42", "v0.0.0-20220412211240-33da011f77ad"),
+            ("2.0.0rc1", "2.0.0"),
+            ("1.0", "1.0.0"),
+            ("2.0.0", "2.0.0rc1"),
+        ]:
+            with self.subTest(current=current, fixed=fixed):
+                out = cat.categorize([], [adv("p", current, fixed)], [], {}, set())
+                [item] = out.needsPlan
+                self.assertEqual(item["reason"], f"cannot order {current} and fix {fixed}")
+                self.assertEqual(out.skipped, [])
+        for current, fixed in [("v1.9.1", "1.9.1"), ("1.2.3", "1.2.3"), ("4.1.0", "3.2.16")]:
+            with self.subTest(current=current, fixed=fixed):
+                out = cat.categorize([], [adv("p", current, fixed)], [], {}, set())
+                [item] = out.skipped
+                self.assertTrue(item["reason"].startswith("advisory already fixed"))
+                self.assertEqual(out.needsPlan, [])
+
+    def test_an_advisory_on_an_up_to_date_record_is_placed(self):
+        pseudo = "v0.0.0-20200116001909-b77594299b42"
+        fix = "v0.0.0-20220412211240-33da011f77ad"
+        a = adv("golang.org/x/sys", pseudo, fix, ecosystem="go")
+        out = cat.categorize([rec("golang.org/x/sys", pseudo, pseudo)], [a], [], {}, set())
+        [item] = out.needsPlan
+        self.assertTrue(item["reason"].startswith("cannot order"))
+        self.assertEqual(out.skipped, [])
+        out = cat.categorize([rec("p", "1.2.3", "1.2.3")], [adv("p", "1.2.3", "1.2.3")], [], {}, set())
+        [item] = out.skipped
+        self.assertTrue(item["reason"].startswith("advisory already fixed"))
+        out = cat.categorize([rec("p", "1.2.3", "1.2.3")], [], [], {}, set())
+        self.assertEqual(out.skipped[0]["reason"], "up to date")
+        out = cat.categorize([rec("p", "1.2.3", "1.2.3")], [adv("p", "1.2.3", "1.2.4")], [], {}, {"p"})
+        [item] = out.skipped
+        self.assertEqual(item["reason"], "replace directive")
+        self.assertEqual(out.needsPlan + out.securityFixes, [])

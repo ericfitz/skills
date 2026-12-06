@@ -40,6 +40,7 @@ class Advisory:
     summary: str = ""
     source: str = ""
     location: str = ""
+    meta: dict = field(default_factory=dict)
 
 
 @dataclass

@@ -76,7 +76,12 @@ _SEVERITY_RANK = {"LOW": 1, "MODERATE": 2, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4
 
 def _merge(advs) -> c.Advisory:
     """One advisory per package: the highest fixed version, the first known current
-    version, the highest severity, and every id in first-seen order."""
+    version, the highest severity, and every id in first-seen order. `meta` is the union
+    of the advisories' `meta`; a key set more than once keeps the first value."""
+    meta = {}
+    for a in advs:
+        for k, v in a.meta.items():
+            meta.setdefault(k, v)
     ids = []
     for a in advs:
         ids += [i for i in a.ids if i and i not in ids]
@@ -91,7 +96,14 @@ def _merge(advs) -> c.Advisory:
         summary=next((a.summary for a in advs if a.summary), ""),
         source=", ".join(dict.fromkeys(a.source for a in advs if a.source)),
         location=next((a.location for a in advs if a.location), ""),
+        meta=meta,
     )
+
+
+def _unordered(current: str, fixed: str) -> bool:
+    """True when two different version strings parse to the same (major, minor, patch),
+    so `classify_bump` cannot say which is newer (pseudo-versions, pre-releases)."""
+    return parse_semver(current) == parse_semver(fixed) and current.lstrip("v") != fixed.lstrip("v")
 
 
 def _place_advisory(out, adv, project, covered, exclude, holds):
@@ -114,10 +126,17 @@ def _place_advisory(out, adv, project, covered, exclude, holds):
         out.needsPlan.append(
             _item(rec, f"advisory in {adv.location}, a separate project this run does not cover", adv, project)
         )
+    elif isinstance(note := adv.meta.get("needsPlan"), str) and note:
+        reason = f"{note} ({adv.current or 'unknown'} -> {adv.fixed or 'no fixed version'})"
+        out.needsPlan.append(_item(rec, reason, adv, project))
     elif not adv.fixed:
-        out.needsPlan.append(_item(rec, "security advisory with no fixed version", adv, project))
+        fix_note = adv.meta.get("fixNote")
+        reason = fix_note if isinstance(fix_note, str) and fix_note else "security advisory with no fixed version"
+        out.needsPlan.append(_item(rec, reason, adv, project))
     elif not adv.current:
         out.needsPlan.append(_item(rec, f"current version unknown; fixed in {adv.fixed}", adv, project))
+    elif bump == c.BUMP_NONE and _unordered(adv.current, adv.fixed):
+        out.needsPlan.append(_item(rec, f"cannot order {adv.current} and fix {adv.fixed}", adv, project))
     elif bump == c.BUMP_NONE:
         out.skipped.append(_item(rec, f"advisory already fixed ({adv.current} >= {adv.fixed})", adv, project))
     elif excl := _excluded(rec, exclude, holds):
@@ -150,8 +169,11 @@ def categorize(updates, advisories, exclude, holds, replace_targets, projects=No
         # An adapter only emits records for projects it covers, so a record outside
         # every member keeps its own directory as its project.
         project = proj.resolve(rec.location, projects) or proj.parent_of(rec.location)
-        recorded.add((rec.name, project))
         adv = adv_index.get((rec.name, project))
+        if rec.bump == c.BUMP_NONE and rec.name not in replace_targets and adv is not None:
+            # An advisory on an up-to-date record is placed by `_place_advisory` below.
+            continue
+        recorded.add((rec.name, project))
         if rec.name in replace_targets or rec.bump == c.BUMP_NONE:
             out.skipped.append(
                 _item(rec, "replace directive" if rec.name in replace_targets else "up to date", adv, project)

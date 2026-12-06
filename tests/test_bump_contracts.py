@@ -20,6 +20,18 @@ class TestContracts(unittest.TestCase):
         self.assertEqual(r.meta, {})
         self.assertEqual(r.ecosystem, "")
 
+    def test_advisory_meta_defaults_to_empty(self):
+        adv = c.Advisory(package="p", ecosystem="go", severity="", current="", fixed="")
+        self.assertEqual(adv.meta, {})
+
+    def test_advisory_meta_round_trips(self):
+        adv = c.Advisory(package="p", ecosystem="go", severity="", current="", fixed="", meta={"level": "symbol"})
+        self.assertEqual(c.load_advisories(c.dump([adv]))[0].meta, {"level": "symbol"})
+
+    def test_an_advisory_payload_without_meta_loads(self):
+        payload = [{"package": "p", "ecosystem": "go", "severity": "", "current": "", "fixed": ""}]
+        self.assertEqual(c.load_advisories(payload)[0].meta, {})
+
     def test_dump_is_stable_json(self):
         r = c.UpdateRecord(
             name="a",
