@@ -1,14 +1,9 @@
 """Structural facts about file handling across the marketplace (#156).
 
-``ARGUMENTS`` classifies every ``add_argument`` call under the plugin directories. ``CODE`` and ``PROSE`` list the
-temp-directory, cwd and "beside the" uses that the run-files scheme retires. The entries of class ``generated`` and
-``target-cwd``, and every entry of ``CODE`` and ``PROSE``, are the pending violations: a task that removes one removes
-its entry in the same commit, and the tests fail on a stale entry as well as on a new one.
-
-Class ``generated`` is wider than its name: it also holds the external-input arguments the ADR removes (``--config``,
-``--openapi``, ``--schema``, ``--profile``, ``--arazzo``, ``--report``, ``--summaries``, which become local config or
-plugin records) and the script intermediates (``--ranked``, ``--work-dir``, the worklist), which become fixed names
-under ``work/<skill>/``. Do not reclassify them: each is a path argument that leaves the command line.
+``ARGUMENTS`` classifies every ``add_argument`` call under the plugin directories. ``scan_code`` and ``scan_prose``
+find the temp-directory, cwd and "beside the" uses that the run-files scheme retires; the tests require both to find
+nothing, so no table of pending violations exists. The classes are ``value``, ``run``, ``target`` and
+``project-file``: a path argument that leaves the command line has no class to be filed under.
 """
 
 from __future__ import annotations
@@ -23,9 +18,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 LANDING_1 = ("discover", "test-integration", "report", "test-api-workflows")
 LANDING_2 = ("test-api-fuzzing",)
-CONVERTED = LANDING_1 + LANDING_2
+LANDING_3 = ("localization", "environment", "dependencies", "issues", "session")
 
-CLASSES = ("value", "run", "target", "project-file", "generated", "target-cwd")
+CLASSES = ("value", "run", "target", "project-file")
 
 CODE_TOKENS = ("tempfile", "mktemp", "gettempdir", "getcwd", "Path.cwd")
 PROSE_TOKENS = ("mktemp", "--out", "scratchpad", "beside the", "current directory")
@@ -237,7 +232,3 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
         ("--force", "value"),
     ],
 }
-
-CODE: dict[str, int] = {}
-
-PROSE: dict[str, dict[str, int]] = {}

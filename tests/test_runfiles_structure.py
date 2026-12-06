@@ -1,7 +1,7 @@
-"""The structural test for file handling (#156): every argument classified, every pending use listed.
+"""The structural test for file handling (#156): every argument classified, no temp directory, cwd read or old wording.
 
-The tables in ``tests/runfiles_structure.py`` are today's state. A task that removes a violation removes its entry in
-the same commit; a task that adds an argument classifies it. Both directions fail here, so the list cannot go stale.
+A new argument must be classified in ``tests/runfiles_structure.py``; a new temp-directory or cwd use, or a retired
+phrase in a SKILL.md, fails here. There is no table of pending violations to add to.
 """
 
 from __future__ import annotations
@@ -16,12 +16,10 @@ import pytest
 from runfiles_structure import (
     ARGUMENTS,
     CLASSES,
-    CODE,
-    CONVERTED,
     LANDING_1,
     LANDING_2,
+    LANDING_3,
     PLUGINS,
-    PROSE,
     ROOT,
     _tracked,
     found_arguments,
@@ -38,7 +36,6 @@ from runfiles_structure import (
 def test_the_plugin_list_comes_from_the_marketplace():
     assert len(PLUGINS) == 11
     assert all((ROOT / name).is_dir() for name in PLUGINS)
-    assert set(CONVERTED) <= set(PLUGINS)
     assert set(LANDING_2) == {"test-api-fuzzing"}
 
 
@@ -60,29 +57,12 @@ def test_classes_are_known():
     assert not unknown, f"unknown classes: {unknown}"
 
 
-def test_target_cwd_is_only_for_a_dot_default():
-    # A target-cwd row is a violation that must name a script whose argument really defaults to ".".
-    for path, rows in ARGUMENTS.items():
-        text = (ROOT / path).read_text(encoding="utf-8")
-        for name, cls in rows:
-            if cls == "target-cwd":
-                assert "default='.'" in text or 'default="."' in text, f"{path}: {name} has no '.' default"
+def test_no_plugin_script_names_a_temp_directory_or_the_cwd():
+    assert scan_code() == {}
 
 
-def test_pending_code_matches_the_tree():
-    found = scan_code()
-    stale = sorted(set(CODE) - set(found))
-    wrong = {p: (CODE.get(p), n) for p, n in found.items() if CODE.get(p) != n}
-    assert not stale, f"CODE lists files with no hit left (remove the entry): {stale}"
-    assert not wrong, f"CODE disagrees with the tree (path: (table, found)): {wrong}"
-
-
-def test_pending_prose_matches_the_tree():
-    found = scan_prose()
-    stale = sorted(set(PROSE) - set(found))
-    wrong = {p: (PROSE.get(p), c) for p, c in found.items() if PROSE.get(p) != c}
-    assert not stale, f"PROSE lists SKILL.md files with no hit left (remove the entry): {stale}"
-    assert not wrong, f"PROSE disagrees with the tree (path: (table, found)): {wrong}"
+def test_no_skill_uses_the_retired_wording():
+    assert scan_prose() == {}
 
 
 def test_detectors_on_synthetic_sources(tmp_path):
@@ -150,34 +130,18 @@ def test_the_file_scan_sees_untracked_files_and_survives_a_plain_rm(tmp_path):
     assert _tracked("*.py", root=tmp_path) == ["fresh.py", "kept.py"]
 
 
-LATER_PLUGINS = ("localization", "environment", "dependencies", "issues", "session")
-
-
 def _plugin_of(path: str) -> str:
     return path.split("/", 1)[0]
 
 
-def test_converted_plugins_hold_no_pending_entry():
-    pending = [
-        (path, name)
-        for path, rows in ARGUMENTS.items()
-        for name, cls in rows
-        if cls in ("generated", "target-cwd") and _plugin_of(path) in CONVERTED
-    ]
-    assert not pending, f"converted plugins still pass a generated file or read the cwd: {pending}"
-    for table in (CODE, PROSE):
-        assert not [p for p in table if _plugin_of(p) in CONVERTED], table
-    remaining = {_plugin_of(p) for p in CODE} | {_plugin_of(p) for p in PROSE}
-    remaining |= {
-        _plugin_of(p) for p, rows in ARGUMENTS.items() if any(c in ("generated", "target-cwd") for _, c in rows)
-    }
-    assert remaining <= set(LATER_PLUGINS), remaining
+def test_every_plugin_is_accounted_for():
+    assert set(LANDING_1 + LANDING_2 + LANDING_3) | {"test-ui"} == set(PLUGINS)
 
 
-def test_no_converted_script_imports_tempfile_or_reads_the_cwd():
+def test_no_plugin_script_imports_tempfile_or_reads_the_cwd():
     offenders = []
     for path in plugin_scripts():
-        if _plugin_of(path) not in CONVERTED or not path.endswith(".py") or Path(path).name == "runfiles.py":
+        if not path.endswith(".py") or Path(path).name == "runfiles.py":
             continue
         for node in ast.walk(ast.parse((ROOT / path).read_text(encoding="utf-8"), filename=path)):
             if isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names):
@@ -247,7 +211,6 @@ def test_no_old_name_is_left_in_localization_prose():
         "--config",
         "--output",
         "`-o`",
-        "dedupe_plan_file",
         "localization_dedup_plan",
         "walked up from",
         "Walks up from",
@@ -257,6 +220,10 @@ def test_no_old_name_is_left_in_localization_prose():
     for path in files:
         text = " ".join((ROOT / path).read_text(encoding="utf-8").split())
         problems += [f"{path}: {token}" for token in banned if token in text]
+        # the retired config key may be named only where a sentence says it is rejected
+        for hit in re.finditer("dedupe_plan_file", text):
+            if not text[hit.end() :].lstrip("`").startswith(" is rejected"):
+                problems.append(f"{path}: dedupe_plan_file outside a sentence saying it is rejected")
         if path == "localization/skills/backfill/SKILL.md":
             problems += [
                 f"{path}: missing {token}"

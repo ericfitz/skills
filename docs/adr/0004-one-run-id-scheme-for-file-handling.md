@@ -140,3 +140,42 @@ Calls made by the planning agent under the no-questions rule; not yet confirmed 
 
 Flags that left this plugin beyond the list under "Flags and arguments removed": `--db` became `--run <id>|latest`; `parse --report`
 became `parse --run <id>`; `classify --rules` became `--draft` on standard input.
+
+## Landing 3 addendum (2026-12-06)
+
+Calls made by the planning agent and the controller under the no-questions rule; none is a decision by Eric, and each
+is not yet confirmed by him.
+
+1. One ladder for process-private temp use: remove the file; else a sibling of the file it replaces; else run scratch.
+   A resolver copy is added only where scratch is needed.
+2. `dependencies` gets a resolver copy and `audit` opens one run per call, with each project's export under
+   `work/bump/<n>/`.
+3. `issues` gets no copy: the cache is staged beside itself under a random dot-name.
+4. `session` keeps all its private directories under `${XDG_STATE_HOME:-$HOME/.local/state}/session-plugin/scratch/`,
+   created exclusively, not in a run.
+5. The prose detector matches `--out` as a whole flag.
+6. `environment` gets no copy; `env_check.py` asks git for the top level, and outside a repository reports a
+   `scope: repo` config as not found.
+7. `env_check.py` does not apply the main-checkout fallback for `.local/`. `issues` and `test-ui` readers do not fall
+   back either; the readers and the check should move together (follow-up issue).
+8. Localization scratch is per skill (`work/analyze/`, `work/backfill/`, `work/update-json/`).
+9. Both localization scripts open their own run when not handed `--run`; `--run` takes an id, never `latest`;
+   `--dry-run` opens nothing.
+10. Originals are copied, not moved, and the first copy in a run wins.
+11. Locale-file arguments and `locales_dir` are relative to the git top level and kept inside it.
+12. The i18n config is read only at `<top level>/.claude/i18n.config.json`; there is no walk-up.
+13. `dedupe_plan_file` is rejected by name with the remedy; other unknown config keys stay accepted.
+14. The dedupe script gains `--force`, and the table gains `dedupe-plan.yaml`.
+15. `update-json`'s backup moves to run scratch; its `<file_path>.tmp` rename stays.
+16. The pending tables of `tests/runfiles_structure.py` are deleted, not left empty, and the classes `generated` and
+    `target-cwd` are removed, so no row of either kind can be added.
+
+Departures from the spec's text: the scratch name is per skill, not `work/localization/` (call 8); a table row is added
+for `--format yaml` (call 14); seven plugins carry a copy of the resolver, not six (`dependencies`, call 2); outside a
+repository `env_check.py` reports a repo-scope config as not found instead of reading the cwd (call 6); `CLAUDE.md`
+is not edited.
+
+Changed beyond "Flags and arguments removed": `check-i18n.py` and `find_duplicate_localizations.py` gain `--run`, and
+the latter `--force`; their config and file arguments are relative to the git top level (breaking for an invocation
+from a subdirectory with subdirectory-relative paths); a config carrying `dedupe_plan_file` is rejected; `update-json`
+no longer leaves `<file>.bak` beside a locale file.

@@ -130,3 +130,15 @@ def test_no_plugin_script_declares_the_id_format_or_composes_a_run_path():
             if id_pattern.search(text) or "estack-" in text or runs_segment.search(text):
                 offenders.append(str(path.relative_to(ROOT)))
     assert offenders == []
+
+
+def test_the_copies_are_the_seven_that_need_one():
+    assert set(PLUGINS) == {
+        "discover",
+        "test-integration",
+        "report",
+        "test-api-workflows",
+        "test-api-fuzzing",
+        "dependencies",
+        "localization",
+    }

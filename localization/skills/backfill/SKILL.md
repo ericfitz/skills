@@ -32,7 +32,7 @@ Optional:
 }
 ```
 
-If `format_command` is absent, the format step is skipped. The config is read at `<top level>/.claude/i18n.config.json` and nowhere else. A config that still carries the old plan-file key is rejected with the remedy: the plan is written to the run (see Step 1), so remove the key.
+If `format_command` is absent, the format step is skipped. The config is read at `<top level>/.claude/i18n.config.json` and nowhere else. The config key `dedupe_plan_file` is rejected with the remedy: the plan is written to the run (see Step 1), so remove the key.
 
 ## Usage
 
@@ -55,7 +55,7 @@ Then:
 
 1. Read the plan file at the path the script printed.
 2. If it contains REFER recommendations:
-   1. Back up locale files: copy `<locales_dir>/*.<ext>` into the directory `runfiles.py scratch --run <run_id> --skill localization:backfill` prints.
+   1. Back up locale files: copy `<locales_dir>/*.<ext>` with `cp -n` (first copy wins, so a resumed run keeps the true originals) into the directory `runfiles.py scratch --run <run_id> --skill localization:backfill` prints.
    2. Apply each REFER change to the master locale — replace the literal value with a `{{reference}}` template.
    3. Apply the same reference change to every non-master locale (jq filter).
    4. Run `format_command` from config if present.
