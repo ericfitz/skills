@@ -4,7 +4,7 @@
    "id": "bump",
    "entry_point": "/dependencies:bump",
    "evidence": [
-    "dependencies/scripts/bump.py:33",
+    "dependencies/scripts/bump.py:34",
     "README.md:88"
    ],
    "expect_resolved": true,
@@ -74,7 +74,7 @@
    "id": "depscan",
    "entry_point": "/discover:service",
    "evidence": [
-    "discover/scripts/depscan.py:45",
+    "discover/scripts/depscan.py:44",
     "README.md:88"
    ],
    "expect_resolved": true,
