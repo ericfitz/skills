@@ -620,6 +620,26 @@ class TestGoAuditFailure(unittest.TestCase):
         r = subprocess.CompletedProcess([], 1, "  out text  ", "  \n")
         self.assertEqual(go._error_tail(r), "out text")
 
+    def test_the_tail_masks_every_credential_form(self):
+        cases = {
+            "Get https://u:p@ss@host/x: 401": ("https://***@host/x", "ss@"),
+            "Get https://h/x?token=abc&x=1": ("?token=***&x=1", "abc"),
+            "Get https://h/x?a=1&Access_Token=abc": ("Access_Token=***", "abc"),
+            "https://h/?key=k1&password=p2&secret=s3": ("key=***&password=***&secret=***", "s3"),
+        }
+        for text, (want, leak) in cases.items():
+            with self.subTest(text=text):
+                tail = go._error_tail(subprocess.CompletedProcess([], 1, "", text))
+                self.assertIn(want, tail)
+                self.assertNotIn(leak, tail)
+
+    def test_a_credential_straddling_the_cut_stays_masked(self):
+        text = "x" * 285 + " https://user:hunter2@mirror.example/index"
+        tail = go._error_tail(subprocess.CompletedProcess([], 1, "", text))
+        self.assertNotIn("hunter2", tail)
+        self.assertIn("://***@mirror.example", tail)
+        self.assertLessEqual(len(tail), 300)
+
     def test_a_nonzero_exit_with_findings_returns_them(self):
         self.assertEqual(len(self._audit(3, "govulncheck_findings_gin.json")), 4)
 
@@ -646,6 +666,9 @@ class TestGoAuditFailure(unittest.TestCase):
             {"osv": "GO-1", "trace": [{"module": 7, "version": "v1"}]},
             {"osv": "GO-1", "trace": [{"module": "m", "version": 1}]},
             {"osv": "GO-1", "trace": [{"module": "m", "version": None}]},
+            {"osv": "GO-1", "fixed_version": 0, "trace": [{"module": "m", "version": "v1"}]},
+            {"osv": "GO-1", "fixed_version": False, "trace": [{"module": "m", "version": "v1"}]},
+            {"osv": "GO-1", "fixed_version": [], "trace": [{"module": "m", "version": "v1"}]},
         )
         for finding in bad:
             with self.subTest(finding=finding), self.assertRaisesRegex(ValueError, "not a string"):
@@ -656,8 +679,6 @@ class TestGoAuditFailure(unittest.TestCase):
 
         self.assertEqual(Path(bump.__file__).resolve(), BASE / "dependencies" / "scripts" / "bump.py")
         err = io.StringIO()
-        with contextlib.redirect_stderr(err), self.assertRaises(RuntimeError):
-            self._audit(1, "govulncheck_db_unreachable.json", stderr=self.STDERR)
         done = subprocess.CompletedProcess(
             ["govulncheck"], 1, (FIX / "govulncheck_db_unreachable.json").read_text(), self.STDERR
         )

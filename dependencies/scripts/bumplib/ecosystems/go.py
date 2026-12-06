@@ -166,7 +166,7 @@ def parse_vuln(json_text: str) -> list:
         for name, value in (
             ("module", module),
             ("version", frame.get("version", "")),
-            ("fixed_version", finding.get("fixed_version") or ""),
+            ("fixed_version", "" if finding.get("fixed_version") is None else finding["fixed_version"]),
         ):
             if not isinstance(value, str):
                 raise ValueError(f"govulncheck finding {name} is not a string: {osv_id or '(no id)'}")
@@ -305,7 +305,9 @@ def _error_tail(result) -> str:
     """The last 300 characters of stderr (stdout when stderr is empty), with the
     credential of any URL masked: a database mirror URL may carry one."""
     text = result.stderr.strip() or result.stdout.strip()
-    return re.sub(r"://[^/@\s]+@", "://***@", text)[-300:]
+    text = re.sub(r"://[^/\s]*@", "://***@", text)
+    text = re.sub(r"(?i)([?&](?:token|access_token|key|password|secret)=)[^&\s\"']*", r"\1***", text)
+    return text[-300:]
 
 
 def _run(args):
