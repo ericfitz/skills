@@ -14,7 +14,7 @@ HOOKS = {
     "chaos-plan": ITEST / "skills/chaos-plan/SKILL.md",
     "arazzo": OPENAPI / "skills/arazzo/SKILL.md",
 }
-OPENAPI_TOOLS = ["uv", "rg", "vacuum", "redocly", "spectral"]
+OPENAPI_TOOLS = ["uv", "rg", "vacuum", "redocly", "spectral", "git"]
 SKIPPED = "The run report was skipped: the `report` plugin is not installed."
 
 
@@ -67,7 +67,7 @@ def test_arazzo_hands_the_openapi_spec_and_shortcut_is_untouched():
 
 def test_requirements_are_unchanged():
     itest = json.loads((ITEST / "requirements.json").read_text(encoding="utf-8"))
-    assert [t["name"] for t in itest["tools"]] == ["uv"]
+    assert [t["name"] for t in itest["tools"]] == ["uv", "git"]
     openapi = json.loads((OPENAPI / "requirements.json").read_text(encoding="utf-8"))
     assert [t["name"] for t in openapi["tools"]] == OPENAPI_TOOLS
 

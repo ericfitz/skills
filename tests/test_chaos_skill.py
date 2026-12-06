@@ -609,8 +609,9 @@ def test_skill_is_registered():
 def test_requirements_declare_uv_as_optional():
     doc = json.loads((PLUGIN / "requirements.json").read_text(encoding="utf-8"))
     assert doc["requirements_version"] == "1.0.0" and doc["plugin"] == "test-integration"
-    assert [t["name"] for t in doc["tools"]] == ["uv"]
+    assert [t["name"] for t in doc["tools"]] == ["uv", "git"]
     tool = doc["tools"][0]
+    assert doc["tools"][1]["required"] is False
     assert tool["required"] is False and tool["probe"] == ["uv", "--version"]
     assert "chaos-plan" in tool["why"] and "python3" in tool["why"]
     discover = json.loads((REPO / "discover" / "requirements.json").read_text(encoding="utf-8"))

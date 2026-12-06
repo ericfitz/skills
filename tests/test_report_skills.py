@@ -53,7 +53,8 @@ def test_plugin_is_registered():
 def test_requirements_declare_uv_as_required():
     req = json.loads((REPO / "report" / "requirements.json").read_text())
     assert req["plugin"] == "report"
-    (tool,) = req["tools"]
+    tool, git = req["tools"]
+    assert git["name"] == "git" and git["required"] is False
     assert tool["name"] == "uv" and tool["required"] is True and tool["probe"] == ["uv", "--version"]
     discover = json.loads((REPO / "discover" / "requirements.json").read_text())
     uv = next(t for t in discover["tools"] if t["name"] == "uv")

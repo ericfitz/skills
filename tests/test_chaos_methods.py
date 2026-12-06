@@ -361,4 +361,5 @@ def test_script_names_do_not_shadow_other_plugins():
     for other in REPO.glob("*/scripts"):
         if other == SCRIPTS:
             continue
-        assert not (mine & _top_level_names(other)), other
+        # runfiles.py is deliberately the same generated module in every plugin that uses it (#156)
+        assert not ((mine & _top_level_names(other)) - {"runfiles"}), other

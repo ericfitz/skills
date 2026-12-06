@@ -94,7 +94,9 @@ def skill_files() -> list[str]:
 
 
 def scan_arguments() -> dict[str, list[str]]:
-    found = {p: found_arguments(ROOT / p) for p in plugin_scripts() if p.endswith(".py")}
+    found = {
+        p: found_arguments(ROOT / p) for p in plugin_scripts() if p.endswith(".py") and Path(p).name != RESOLVER_NAME
+    }
     return {p: names for p, names in found.items() if names}
 
 

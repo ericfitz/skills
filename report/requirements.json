@@ -11,6 +11,16 @@
         "macos": "brew install uv",
         "docs": "https://docs.astral.sh/uv/getting-started/installation/"
       }
+    },
+    {
+      "name": "git",
+      "required": false,
+      "why": "runfiles.py asks git for the target's top level and resolves --ref to a commit; without git it uses the current directory and --ref is unavailable",
+      "probe": ["git", "--version"],
+      "install": {
+        "macos": "xcode-select --install",
+        "docs": "https://git-scm.com/downloads"
+      }
     }
   ]
 }
