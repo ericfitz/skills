@@ -461,6 +461,60 @@ class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
                 self.assertIn(needle, text)
         self.assertNotIn("6. Emit the contract", text)
 
+    def test_synthesize_never_writes_another_skills_contract(self):
+        text = collapse_ws(body(skill_path("synthesize")))
+        for needle in (
+            "(exit 0 = valid) before replying.",
+            "handing it the run dir: it saves `<run_dir>/topology.json` and hands the run dir on to"
+            " `discover:stack`, which saves `<run_dir>/stack.json`",
+            "handing each the run dir",
+            "Each saves its envelope as `<run_dir>/<category>.json` and replies with that path and a summary",
+            "never rewrite an envelope from a reply",
+            "still saves its file",
+            "name the missing file and invoke that skill again",
+        ):
+            with self.subTest(needle=needle):
+                assert_phrase_in(self, needle, text)
+        for stale in (
+            "before returning it",
+            "save their contracts to",
+            "save its emitted envelope JSON",
+            "take its envelope",
+            "save it as emitted",
+        ):
+            with self.subTest(stale=stale):
+                assert_phrase_not_in(self, stale, text)
+
+    def test_synthesize_output_location_guards_a_moved_ref(self):
+        text = collapse_ws(body(skill_path("synthesize")))
+        section = text[text.index("## Output location") : text.index("## Procedure")]
+        for needle in (
+            "prints the same run dir while the ref has not moved",
+            "in a `--ref` run the re-run is safe: it reuses the snapshot already there",
+            "use the envelopes' directory as the run dir",
+        ):
+            with self.subTest(needle=needle):
+                assert_phrase_in(self, needle, section)
+        assert_phrase_not_in(self, "which prints the same run dir.", section)
+
+    def test_synthesize_says_how_to_write_the_file(self):
+        text = body(skill_path("synthesize"))
+        assert_phrase_in(
+            self,
+            "Write it to `<run_dir>/synthesis.json` with the file-writing tool, as exact JSON, and validate the saved file",
+            text,
+        )
+
+    def test_architecture_contract_row_covers_producers_that_always_have_a_run_dir(self):
+        arch = (REPO / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
+        row = next(line for line in arch.splitlines() if line.startswith("| **Contract** |"))
+        for needle in (
+            "A producer that always has a run dir (`synthesize` and the six discovery skills) always saves",
+            "any other producer does so when handed a run dir",
+        ):
+            with self.subTest(needle=needle):
+                assert_phrase_in(self, needle, row)
+
     def test_discover_consumers_read_the_saved_file(self):
         expected = {
             "resilience": ["take the `synthesis.json` path it reports"],

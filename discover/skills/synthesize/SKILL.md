@@ -15,7 +15,7 @@ or run against the target.
 
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/synthesis.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/synthesis.example.json`
-Validate the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis <file.json>` (exit 0 = valid) before returning it.
+Validate the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis <file.json>` (exit 0 = valid) before replying.
 Definitions: `${CLAUDE_PLUGIN_ROOT}/references/definitions.md`
 Merge script: `${CLAUDE_PLUGIN_ROOT}/scripts/depgraph.py`
 Health script: `${CLAUDE_PLUGIN_ROOT}/scripts/health.py`
@@ -29,18 +29,21 @@ When the invoking skill asks for this contract's schema, also reply with the abs
 Standalone invocation: if you were not handed the six discovery envelopes,
 run `depscan.py` once first (it prints the run dir; the scan gives
 `scan_root`), then invoke `discover:topology` (which invokes `discover:stack`)
-on `scan_root` — with `--ref` that is the snapshot, not the live tree — and
-save their contracts to `<run_dir>/stack.json` and `<run_dir>/topology.json`,
-then write the shared id list the six skills read:
+on `scan_root` — with `--ref` that is the snapshot, not the live tree —
+handing it the run dir: it saves `<run_dir>/topology.json` and hands the run dir
+on to `discover:stack`, which saves `<run_dir>/stack.json`. Never write either
+file yourself. Then write the shared id list the six skills read:
 
     uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/idmap.py <run_dir>/topology.json --write
 
-then invoke the six discovery skills **by name** — `/discover:service`,
+Then invoke the six discovery skills **by name** — `/discover:service`,
 `/discover:package`, `/discover:config`,
 `/discover:security`, `/discover:platform`,
-`/discover:network` — in any order. Never run the inventory
-script by path, and never reach into a discovery skill's internals; invoke
-each skill by name and take its envelope.
+`/discover:network` — handing each the run dir, in any order. Each saves its
+envelope as `<run_dir>/<category>.json` and replies with that path and a
+summary: use the saved file as it is, and never rewrite an envelope from a
+reply. Never run the inventory script by path, and never reach into a discovery
+skill's internals.
 
 ## Output location
 
@@ -48,16 +51,22 @@ Save the contract as `<run_dir>/synthesis.json`, in the run dir the shared scan
 printed (the directory the six envelopes are saved in), and reply with that path
 and the summary, never the contract text. This skill always has a run dir: if
 you were handed the envelopes without it, run `depscan.py` with `--write` again
-on the same path and `--ref`, which prints the same run dir. A second run
-replaces the file. Never write into the target repo.
+on the same path and `--ref`. It prints the same run dir while the ref has not
+moved (the run dir is keyed on the commit), and in a `--ref` run the re-run is
+safe: it reuses the snapshot already there. If it prints another directory than
+the one the envelopes are in, the ref moved between the two scans: use the
+envelopes' directory as the run dir. A second run replaces the file. Never
+write into the target repo.
 
 ## Procedure
 
 1. Gather the six envelopes. For each discovery skill whose output you were
-   not already handed, invoke it by name, passing the same `--ref` to each,
-   and save its emitted envelope JSON to `<run_dir>/<category>.json` in the
-   run dir the shared scan printed. A skill that reports `status: "failed"` for its category still
-   produces a file — save it as emitted, do not skip it or retry the scan.
+   not already handed, invoke it by name, handing it the run dir and passing
+   the same `--ref` to each; it saves `<run_dir>/<category>.json` and replies
+   with the path. A skill that reports `status: "failed"` for its category
+   still saves its file: use it as saved, do not skip it or retry the scan. If a
+   skill has replied and its file is absent, name the missing file and invoke
+   that skill again: never write an envelope from a reply.
 
 2. Run `depgraph.py` over the saved envelope files, passing the topology
    contract so the system's own components become graph nodes:
@@ -179,7 +188,8 @@ replaces the file. Never write into the target repo.
    level. Per-category assumptions live at
    `inventory.categories.<cat>.assumptions` (most of them do); they stay
    there, unchanged and not copied up, and `dependency-report` reads both locations.
-   Save it as `<run_dir>/synthesis.json` and validate the saved file
+   Write it to `<run_dir>/synthesis.json` with the file-writing tool, as exact
+   JSON, and validate the saved file
    (`validate.py synthesis <run_dir>/synthesis.json`, exit 0 = valid); fix what
    it names and save again until it passes. Then reply with the path and a
    short prose summary: service and component

@@ -13,7 +13,7 @@ determines whether you can build on the edge and expect it to keep working.
 
 | Coupling | Mechanism | Stability |
 |---|---|---|
-| **Contract** | A versioned JSON schema under `<plugin>/references/contracts/`. The producing skill emits exactly one conforming JSON object: handed a run dir it saves the object as a file there and replies with the path and a summary (small contracts may also be returned inline); the consumer is handed the contract or its path, or invokes the producer itself when running standalone. | **Supported interface.** Build on these. |
+| **Contract** | A versioned JSON schema under `<plugin>/references/contracts/`. The producing skill emits exactly one conforming JSON object. A producer that always has a run dir (`synthesize` and the six discovery skills) always saves the object as a file there and replies with the path and a summary; any other producer does so when handed a run dir, and otherwise returns the contract in its reply (small contracts may also be returned inline). The consumer is handed the contract or its path, or invokes the producer itself when running standalone. | **Supported interface.** Build on these. |
 | **Artifact** | A file on disk that one skill writes and another reads from a well-known path — `docs/journeys.md`, `results_dir/latest.db`. | Stable path, but the format is owned by the writer. |
 | **Local config** | `.local/<plugin>/config.yaml` and the shared `.local/repos.json` / `.local/gh-projects.json`. Provisioned out of band or by an `init` skill; consumer skills read, never write. | Per-repo and machine-local; never committed except where noted. |
 

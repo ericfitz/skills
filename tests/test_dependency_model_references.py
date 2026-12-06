@@ -239,6 +239,24 @@ class TestRunningDiscovery(unittest.TestCase):
         self.assertIn("`failed`", text)
         self.assertNotIn("no conflict resolution is needed", text)
 
+    def test_run_dir_list_names_every_saved_contract_and_who_saves_it(self):
+        raw = (REFERENCES / "running-discovery.md").read_text(encoding="utf-8")
+        text = " ".join(raw.split())
+        section = text[text.index("`<run_dir>` itself holds only") : text.index("## Filtering findings by path class")]
+        for needle in (
+            "`<category>.json`",
+            "each saved by its own skill",
+            "`synthesis.json`",
+            "`exposure.json`",
+            "`resilience.json`",
+            "`stack.json`",
+            "`exposure.resolution.json`",
+            "`refused.json`",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, section)
+        self.assertNotIn("and save its contract to", text)
+
     def test_documents_the_python3_fallback(self):
         text = (REFERENCES / "running-discovery.md").read_text(encoding="utf-8")
         self.assertIn("python3", text)
