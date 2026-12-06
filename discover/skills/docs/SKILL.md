@@ -42,8 +42,13 @@ documents, PRDs, or specifications live outside the repository, and accept "none
 
 ## Output location
 
-Save the contract to `<run_dir>/docs.json` and reply with the run id, that path and the
-summary, not the JSON. Never write into the target repo.
+`merge` writes the run's `docs.json` and prints its path; reply with the run id, that path
+and the summary, not the JSON. Never write into the target repo. A run holds one
+`docs.json`: a second `merge` in the same run is refused (`--force` replaces it in a fix
+loop), so a second pass needs a new run. In the no-subagent fallback, claim the draft with
+`runfiles.py draft [path] --run <run_id> docs.json`, which prints its path; write the
+contract there with `run_id` set to the run's id, then seal it with
+`runfiles.py seal [path] --run <run_id> docs.json`, which prints the sealed path.
 
 ## Procedure
 
@@ -66,9 +71,8 @@ summary, not the JSON. Never write into the target repo.
 
        python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py scratch [path] --run <run_id> --skill discover:docs
 
-   Call the directory it prints `<work_dir>`. `plan` refuses a work dir that already holds a
-   plan, so on a second pass in the same run make a fresh subdirectory of it with `mkdir`
-   and use that as `<work_dir>`. Write the ranked candidate list to
+   Call the directory it prints `<work_dir>`. `plan` refuses a run whose work dir already
+   holds a plan, so a second pass needs a new run. Write the ranked candidate list to
    `<work_dir>/ranked.json`: an object with three keys, `sources_available` and
    `unavailable_sources` (the arrays from steps 1 and 2) and `documents`, the candidates
    best first. Each document has `locator`, `doc_type`, `title`, and `last_modified`
@@ -77,8 +81,7 @@ summary, not the JSON. Never write into the target repo.
 
 6. **Plan the batches.**
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/docs_fanout.py plan \
-         --ranked <work_dir>/ranked.json --work-dir <work_dir> [--budget N]
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/docs_fanout.py plan --run <run_id> [--budget N]
 
    Pass `--budget` only when the user gave one. The script assigns corpus ids, cuts the
    top `N` documents into batches of 10, writes `plan.json` and one `batch-<id>.json`
@@ -103,17 +106,16 @@ summary, not the JSON. Never write into the target repo.
 
 8. **Merge.**
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/docs_fanout.py merge \
-         --work-dir <work_dir> --out <run_dir>/docs.json --root <scan_root>
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/docs_fanout.py merge --run <run_id>
 
-   `<scan_root>` is the target repo root; the script refuses an `--out` inside it. It builds the
-   contract and prints a one-line JSON summary (`found`, `read`, `deferred`,
+   It reads `plan.json` and the extracts in `<work_dir>`, writes the run's `docs.json`, and
+   prints a one-line JSON summary (`out`, `found`, `read`, `deferred`,
    `below_budget`, `failed_batches`, `failed_documents`, `requirements`,
    `journey_evidence`, `glossary`, `coverage_confidence`). A batch whose extract is
    missing or invalid is reported there and its documents land in `deferred[]`; it is a
    gap, not a stop. Same `python3` fallback as step 6. Exit 2 means the merge could not
-   run (for example `--out` inside `--root`, or a missing or invalid `plan.json`): stop
-   and report the error it printed.
+   run (for example a missing or invalid `plan.json`, or a `docs.json` already in the run):
+   stop and report the error it printed.
 
 9. **Reply** with the contract path and a short prose summary from the merge summary:
    how many documents you read out of how many you found, which batches failed, and

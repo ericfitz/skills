@@ -96,3 +96,68 @@ def test_an_envelope_of_another_run_is_rejected(tmp_path):
     assert done.returncode == 2, done.stderr
     message = json.loads(done.stderr)["error"]
     assert mine["run_id"] in message and theirs["run_id"] in message
+
+
+def _stage_profile(repo, cwd, run_id):
+    """Stack, topology, docs, personas, journeys and access-matrix, each drafted from its recorded contract."""
+    for key, name in (("stack.json", "stack"), ("topology.json", "topology"), ("docs.json", "docs")):
+        draft_as(repo, cwd, run_id, key, example(name))
+        seal(repo, cwd, run_id, key)
+    for stem in ("personas", "journeys", "access-matrix"):
+        draft_as(repo, cwd, run_id, f"{stem}.json", example(stem))
+        done = script("discover", "validate.py", stem, "--run", run_id, cwd=cwd)
+        assert done.returncode == 0, done.stderr
+        yield stem, done
+
+
+def test_stage_profile(tmp_path):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    before = listing(repo)
+    run = open_run(repo, cwd)
+    run_id, directory = run["run_id"], Path(run["directory"])
+    for stem, done in _stage_profile(repo, cwd, run_id):
+        assert done.stdout.strip() == f"{directory}/{stem}.{run_id}.json"
+    names = sorted(p.name for p in directory.iterdir())
+    for stem in ("stack", "topology", "docs", "personas", "journeys", "access-matrix"):
+        assert f"{stem}.{run_id}.json" in names, stem
+    assert not [n for n in names if ".draft." in n]
+    assert listing(cwd) == []
+    assert listing(repo) == before
+
+
+def test_stage_docs_fanout_writes_the_runs_docs(tmp_path):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    before = listing(repo)
+    run = open_run(repo, cwd)
+    run_id, directory = run["run_id"], Path(run["directory"])
+    work = script("discover", "runfiles.py", "scratch", repo, "--run", run_id, "--skill", "discover:docs", cwd=cwd)
+    assert work.returncode == 0, work.stderr
+    ranked = {"sources_available": [], "unavailable_sources": [], "documents": []}
+    (Path(work.stdout.strip()) / "ranked.json").write_text(json.dumps(ranked))
+    planned = script("discover", "docs_fanout.py", "plan", "--run", run_id, cwd=cwd)
+    assert planned.returncode == 0, planned.stderr
+    merged = script("discover", "docs_fanout.py", "merge", "--run", run_id, cwd=cwd)
+    assert merged.returncode == 0, merged.stderr
+    assert json.loads(merged.stdout)["out"] == f"{directory}/docs.{run_id}.json"
+    assert json.loads((directory / f"docs.{run_id}.json").read_text())["run_id"] == run_id
+    again = script("discover", "docs_fanout.py", "merge", "--run", run_id, cwd=cwd)
+    assert again.returncode == 2 and run_id in json.loads(again.stderr)["error"]
+    assert listing(cwd) == []
+    assert listing(repo) == before
+
+
+def test_a_companion_of_another_run_is_rejected_in_the_chain(tmp_path):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    mine, theirs = open_run(repo, cwd), open_run(repo, cwd)
+    list(_stage_profile(repo, cwd, theirs["run_id"]))
+    for stem in ("personas", "journeys"):
+        draft_as(repo, cwd, mine["run_id"], f"{stem}.json", example(stem))
+        done = script("discover", "validate.py", stem, "--run", mine["run_id"], cwd=cwd)
+        assert done.returncode == 0, done.stderr
+    planted = Path(mine["directory"]) / f"personas.{mine['run_id']}.json"
+    shutil.copyfile(Path(theirs["directory"]) / f"personas.{theirs['run_id']}.json", planted)
+    draft_as(repo, cwd, mine["run_id"], "access-matrix.json", example("access-matrix"))
+    done = script("discover", "validate.py", "access-matrix", "--run", mine["run_id"], cwd=cwd)
+    assert done.returncode == 2, done.stderr
+    message = json.loads(done.stderr)["error"]
+    assert mine["run_id"] in message and theirs["run_id"] in message

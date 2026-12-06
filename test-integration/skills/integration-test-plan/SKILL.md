@@ -96,9 +96,9 @@ file's path and a short summary (the journeys subagent saves two files), never t
 text: the contracts are too large to pass through a conversation. The reply also carries the
 schema path each discover skill reported, and the main session keeps it for the Run report
 step. Phase 5 reads the saved `personas.json` and `journeys.json`, and Phase 6 reads the
-saved `topology.json` (the path `runfiles.py path [path] --run <run_id> topology.json`
-prints), `conventions.json`, `critique.json` and `state.json`, from the run dir with the
-file tools, in the main session. If `personas.json` or `journeys.json` is
+saved `topology.json`, `conventions.json`, `critique.json` and `state.json`, each from the
+path `runfiles.py path [path] --run <run_id> topology.json` prints (likewise for the
+others), with the file tools, in the main session. If `personas.json` or `journeys.json` is
 absent, name the missing file and re-run the journeys discovery, with `--run <run_id>`,
 before going on: never rebuild a contract from a subagent's summary.
 
@@ -265,9 +265,11 @@ Work through these nine steps in order, presenting each and checking before movi
    handing it `--run <run_id>` and these files, each with its producer's schema path:
    `stack.json` and `topology.json` (the paths `runfiles.py path [path] --run <run_id>
    stack.json` and `runfiles.py path [path] --run <run_id> topology.json` print),
-   `<run_dir>/docs.json`, `<run_dir>/personas.json` and `<run_dir>/journeys.json`, each
-   with the schema path its discover skill reported in Phases 1 to 3 (a file whose schema
-   path was not reported is handed without one); `<run_dir>/scenarios.json` with
+   `docs.json`, `personas.json` and `journeys.json` (the paths
+   `runfiles.py path [path] --run <run_id> docs.json` prints, and likewise for the other
+   two), each with the schema path its discover skill reported in Phases 1 to 3 (a
+   file whose schema path was not reported is handed without one);
+   `<run_dir>/scenarios.json` with
    `${CLAUDE_PLUGIN_ROOT}/references/contracts/scenario.schema.json`; and the target
    repository's `docs/journeys.md` with the journeys schema path when held. If `stack.json`,
    `docs.json` or `topology.json` is absent, name the missing file and re-run its phase

@@ -27,7 +27,9 @@ the same. `<run_dir>` below is that `directory`; read the target at `scan_root`.
 
 ## Input
 
-You are normally handed a `discover:stack` contract and a `discover:docs` contract.
+You are normally handed a `discover:stack` contract and a `discover:docs` contract; read
+each from the path `runfiles.py path [path] --run <run_id> stack.json` prints (likewise
+for `docs.json`).
 The `docs` contract names actors in `requirements[].actors` and
 `journey_evidence[].actor`, and its `glossary[]` holds the project's vocabulary.
 
@@ -36,8 +38,12 @@ The `docs` contract names actors in `requirements[].actors` and
 
 ## Output location
 
-Save the contract as `<run_dir>/personas.json` and reply with the run id, the path and the
-summary. Never write into the target repo. A second run replaces the file.
+Claim the draft with `runfiles.py draft [path] --run <run_id> personas.json`, which prints
+its path, and write the contract there with `run_id` set to the run's id. Then run
+`validate.py personas --run <run_id>`: it seals a valid draft as `personas.<run_id>.json` in the
+run dir and prints that path, and leaves an invalid one a draft. Reply with the run id, the
+sealed path and the summary, not the JSON. Never write into the target repo. A run holds
+one `personas.json`; a second run needs a new run.
 
 ## Procedure
 
@@ -56,13 +62,13 @@ summary. Never write into the target repo. A second run replaces the file.
    direct evidence stays in `personas[]` with an `assumptions[]` entry naming it (list its
    id in `assumptions[].persona_ids`).
    Record every source you used in `sources_read`.
-6. Save the contract and validate it:
+6. Draft the contract as Output location says and validate it:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py personas <file.json>
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py personas --run <run_id>
 
-   Exit 0 means valid; use `python3` in place of `uv run --script` when `uv` is
-   unavailable. Fix and re-run until it exits 0. Then reply with the summary: counts by
-   kind, and the personas you are least sure of.
+   Exit 0 means valid and sealed; use `python3` in place of `uv run --script` when `uv` is
+   unavailable. Fix the draft and re-run until it exits 0. Then reply with the summary:
+   counts by kind, and the personas you are least sure of.
 
 ## Rules
 

@@ -551,3 +551,106 @@ def test_cli_personas_file_runs_persona_rules(tmp_path, P, contract):
     errs = errors(r)
     assert errs and all(e.startswith("--personas: ") for e in errs)
     assert any("evidence" in e for e in errs) and any("duplicate" in e.lower() for e in errs)
+
+
+# CLI, --run: the companions come from the run
+
+
+sys.path.insert(0, str(REPO / "tests"))
+
+import runfiles
+from runfiles_fixtures import foreign, install, new_run
+
+
+def run_validate(run_, contract, *flags):
+    return run(contract, "--run", run_.run_id, *flags)
+
+
+def draft(run_, key, doc):
+    path = runfiles.claim_draft(run_, key)
+    path.write_text(json.dumps({**doc, "run_id": run_.run_id}))
+    return path
+
+
+def sealed_run(tmp_path, *stems):
+    """A run holding the sealed examples of ``stems``."""
+    target = tmp_path / "repo"
+    target.mkdir(exist_ok=True)
+    run_ = new_run(target, skill="discover:access-matrix")
+    for stem in stems:
+        install(run_, f"{stem}.json", ex(stem))
+    return run_
+
+
+def test_access_matrix_reads_its_companions_from_the_run(tmp_path, M):
+    run_ = sealed_run(tmp_path, "personas", "journeys")
+    draft(run_, "access-matrix.json", M)
+    r = run_validate(run_, "access-matrix")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == str(runfiles.sealed_path(run_, "access-matrix.json"))
+    assert run_validate(run_, "access-matrix").returncode == 0  # re-validated in place
+    runfiles.sealed_path(run_, "journeys.json").unlink()
+    message = usage_error(run_validate(run_, "access-matrix"))
+    assert "journeys.json" in message and run_.run_id in message
+
+
+def test_access_matrix_needs_a_sealed_companion_not_a_draft(tmp_path, M):
+    run_ = sealed_run(tmp_path, "personas")
+    draft(run_, "access-matrix.json", M)
+    draft(run_, "journeys.json", load("journeys"))
+    assert "journeys.json" in usage_error(run_validate(run_, "access-matrix"))
+    assert runfiles.draft_path(run_, "access-matrix.json").is_file()  # nothing was sealed
+
+
+def test_a_companion_of_another_run_is_rejected(tmp_path, M):
+    mine = sealed_run(tmp_path, "personas", "journeys")
+    theirs = sealed_run(tmp_path, "personas")
+    foreign(mine, theirs, "personas.json")
+    draft(mine, "access-matrix.json", M)
+    message = usage_error(run_validate(mine, "access-matrix"))
+    assert mine.run_id in message and theirs.run_id in message
+    assert not runfiles.sealed_path(mine, "access-matrix.json").exists()
+
+
+def test_journeys_reads_the_runs_sealed_personas(tmp_path, J):
+    run_ = sealed_run(tmp_path, "personas")
+    draft(run_, "journeys.json", J)
+    r = run_validate(run_, "journeys")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == str(runfiles.sealed_path(run_, "journeys.json"))
+
+
+def test_journeys_without_sealed_personas_cannot_resolve_persona_ids(tmp_path, J):
+    run_ = sealed_run(tmp_path)
+    draft(run_, "journeys.json", J)
+    r = run_validate(run_, "journeys")
+    assert r.returncode == 1
+    assert any("seal personas.json in the run" in e for e in errors(r))
+    assert not runfiles.sealed_path(run_, "journeys.json").exists()
+
+
+def test_journeys_with_unknown_persona_and_a_bad_sealed_personas_are_named(tmp_path, J, P):
+    run_ = sealed_run(tmp_path, "personas")
+    J["candidates"][0]["persona_id"] = "P9"
+    draft(run_, "journeys.json", J)
+    assert any("'P9'" in e for e in errors(run_validate(run_, "journeys")))
+    broken = sealed_run(tmp_path, "personas")
+    P["personas"].append(dict(P["personas"][0]))
+    install(broken, "personas.json", P)
+    draft(broken, "journeys.json", load("journeys"))
+    errs = errors(run_validate(broken, "journeys"))
+    assert errs and any(e.startswith("personas.json: ") and "duplicate" in e.lower() for e in errs)
+
+
+def test_journeys_that_embed_personas_ignore_the_runs_file(tmp_path, J, P):
+    run_ = sealed_run(tmp_path)
+    draft(run_, "journeys.json", {**J, "personas": P})
+    assert run_validate(run_, "journeys").returncode == 0
+
+
+@pytest.mark.parametrize("flag", ["--personas", "--journeys"])
+@pytest.mark.parametrize("contract", ["journeys", "access-matrix"])
+def test_the_companion_flags_belong_to_the_path_form(tmp_path, contract, flag):
+    run_ = sealed_run(tmp_path, "personas", "journeys")
+    message = usage_error(run_validate(run_, contract, flag, ex("personas")))
+    assert "path form" in message and flag in message

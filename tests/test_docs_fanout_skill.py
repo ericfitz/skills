@@ -20,16 +20,15 @@ def test_skill_names_the_fanout_cli_and_dispatch():
     for needle in (
         "--budget",
         "150",
-        "docs_fanout.py plan",
-        "docs_fanout.py merge",
-        "--root",
+        "docs_fanout.py plan --run <run_id>",
+        "docs_fanout.py merge --run <run_id>",
         "${CLAUDE_PLUGIN_ROOT}/references/docs-batch-reader.md",
         "general-purpose",
         "**No-subagent fallback:**",
         "no Task tool",
         "25-document",
         "runfiles.py scratch [path] --run <run_id> --skill discover:docs",
-        "<run_dir>/docs.json",
+        "runfiles.py draft [path] --run <run_id> docs.json",
         "Never build a retrieval mechanism",
         "Never read source code",
     ):
@@ -187,4 +186,6 @@ def test_populated_extract_built_from_the_reference_passes_check_extract():
 def test_skill_handles_bad_reader_replies_and_exit_two():
     assert "not the one-line form" in SKILL
     assert "exit 2" in SKILL.lower()
-    assert "`<scan_root>` is the target repo root" in " ".join(SKILL.split())
+    flat = " ".join(SKILL.split())
+    for gone in ("--root", "--out", "--work-dir", "--ranked", "<scan_root>"):
+        assert gone not in flat, gone

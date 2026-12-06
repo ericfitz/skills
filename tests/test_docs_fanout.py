@@ -11,7 +11,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "discover" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(ROOT / "tests"))
 
+import runfiles
+from runfiles_fixtures import new_run
 from validate import validate
 
 SCRIPT = SCRIPTS / "docs_fanout.py"
@@ -33,13 +36,40 @@ def ranked(n):
     }
 
 
-def make_plan(tmp_path, n=20, *flags, ranked_doc=None):
-    rj = tmp_path / "ranked.json"
-    rj.write_text(json.dumps(ranked_doc if ranked_doc is not None else ranked(n)))
-    work = tmp_path / "work"
-    work.mkdir(exist_ok=True)
-    r = run("plan", "--ranked", rj, "--work-dir", work, *flags)
-    return r, work
+WORK_RUNS: dict[Path, runfiles.Run] = {}
+
+
+def open_docs_run(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir(exist_ok=True)
+    return new_run(repo, skill="discover:docs")
+
+
+def work_of(run_):
+    work = runfiles.scratch(run_, "docs")
+    WORK_RUNS[work] = run_
+    return work
+
+
+def run_id_of(work):
+    return WORK_RUNS[work].run_id
+
+
+def docs_path(work):
+    """Where the run's docs.json lands once sealed."""
+    return runfiles.sealed_path(WORK_RUNS[work], "docs.json")
+
+
+def produced(work):
+    """What plan wrote into the scratch directory (the ranked.json the agent wrote is not plan's)."""
+    return sorted(p.name for p in work.iterdir() if p.name != "ranked.json")
+
+
+def make_plan(tmp_path, n=20, *flags, ranked_doc=None, run_=None):
+    run_ = run_ or open_docs_run(tmp_path)
+    work = work_of(run_)
+    (work / "ranked.json").write_text(json.dumps(ranked_doc if ranked_doc is not None else ranked(n)))
+    return run("plan", "--run", run_.run_id, *flags), work
 
 
 def load_plan(work):
@@ -79,12 +109,8 @@ def write_extract(work, plan, idx, **overrides):
     return ex
 
 
-def merge(tmp_path, work, out=None, root=None):
-    out = out or tmp_path / "out" / "docs.json"
-    out.parent.mkdir(exist_ok=True)
-    root = root or tmp_path / "repo"
-    root.mkdir(exist_ok=True)
-    return run("merge", "--work-dir", work, "--out", out, "--root", root), out
+def merge(tmp_path, work, *flags):
+    return run("merge", "--run", run_id_of(work), *flags), docs_path(work)
 
 
 @pytest.fixture
@@ -142,25 +168,30 @@ def test_plan_defaults_manifests_and_absolute_paths(tmp_path):
 def test_plan_ids_differ(tmp_path):
     _, w1 = make_plan(tmp_path, 2)
     p1 = load_plan(w1)["plan_id"]
-    w1.rename(tmp_path / "w1")
     _, w2 = make_plan(tmp_path, 2)
     assert load_plan(w2)["plan_id"] != p1
 
 
-def test_plan_work_dir_missing(tmp_path):
-    rj = tmp_path / "ranked.json"
-    rj.write_text(json.dumps(ranked(2)))
-    assert "nope" in err(run("plan", "--ranked", rj, "--work-dir", tmp_path / "nope"))
+def test_plan_without_ranked_names_the_file(tmp_path):
+    work = work_of(open_docs_run(tmp_path))
+    assert "ranked.json" in err(run("plan", "--run", run_id_of(work)))
+    assert produced(work) == []
+
+
+def test_plan_and_merge_need_a_real_run(tmp_path):
+    open_docs_run(tmp_path)
+    assert "nope" in err(run("plan", "--run", "nope"))
+    assert "20261206T141503Z-aaaaaa" in err(run("merge", "--run", "20261206T141503Z-aaaaaa"))
 
 
 @pytest.mark.parametrize("leftover", ["plan.json", "batch-B01.json", "extract-B01.json"])
 def test_plan_refuses_leftovers(tmp_path, leftover):
-    work = tmp_path / "work"
-    work.mkdir()
+    run_ = open_docs_run(tmp_path)
+    work = work_of(run_)
     (work / leftover).write_text("{}")
-    r, _ = make_plan(tmp_path, 2)
-    assert leftover in err(r)
-    assert sorted(p.name for p in work.iterdir()) == [leftover]
+    r, _ = make_plan(tmp_path, 2, run_=run_)
+    assert leftover in err(r) and "start a new run" in err(r)
+    assert produced(work) == [leftover]
 
 
 def test_plan_duplicate_locator(tmp_path):
@@ -168,7 +199,7 @@ def test_plan_duplicate_locator(tmp_path):
     doc["documents"][2]["locator"] = doc["documents"][0]["locator"]
     r, work = make_plan(tmp_path, 0, ranked_doc=doc)
     assert "docs/d1.md" in err(r)
-    assert list(work.iterdir()) == []
+    assert produced(work) == []
 
 
 def mutate(**doc_overrides):
@@ -190,7 +221,7 @@ def mutate(**doc_overrides):
 def test_plan_rejects_bad_entries(tmp_path, bad):
     r, work = make_plan(tmp_path, 0, ranked_doc=bad)
     assert err(r)
-    assert list(work.iterdir()) == []
+    assert produced(work) == []
 
 
 @pytest.mark.parametrize("key", ["locator", "doc_type", "title", "last_modified"])
@@ -213,20 +244,18 @@ def test_plan_rejects_missing_top_key(tmp_path, key):
 def test_plan_rejects_bad_numbers(tmp_path, flags):
     r, work = make_plan(tmp_path, 2, *flags)
     assert err(r)
-    assert list(work.iterdir()) == []
+    assert produced(work) == []
 
 
 def test_plan_rejects_non_json_and_non_list(tmp_path):
-    work = tmp_path / "work"
-    work.mkdir()
-    rj = tmp_path / "ranked.json"
-    rj.write_text("not json")
-    assert err(run("plan", "--ranked", rj, "--work-dir", work))
+    work = work_of(open_docs_run(tmp_path))
+    (work / "ranked.json").write_text("not json")
+    assert err(run("plan", "--run", run_id_of(work)))
     d = ranked(2)
     d["documents"] = {"a": 1}
-    r, _ = make_plan(tmp_path, 0, ranked_doc=d)
+    r, work = make_plan(tmp_path, 0, ranked_doc=d)
     assert "documents" in err(r)
-    assert list(work.iterdir()) == []
+    assert produced(work) == []
 
 
 # ---- merge: happy path and dedupe ----
@@ -507,25 +536,10 @@ def test_below_budget_is_partial(tmp_path):
 # ---- merge refusals and determinism ----
 
 
-def test_out_inside_root_refused(two_batches):
-    tmp_path, work, plan = two_batches
-    write_extract(work, plan, 0)
-    write_extract(work, plan, 1)
-    root = tmp_path / "repo"
-    root.mkdir()
-    r = run("merge", "--work-dir", work, "--out", root / "sub" / "docs.json", "--root", root)
-    assert "root" in err(r)
-    assert not (root / "sub").exists()
-
-
-def test_no_plan_preserves_existing_out(tmp_path):
-    work = tmp_path / "work"
-    work.mkdir()
-    out = tmp_path / "docs.json"
-    out.write_text("precious")
-    (tmp_path / "repo").mkdir()
-    assert run("merge", "--work-dir", work, "--out", out, "--root", tmp_path / "repo").returncode == 2
-    assert out.read_text() == "precious"
+def test_no_plan_writes_nothing(tmp_path):
+    work = work_of(open_docs_run(tmp_path))
+    assert "plan.json" in err(run("merge", "--run", run_id_of(work)))
+    assert not docs_path(work).exists()
 
 
 def test_invalid_plan_sources_write_nothing(tmp_path):
@@ -534,26 +548,62 @@ def test_invalid_plan_sources_write_nothing(tmp_path):
     plan["sources_available"] = [{"kind": "bogus"}]
     (work / "plan.json").write_text(json.dumps(plan))
     write_extract(work, plan, 0)
-    out = tmp_path / "docs.json"
-    out.write_text("precious")
-    (tmp_path / "repo").mkdir()
-    r = run("merge", "--work-dir", work, "--out", out, "--root", tmp_path / "repo")
+    r, out = merge(tmp_path, work)
     assert err(r).startswith("plan.json is invalid: ")
-    assert out.read_text() == "precious"
+    assert not out.exists()
 
 
-def test_merge_missing_root(two_batches):
-    tmp_path, work, _ = two_batches
-    assert err(run("merge", "--work-dir", work, "--out", tmp_path / "o.json"))
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ("plan", "--ranked", "r.json"),
+        ("plan", "--work-dir", "w"),
+        ("plan", "--out", "o.json"),
+        ("plan", "--root", "r"),
+        ("merge", "--work-dir", "w"),
+        ("merge", "--out", "o.json"),
+        ("merge", "--root", "r"),
+        ("merge", "--ranked", "r.json"),
+    ],
+)
+def test_plan_and_merge_take_only_the_run(two_batches, flags):
+    _, work, _ = two_batches
+    r = run(flags[0], "--run", run_id_of(work), *flags[1:])
+    assert err(r)
+    assert not docs_path(work).exists()
 
 
-def test_merge_deterministic(two_batches):
+@pytest.mark.parametrize("verb", ["plan", "merge"])
+def test_run_is_required(verb):
+    assert err(run(verb))
+
+
+def test_merge_writes_the_runs_docs_contract(two_batches):
     tmp_path, work, plan = two_batches
     write_extract(work, plan, 0)
     write_extract(work, plan, 1)
-    _, out = merge(tmp_path, work)
+    r, out = merge(tmp_path, work)
+    assert r.returncode == 0, r.stderr
+    run_id = run_id_of(work)
+    assert out.name == f"docs.{run_id}.json" and out.parent == work.parent.parent
+    assert json.loads(r.stdout)["out"] == str(out)
+    doc = json.loads(out.read_text())
+    assert doc["run_id"] == run_id
+    assert validate(doc, SCHEMA) == []
+
+
+def test_a_rerun_in_one_run_is_byte_identical_and_needs_force(two_batches):
+    tmp_path, work, plan = two_batches
+    write_extract(work, plan, 0)
+    write_extract(work, plan, 1)
+    r, out = merge(tmp_path, work)
+    assert r.returncode == 0, r.stderr
     first = out.read_bytes()
-    merge(tmp_path, work)
+    again, _ = merge(tmp_path, work)
+    assert "docs." in err(again) and "start a new run" in err(again)
+    assert out.read_bytes() == first
+    forced, _ = merge(tmp_path, work, "--force")
+    assert forced.returncode == 0, forced.stderr
     assert out.read_bytes() == first
 
 
@@ -577,23 +627,9 @@ def test_merge_deterministic(two_batches):
 def test_merge_rejects_malformed_plan(two_batches, mangle):
     tmp_path, work, plan = two_batches
     (work / "plan.json").write_text(json.dumps(mangle(plan)))
-    root = tmp_path / "repo"
-    root.mkdir()
-    out = tmp_path / "docs.json"
-    r = run("merge", "--work-dir", work, "--out", out, "--root", root)
+    r, out = merge(tmp_path, work)
     assert err(r).startswith("plan.json is invalid: ")
     assert not out.exists()
-
-
-def test_merge_out_is_directory(two_batches):
-    tmp_path, work, plan = two_batches
-    write_extract(work, plan, 0)
-    write_extract(work, plan, 1)
-    out = tmp_path / "adir"
-    out.mkdir()
-    root = tmp_path / "repo"
-    root.mkdir()
-    assert err(run("merge", "--work-dir", work, "--out", out, "--root", root)).startswith("cannot write ")
 
 
 @pytest.mark.parametrize("extra", [{}, {"failure_reason": None}])
@@ -674,21 +710,17 @@ def test_anchors_union_and_staleness_kept(two_batches):
     ]
 
 
-def test_merge_refuses_invalid_merged_contract_and_keeps_existing_out(two_batches, monkeypatch, capsys):
+def test_merge_refuses_invalid_merged_contract_and_writes_nothing(two_batches, monkeypatch, capsys):
     import argparse
 
     import docs_fanout
 
-    tmp_path, work, _plan = two_batches
-    out = tmp_path / "docs.json"
-    out.write_text("previous contents")
-    root = tmp_path / "repo"
-    root.mkdir()
+    _, work, _plan = two_batches
     monkeypatch.setattr(docs_fanout, "build_contract", lambda plan, schema: ({"corpus": "not a list"}, {}))
-    args = argparse.Namespace(work_dir=work, out=out, root=root)
+    args = argparse.Namespace(run=run_id_of(work), force=False)
     assert docs_fanout.cmd_merge(args) == 2
     assert json.loads(capsys.readouterr().err)["error"].startswith("merged contract is invalid: ")
-    assert out.read_text() == "previous contents"
+    assert not docs_path(work).exists()
 
 
 @pytest.mark.parametrize(
@@ -713,10 +745,8 @@ def test_merge_refuses_invalid_merged_contract_and_keeps_existing_out(two_batche
 def test_merge_rejects_duplicate_plan_ids(two_batches, mangle, text):
     tmp_path, work, plan = two_batches
     (work / "plan.json").write_text(json.dumps(mangle(plan)))
-    root = tmp_path / "repo"
-    root.mkdir()
-    out = tmp_path / "docs.json"
-    message = err(run("merge", "--work-dir", work, "--out", out, "--root", root))
+    r, out = merge(tmp_path, work)
+    message = err(r)
     assert message.startswith("plan.json is invalid: ") and f"duplicate {text}" in message
     assert not out.exists()
 

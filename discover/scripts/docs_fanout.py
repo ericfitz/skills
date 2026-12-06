@@ -5,23 +5,25 @@
 # ///
 """Plan reader batches for discover:docs and merge their extracts into one docs contract.
 
-  docs_fanout.py plan  --ranked ranked.json --work-dir DIR [--budget N] [--batch-size N]
-  docs_fanout.py merge --work-dir DIR --out docs.json --root TARGET
+  docs_fanout.py plan  --run <id> [--budget N] [--batch-size N]
+  docs_fanout.py merge --run <id> [--force]
+
+The intermediates have fixed names in the run's scratch directory for `discover:docs` (`ranked.json` read by
+`plan`; `plan.json`, `batch-<id>.json` and `extract-<id>.json` beside it); `merge` writes the run's `docs.json`.
+A second `merge` in one run is refused unless `--force` replaces it.
 
 Failures follow the dependency-model convention: one {"error": ...} object on stderr, exit 2.
 """
 
 import json
-import os
 import re
 import sys
-import tempfile
 import uuid
 from pathlib import Path
 
-from pathguard import inside
 from validate import validate
 
+import runfiles
 from jsonargs import JsonErrorParser
 
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "references" / "contracts" / "docs.schema.json"
@@ -53,16 +55,8 @@ def authorities(schema: dict) -> list:
 
 
 def write_json(path: Path, data) -> None:
-    """Write JSON through a temp file in the same directory, then rename into place."""
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=2, ensure_ascii=False)
-            fh.write("\n")
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    """Write a scratch intermediate as JSON; the run's own files go through the resolver."""
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def fail(message: str) -> int:
@@ -135,25 +129,29 @@ def check_ranked(ranked, schema: dict) -> list[str]:
 
 def cmd_plan(args) -> int:
     schema = load_schema()
-    work = args.work_dir
-    if not work.is_dir():
-        return fail(f"work dir does not exist: {work}")
+    try:
+        run = runfiles.load_run(args.run, script=__file__)
+        work = runfiles.scratch(run, "docs")
+    except runfiles.RunFilesError as exc:
+        return fail(str(exc))
     found = sorted(
         p.name for p in work.iterdir() if p.name == "plan.json" or re.fullmatch(r"(batch|extract)-.*\.json", p.name)
     )
     if found:
-        return fail(f"work dir {work} already holds {', '.join(found)}; use an empty work dir")
+        return fail(f"run {run.run_id} already holds {', '.join(found)} in {work}; start a new run")
+    ranked_path = work / "ranked.json"
     try:
-        ranked = json.loads(args.ranked.read_text(encoding="utf-8"))
+        ranked = json.loads(ranked_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return fail(f"no ranked.json in {work}; write the ranked candidate list there first")
     except (OSError, UnicodeDecodeError) as exc:
-        return fail(f"cannot read {args.ranked}: {exc}")
+        return fail(f"cannot read {ranked_path}: {exc}")
     except json.JSONDecodeError as exc:
-        return fail(f"{args.ranked} is not valid JSON: {exc}")
+        return fail(f"{ranked_path} is not valid JSON: {exc}")
     problems = check_ranked(ranked, schema)
     if problems:
         return fail("ranked.json is invalid: " + "; ".join(problems))
 
-    work = work.resolve()
     plan_id = uuid.uuid4().hex
     docs = []
     deferred = []
@@ -550,11 +548,14 @@ def check_plan(plan, schema: dict) -> list[str]:
 
 def cmd_merge(args) -> int:
     schema = load_schema()
-    if inside(args.out, args.root):
-        return fail(f"--out {args.out} is inside --root {args.root}; write the contract outside the target")
-    plan_path = args.work_dir / "plan.json"
+    try:
+        run = runfiles.load_run(args.run, script=__file__)
+        work = runfiles.scratch(run, "docs")
+    except runfiles.RunFilesError as exc:
+        return fail(str(exc))
+    plan_path = work / "plan.json"
     if not plan_path.is_file():
-        return fail(f"no plan.json in {args.work_dir}; run plan first")
+        return fail(f"no plan.json in {work}; run plan first")
     try:
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
     except OSError as exc:
@@ -569,14 +570,15 @@ def cmd_merge(args) -> int:
     if errors:
         return fail(f"merged contract is invalid: {errors[0]}")
     try:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        write_json(args.out, contract)
+        out = runfiles.write_json(run, "docs.json", contract, force=args.force)
+    except runfiles.RunFilesError as exc:
+        return fail(str(exc))
     except OSError as exc:
-        return fail(f"cannot write {args.out}: {exc}")
+        return fail(f"cannot write docs.json: {exc}")
     print(
         json.dumps(
             {
-                "out": str(args.out),
+                "out": str(out),
                 "found": plan["found"],
                 "read": len(contract["corpus"]),
                 "deferred": len(contract["deferred"]),
@@ -597,14 +599,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = JsonErrorParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True, parser_class=JsonErrorParser)
     p = sub.add_parser("plan", help="cut a ranked document list into reader batches")
-    p.add_argument("--ranked", type=Path, required=True)
-    p.add_argument("--work-dir", type=Path, required=True)
+    p.add_argument("--run", required=True, help="run id from `runfiles.py open`")
     p.add_argument("--budget", type=positive_int, default=DEFAULT_BUDGET)
     p.add_argument("--batch-size", type=positive_int, default=DEFAULT_BATCH_SIZE)
     m = sub.add_parser("merge", help="merge reader extracts into one docs contract")
-    m.add_argument("--work-dir", type=Path, required=True)
-    m.add_argument("--out", type=Path, required=True)
-    m.add_argument("--root", type=Path, required=True)
+    m.add_argument("--run", required=True, help="run id from `runfiles.py open`")
+    m.add_argument("--force", action="store_true", help="replace the run's docs.json (a fix loop)")
     args = parser.parse_args(argv)
     if args.command == "plan" and args.batch_size > MAX_BATCH_SIZE:
         return fail(f"usage: --batch-size must be at most {MAX_BATCH_SIZE}")

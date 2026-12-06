@@ -43,10 +43,9 @@ their contracts, and render one offline HTML report.
    contract's schema path.
 7. Invoke `report:project` with `--run <run_id>` and the six saved files, each
    with its reported schema path (`--input <file> --schema <schema>`; the
-   `stack.json` file is the path `runfiles.py path [path] --run <run_id>
-   stack.json` prints, the `topology.json` file the path `runfiles.py path
-   [path] --run <run_id> topology.json` prints, and each other file is
-   `<run_dir>/<file name>` under the run's `directory`), and `[--out
+   file is the path `runfiles.py path [path] --run <run_id> docs.json`
+   prints, and likewise for `stack.json`, `personas.json`, `journeys.json`,
+   `access-matrix.json` and `topology.json`), and `[--out
    <file.html>] [--title <text>] [--no-open]`. Report the run id and the
    report path.
 

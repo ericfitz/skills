@@ -54,7 +54,11 @@ class TestPersonasSkill(unittest.TestCase):
         self.assertFalse(has_word("magentas", r"\bagents?\b"))
 
     def test_literals(self):
-        for term in ("assumptions[]", "validate.py personas", "<run_dir>/personas.json"):
+        for term in (
+            "assumptions[]",
+            "validate.py personas --run <run_id>",
+            "runfiles.py draft [path] --run <run_id> personas.json",
+        ):
             with self.subTest(term=term):
                 self.assertIn(term, self.text)
 
@@ -85,8 +89,8 @@ class TestJourneysSkill(unittest.TestCase):
             "trimmed",
             "trim_reason",
             "validate.py journeys",
-            "--personas",
-            "<run_dir>/journeys.json",
+            "validate.py journeys --run <run_id>",
+            "runfiles.py draft [path] --run <run_id> journeys.json",
             "The caller runs the confirmation gate",
         ):
             with self.subTest(term=term):
@@ -99,7 +103,7 @@ class TestJourneysSkill(unittest.TestCase):
     def test_step_order(self):
         cluster = self.text.index("**Cluster.**")
         review = self.text.index("**Review pass.**")
-        validate = self.text.index("validate.py journeys")
+        validate = self.text.index("**Validate.**")
         self.assertLess(cluster, review)
         self.assertLess(review, validate)
 
@@ -119,8 +123,9 @@ class TestOrigins(unittest.TestCase):
 
 def test_journeys_saves_amended_personas_back_and_revalidates():
     body = " ".join(read("skills/journeys/SKILL.md").split())
-    assert "Save the amended personas back to `<run_dir>/personas.json`" in body
-    assert "validate.py personas" in body
+    assert "Edit the run's sealed `personas.json` in place" in body
+    assert "re-validate it with `validate.py personas --run <run_id>`" in body
+    assert "--personas" not in body
 
 
 if __name__ == "__main__":

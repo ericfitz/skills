@@ -83,16 +83,19 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
    last `json` block (the confirmed set) and ignores any journeys file.
    Otherwise invoke `discover:journeys` by name with `--run <run_id>` and
    `<scan_root>` as its path (for a `--ref` run that is the snapshot, never the
-   live tree). It saves its contract as `<run_dir>/journeys.json` and replies
-   with the run id, that path and a summary: pass the saved file to step 4 as it is, and
+   live tree). It saves its contract as `journeys.json` in the run and replies
+   with the run id, the sealed path and a summary: pass the saved file to step 4 as it is
+   (the path `runfiles.py path [path] --run <run_id> journeys.json` prints), and
    never rewrite the contract from the reply. The links are then reported as
    candidates, not confirmed journeys.
    Journeys whose `status` is `trimmed` are not analyzed.
 
 4. Resolve:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/exposure.py resolve --root <scan_root> --synthesis <run_dir>/synthesis.json --run-dir <run_dir> [--journeys <run_dir>/journeys.json]
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/exposure.py resolve --root <scan_root> --synthesis <run_dir>/synthesis.json --run-dir <run_dir> [--journeys <journeys_path>]
 
+   Pass `--journeys` only when `discover:journeys` sealed a contract; `<journeys_path>` is the
+   path `runfiles.py path [path] --run <run_id> journeys.json` prints.
    It builds the graph into `<run_dir>/graphify-out` and writes
    `<run_dir>/exposure.resolution.json` (its path is printed). That file
    records the scan `root`, the `graph` path (`<run_dir>/graphify-out/graph.json`),

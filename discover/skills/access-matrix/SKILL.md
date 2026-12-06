@@ -28,8 +28,9 @@ the same. `<run_dir>` below is that `directory`; read the target at `scan_root`.
 
 ## Input
 
-You are normally handed the `personas` and `journeys` contracts (or paths to them),
-plus the `stack` and `docs` contracts. The `docs` contract's `requirements[]` state who
+You are normally handed the `personas` and `journeys` contracts, plus the `stack` and
+`docs` contracts; read each from the path `runfiles.py path [path] --run <run_id> personas.json`
+prints (likewise for `journeys.json`, `stack.json` and `docs.json`). The `docs` contract's `requirements[]` state who
 may do what in the project's own words.
 
 **Standalone invocation:** invoke only the inputs you were not handed, among
@@ -38,8 +39,12 @@ order, each handed `--run <run_id>` and the target, and use their output. Never 
 
 ## Output location
 
-Save the contract as `<run_dir>/access-matrix.json` and reply with the run id, the path and the
-summary. Never write into the target repo. A second run replaces the file.
+Claim the draft with `runfiles.py draft [path] --run <run_id> access-matrix.json`, which prints
+its path, and write the contract there with `run_id` set to the run's id. Then run
+`validate.py access-matrix --run <run_id>`: it seals a valid draft as `access-matrix.<run_id>.json` in the
+run dir and prints that path, and leaves an invalid one a draft. Reply with the run id, the
+sealed path and the summary, not the JSON. Never write into the target repo. A run holds
+one `access-matrix.json`; a second run needs a new run.
 
 ## Procedure
 
@@ -57,12 +62,13 @@ summary. Never write into the target repo. A second run replaces the file.
    `references/access-sources.md`.
 5. Where documentation and code disagree, record both readings in `doc_code_conflict`,
    set `access` to what the code enforces, and do not adjudicate.
-6. Save the contract and validate it:
+6. Draft the contract as Output location says and validate it:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py access-matrix <file.json> --personas <personas.json> --journeys <journeys.json>
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py access-matrix --run <run_id>
 
-   Exit 0 means valid; use `python3` in place of `uv run --script` when `uv` is
-   unavailable. Fix and re-run until it exits 0. Then reply with the summary: counts per
+   It requires the run's sealed `personas.json` and `journeys.json`. Exit 0 means valid
+   and sealed; use `python3` in place of `uv run --script` when `uv` is unavailable. Fix
+   the draft and re-run until it exits 0. Then reply with the summary: counts per
    `access` value, the conflicts, and the share of cells that are `unknown`.
 
 ## Rules

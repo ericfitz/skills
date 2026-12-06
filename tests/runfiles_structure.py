@@ -120,13 +120,11 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
         ("--indent", "value"),
     ],
     "discover/scripts/docs_fanout.py": [
-        ("--ranked", "generated"),
-        ("--work-dir", "generated"),
+        ("--run", "run"),
         ("--budget", "value"),
         ("--batch-size", "value"),
-        ("--work-dir", "generated"),
-        ("--out", "generated"),
-        ("--root", "target"),
+        ("--run", "run"),
+        ("--force", "value"),
     ],
     "discover/scripts/exposure.py": [
         ("--root", "target"),
@@ -278,7 +276,6 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
 
 CODE: dict[str, int] = {
     "dependencies/scripts/bumplib/ecosystems/python.py": 2,
-    "discover/scripts/docs_fanout.py": 2,
     "discover/scripts/exposure.py": 2,
     "discover/scripts/exposurelib/jsonio.py": 2,
     "discover/scripts/reportlib/output.py": 2,
@@ -299,7 +296,6 @@ PROSE: dict[str, dict[str, int]] = {
     "dependencies/skills/bump/SKILL.md": {"--out": 1},
     "discover/skills/dependency-model/SKILL.md": {"--out": 3},
     "discover/skills/dependency-report/SKILL.md": {"--out": 6},
-    "discover/skills/docs/SKILL.md": {"--out": 3},
     "discover/skills/exposure/SKILL.md": {"--out": 4},
     "discover/skills/resilience/SKILL.md": {"--out": 5},
     "localization/skills/backfill/SKILL.md": {"current directory": 1},

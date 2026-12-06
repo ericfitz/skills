@@ -185,7 +185,8 @@ def test_skill_hands_journeys_the_run_dir_and_reads_the_saved_file():
     for phrase in (
         "invoke `discover:journeys` by name with `--run <run_id>` and `<scan_root>` as its path",
         "for a `--ref` run that is the snapshot, never the live tree",
-        "saves its contract as `<run_dir>/journeys.json`",
+        "saves its contract as `journeys.json` in the run",
+        "`runfiles.py path [path] --run <run_id> journeys.json`",
         "never rewrite the contract from the reply",
         "reported as candidates, not confirmed journeys",
     ):
