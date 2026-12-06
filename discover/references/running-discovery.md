@@ -51,8 +51,8 @@ same machine never overwrite each other's output.
 
 Skills run concurrently in that one run dir, so each writes its scratch files
 (helper scripts, drafts, intermediates) to its own `<run_dir>/work/<skill>/`
-and nothing else. `<run_dir>` itself holds only the contracts and shared
-inputs: `depscan.json`, `topology.json` and `ids.json` (steps 2 and 3),
+and nothing else. `<run_dir>` itself holds the contracts and shared
+inputs, among them: `depscan.json`, `topology.json` and `ids.json` (steps 2 and 3),
 `stack.json` (on the `synthesize` path), the six envelopes `<category>.json`
 (each saved by its own skill), `synthesis.json` (saved by `synthesize`),
 `exposure.json` and `resilience.json` (saved by `discover:exposure` and
@@ -60,8 +60,11 @@ inputs: `depscan.json`, `topology.json` and `ids.json` (steps 2 and 3),
 read-only for everyone else), `snapshot/` and `refused.json` (a `--ref` run),
 `journeys.json` (saved by `discover:journeys`), the files `discover:exposure`
 writes (`exposure.resolution.json`, `graph.calls.json`, `graphify-out/`,
-`exposure.review.json`, `exposure.html`, `synthesis.exposure.json`) and
-`dependencies.md` (`dependency-report` on a `--ref` run).
+`exposure.review.json`, `exposure.html`, `synthesis.exposure.json`),
+`dependencies.md` (`dependency-report` on a `--ref` run), `resilience.html`
+(`discover:resilience`, on a `--ref` run or when the target has no `docs/`)
+and, when `test-integration:chaos-plan` uses the run dir as its work dir,
+`chaos-plan.json`, `chaos-plan.html` and `profile.json`.
 
 ## Filtering findings by path class
 

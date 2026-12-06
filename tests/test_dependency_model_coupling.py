@@ -481,6 +481,8 @@ class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
             "never rewrite an envelope from a reply",
             "still saves its file",
             "name the missing file and invoke that skill again",
+            "use only the path each skill reports in this run",
+            "treat a skill whose reply names no path, or a path that is absent, as missing",
         ):
             with self.subTest(needle=needle):
                 assert_phrase_in(self, needle, text)
@@ -518,7 +520,8 @@ class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
         arch = (REPO / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
         row = next(line for line in arch.splitlines() if line.startswith("| **Contract** |"))
         for needle in (
-            "A producer that always has a run dir (`synthesize` and the six discovery skills) always saves",
+            "A producer that always has a run dir (for example `synthesize`, `docs`, `exposure`, `resilience` and the six"
+            " discovery skills) always saves",
             "any other producer does so when handed a run dir",
         ):
             with self.subTest(needle=needle):
@@ -587,3 +590,15 @@ class TestDiscoverySkillsSaveTheirOwnEnvelope(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestFinalReviewWording(unittest.TestCase):
+    def test_dependency_report_does_not_say_synthesize_saved_the_envelopes(self):
+        text = collapse_ws(body(skill_path("dependency-report")))
+        assert_phrase_not_in(self, "`synthesize` saved its envelopes in", text)
+        assert_phrase_in(self, "the six discovery envelopes and the `synthesis` contract are saved in", text)
+
+    def test_exposure_docstring_says_a_refused_run_writes_nothing_separately(self):
+        text = " ".join((REPO / "discover" / "scripts" / "exposure.py").read_text(encoding="utf-8").split())
+        assert_phrase_not_in(self, "and then writes nothing", text)
+        assert_phrase_in(self, "A refused run writes nothing.", text)

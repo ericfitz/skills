@@ -13,7 +13,7 @@ resolve builds the code graph into RUN_DIR/graphify-out, writes RUN_DIR/graph.ca
 entry point and each dependency site to a graph node, and writes RUN_DIR/exposure.resolution.json (path printed).
 The resolution file may hold LLM edits, so an existing one is never replaced without --force. Overlapping runs in
 one run dir are not supported; the atomic write keeps the file whole. It exits 2 unless RUN_DIR/depscan.json
-exists and is for the synthesis's ref (both the working tree, or the same commit), and then writes nothing.
+exists and is for the synthesis's ref (both the working tree, or the same commit). A refused run writes nothing.
 
 link RESOLUTION.json [--out EXPOSURE.json] re-validates the resolution file in full (it may hold LLM edits), queries
 paths, and writes EXPOSURE.json (default: exposure.json beside the resolution file; path printed). It is deterministic

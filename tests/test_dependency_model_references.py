@@ -242,7 +242,7 @@ class TestRunningDiscovery(unittest.TestCase):
     def test_run_dir_list_names_every_saved_contract_and_who_saves_it(self):
         raw = (REFERENCES / "running-discovery.md").read_text(encoding="utf-8")
         text = " ".join(raw.split())
-        section = text[text.index("`<run_dir>` itself holds only") : text.index("## Filtering findings by path class")]
+        section = text[text.index("`<run_dir>` itself holds") : text.index("## Filtering findings by path class")]
         for needle in (
             "`<category>.json`",
             "each saved by its own skill",
@@ -254,11 +254,15 @@ class TestRunningDiscovery(unittest.TestCase):
             "`refused.json`",
             "`exposure.review.json`",
             "`exposure.html`",
+            "`resilience.html`",
+            "`chaos-plan.json`",
+            "`chaos-plan.html`",
             "`journeys.json` (saved by `discover:journeys`)",
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, section)
         self.assertNotIn("and save its contract to", text)
+        self.assertNotIn("holds only", text)
 
     def test_documents_the_python3_fallback(self):
         text = (REFERENCES / "running-discovery.md").read_text(encoding="utf-8")

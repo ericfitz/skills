@@ -731,7 +731,7 @@ def test_architecture_does_not_claim_the_output_is_always_beside_the_resilience_
 def test_step_two_takes_the_synthesis_path_that_synthesize_reports():
     step2 = text().split("2. **Work dir and inputs.**", 1)[1].split("3. **Exposure.**", 1)[0]
     for phrase in (
-        "When the synthesis file is still missing, invoke `discover:synthesize` by name",
+        "When neither `--resilience` nor `--synthesis` was given, invoke `discover:synthesize` by name",
         "it saves its contract as `synthesis.json` in its own run dir and replies with that path and a summary",
         "take the path it reports as the synthesis file and never rewrite the contract from the reply",
         "with `--synthesis <synthesis.json>` and take the `resilience.json` path it reports",
@@ -749,8 +749,16 @@ def test_step_two_says_the_pair_is_checked_by_digest():
         "The pair is checked by digest, not by location",
         "`inputs.synthesis_sha256`",
         "never edit the digest",
+        "ask the user for the synthesis.json that `discover:resilience` analyzed",
+        "Only if the user agrees",
     ):
-        assert phrase in step2, phrase
+        assert phrase in squash(step2), phrase
+    flat = squash(step2)
+    assert "the fresh file" in flat
+    # Order: lookup clauses come before the digest sentence.
+    assert flat.index("beside the resilience file") < flat.index("The pair is checked by digest")
+    # With --resilience and no synthesis file, synthesize is not the fallback.
+    assert "When the synthesis file is still missing, invoke `discover:synthesize`" not in flat
     assert "`chaos-plan` refuses a pair whose synthesis file is not that file" in squash(
         ARCHITECTURE.read_text(encoding="utf-8")
     )

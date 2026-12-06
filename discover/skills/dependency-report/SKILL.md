@@ -144,8 +144,8 @@ path.
    - **Working-tree run** (the contract has no `ref`): write
      `docs/dependencies.md` in the target repo.
    - **`--ref` run** (the contract carries `ref`): write
-     `<run_dir>/dependencies.md`, the run dir the shared scan printed and
-     `synthesize` saved its envelopes in. Never write into the repo: the
+     `<run_dir>/dependencies.md`, the run dir the shared scan printed, the
+     directory the six discovery envelopes and the `synthesis` contract are saved in. Never write into the repo: the
      checked-out branch is not the one the document describes, and another
      agent may be working in that tree. If you were handed the contract and
      do not know the run dir, recover it without writing to the repo:

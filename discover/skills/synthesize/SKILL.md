@@ -66,7 +66,10 @@ write into the target repo.
    with the path. A skill that reports `status: "failed"` for its category
    still saves its file: use it as saved, do not skip it or retry the scan. If a
    skill has replied and its file is absent, name the missing file and invoke
-   that skill again: never write an envelope from a reply.
+   that skill again: never write an envelope from a reply. A working-tree run
+   dir is the same on every run, so a `<category>.json` from an earlier run can
+   be there: use only the path each skill reports in this run, and treat a
+   skill whose reply names no path, or a path that is absent, as missing.
 
 2. Run `depgraph.py` over the saved envelope files, passing the topology
    contract so the system's own components become graph nodes:
