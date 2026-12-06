@@ -22,6 +22,118 @@ except ImportError:  # Python 3.10: declared() falls back to scanning the text
     tomllib = None
 
 
+_RELEASE = re.compile(r"\d+(?:\.\d+)*")
+_PRE = re.compile(r"[._-]?(?:alpha|beta|pre|rc|dev|a|b)", re.IGNORECASE)
+_PINNED = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s=]+)$")
+
+
+def normalize(name: str) -> str:
+    """PEP 503 name: lower case, runs of `-_.` collapsed to `-`."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def release_key(v: str):
+    """Sortable key `(release padded to three, 0 if a pre/dev marker follows else 1)`.
+
+    None when `v` has no leading integer. Post-releases and local parts sort with the
+    final release, which is the order that matters for "has the target been reached".
+    """
+    m = _RELEASE.match(v.strip())
+    if not m:
+        return None
+    parts = [int(n) for n in m.group(0).split(".")]
+    while len(parts) > 3 and parts[-1] == 0:
+        parts.pop()
+    parts += [0] * (3 - len(parts))
+    return tuple(parts), 0 if _PRE.match(v.strip()[m.end() :]) else 1
+
+
+def _scan_lock(text: str):
+    """Line-scan fallback for `[[package]]` name/version pairs (Python 3.10, no tomllib)."""
+    pkgs, cur, seen = [], None, False
+    for line in text.splitlines():
+        t = line.strip()
+        if t == "[[package]]":
+            seen = True
+            cur = {}
+            pkgs.append(cur)
+        elif t.startswith("["):
+            cur = None
+        elif cur is not None:
+            m = re.match(r'(name|version)\s*=\s*"([^"]*)"', t)
+            if m:
+                cur.setdefault(m.group(1), m.group(2))
+    return pkgs if seen else None
+
+
+def locked_versions(lock_text: str):
+    """`{normalized name: {versions}}` from every `[[package]]` of a uv.lock; None when
+    the text is not a lock."""
+    if tomllib is not None:
+        try:
+            pkgs = tomllib.loads(lock_text).get("package")
+        except tomllib.TOMLDecodeError:
+            return None
+    else:
+        pkgs = _scan_lock(lock_text)
+    if not isinstance(pkgs, list):
+        return None
+    found = {}
+    for p in pkgs:
+        if isinstance(p, dict) and isinstance(p.get("name"), str) and isinstance(p.get("version"), str):
+            found.setdefault(normalize(p["name"]), set()).add(p["version"])
+    return found
+
+
+def listed_versions(json_text: str):
+    """The same shape from `pip list --format json`; None when it is not a JSON list."""
+    try:
+        data = json.loads(json_text)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, list):
+        return None
+    found = {}
+    for rec in data:
+        if isinstance(rec, dict) and isinstance(rec.get("name"), str) and isinstance(rec.get("version"), str):
+            found.setdefault(normalize(rec["name"]), set()).add(rec["version"])
+    return found
+
+
+def _verify(specs: list, after, before=None) -> tuple:
+    """Split specs into (applied, notApplied) by the versions found after the last step.
+
+    `after` is `{name: versions}` or None when unreadable. With `before` (uv: the lock
+    read before `uv lock`) a spec whose target the lock already held is in neither list,
+    so a commit message never names a bump that did not happen (#37); without it (pip)
+    that spec is applied. Any locked version reaching the target counts (forked locks).
+    A spec that is not `name==version`, or whose version has no release, stays applied.
+    """
+    applied, not_applied = [], []
+    for spec in specs:
+        m = _PINNED.match(spec)
+        target = release_key(m.group(2)) if m else None
+        if target is None:
+            applied.append(spec)
+            continue
+        name = normalize(m.group(1))
+        have = sorted((after or {}).get(name, ()))
+        keys = [release_key(v) for v in have]
+        if after is None:
+            reason = "installed versions unreadable"
+        elif not have:
+            reason = "not installed"
+        elif not any(k is not None and k >= target for k in keys):
+            reason = "below target"
+        elif before is not None and (before or {}).get(name, set()) == set(have):
+            continue
+        else:
+            applied.append(spec)
+            continue
+        not_applied.append({"spec": spec, "installed": have, "reason": reason})
+    return applied, not_applied
+
+
 def _uv_projects(root: Path) -> list:
     """One project per tracked uv.lock, root first. Without git the root lock alone."""
     try:
@@ -241,7 +353,7 @@ def _requirement_names(data: dict):
     for r in reqs:
         m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", r)
         if m:
-            yield re.sub(r"[-_.]+", "-", m.group(1)).lower()
+            yield normalize(m.group(1))
 
 
 def declared(pyproject: Path, tool: str) -> bool:
@@ -269,6 +381,14 @@ def _known_project(root: Path, project: str, mgr: str) -> None:
         known = [proj.ROOT]
     if project not in known:
         raise ValueError(f"python: unknown project {project!r}; known: {', '.join(known)}")
+
+
+def _read(path: Path) -> str:
+    """The file's text; a missing or unreadable file reads as empty."""
+    try:
+        return path.read_text()
+    except OSError:
+        return ""
 
 
 def handle(verb, argv):
@@ -306,27 +426,36 @@ def handle(verb, argv):
         if mgr == "uv":
             flags = []
             for a in argv:  # a e.g. "requests==2.31.0"
-                flags += ["--upgrade-package", a.split("==")[0]]
+                flags += ["--upgrade-package", a]
             steps = [["uv", "lock", "--project", where, *flags], ["uv", "sync", "--project", where]]
             candidates = [proj.join(project, "pyproject.toml"), proj.join(project, "uv.lock")]
         else:
             steps = [["pip", "install", *argv]]
             candidates = ["requirements.txt"]
+        lock = root / project / "uv.lock"
+        before = (locked_versions(_read(lock)) or {}) if mgr == "uv" else None
         for cmd in steps:
             r = _run(cmd)
             if r.returncode != 0:
                 return {
                     "applied": [],
+                    "notApplied": [],
                     "filesModified": [],
                     "error": f"{' '.join(cmd)}: " + (r.stdout + r.stderr)[-4000:],
                 }
         modified = changed_files(candidates, cwd=root)
+        if mgr == "uv":
+            after = locked_versions(_read(lock))
+        else:
+            after = listed_versions(_run(["pip", "list", "--format", "json"]).stdout)
+        applied, not_applied = _verify(argv, after, before)
         # For uv the lockfile is the evidence: `uv lock --upgrade-package X` is a no-op
         # when uv.lock already holds the target, and echoing the spec back as applied
         # would let a commit message claim a bump that never happened (#37). pip never
         # edits requirements.txt, so an empty diff carries no signal there.
-        applied = [] if mgr == "uv" and not modified else argv
-        return {"applied": applied, "filesModified": modified}
+        if mgr == "uv" and not modified:
+            applied = []
+        return {"applied": applied, "notApplied": not_applied, "filesModified": modified}
     if verb == "validate":
         results = {}
         cwd = root / project

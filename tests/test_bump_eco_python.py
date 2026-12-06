@@ -135,6 +135,7 @@ class _Repo(unittest.TestCase):
         self.calls = []
         self.responses = {}  # marker in argv -> (returncode, stdout)
         self.cwds = []
+        self.on_lock = None  # called when `uv lock` runs, to rewrite uv.lock
         self.enterContext(mock.patch("bumplib.ecosystems.python._run", side_effect=self._record))
         self.enterContext(mock.patch("bumplib.ecosystems.python._run_shell", side_effect=self._shell))
         self.enterContext(mock.patch("bumplib.ecosystems.python.shutil.which", return_value="/bin/uv"))
@@ -143,6 +144,8 @@ class _Repo(unittest.TestCase):
     def _record(self, args, env=None, cwd=None):
         args = list(args)
         self.calls.append(args)
+        if self.on_lock and args[:2] == ["uv", "lock"]:
+            self.on_lock()
         for marker, (rc, out) in self.responses.items():
             if marker in args:
                 return mock.Mock(returncode=rc, stdout=out, stderr="boom" if rc else "")
@@ -152,6 +155,28 @@ class _Repo(unittest.TestCase):
         self.calls.append(cmd)
         self.cwds.append(cwd)
         return mock.Mock(returncode=0, stdout="", stderr="")
+
+
+def lock_text(*pkgs):
+    """A uv.lock with one `[[package]]` block per (name, version)."""
+    head = 'version = 1\nrequires-python = ">=3.10"\n'
+    return head + "".join(
+        f'\n[[package]]\nname = "{n}"\nversion = "{v}"\nsource = {{ registry = "x" }}\n' for n, v in pkgs
+    )
+
+
+class _LockRepo(_Repo):
+    """uv.lock is written before `uv lock` and rewritten by it."""
+
+    def set_locks(self, before, after, project="."):
+        lock = self.root / project / "uv.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text(lock_text(*before))
+        self.on_lock = lambda: lock.write_text(lock_text(*after) if after is not None else "not toml [")
+
+    def apply(self, *specs, changed=("uv.lock",)):
+        with mock.patch("bumplib.ecosystems.python.changed_files", return_value=list(changed)):
+            return py.handle("apply", list(specs))
 
 
 class TestOutdatedFromLockfile(_Repo):
@@ -253,53 +278,58 @@ class TestDetectProjects(unittest.TestCase):
         self.assertEqual((got["packageManager"], got["projects"]), ("pip", [{"dir": ".", "members": ["."]}]))
 
 
-class TestApplyReportsOnlyRealChanges(_Repo):
+class TestApplyReportsOnlyRealChanges(_LockRepo):
     """#37: `uv lock --upgrade-package X` is a no-op when the lock already holds the
     target, yet apply echoed every spec back in `applied`. For uv the lockfile IS the
     evidence, so an empty git-verified `filesModified` means nothing was applied."""
 
     def test_uv_noop_apply_reports_nothing_applied(self):
-        with mock.patch("bumplib.ecosystems.python.changed_files", return_value=[]):
-            result = py.handle("apply", ["charset-normalizer==3.5.1"])
-        self.assertEqual(result, {"applied": [], "filesModified": []})
+        self.set_locks([("charset-normalizer", "3.5.1")], [("charset-normalizer", "3.5.1")])
+        result = self.apply("charset-normalizer==3.5.1", changed=())
+        self.assertEqual(result, {"applied": [], "notApplied": [], "filesModified": []})
 
     def test_uv_apply_with_lock_change_reports_specs(self):
-        with mock.patch("bumplib.ecosystems.python.changed_files", return_value=["uv.lock"]):
-            result = py.handle("apply", ["requests==2.32.4"])
-        self.assertEqual(result, {"applied": ["requests==2.32.4"], "filesModified": ["uv.lock"]})
+        self.set_locks([("requests", "2.31.0")], [("requests", "2.32.4")])
+        result = self.apply("requests==2.32.4")
+        self.assertEqual(result, {"applied": ["requests==2.32.4"], "notApplied": [], "filesModified": ["uv.lock"]})
 
-    def test_pip_apply_unchanged(self):
-        """pip install never edits requirements.txt, so an empty filesModified carries
-        no signal there; keep echoing the specs."""
+    def test_pip_apply_is_read_back(self):
+        """pip install never edits requirements.txt, so the installed set is the evidence."""
+        self.responses["list"] = (0, json.dumps([{"name": "requests", "version": "2.32.4"}]))
         with (
             mock.patch("bumplib.ecosystems.python.detect", return_value={"packageManager": "pip", "present": True}),
             mock.patch("bumplib.ecosystems.python.changed_files", return_value=[]),
         ):
             result = py.handle("apply", ["requests==2.32.4"])
-        self.assertEqual(result["applied"], ["requests==2.32.4"])
+        self.assertEqual(result, {"applied": ["requests==2.32.4"], "notApplied": [], "filesModified": []})
 
 
-class TestApplyPerProject(_Repo):
+class TestApplyPerProject(_LockRepo):
     manager = TWO
 
     def test_default_project_is_the_root(self):
+        self.set_locks([("requests", "2.31.0")], [("requests", "2.32.4")])
         with mock.patch("bumplib.ecosystems.python.changed_files", return_value=["uv.lock"]) as cf:
             py.handle("apply", ["requests==2.32.4"])
-        self.assertEqual(self.calls[0], ["uv", "lock", "--project", str(self.root), "--upgrade-package", "requests"])
+        self.assertEqual(
+            self.calls[0], ["uv", "lock", "--project", str(self.root), "--upgrade-package", "requests==2.32.4"]
+        )
         self.assertEqual(self.calls[1], ["uv", "sync", "--project", str(self.root)])
         self.assertEqual(cf.call_args.args[0], ["pyproject.toml", "uv.lock"])
 
     def test_nested_project_locks_there_and_reports_repo_relative_files(self):
         locked = [f"{NESTED}/uv.lock"]
+        self.set_locks([("spacy", "3.8.0")], [("spacy", "3.8.16")], project=NESTED)
         with mock.patch("bumplib.ecosystems.python.changed_files", return_value=locked) as cf:
             res = py.handle("apply", ["--project", NESTED, "spacy==3.8.16"])
         where = str(self.root / NESTED)
-        self.assertEqual(self.calls[0], ["uv", "lock", "--project", where, "--upgrade-package", "spacy"])
+        self.assertEqual(self.calls[0], ["uv", "lock", "--project", where, "--upgrade-package", "spacy==3.8.16"])
         self.assertEqual(self.calls[1], ["uv", "sync", "--project", where])
         self.assertEqual(cf.call_args.args[0], [f"{NESTED}/pyproject.toml", f"{NESTED}/uv.lock"])
-        self.assertEqual(res, {"applied": ["spacy==3.8.16"], "filesModified": locked})
+        self.assertEqual(res, {"applied": ["spacy==3.8.16"], "notApplied": [], "filesModified": locked})
 
     def test_flag_may_follow_the_specs_and_is_not_passed_on_as_a_spec(self):
+        self.set_locks([("spacy", "3.8.0")], [("spacy", "3.8.16")], project=NESTED)
         with mock.patch("bumplib.ecosystems.python.changed_files", return_value=["x"]):
             res = py.handle("apply", ["spacy==3.8.16", "--project", f"{NESTED}/"])
         self.assertEqual(res["applied"], ["spacy==3.8.16"])
@@ -320,6 +350,7 @@ class TestApplyPerProject(_Repo):
             py.handle("apply", ["--project", ".", "--project", NESTED])
 
     def test_pip_accepts_only_the_root(self):
+        self.responses["list"] = (0, json.dumps([{"name": "x", "version": "1"}]))
         with (
             mock.patch("bumplib.ecosystems.python.detect", return_value={"packageManager": "pip", "present": True}),
             mock.patch("bumplib.ecosystems.python.changed_files", return_value=[]),
@@ -602,11 +633,12 @@ class TestAuditEveryProject(_Repo):
         self.assertEqual({a.location for a in advs}, {f"{NESTED}/uv.lock"})
 
 
-class TestApplyReportsFailure(_Repo):
+class TestApplyReportsFailure(_LockRepo):
     """apply must surface a failed package-manager command, never report success (#32)."""
 
     def setUp(self):
         super().setUp()
+        self.set_locks([("tqdm", "4.60.0")], [("tqdm", "4.70.0")])
         self.enterContext(
             mock.patch("bumplib.ecosystems.python.changed_files", side_effect=lambda cands, cwd=None: list(cands))
         )
@@ -641,3 +673,136 @@ class TestApplyReportsFailure(_Repo):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestReleaseKey(unittest.TestCase):
+    def test_ordering(self):
+        k = py.release_key
+        self.assertGreater(k("2.32.4"), k("2.31.0"))
+        self.assertGreater(k("26.3"), k("26.2"))
+        self.assertLess(k("2.0.0rc1"), k("2.0.0"))
+        self.assertGreaterEqual(k("2.0.0.post1"), k("2.0.0"))
+        self.assertLess(k("1.0.dev1"), k("1.0"))
+        self.assertLess(k("1.0-Beta2"), k("1.0"))
+        self.assertEqual(k("2.0"), k("2.0.0"))
+        self.assertIsNone(k("abc"))
+
+
+class TestLockedVersions(unittest.TestCase):
+    TEXT = lock_text(("Requests", "2.31.0"), ("typing_extensions", "4.1"), ("typing-extensions", "4.12"))
+
+    def test_every_block_and_every_fork_is_kept(self):
+        want = {"requests": {"2.31.0"}, "typing-extensions": {"4.1", "4.12"}}
+        self.assertEqual(py.locked_versions(self.TEXT), want)
+
+    def test_line_scan_without_tomllib_gives_the_same_result(self):
+        with mock.patch("bumplib.ecosystems.python.tomllib", None):
+            got = py.locked_versions(self.TEXT)
+        self.assertEqual(got, py.locked_versions(self.TEXT))
+
+    def test_not_a_lock_is_none(self):
+        for text in ("not toml [", "version = 1\n", ""):
+            for scan in (False, True):
+                patch = mock.patch("bumplib.ecosystems.python.tomllib", None) if scan else mock.patch.dict({})
+                with self.subTest(text=text, scan=scan), patch:
+                    self.assertIsNone(py.locked_versions(text))
+
+
+class TestUvApplyReadsBack(_LockRepo):
+    def test_uv_is_given_the_target_version(self):
+        self.set_locks([("requests", "2.31.0")], [("requests", "2.32.4")])
+        self.apply("requests==2.32.4")
+        self.assertIn(
+            ["--upgrade-package", "requests==2.32.4"], [c[-2:] for c in self.calls if c[:2] == ["uv", "lock"]]
+        )
+
+    def test_a_batch_reports_only_the_spec_that_moved(self):
+        self.set_locks([("requests", "2.31.0"), ("urllib3", "2.0.0")], [("requests", "2.32.4"), ("urllib3", "2.0.0")])
+        res = self.apply("requests==2.32.4", "urllib3==2.2.0")
+        self.assertEqual(res["applied"], ["requests==2.32.4"])
+        self.assertEqual(
+            res["notApplied"], [{"spec": "urllib3==2.2.0", "installed": ["2.0.0"], "reason": "below target"}]
+        )
+
+    def test_a_target_already_locked_is_in_neither_list(self):
+        self.set_locks([("requests", "2.32.4"), ("x", "1")], [("requests", "2.32.4"), ("x", "2")])
+        res = self.apply("requests==2.32.4")
+        self.assertEqual((res["applied"], res["notApplied"]), ([], []))
+
+    def test_a_package_missing_from_the_lock_is_not_installed(self):
+        self.set_locks([("requests", "2.31.0")], [("requests", "2.31.0")])
+        res = self.apply("idna==3.6")
+        self.assertEqual(res["notApplied"], [{"spec": "idna==3.6", "installed": [], "reason": "not installed"}])
+
+    def test_a_forked_package_is_applied_when_any_fork_reached_the_target(self):
+        self.set_locks([("numpy", "1.26.0"), ("numpy", "2.0.0")], [("numpy", "1.26.4"), ("numpy", "2.1.0")])
+        self.assertEqual(self.apply("numpy==2.1.0")["applied"], ["numpy==2.1.0"])
+
+    def test_a_forked_package_lists_every_locked_version_when_none_reached(self):
+        self.set_locks([("numpy", "1.26.0"), ("numpy", "2.0.0")], [("numpy", "1.26.4"), ("numpy", "2.0.1")])
+        res = self.apply("numpy==2.1.0")
+        self.assertEqual(res["applied"], [])
+        self.assertEqual(
+            res["notApplied"],
+            [{"spec": "numpy==2.1.0", "installed": ["1.26.4", "2.0.1"], "reason": "below target"}],
+        )
+
+    def test_an_unreadable_lock_after_apply_is_not_applied(self):
+        self.set_locks([("requests", "2.31.0")], None)
+        res = self.apply("requests==2.32.4")
+        self.assertEqual(
+            res["notApplied"],
+            [{"spec": "requests==2.32.4", "installed": [], "reason": "installed versions unreadable"}],
+        )
+        self.assertEqual(res["applied"], [])
+
+    def test_a_missing_lock_before_reads_as_empty(self):
+        self.on_lock = lambda: (self.root / "uv.lock").write_text(lock_text(("requests", "2.32.4")))
+        self.assertEqual(self.apply("requests==2.32.4")["applied"], ["requests==2.32.4"])
+
+    def test_a_spec_that_is_not_pinned_stays_applied(self):
+        self.set_locks([("requests", "2.31.0")], [("requests", "2.32.4")])
+        res = self.apply("requests", "requests>=2")
+        self.assertEqual((res["applied"], res["notApplied"]), (["requests", "requests>=2"], []))
+
+
+class TestPipApplyReadsBack(_Repo):
+    def _apply(self, listing, spec="requests==2.32.4"):
+        self.responses["list"] = (0, listing)
+        with (
+            mock.patch("bumplib.ecosystems.python.detect", return_value={"packageManager": "pip", "present": True}),
+            mock.patch("bumplib.ecosystems.python.changed_files", return_value=[]),
+        ):
+            return py.handle("apply", [spec])
+
+    def _listing(self, name, version):
+        return json.dumps([{"name": name, "version": version}])
+
+    def test_below_equal_above_and_missing_the_target(self):
+        below = self._apply(self._listing("requests", "2.31.0"))
+        self.assertEqual(
+            below["notApplied"], [{"spec": "requests==2.32.4", "installed": ["2.31.0"], "reason": "below target"}]
+        )
+        self.assertEqual(below["applied"], [])
+        for have in ("2.32.4", "2.33.0"):
+            with self.subTest(have=have):
+                self.assertEqual(self._apply(self._listing("requests", have))["applied"], ["requests==2.32.4"])
+        missing = self._apply(self._listing("idna", "3.6"))
+        self.assertEqual(
+            missing["notApplied"], [{"spec": "requests==2.32.4", "installed": [], "reason": "not installed"}]
+        )
+
+    def test_unparseable_output_is_unreadable(self):
+        res = self._apply("WARNING: not json")
+        self.assertEqual(
+            res["notApplied"],
+            [{"spec": "requests==2.32.4", "installed": [], "reason": "installed versions unreadable"}],
+        )
+
+    def test_names_compare_normalized(self):
+        res = self._apply(self._listing("Typing_Extensions", "4.12.0"), "typing-extensions==4.12.0")
+        self.assertEqual((res["applied"], res["notApplied"]), (["typing-extensions==4.12.0"], []))
+
+    def test_the_readback_command(self):
+        self._apply(self._listing("requests", "2.32.4"))
+        self.assertEqual(self.calls[-1], ["pip", "list", "--format", "json"])
