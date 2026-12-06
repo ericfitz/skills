@@ -23,7 +23,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
 
@@ -207,7 +207,7 @@ TABLE: dict[str, Row] = _build_table()
 
 
 def _now() -> datetime:
-    return datetime.now(UTC)
+    return datetime.now(timezone.utc)  # noqa: UP017 - datetime.UTC is 3.11+
 
 
 def default_root() -> Path:
@@ -924,7 +924,7 @@ def prune(root: Path, target: Path, *, now: float | None = None) -> list[str]:
     another layout is never touched, and nothing changed within 24 hours is deleted. A snapshot goes when no remaining
     run's manifest names its commit and nothing in it changed within 24 hours.
     """
-    now = datetime.now(UTC).timestamp() if now is None else now
+    now = datetime.now(timezone.utc).timestamp() if now is None else now  # noqa: UP017 - datetime.UTC is 3.11+
     runs = Path(root) / "runs"
     failed: list[str] = []
     if not runs.is_dir() or runs.is_symlink():
