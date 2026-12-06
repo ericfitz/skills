@@ -87,9 +87,10 @@ recommended entry point for common goals.
 
 ## Where generated files go
 
-The `discover`, `test-integration`, `report` and `test-api-workflows` plugins keep every file a skill generates
-under one run id (ADR 0004, [docs/adr/0004-one-run-id-scheme-for-file-handling.md](docs/adr/0004-one-run-id-scheme-for-file-handling.md)).
-This changes how you use them:
+The `discover`, `test-integration`, `report`, `test-api-workflows` and `localization` plugins keep every file a skill
+generates under one run id, and `dependencies` writes its audit export to a run (ADR 0004,
+[docs/adr/0004-one-run-id-scheme-for-file-handling.md](docs/adr/0004-one-run-id-scheme-for-file-handling.md)).
+`test-api-fuzzing` keeps its results under a run id in the project (see its section). This changes how you use them:
 
 - Contracts, working files and HTML reports live in a temporary run directory,
   `<tempdir>/estack-<uid>/runs/<run_id>/`. Runs are pruned (the newest five runs of a target are kept, and nothing
@@ -117,6 +118,18 @@ This changes how you use them:
 - **validate-translation** — Verify a translated string or i18n file update: placeholder preservation, length, encoding, and common translation errors.
 - **backfill** — Translate every missing or untranslated key across all locale files using the master locale as the source. Tool-agnostic; reads the project's i18n configuration.
 
+Existing users, note four changes:
+
+- File arguments, `--diff` patterns and `locales_dir` are relative to the git top level (the working directory outside
+  a repository) and must stay inside it. Run from a subdirectory, a path that used to be relative to that directory
+  now needs the top level as its base, and an absolute path is refused even when it is inside the repository.
+- `.claude/i18n.config.json` is read only at the top level; a config in a subdirectory or above the repository is no
+  longer found.
+- `--config`, `-o` and `--output` are removed, and a config that still has `dedupe_plan_file` is rejected: remove the
+  key.
+- The dedupe plan is `dedupe-plan.<run_id>.txt` in the run, not `localization_dedup_plan.txt` in the working
+  directory, and the originals the scripts keep are in the run, not in `$TMPDIR/old-<name>` or `<file>.bak`.
+
 ### issues
 
 - **backlog** — Pick the next GitHub issue to work on: fetches open issues, applies exclusion rules, prioritizes by status/security/dependencies, and recommends one.
@@ -129,6 +142,10 @@ This changes how you use them:
 ### dependencies
 
 - **bump** — Update dependencies safely across Go, Python, and Node ecosystems. Auto-detects ecosystems, applies safe patch/minor updates with build+test+lint validation, bisects failures to isolate bad packages, and surfaces a prioritized plan for majors and held packages.
+
+Existing users, note one change: `bump` works from the git top level (the working directory outside a repository),
+so run from a subdirectory it covers the whole repository instead of that subdirectory. Its audit export is a run
+file, not a temporary directory.
 
 ### test-api-fuzzing — CATS API fuzzing
 
@@ -222,6 +239,9 @@ Prose-driven with human gates; validators are used when installed. `arazzo` read
 ### environment
 
 - **check** — Preflight the environment for this marketplace's plugins: required CLI tools, config files, and auth sessions. Reports hard failures, degraded (optional) capability loss, and undeclared plugins; supports checking a single plugin and an explicit `--fix` mode.
+
+Existing users, note one change: repo-scope config files are looked up at the git top level, not the working
+directory, so outside a repository they are reported not found.
 
 ### session — session continuity
 
