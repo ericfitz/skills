@@ -217,10 +217,16 @@ def load_config(path: Path) -> Config:
         message = (
             f"{path}: 'results_dir' is no longer a setting: results are always written to {fixed}. Delete that line."
         )
-        if isinstance(value, str) and value:
-            old = repo_root / value
-            q_fixed, q_old = shlex.quote(str(fixed)), shlex.quote(str(old))
-            message += f" If {old} holds earlier results, move them once: mkdir -p {q_fixed} && mv {q_old}/* {q_fixed}/"
+        if isinstance(value, str) and value.strip():
+            old = Path(os.path.normpath(repo_root / value.strip()))
+            # Offer the move only for a directory distinct from the fixed one and
+            # neither containing it (".", "..") nor inside it: a blind mv there
+            # would move the repository, its parent, or a directory onto itself.
+            if old != fixed and not fixed.is_relative_to(old) and not old.is_relative_to(fixed):
+                q_fixed, q_old = shlex.quote(str(fixed)), shlex.quote(str(old))
+                message += (
+                    f" If {old} holds earlier results, move them once: mkdir -p {q_fixed} && mv {q_old}/* {q_fixed}/"
+                )
         raise ConfigError(message)
     _reject_unknown(raw, TOP_LEVEL_KEYS, "top level", path)
     for key in REQUIRED:
@@ -460,14 +466,14 @@ hooks:
 cats:
   http_methods: [POST, PUT, GET, DELETE, PATCH]
   max_requests_per_minute: 3000
-  # ref_data: test/results/cats/cats-test-data.yml
+  # ref_data: test/cats/cats-test-data.yml
   # Fixture manifest written by the seed hook: the seeded ids this campaign
   # substitutes, each with a GET that proves it is still alive. Enables the
   # fixture-integrity gates -- one after seeding (fixtures must exist before
   # fuzzing starts) and one after the campaign (a fixture the campaign DELETEd
   # out from under itself makes the run contaminated, because every later test
   # nested under it ran against a 404). Omit to skip both gates.
-  # fixtures: test/results/cats/cats-fixtures.json
+  # fixtures: test/cats/cats-fixtures.json
   skip_field_format: []
   skip_field: []
   skip_fuzzers: []

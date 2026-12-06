@@ -257,7 +257,28 @@ cats:
             f"mkdir -p {shlex.quote(str(fixed))} && mv {shlex.quote(str(root / 'old'))}/* {shlex.quote(str(fixed))}/",
             msg,
         )
-        self.assertIn("'", shlex.quote(str(fixed)))
+
+    def test_results_dir_move_command_is_omitted_for_unsafe_values(self):
+        # ".", ".." contain the fixed directory; the fixed directory itself and a
+        # path inside it would move onto themselves; blank values name nothing.
+        for line in (
+            "results_dir: .",
+            "results_dir: ..",
+            "results_dir: .local/cats/results",
+            "results_dir: .local/cats/results/sub",
+            "results_dir: ./.local/../.local/cats/results/",
+            "results_dir: '  '",
+            'results_dir: ""',
+        ):
+            with self.subTest(line=line):
+                p = self._write(MINIMAL + line + "\n")
+                fixed = p.parents[2].resolve() / ".local" / "cats" / "results"
+                with self.assertRaises(cfg.ConfigError) as ctx:
+                    cfg.load_config(p)
+                msg = str(ctx.exception)
+                self.assertIn("'results_dir' is no longer a setting", msg)
+                self.assertIn(str(fixed), msg)
+                self.assertNotIn("mv ", msg)
 
     def test_results_dir_key_is_rejected_whatever_its_value(self):
         for line in ("results_dir:", "results_dir: 5", "results_dir: [a]"):
