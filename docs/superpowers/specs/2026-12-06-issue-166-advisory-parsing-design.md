@@ -40,6 +40,19 @@ it is applied.
    controller: `pnpm audit` exiting 1 with empty stdout read as no advisories, and the CI bump step running
    without `GH_TOKEN`.
 6. **Controller ruling (agent, unconfirmed): no plugin or contract version moves.**
+7. **Controller ruling (agent, unconfirmed): open point 1 is ruled into #166, Task 1.** A record with bump `none`
+   that is not a replace target and has an advisory is not skipped and not marked as recorded; its advisory goes
+   through `_place_advisory` like one with no record. A record with no advisory, and a replace target, behave as
+   today. Reason: after Part B, the recorded GO-2022-0493 finding on a pseudo-version record would otherwise be
+   hidden in Skipped. Follow-up 4 is therefore not filed.
+8. **Controller ruling (agent, unconfirmed): open point 3 is ruled into #166, Task 4.** When every readable fix is
+   below the installed version, `pick_fix` returns `""` and `parse_audit` sets `meta["fixNote"]` to
+   `f"pip-audit lists no fix at or above {current}; highest listed fix {highest}"`, so the advisory is Needs Plan,
+   never "already fixed". Reason: pip-audit reports the installed version as vulnerable, so "already fixed" is a
+   wrong answer; the case is cheap to build and is unit-tested on a constructed audit document because no
+   recording has it.
+9. **Controller ruling (agent, unconfirmed): open points 2 and 4 stay out of #166** and are filed as follow-ups
+   (the npm registry lookup; re-recording the Go fixtures with govulncheck v1.10.0).
 
 Everything else in this document is a call by the design agent, marked **agent call, unconfirmed** and listed
 again under "Agent calls for Eric to confirm". Where a ruling meets evidence that limits it, the section
@@ -255,7 +268,8 @@ advisories unknown" in the final report. It never writes "no advisories" for tha
 1. Keep the entries `release_key` can read (`python.py:35-48`).
 2. None readable: the first entry, or `""` for an empty list (today's behavior).
 3. `current` unreadable: the highest readable entry.
-4. Otherwise the lowest entry whose key is at least `release_key(current)`; if there is none, the highest entry.
+4. Otherwise the lowest entry whose key is at least `release_key(current)`; if there is none, `""` and
+   `parse_audit` sets `meta["fixNote"]` (Controller ruling 8).
 
 `parse_audit` uses `pick_fix(dep.version, vuln.fix_versions)`. On the recording: `django 4.1.0` with
 `["3.2.16", "4.0.8", "4.1.2"]` gives `4.1.2`; with `["4.2.16", "5.0.9", "5.1.1"]` (no fix on the 4.1 line) gives
