@@ -155,21 +155,40 @@ WRAPPED = [
 ]
 
 
-@pytest.mark.parametrize("name,width", WRAPPED)
-def test_skill_prose_lines_fit_their_wrap_width(name, width):
-    lines = (REPO / name).read_text(encoding="utf-8").splitlines()
-    start = lines.index("---", 1) + 1
-    too_long = []
+def too_long(lines: list[str], start: int, width: int) -> list[int]:
+    """One-based numbers of the prose lines past ``width``; tables and literal command lines are exempt."""
+    found = []
     for number in range(start, len(lines)):
         line = lines[number]
         stripped = line.strip()
         if line.startswith("|"):
             continue
-        if line.startswith("    ") and (stripped.startswith(("uv run", "/", "openapi_spec:", "arazzo_spec:"))):
+        if line.startswith("    ") and (
+            re.match(r"/[a-z0-9-]+:[a-z0-9-]+", stripped) or stripped.startswith(("uv run", "arazzo_spec:"))
+        ):
             continue
         if len(line) > width:
-            too_long.append(f"{name}:{number + 1} ({len(line)})")
-    assert not too_long, too_long
+            found.append(number + 1)
+    return found
+
+
+@pytest.mark.parametrize("name,width", WRAPPED)
+def test_skill_prose_lines_fit_their_wrap_width(name, width):
+    lines = (REPO / name).read_text(encoding="utf-8").splitlines()
+    start = lines.index("---", 1) + 1
+    assert not [f"{name}:{n}" for n in too_long(lines, start, width)]
+
+
+def test_the_width_exemption_is_narrow():
+    pad = "x" * 100
+    lines = [
+        f"    /tmp/x {pad}",
+        f"    openapi_spec: {pad}",
+        f"    /report:project [path] {pad}",
+        f"    uv run {pad}",
+        f"    arazzo_spec: {pad}",
+    ]
+    assert too_long(lines, 0, 80) == [1, 2]
 
 
 def test_profile_preflights_discover_and_hands_only_the_run():

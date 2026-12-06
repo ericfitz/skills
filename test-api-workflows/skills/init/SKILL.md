@@ -30,11 +30,11 @@ containing the working directory.
    It searches only `*.yaml`/`*.yml`/`*.json` files for strong spec markers,
    verifies every candidate — an OpenAPI one with `vacuum`, `redocly`, or
    `spectral` when one is installed (`spectral` runs with the plugin's bundled
-   `references/spectral/openapi.spectral.yaml` ruleset), an Arazzo one with
-   `redocly` when installed (`vacuum` and `spectral` are not used there: see
-   `VALIDATORS` in the script), a structural parse otherwise — and prints JSON
-   findings, best candidates first. Do not read arbitrary repo files yourself
-   looking for specs; the script is the search.
+   `${CLAUDE_PLUGIN_ROOT}/references/spectral/openapi.spectral.yaml` ruleset),
+   an Arazzo one with `redocly` when installed (`vacuum` and `spectral` are not
+   used there: see `VALIDATORS` in the script), a structural parse otherwise —
+   and prints JSON findings, best candidates first. Do not read arbitrary repo
+   files yourself looking for specs; the script is the search.
 
    If `.local/cats/config.yaml` exists, read its spec path as an additional hint
    and verify it the same way. Never invoke the test-api-fuzzing plugin's

@@ -10,6 +10,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "discover" / "scripts" / "validate.py"
 sys.path.insert(0, str(REPO / "discover" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from stderr_json import last_error
 from contractrefs import is_trimmed, journey_errors, kept_journey_ids, matrix_errors, persona_errors

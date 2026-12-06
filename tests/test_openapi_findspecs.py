@@ -10,13 +10,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import yaml
+
 sys.dont_write_bytecode = True
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "test-api-workflows" / "scripts"))
 
 import find_specs
-import yaml
 
 MINIMAL_OPENAPI_YAML = """openapi: 3.1.0
 info:
@@ -214,7 +215,9 @@ class TestSpectralProse(unittest.TestCase):
     def test_init_says_spectral_runs_with_the_bundled_openapi_ruleset(self):
         text = self._flat("skills/init/SKILL.md")
         self.assertIn(
-            "`spectral` runs with the plugin's bundled `references/spectral/openapi.spectral.yaml` ruleset", text
+            "`spectral` runs with the plugin's bundled "
+            "`${CLAUDE_PLUGIN_ROOT}/references/spectral/openapi.spectral.yaml` ruleset",
+            text,
         )
 
     def test_arazzo_prefers_redocly_and_uses_the_bundled_arazzo_ruleset(self):

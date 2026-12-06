@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
 import contractrefs
-from run_report_fixtures import FULL, SCHEMAS, SUMMARIES, Document
+from run_report_fixtures import FULL, SCHEMAS, SIDE_FILES, SUMMARIES, Document
 from schema_check import validate
 
 REPO = Path(__file__).resolve().parents[1]
@@ -129,3 +129,8 @@ def test_document_helper_finds_ids():
     doc = Document('<section id="a"><p class="x y">t</p></section>')
     assert doc.by_id("a").tag == "section" and doc.ids() == ["a"] and doc.root.all("p")[0].classes == {"x", "y"}
     assert doc.by_id("missing") is None
+
+
+def test_side_files_are_pinned_independently():
+    assert {"openapi.json", "openapi.yaml", "summaries.json"} == SIDE_FILES
+    assert {p.name for p in FULL.iterdir()} - set(SCHEMAS) == SIDE_FILES | {"shop.arazzo.yaml"}
