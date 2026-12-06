@@ -7,8 +7,10 @@ Usage: validate.py <contract-name> --run <id> [<key>] [--personas <file.json>] [
   With --run the file is a run file named by its key (`<stem>.<ext>`, e.g. `service.json`; it defaults to
   `<contract-name>.json` and is required for `discovery`, which has six). A draft that passes is sealed
   (`validated_by` this script) and its path printed; one that fails stays a draft. A sealed file is
-  re-validated in place and never changed. A file whose content `run_id` is another run's, or absent, is a
-  usage error (exit 2) naming both ids. The second form, a path, is removed once every skill passes --run.
+  re-validated in place and never changed. A discovery envelope whose `categories` are not exactly
+  the key's stem (a package envelope claimed as `service.json`) is a usage error naming both. A file
+  whose content `run_id` is another run's, or absent, is a usage error (exit 2) naming both ids. The
+  second form, a path, is removed once every skill passes --run.
 
   <contract-name> is a schema basename under references/contracts/, e.g.
   `discovery` (any discovery skill's envelope) or `synthesis`. Relative $refs
@@ -28,7 +30,8 @@ Usage: validate.py <contract-name> --run <id> [<key>] [--personas <file.json>] [
 
   Exit 0 valid; 1 invalid, with one {"errors": ["<path>: <message>", ...]}
   object on stderr; 2 usage or read error, with one {"error": ...} object on
-  stderr. Nothing goes to stdout.
+  stderr. Stdout stays empty except that --run prints the path of the file it
+  just sealed (a re-validation in place prints nothing).
 
 Stdlib only. The functions are also imported by tests/schema_check.py.
 """
@@ -265,13 +268,27 @@ def _run_key(args):
     return key, row
 
 
+def _tied(key, instance):
+    """A discovery envelope must populate exactly the category its key names."""
+    categories = instance.get("categories") if isinstance(instance, dict) else None
+    stem = key.removesuffix(".json")
+    if isinstance(categories, dict) and set(categories) != {stem}:
+        raise _Usage(
+            f"{key} must hold the {stem} category, but its categories are {sorted(categories)}; "
+            f"claim the draft under the key named for the category"
+        )
+
+
 def _check_run(args):
     """Validate the run file; return (errors, path to print on success or None)."""
     key, row = _run_key(args)
     run = runfiles.load_run(args.run, script=__file__)
     sealed, draft = runfiles.sealed_path(run, key), runfiles.draft_path(run, key)
     if sealed.exists():
-        return _check(args, runfiles.read_json(run, key)), None
+        instance = runfiles.read_json(run, key)
+        if args.contract == "discovery":
+            _tied(key, instance)
+        return _check(args, instance), None
     if not draft.is_file():
         raise _Usage(f"run {run.run_id}: neither {draft.name} nor {sealed.name} exists; claim the draft first")
     if row.sealed_by != "validate.py":
@@ -281,7 +298,10 @@ def _check_run(args):
         )
     text = draft.read_text(encoding="utf-8")
     runfiles.check_document(run, row, draft, text)
-    errors = _check(args, json.loads(text))
+    instance = json.loads(text)
+    if args.contract == "discovery":
+        _tied(key, instance)
+    errors = _check(args, instance)
     if errors:
         return errors, None
     return [], runfiles.seal(run, key, validated_by="validate.py")

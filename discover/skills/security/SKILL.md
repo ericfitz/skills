@@ -130,16 +130,24 @@ write into the target repo.
     --run <run_id> security.json`, exit 0 = sealed); fix what it names in the draft and run
     it again until it passes. Then reply with the run id, the sealed path and a short prose
     summary: credential count by `kind`, how many declare a rotation mechanism, and the
-    category's `status`. ## The credential rule This skill records that a secret exists,
-    what it is called, and where it is read. It does not record what it is. - **Never read a
-    secret's value.** Not from a `.env` file, not from a Kubernetes manifest's `data:` or
-    `stringData:` block, not from a committed config file, not from a fixture. - **Never
-    open a file under `~/.keys/`.** Not to check its format, not to confirm it exists. - The
-    `security` sub-schema declares no field a value could be written into, and a test
-    enforces that. If you find yourself wanting one, the answer is an assumption, not a new
-    field. - A value that appears in the repository by accident is a finding about the
-    repository — record the key and its location, add an assumption saying a literal-looking
-    value is committed there, and do not reproduce it.
+    category's `status`.
+
+## The credential rule
+
+This skill records that a secret exists, what it is called, and where it is
+read. It does not record what it is.
+
+- **Never read a secret's value.** Not from a `.env` file, not from a
+  Kubernetes manifest's `data:` or `stringData:` block, not from a committed
+  config file, not from a fixture.
+- **Never open a file under `~/.keys/`.** Not to check its format, not to
+  confirm it exists.
+- The `security` sub-schema declares no field a value could be written into,
+  and a test enforces that. If you find yourself wanting one, the answer is an
+  assumption, not a new field.
+- A value that appears in the repository by accident is a finding about the
+  repository — record the key and its location, add an assumption saying a
+  literal-looking value is committed there, and do not reproduce it.
 
 ## Rules
 

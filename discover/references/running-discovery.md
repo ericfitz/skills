@@ -47,33 +47,32 @@ with only the standard library, for environments where `uv` isn't installed;
 `depscan.py` is written to support both invocation paths without a code change
 between them.
 
-`open` prints the run as JSON: the `run_id`, the `directory` (the **run dir**),
-the `target`, the `ref` and the `scan_root`. `depscan.py --run <run_id>` saves the
-scan as `depscan.<run_id>.json` in the run dir and prints its path. Every file this
-run produces (the scan, `syft.json`, and each skill's envelope as `<category>.json`,
-named `<stem>.<run_id>.<ext>` once sealed) goes in the same run dir. It sits under the system temp dir in a directory of its
-own per run, so two sessions analysing two branches of one repo on the same machine
-never overwrite each other's output. A run's scan is written once; `--force`
-replaces it. A script that takes the scan as a path is handed the path
-`runfiles.py path [path] --run <run_id> depscan.json` prints. Without `--run`,
-`depscan.py [path]` prints a working-tree scan on stdout and writes nothing.
+`open` prints the run as JSON: the `run_id`, the `directory` (the **run dir**), the
+`target`, the `ref` and the `scan_root`. `depscan.py --run <run_id>` saves the scan as
+`depscan.<run_id>.json` in the run dir and prints its path. Every file this run produces
+(the scan, `syft.json`, and each skill's envelope as `<category>.json`, named
+`<stem>.<run_id>.<ext>` once sealed) goes in the same run dir. It sits under the system
+temp dir in a directory of its own per run, so two sessions analysing two branches of one
+repo on the same machine never overwrite each other's output. A run's scan is written
+once; `--force` replaces it. A script that takes the scan as a path is handed the path
+`runfiles.py path [path] --run <run_id> depscan.json` prints. Without `--run`, `depscan.py
+[path]` prints a working-tree scan on stdout and writes nothing.
 
-Skills run concurrently in that one run dir, so each writes its scratch files
-(helper scripts, drafts, intermediates) to its own directory, the one
-`runfiles.py scratch [path] --run <run_id> --skill <plugin:skill>` prints, and nothing else. `<run_dir>` itself holds the contracts and shared
-inputs, among them: `depscan.<run_id>.json`, `topology.json` and `ids.json` (steps 2 and 3),
-`stack.json` (on the `synthesize` path), the six envelopes `<category>.json`
-(each saved by its own skill), `synthesis.json` (saved by `synthesize`),
+Skills run concurrently in that one run dir, so each writes its scratch files (helper
+scripts, drafts, intermediates) to its own directory, the one `runfiles.py scratch [path]
+--run <run_id> --skill <plugin:skill>` prints, and nothing else. `<run_dir>` itself holds
+the contracts and shared inputs, among them: `depscan.<run_id>.json`, `topology.json` and
+`ids.json` (steps 2 and 3), `stack.json` (on the `synthesize` path), the six envelopes
+`<category>.json` (each saved by its own skill), `synthesis.json` (saved by `synthesize`),
 `exposure.json` and `resilience.json` (saved by `discover:exposure` and
-`discover:resilience` when they run), `syft.json` (written by `package`,
-read-only for everyone else),
-`journeys.json` (saved by `discover:journeys`), the files `discover:exposure`
-writes (`exposure.resolution.json`, `graph.calls.json`, `graphify-out/`,
-`exposure.review.json`, `exposure.html`, `synthesis.exposure.json`),
+`discover:resilience` when they run), `syft.json` (written by `package`, read-only for
+everyone else), `journeys.json` (saved by `discover:journeys`), the files
+`discover:exposure` writes (`exposure.resolution.json`, `graph.calls.json`,
+`graphify-out/`, `exposure.review.json`, `exposure.html`, `synthesis.exposure.json`),
 `dependencies.md` (`dependency-report` on a `--ref` run), `resilience.html`
-(`discover:resilience`, on a `--ref` run or when the target has no `docs/`)
-and, when `test-integration:chaos-plan` uses the run dir as its work dir,
-`chaos-plan.json`, `chaos-plan.html` and `profile.json`.
+(`discover:resilience`, on a `--ref` run or when the target has no `docs/`) and, when
+`test-integration:chaos-plan` uses the run dir as its work dir, `chaos-plan.json`,
+`chaos-plan.html` and `profile.json`.
 
 ## Filtering findings by path class
 

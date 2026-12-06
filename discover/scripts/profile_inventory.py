@@ -36,8 +36,8 @@ def main(argv=None):
 
     try:
         root = runfiles.resolve_target(args.path, Path("."))
-    except runfiles.RunFilesError:
-        json.dump({"error": f"not a directory: {args.path}"}, sys.stderr)
+    except runfiles.RunFilesError as exc:
+        json.dump({"error": str(exc)}, sys.stderr)
         sys.stderr.write("\n")
         return 2
 

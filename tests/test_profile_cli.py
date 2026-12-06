@@ -80,6 +80,12 @@ class TestCli(unittest.TestCase):
         self.assertTrue(json.loads(err.getvalue())["error"].startswith("usage: "))
 
 
+def test_a_missing_path_error_names_the_path(tmp_path):
+    code, _, err = run([str(tmp_path / "nope")])
+    assert code == 2
+    assert "nope" in json.loads(err)["error"] and "None" not in json.loads(err)["error"]
+
+
 def test_profile_inventory_defaults_to_the_top_level(tmp_path, monkeypatch):
     root = git_init(
         build_repo(tmp_path / "repo", {"go.mod": "module x\n", "main.go": "package main\n", "sub/readme.txt": "x\n"})

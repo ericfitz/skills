@@ -266,6 +266,39 @@ def test_a_foreign_sealed_file_is_rejected_in_place(tmp_path):
     assert run.run_id in message and other.run_id in message
 
 
+def test_an_envelope_of_another_category_is_rejected_for_the_key(tmp_path):
+    run = a_run(tmp_path)
+    draft = draft_of(run, "service.json", stamped("package", run))
+    done = vrun("discovery", "--run", run.run_id, "service.json")
+    assert done.returncode == 2, done.stderr
+    message = json.loads(done.stderr)["error"]
+    assert "service" in message and "package" in message
+    assert draft.is_file() and not runfiles.sealed_path(run, "service.json").exists()
+
+
+def test_a_sealed_envelope_of_another_category_is_rejected_in_place(tmp_path):
+    run = a_run(tmp_path)
+    install(run, "service.json", stamped("package", run))
+    done = vrun("discovery", "--run", run.run_id, "service.json")
+    assert done.returncode == 2 and "package" in json.loads(done.stderr)["error"]
+
+
+def test_an_envelope_with_two_categories_is_rejected(tmp_path):
+    run = a_run(tmp_path)
+    doc = stamped("service", run)
+    doc["categories"]["package"] = stamped("package", run)["categories"]["package"]
+    draft_of(run, "service.json", doc)
+    done = vrun("discovery", "--run", run.run_id, "service.json")
+    assert done.returncode == 2
+
+
+def test_every_envelope_example_seals_under_its_own_key(tmp_path):
+    run = a_run(tmp_path)
+    for stem in ENVELOPE_KEYS:
+        draft_of(run, f"{stem}.json", stamped(stem, run))
+        assert vrun("discovery", "--run", run.run_id, f"{stem}.json").returncode == 0, stem
+
+
 def test_the_old_form_still_validates_a_file(tmp_path):
     ok = vrun("discovery", EXAMPLES / "service.example.json")
     assert ok.returncode == 0, ok.stderr

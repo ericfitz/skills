@@ -583,6 +583,22 @@ class TestDiscoverySkillsSaveTheirOwnEnvelope(unittest.TestCase):
         self.assertIn('save the envelope with `status: "failed"`', text)
         self.assertNotIn('emit the envelope with `status: "failed"`', text)
 
+    def test_the_reflowed_steps_keep_the_sections_that_follow_them(self):
+        """A step rewritten in place must not swallow the heading and list that come after it."""
+        for category in CATEGORIES:
+            lines = skill_path(category).read_text(encoding="utf-8").splitlines()
+            for heading in ("## Output location", "## Procedure", "## Rules"):
+                with self.subTest(skill=category, heading=heading):
+                    self.assertIn(heading, lines)
+        lines = skill_path("security").read_text(encoding="utf-8").splitlines()
+        self.assertIn("## The credential rule", lines)
+        start = lines.index("## The credential rule")
+        end = lines.index("## Rules")
+        bullets = [line for line in lines[start:end] if line.startswith("- ")]
+        self.assertEqual(len(bullets), 4)
+        self.assertTrue(bullets[0].startswith("- **Never read a secret's value.**"))
+        self.assertTrue(bullets[1].startswith("- **Never open a file under `~/.keys/`.**"))
+
     def test_topology_hands_the_run_on_to_stack(self):
         text = collapse_ws(body(skill_path("topology")))
         self.assertIn("`discover:stack`, invoked with `--run <run_id>` and the target, saves its contract", text)

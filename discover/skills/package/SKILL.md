@@ -101,6 +101,9 @@ write into the target repo.
 
        syft scan dir:<scan_root> -o syft-json --quiet --exclude '**/node_modules' --exclude './.claude/worktrees' ... > <syft_draft>
 
+   If syft fails, the claimed draft stays (a draft is never claimed twice): the retry is a
+   new run, `runfiles.py open`, never a second claim in this one.
+
    `depscan.py` has already put each entry in the only form syft honours:
    `**/<name>` for the fixed exclusion names, so a nested `sub/.venv` is
    caught too, and `./<path>` for every git-ignored path in the target. Do
