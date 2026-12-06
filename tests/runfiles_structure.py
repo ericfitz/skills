@@ -130,6 +130,7 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
         ("--run", "run"),
         ("--force", "value"),
         ("--run", "run"),
+        ("--force", "value"),
         ("--run", "run"),
         ("--run", "run"),
     ],
