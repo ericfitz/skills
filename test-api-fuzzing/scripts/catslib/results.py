@@ -11,6 +11,7 @@ import contextlib
 import os
 import re
 import secrets
+import sqlite3
 from pathlib import Path
 
 import runfiles
@@ -106,3 +107,84 @@ def point_latest(directory: Path, db: Path) -> None:
         with contextlib.suppress(OSError):
             os.unlink(staged)
         raise
+
+
+def _bad_latest(why: str) -> ResultsError:
+    return ResultsError(
+        f"{LATEST} {why}. Run `cats_tool.py run` to fuzz and produce a complete run, or pass --run <id> "
+        "(the ids are in the file names under .local/cats/results/)."
+    )
+
+
+def _latest_target(directory: Path) -> Path:
+    """The database ``latest.db`` names: a link whose text is a bare database file name of this directory."""
+    latest = directory / LATEST
+    try:
+        text = os.readlink(latest)
+    except FileNotFoundError:
+        raise _bad_latest(f"is missing from {directory} (no run has completed here)") from None
+    except OSError:
+        raise _bad_latest(f"in {directory} is not a link to a run database") from None
+    if "/" in text or "\\" in text or run_id_of(text) is None:
+        raise _bad_latest(f"in {directory} points at {text!r}, not at a run database of this directory")
+    target = directory / text
+    if target.is_symlink() or not target.is_file():
+        raise _bad_latest(f"in {directory} points at {text!r}, which does not exist (or is not a regular file)")
+    return target
+
+
+def _check_run_meta(path: Path, run_id: str) -> None:
+    """Refuse a database whose ``run_meta.run_id`` is not the id in its name. An unreadable one is the caller's."""
+    try:
+        conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    except sqlite3.Error:
+        return
+    try:
+        row = conn.execute("SELECT run_id FROM run_meta").fetchone()
+    except sqlite3.Error:
+        return
+    finally:
+        conn.close()
+    if row is not None and row[0] != run_id:
+        raise ResultsError(
+            f"{path.name} is named for run {run_id} but its run_meta carries run_id {row[0]!r}; "
+            "it was copied or renamed; name the run that wrote it"
+        )
+
+
+def resolve(repo_root: Path, value: str | None) -> tuple[str, Path]:
+    """The (run id, database) a ``--run`` value names: ``latest``/None is ``latest.db``, else the id's own file."""
+    checked = check_run_arg(value)
+    if checked == "latest":
+        path = _latest_target(results_dir(repo_root))
+        run_id = run_id_of(path.name)
+        assert run_id is not None  # _latest_target vetted the name
+    else:
+        run_id = checked
+        path = db_path(repo_root, run_id)
+        if path.is_symlink() or not path.is_file():
+            raise ResultsError(
+                f"No database for run {run_id}: {path} does not exist (or is not a regular file). "
+                "The ids are in the file names under .local/cats/results/."
+            )
+    _check_run_meta(path, run_id)
+    return run_id, path
+
+
+def write_report(repo_root: Path, run_id: str, html: str) -> Path:
+    """Write the HTML report of ``run_id`` beside its database, replacing an earlier one."""
+    _checked(run_id)
+    if runfiles.is_run_id(run_id):
+        return runfiles.write_project_text_for(repo_root, REPORT_KEY, run_id, html)
+    directory = results_dir(repo_root)
+    directory.mkdir(parents=True, exist_ok=True)
+    out = directory / f"report-{run_id}.html"
+    staged = directory / f".report-{run_id}.{secrets.token_hex(4)}.tmp"
+    try:
+        staged.write_text(html, encoding="utf-8")
+        os.replace(staged, out)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(staged)
+        raise
+    return out

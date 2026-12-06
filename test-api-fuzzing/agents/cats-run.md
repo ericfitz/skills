@@ -22,7 +22,7 @@ not touch any file other than the command's own output.
    Pass through only the flags the prompt tells you to: `--identity NAME`,
    `--path PATTERN`, `--rate N`, `--blackbox`, `--skip-seed`, `--skip-parse`,
    `--allow-port-forward`, `--no-prune`. Do not invent flags, do not add
-   `--db`, do not pipe or redirect the output.
+   `--run`, do not pipe or redirect the output.
 
 2. Let it run to completion. A real campaign takes 30-40 minutes; do not treat
    a long-running command as stuck.

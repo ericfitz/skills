@@ -37,7 +37,7 @@ the endpoint under test.
 Check all three before clustering anything:
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --db latest --json --sql "
+uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --run latest --json --sql "
   SELECT (SELECT COUNT(*) FROM responses WHERE response_code IN (953, 999)) AS connection_errors,
          (SELECT COUNT(*) FROM tests t JOIN responses r ON r.test_id = t.id
            WHERE r.response_code = 401 AND t.is_false_positive = 0)        AS unauthenticated,
@@ -49,7 +49,7 @@ If `connection_errors / total_tests` exceeds ~1%, or
 `unauthenticated / total_tests` exceeds ~5%, **stop** — do not draw per-rule
 or per-path conclusions from this database. `run` itself already gates both (a
 contaminated run exits 3 and never becomes `latest.db`), so seeing it here on
-`--db latest` most likely means an explicit `--db <file>` pointed at an older,
+`--run latest` most likely means an explicit `--run <id>` pointed at an older,
 invalid run, or the gate's threshold doesn't match this analysis's bar. Report
 the contamination percentage to the user and ask whether to re-run instead of
 proceeding.
@@ -115,10 +115,10 @@ the decoy itself is broken, not missing).
 ## 1. Resolve the database and the spec
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --db latest --json --sql "SELECT run_id, spec_path FROM run_meta"
+uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --run latest --json --sql "SELECT run_id, spec_path FROM run_meta"
 ```
 
-`--db latest` is the default if the user doesn't name a specific run. Read
+`--run latest` is the default if the user doesn't name a specific run. Read
 `.local/cats/config.yaml`'s `spec:` value (or `spec_path` from the query
 above) and read that OpenAPI file — every disposition below needs to check
 against it.
@@ -126,7 +126,7 @@ against it.
 ## 2. Pull and cluster the true positives
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --db latest --json --sql "
+uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --run latest --json --sql "
   SELECT path, contract_path, http_method, fuzzer, response_code,
          COUNT(*) AS count, MIN(test_id) AS example_test_id
   FROM true_positives_view
@@ -143,7 +143,7 @@ body — those live on `tests`/`requests`/`responses` — so join them explicitl
 rather than selecting `*` from the view:
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --db latest --json --sql "
+uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --run latest --json --sql "
   SELECT t.test_id, t.scenario, t.result_reason, t.result_details,
          req.request_body, resp.response_body, resp.response_content_type
   FROM tests t

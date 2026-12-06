@@ -16,8 +16,8 @@ query the results, and triage the findings.
    missing. Otherwise say that this step was skipped.
 2. Invoke `test-api-fuzzing:run` with all of the user's flags, unchanged. Wait
    for the campaign to finish. A failed validity gate is a failed step.
-3. Invoke `test-api-fuzzing:report` against the latest database.
-4. Invoke `test-api-fuzzing:analyze` against the latest database.
+3. Invoke `test-api-fuzzing:report` against the latest run.
+4. Invoke `test-api-fuzzing:analyze` against the latest run.
 
 ## Usage
 

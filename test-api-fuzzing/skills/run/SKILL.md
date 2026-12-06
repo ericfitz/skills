@@ -16,7 +16,7 @@ following it exactly. Same output contract (the compact summary).
 ## Before dispatching
 
 If `.local/cats/config.yaml` is missing, `cats_tool.py` exits 2 with
-"No .local/cats/config.yaml found. Run /test-api-fuzzing:init to create one." — check for
+"No .local/cats/config.yaml for <root>. Run /test-api-fuzzing:init to create one." — check for
 the file yourself first, and if it's missing, point the user at `/test-api-fuzzing:init`
 instead of dispatching the agent.
 
@@ -127,7 +127,7 @@ If either threshold is exceeded the run is **contaminated**: its per-rule and
 per-path conclusions are meaningless. `run` prints both counts/percentages,
 then a `RUN INVALID` block to stderr naming every gate that failed, and exits
 **3** — `latest.db` is **not** updated to point at this run, so a later
-`/test-api-fuzzing:analyze` (which defaults to `--db latest`) can't accidentally analyze
+`/test-api-fuzzing:analyze` (which defaults to `--run latest`) can't accidentally analyze
 it. Report the invalid run with the cause the tool printed rather than
 treating it as a normal completed run.
 

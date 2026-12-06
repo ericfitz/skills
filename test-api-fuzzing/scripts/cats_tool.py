@@ -10,11 +10,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import sqlite3
 import subprocess
 import sys
-import tempfile
 import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
@@ -142,34 +140,11 @@ def load() -> Config:
     return load_config(path, repo_root=root)
 
 
-def resolve_db(config: Config, value: str | None) -> Path:
-    """Resolve --db: 'latest'/None goes through results_dir/latest.db, which only
-    ever points at the most recent COMPLETE run (see runner._update_latest_symlink)
-    — a run that failed before finishing parse+classify never moves it."""
-    if value is None or value == "latest":
-        latest = config.results_dir / "latest.db"
-        if not latest.exists():
-            print(
-                f"No completed CATS run found in {config.results_dir} "
-                "(latest.db is missing, or points at a run that never finished). "
-                "Run `cats_tool.py run` to fuzz and produce one, or pass --db <file> "
-                "to use a specific database.",
-                file=sys.stderr,
-            )
-            sys.exit(2)
-        return latest.resolve()
-    path = Path(value)
-    if not path.is_file():
-        print(f"Database not found: {path}", file=sys.stderr)
-        sys.exit(2)
-    return path
-
-
 def open_results_db(path: Path) -> sqlite3.Connection:
     """Open a CATS results database read-only, or exit 2 with a clean message.
 
-    `resolve_db` only checks that *some* file exists at the path — a stale,
-    truncated, or plain-wrong `--db` still reaches here. Without this guard, the
+    `results.resolve` only checks that a regular file of the right name exists — a stale,
+    truncated, or plain-wrong database still reaches here. Without this guard, the
     first query against it (in `query`, `report`, or the post-`run` summary) would
     surface as a raw sqlite3 traceback instead of an actionable message; read-only
     mode additionally means a destructive `--sql` (e.g. `DROP TABLE tests`) fails
@@ -237,6 +212,17 @@ def _discover_spec(repo_root: Path, *, non_interactive: bool) -> str:
         prompt = "Enter the path to your spec, relative to the repo root: "
 
 
+def _project_flag_file(repo_root: Path, value: str, label: str) -> None:
+    """Refuse an empty value, one outside the repository, or one that is the repository's top level itself."""
+    if not value.strip():
+        raise runfiles.RunFilesError(f"{label} is empty; give a file path relative to the repository's top level")
+    path = runfiles.project_file(repo_root, value, label=label)
+    if path.resolve() == repo_root.resolve():
+        raise runfiles.RunFilesError(
+            f"{label} is {value!r}, the repository's top level itself; give a file path inside it"
+        )
+
+
 def cmd_init(args: argparse.Namespace) -> None:
     repo_root = runfiles.cli_target(None)
     config_path = _config_path(repo_root)
@@ -245,11 +231,11 @@ def cmd_init(args: argparse.Namespace) -> None:
         print(f"{config_path} already exists; pass --force to overwrite.")
         sys.exit(0)
 
-    if args.spec:
-        runfiles.project_file(repo_root, args.spec, label="--spec")
+    if args.spec is not None:
+        _project_flag_file(repo_root, args.spec, "--spec")
     rules = args.rules
-    runfiles.project_file(repo_root, rules, label="--rules")
-    spec = args.spec or _discover_spec(repo_root, non_interactive=args.non_interactive)
+    _project_flag_file(repo_root, rules, "--rules")
+    spec = args.spec if args.spec is not None else _discover_spec(repo_root, non_interactive=args.non_interactive)
     server = args.server
     health_url = args.health_url or server
 
@@ -475,32 +461,20 @@ def cmd_parse(args: argparse.Namespace) -> None:
 
 
 def cmd_classify(args: argparse.Namespace) -> None:
+    if args.draft and not args.dry_run:
+        print("--draft needs --dry-run (a draft rule is only ever previewed, never written).", file=sys.stderr)
+        sys.exit(2)
     config = load()
-    db_path = resolve_db(config, args.db)
-    # --rules overrides the configured false-positives file for this invocation only —
-    # config.false_positives (and the file on disk) is never written to. This is what
-    # lets a caller dry-run a draft rule before it's ever added to the committed rules
-    # file: point --rules at a scratch copy, and nothing here touches the real one.
-    rules_path = Path(args.rules) if args.rules else config.false_positives
-    rules = load_rules(rules_path)
+    _run_id, db_path = results.resolve(config.repo_root, args.run)
+    # --draft reads one or more draft rules (a YAML list) from standard input and classifies against the
+    # configured rules plus them, in a read-only dry run: neither the database nor the rules file is written.
+    draft = sys.stdin.read() if args.draft else None
+    rules = load_rules(config.false_positives, draft=draft)
 
-    target = db_path
-    tmp_path: Path | None = None
-    if args.dry_run:
-        fd, tmp_name = tempfile.mkstemp(prefix="cats-classify-dryrun-", suffix=".db")
-        os.close(fd)
-        tmp_path = Path(tmp_name)
-        shutil.copyfile(db_path, tmp_path)
-        target = tmp_path
-
-    try:
-        result = classify_db(target, rules, allow_5xx=config.allow_suppressing_5xx)
-    finally:
-        if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
+    result = classify_db(db_path, rules, allow_5xx=config.allow_suppressing_5xx, dry_run=args.dry_run)
 
     if args.dry_run:
-        print(f"(dry run against a copy of {db_path}; original database not modified)\n")
+        print(f"(dry run: {db_path} was opened read-only; nothing was written)\n")
 
     print(f"flagged: {result.flagged} / {result.total}")
 
@@ -596,7 +570,7 @@ def cmd_query(args: argparse.Namespace) -> None:
         sys.exit(2)
 
     config = load()
-    db_path = resolve_db(config, args.db)
+    _run_id, db_path = results.resolve(config.repo_root, args.run)
     conn = open_results_db(db_path)
     try:
         if args.sql:
@@ -624,33 +598,15 @@ def cmd_query(args: argparse.Namespace) -> None:
 
 def cmd_report(args: argparse.Namespace) -> None:
     config = load()
-    db_path = resolve_db(config, args.db)
+    run_id, db_path = results.resolve(config.repo_root, args.run)
 
     # open_results_db validates the DB and exits 2 with a clean message on a bad
     # one; reporting.render_html can't do that itself (it's a library, not a CLI
-    # command, so it never calls sys.exit) — without this, a malformed --db would
-    # surface as a raw sqlite3 traceback instead. Also doubles as the source for
-    # the default output filename below, so the DB is only opened once here.
-    conn = open_results_db(db_path)
-    try:
-        run_id_row = conn.execute("SELECT run_id FROM run_meta").fetchone()
-    finally:
-        conn.close()
+    # command, so it never calls sys.exit) — without this, a malformed database would
+    # surface as a raw sqlite3 traceback instead.
+    open_results_db(db_path).close()
 
-    html = reporting.render_html(db_path)
-
-    if args.out:
-        out = Path(args.out)
-    else:
-        run_id = run_id_row[0] if run_id_row and run_id_row[0] else "unknown"
-        out = config.results_dir / f"report-{run_id}.html"
-
-    out.parent.mkdir(parents=True, exist_ok=True)
-    # Explicit encoding: the document declares <meta charset="utf-8">, and without
-    # this, write_text falls back to the locale's encoding — under a non-UTF-8
-    # locale a fuzzer payload with exotic Unicode would either raise
-    # UnicodeEncodeError or write bytes that contradict the declared charset.
-    out.write_text(html, encoding="utf-8")
+    out = results.write_report(config.repo_root, run_id, reporting.render_html(db_path))
     print(f"report: {out}")
 
     if args.open:
@@ -701,25 +657,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_parse.add_argument("--run", required=True, help="id of the run whose raw report to parse")
     p_parse.set_defaults(func=cmd_parse)
 
-    p_classify = sub.add_parser("classify", help="Apply false-positive rules to a database")
-    p_classify.add_argument("--db")
+    p_classify = sub.add_parser("classify", help="Apply false-positive rules to a run's database")
+    p_classify.add_argument("--run", help="run id, or 'latest' (the default)")
     p_classify.add_argument(
-        "--rules",
-        help="Classify against this rules file instead of the one in config.yaml "
-        "(does not modify config.yaml or the configured rules file)",
+        "--draft",
+        action="store_true",
+        help="With --dry-run: read draft rules (a YAML list) from standard input and classify against the "
+        "configured rules plus them",
     )
-    p_classify.add_argument("--dry-run", action="store_true")
+    p_classify.add_argument("--dry-run", action="store_true", help="Open the database read-only; write nothing")
     p_classify.set_defaults(func=cmd_classify)
 
-    p_query = sub.add_parser("query", help="Query a results database")
-    p_query.add_argument("--db")
+    p_query = sub.add_parser("query", help="Query a run's results database")
+    p_query.add_argument("--run", help="run id, or 'latest' (the default)")
     p_query.add_argument("--sql")
     p_query.add_argument("--json", action="store_true")
     p_query.set_defaults(func=cmd_query)
 
     p_report = sub.add_parser("report", help="Render a self-contained HTML report")
-    p_report.add_argument("--db")
-    p_report.add_argument("--out")
+    p_report.add_argument("--run", help="run id, or 'latest' (the default)")
     p_report.add_argument("--open", action="store_true")
     p_report.set_defaults(func=cmd_report)
 

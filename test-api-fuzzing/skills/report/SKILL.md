@@ -23,11 +23,14 @@ undone retroactively for runs it already removed.
 
 ## Resolving the database
 
-Every command below takes `--db`. Omit it, or pass `--db latest`, to use
-`.local/cats/results/latest.db` — the default. That symlink is only ever updated
-after a run's parse **and** classify stages both succeed (see `run_meta`
-below), so it never points at a half-written or interrupted run. Pass an
-explicit `--db PATH` to target a specific run's database instead.
+Every command below takes `--run <id>|latest`. Omit it, or pass `--run latest`,
+to use `.local/cats/results/latest.db` — the default. That symlink is only ever
+updated after a run's parse **and** classify stages both succeed (see
+`run_meta` below), so it never points at a half-written or interrupted run.
+Pass `--run <id>` to target a specific run's database instead. The id is the
+`run_id:` line a run prints, or the part of a file name in
+`.local/cats/results/` between `cats-results.` and `.db`; an id from before
+this change (`20260727T204514Z`, in `cats-results-<id>.db`) still works.
 
 ## Re-parsing a retained report directory
 
@@ -56,8 +59,8 @@ Two caveats, both real:
   with `classify` (see `/test-api-fuzzing:fp`) against the new database if you
   want a report without that banner.
 - **It does not update `latest.db`.** Every command above defaults to
-  `--db latest`; a database produced by a bare `parse` is invisible to that
-  default until you point `--db` at it explicitly on every subsequent command.
+  `--run latest`; a database produced by a bare `parse` is invisible to that
+  default until you pass its `run_id` as `--run` on every subsequent command.
 
 ## Schema
 
@@ -187,7 +190,7 @@ those.
 Run any of these with:
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --db latest --sql "<SQL>"
+uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --run latest --sql "<SQL>"
 ```
 
 Add `--json` for machine-readable output — `--json` requires `--sql` (it
@@ -260,11 +263,13 @@ ORDER BY response_code;
 ## Generating the HTML report
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py report --db latest [--out PATH] [--open]
+uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py report [--run <id>|latest] [--open]
 ```
 
-`--db latest` is the default — it can be omitted. Without `--out`, the report
-is written to `results_dir/report-<run_id>.html`. `--open` opens it in the
+`--run latest` is the default — it can be omitted. The report is written
+beside its database as `.local/cats/results/cats-report.<run_id>.html`
+(`report-<run_id>.html` for a run from before this change), replacing an
+earlier one of the same run, and its path is printed. `--open` opens it in the
 default browser afterward. The report is a single self-contained HTML file
 (inline CSS, no external requests): run provenance, result mix, false
 positives by rule, zero-match rules, true positives by path, and a capped

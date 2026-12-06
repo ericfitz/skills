@@ -37,6 +37,10 @@ Spec auto-discovery tries, in order: `openapi.json`, `openapi.yaml`,
 for `--spec` explicitly; no match prompts for a path (or fails under
 `--non-interactive`).
 
+A project that is in no repository runs `init` and `run` from its root: the
+config is looked up at the git top level, or the working directory when there
+is none.
+
 `init` also writes the rules file (with two starter rules, `RATE_LIMIT_429` and
 `CONNECTION_ERROR_999`) if it doesn't already exist, and creates the results
 directory. It never overwrites an existing rules file.

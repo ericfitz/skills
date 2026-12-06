@@ -112,32 +112,10 @@ def _validate_condition_block(block: Any, where: str) -> dict[str, Any]:
     return block
 
 
-def load_rules(path: Path) -> list[Rule]:
-    try:
-        raw = yaml.safe_load(path.read_text()) or {}
-    except OSError as exc:
-        raise RuleError(f"cannot read rules file {path}: {exc}") from exc
-    except UnicodeDecodeError as exc:
-        raise RuleError(f"{path}: not valid UTF-8: {exc}") from exc
-    except yaml.YAMLError as exc:
-        raise RuleError(f"{path}: invalid YAML: {exc}") from exc
-    if not isinstance(raw, dict):
-        raise RuleError(f"{path}: top level must be a mapping with 'version' and 'rules'")
-
-    version = raw.get("version", 1)
-    if version not in SUPPORTED_VERSIONS:
-        raise RuleError(f"{path}: unsupported version {version!r}")
-
-    entries = raw.get("rules")
-    if entries is None:
-        raise RuleError(f"{path}: missing 'rules' list")
-    if not isinstance(entries, list):
-        raise RuleError(f"{path}: 'rules' must be a list, got {type(entries).__name__}")
-
-    rules: list[Rule] = []
-    seen: set[str] = set()
+def _add_rules(entries: list[Any], label: str, rules: list[Rule], seen: set[str]) -> None:
+    """Validate ``entries`` and append them to ``rules``; ``label`` names the source in every message."""
     for index, entry in enumerate(entries):
-        where = f"{path}: rule #{index + 1}"
+        where = f"{label}: rule #{index + 1}"
         if not isinstance(entry, dict):
             raise RuleError(f"{where}: must be a mapping, got {type(entry).__name__}")
         unknown = sorted(str(k) for k in set(entry) - RULE_KEYS)
@@ -147,7 +125,7 @@ def load_rules(path: Path) -> list[Rule]:
         if not isinstance(rule_id, str) or not rule_id:
             raise RuleError(f"{where}: 'id' must be a non-empty string, got {rule_id!r}")
         if rule_id in seen:
-            raise RuleError(f"{path}: duplicate rule id {rule_id!r}")
+            raise RuleError(f"{label}: duplicate rule id {rule_id!r}")
         seen.add(rule_id)
         why = entry.get("why")
         if not isinstance(why, str) or not why:
@@ -194,10 +172,50 @@ def load_rules(path: Path) -> list[Rule]:
                 any_of=any_of_blocks,
                 enabled=enabled_raw,
                 tags=tags,
-                order_index=index,
+                order_index=len(rules),
             )
         )
+
+
+def load_rules(path: Path, *, draft: str | None = None) -> list[Rule]:
+    """The rules of ``path``, then those of ``draft`` (YAML text: a list of rule mappings) appended after them."""
+    try:
+        raw = yaml.safe_load(path.read_text()) or {}
+    except OSError as exc:
+        raise RuleError(f"cannot read rules file {path}: {exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise RuleError(f"{path}: not valid UTF-8: {exc}") from exc
+    except yaml.YAMLError as exc:
+        raise RuleError(f"{path}: invalid YAML: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise RuleError(f"{path}: top level must be a mapping with 'version' and 'rules'")
+
+    version = raw.get("version", 1)
+    if version not in SUPPORTED_VERSIONS:
+        raise RuleError(f"{path}: unsupported version {version!r}")
+
+    entries = raw.get("rules")
+    if entries is None:
+        raise RuleError(f"{path}: missing 'rules' list")
+    if not isinstance(entries, list):
+        raise RuleError(f"{path}: 'rules' must be a list, got {type(entries).__name__}")
+
+    rules: list[Rule] = []
+    seen: set[str] = set()
+    _add_rules(entries, str(path), rules, seen)
+    if draft is not None:
+        _add_rules(_draft_entries(draft), "<stdin>", rules, seen)
     return rules
+
+
+def _draft_entries(draft: str) -> list[Any]:
+    try:
+        raw = yaml.safe_load(draft)
+    except yaml.YAMLError as exc:
+        raise RuleError(f"<stdin>: invalid YAML: {exc}") from exc
+    if not isinstance(raw, list) or not raw:
+        raise RuleError("<stdin>: the draft must be a non-empty YAML list of rule mappings (one item per rule)")
+    return raw
 
 
 _MISSING = object()

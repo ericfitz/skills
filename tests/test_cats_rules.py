@@ -381,5 +381,40 @@ class TestLoadValidationMalformedShapes(unittest.TestCase):
             R.load_rules(Path(d))
 
 
+class TestDraftRules(unittest.TestCase):
+    FILE = "version: 1\nrules:\n  - id: A\n    why: w\n    when: {response_code: 400}\n"
+    DRAFT = "- id: B\n  why: w\n  when: {response_code: 500}\n- id: C\n  why: w\n  when: {fuzzer: X}\n"
+
+    def _load(self, draft):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "fp.yaml"
+            path.write_text(self.FILE)
+            return R.load_rules(path, draft=draft)
+
+    def test_draft_rules_append_after_the_files_rules(self):
+        rules = self._load(self.DRAFT)
+        self.assertEqual([(r.id, r.order_index) for r in rules], [("A", 0), ("B", 1), ("C", 2)])
+
+    def test_no_draft_changes_nothing(self):
+        self.assertEqual([r.id for r in self._load(None)], ["A"])
+
+    def test_a_draft_id_that_duplicates_a_file_rule_is_rejected(self):
+        with self.assertRaises(R.RuleError) as ctx:
+            self._load("- id: A\n  why: w\n  when: {response_code: 1}\n")
+        self.assertIn("<stdin>", str(ctx.exception))
+        self.assertIn("'A'", str(ctx.exception))
+
+    def test_a_draft_that_is_not_a_list_is_rejected(self):
+        for draft in ("id: A\n", "", "[]", "- 3\n", "- id: Z\n  why: w\n"):
+            with self.subTest(draft=draft), self.assertRaises(R.RuleError) as ctx:
+                self._load(draft)
+            self.assertIn("<stdin>", str(ctx.exception))
+
+    def test_draft_entries_are_labeled_by_their_own_position(self):
+        with self.assertRaises(R.RuleError) as ctx:
+            self._load("- id: B\n  why: w\n  when: {response_code: 1}\n- id: C\n")
+        self.assertIn("<stdin>: rule #2", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

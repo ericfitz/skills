@@ -198,14 +198,13 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
         ("--allow-port-forward", "value"),
         ("--no-prune", "value"),
         ("--run", "run"),
-        ("--db", "generated"),
-        ("--rules", "project-file"),
+        ("--run", "run"),
+        ("--draft", "value"),
         ("--dry-run", "value"),
-        ("--db", "generated"),
+        ("--run", "run"),
         ("--sql", "value"),
         ("--json", "value"),
-        ("--db", "generated"),
-        ("--out", "generated"),
+        ("--run", "run"),
         ("--open", "value"),
         ("--keep", "value"),
         ("--dry-run", "value"),
@@ -239,12 +238,10 @@ CODE: dict[str, int] = {
     "session/scripts/handoff-hint.sh": 1,
     "session/scripts/idle-handoff.sh": 1,
     "session/scripts/repo-state.sh": 2,
-    "test-api-fuzzing/scripts/cats_tool.py": 2,
 }
 
 PROSE: dict[str, dict[str, int]] = {
     "dependencies/skills/bump/SKILL.md": {"--out": 1},
     "localization/skills/backfill/SKILL.md": {"current directory": 1},
     "session/skills/go/SKILL.md": {"--out": 1},
-    "test-api-fuzzing/skills/report/SKILL.md": {"--out": 2},
 }

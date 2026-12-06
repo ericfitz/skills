@@ -17,46 +17,91 @@ from cats_fixtures import _tmp_dir, cats_json, make_config
 from repobuilder import git_commit_all, git_init
 from catslib import config as cfg
 from catslib import parse as P
+from catslib import results
 from catslib import runner as run
 from catslib.classify import ClassifyError
 from catslib.rules import RuleError
+from test_cats_classify import _downgrade_run_meta_to_prefix_schema
 
 
-def make_db(case: unittest.TestCase, config) -> Path:
-    """Parse one Test*.json into a real database under config.results_dir."""
+def make_db(case: unittest.TestCase, config, run_id: str = runfiles.EXAMPLE_RUN_ID) -> Path:
+    """Parse one Test*.json into a real database under config.results_dir, named for ``run_id``."""
     report = _tmp_dir(case)
     (report / "Test1.json").write_text(json.dumps(cats_json()))
-    db = config.results_dir / "cats-results-R1.db"
-    config.results_dir.mkdir(parents=True, exist_ok=True)
-    P.parse_report(report, db, {"run_id": "R1"})
+    db = results.db_path(config.repo_root, run_id)
+    db.parent.mkdir(parents=True, exist_ok=True)
+    P.parse_report(report, db, {"run_id": run_id})
     return db
 
 
-class TestResolveDb(unittest.TestCase):
-    def test_missing_latest_exits_2(self):
-        config = make_config(self)
-        config.results_dir.mkdir(parents=True, exist_ok=True)
-        with self.assertRaises(SystemExit) as ctx:
-            CT.resolve_db(config, None)
-        self.assertEqual(ctx.exception.code, 2)
+def run_main(argv, stdin: str | None = None) -> tuple[int, str, str]:
+    """Run CT.main() with ``argv``; (exit code, stdout, stderr)."""
+    out, err = io.StringIO(), io.StringIO()
+    code = 0
+    patches = [mock.patch.object(sys, "argv", ["cats_tool.py", *argv])]
+    if stdin is not None:
+        patches.append(mock.patch.object(sys, "stdin", io.StringIO(stdin)))
+    with redirect_stdout(out), redirect_stderr(err):
+        for patch in patches:
+            patch.start()
+        try:
+            CT.main()
+        except SystemExit as exc:
+            code = exc.code
+        finally:
+            for patch in patches:
+                patch.stop()
+    return code, out.getvalue(), err.getvalue()
 
-    def test_latest_resolves_through_symlink(self):
-        config = make_config(self)
-        db = make_db(self, config)
-        (config.results_dir / "latest.db").symlink_to(db.name)
-        resolved = CT.resolve_db(config, "latest")
-        self.assertEqual(resolved, db.resolve())
 
-    def test_explicit_missing_path_exits_2(self):
-        config = make_config(self)
-        with self.assertRaises(SystemExit) as ctx:
-            CT.resolve_db(config, str(config.results_dir / "nope.db"))
-        self.assertEqual(ctx.exception.code, 2)
+class TestRunSelection(unittest.TestCase):
+    ID = runfiles.EXAMPLE_RUN_ID
 
-    def test_explicit_existing_path_returned(self):
+    def _call(self, config, argv, stdin=None):
+        with mock.patch.object(CT, "load", return_value=config):
+            return run_main(argv, stdin)
+
+    def test_run_value_is_vetted_by_every_reader(self):
+        for command in ("classify", "query", "report"):
+            for value in ("../x", "/etc/passwd", "", self.ID + "\n", self.ID.upper(), "20260727T204514Z\n"):
+                with self.subTest(command=command, value=value):
+                    config = make_config(self)
+                    code, _out, err = self._call(config, [command, "--run", value])
+                    self.assertEqual(code, 2)
+                    self.assertIn("--run", err)
+                    self.assertFalse(config.results_dir.exists())
+
+    def test_removed_flags_are_gone(self):
+        for argv in (
+            ["classify", "--db", "x"],
+            ["query", "--db", "x"],
+            ["report", "--db", "x"],
+            ["report", "--out", "x"],
+            ["classify", "--rules", "x"],
+        ):
+            with self.subTest(argv=argv), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+                CT.build_parser().parse_args(argv)
+            self.assertEqual(ctx.exception.code, 2)
+
+    def test_default_run_is_latest_and_an_id_selects_its_own_database(self):
         config = make_config(self)
-        db = make_db(self, config)
-        self.assertEqual(CT.resolve_db(config, str(db)), db)
+        older = "20261201T000000Z-aaaaaa"
+        newer = "20261202T000000Z-bbbbbb"
+        make_db(self, config, older)
+        make_db(self, config, newer)
+        results.point_latest(config.results_dir, results.db_path(config.repo_root, older))
+        sql = "SELECT run_id FROM run_meta"
+        code, out, err = self._call(config, ["query", "--json", "--sql", sql])
+        self.assertEqual((code, json.loads(out)), (0, [{"run_id": older}]), err)
+        code, out, err = self._call(config, ["query", "--run", newer, "--json", "--sql", sql])
+        self.assertEqual((code, json.loads(out)), (0, [{"run_id": newer}]), err)
+
+    def test_a_missing_latest_names_the_remedy(self):
+        config = make_config(self)
+        code, _out, err = self._call(config, ["query"])
+        self.assertEqual(code, 2)
+        self.assertIn("latest.db", err)
+        self.assertIn("cats_tool.py run", err)
 
 
 class TestLoad(unittest.TestCase):
@@ -131,8 +176,8 @@ class TestLoad(unittest.TestCase):
 
 
 class TestOpenResultsDb(unittest.TestCase):
-    """Critical fix: resolve_db only checks that *some* file exists — a stale,
-    truncated, or plain-wrong --db must not reach a raw sqlite3 traceback the
+    """Critical fix: results.resolve only checks that a file of the right name exists — a stale,
+    truncated, or plain-wrong database must not reach a raw sqlite3 traceback the
     first time a query touches it."""
 
     def test_non_sqlite_file_fails_cleanly(self):
@@ -169,69 +214,136 @@ class TestOpenResultsDb(unittest.TestCase):
 
 
 class TestClassifyDryRun(unittest.TestCase):
-    def test_original_db_untouched(self):
+    ID = runfiles.EXAMPLE_RUN_ID
+    RULE_400 = "version: 1\nrules:\n  - id: R1\n    why: test\n    when: {response_code: 400}\n"
+
+    def _call(self, config, argv, stdin=None):
+        with mock.patch.object(CT, "load", return_value=config):
+            return run_main(argv, stdin)
+
+    def _snapshot(self, config):
+        def entries(root):
+            return sorted(str(p.relative_to(root)) for p in root.rglob("*") if not p.name.endswith(("-wal", "-shm")))
+
+        temp = Path(tempfile.gettempdir())
+        return entries(config.repo_root), entries(temp)
+
+    def test_dry_run_writes_nothing(self):
         config = make_config(self)
+        (config.repo_root / "fp.yaml").write_text(self.RULE_400)
         db = make_db(self, config)
+        before, entries = db.read_bytes(), self._snapshot(config)
+        code, out, err = self._call(config, ["classify", "--run", self.ID, "--dry-run"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("flagged: 1 / 1", out)
+        self.assertIn(f"(dry run: {db} was opened read-only; nothing was written)", out)
+        self.assertEqual(db.read_bytes(), before)
+        self.assertEqual(self._snapshot(config), entries)
+
+    def test_dry_run_on_a_database_without_classified_at_adds_no_column(self):
+        config = make_config(self)
+        (config.repo_root / "fp.yaml").write_text(self.RULE_400)
+        db = make_db(self, config)
+        _downgrade_run_meta_to_prefix_schema(db)
         before = db.read_bytes()
-
-        args = argparse.Namespace(db=str(db), dry_run=True, rules=None)
-        with mock.patch.object(CT, "load", return_value=config), redirect_stdout(io.StringIO()):
-            CT.cmd_classify(args)
-
-        self.assertEqual(db.read_bytes(), before, "dry-run classify must not mutate the real database")
-
-    def test_dry_run_still_reports_flagged_count(self):
-        config = make_config(self)
-        root = config.repo_root
-        (root / "fp.yaml").write_text("version: 1\nrules:\n  - id: R1\n    why: test\n    when: {response_code: 400}\n")
-        db = make_db(self, config)
-
-        args = argparse.Namespace(db=str(db), dry_run=True, rules=None)
-        out = io.StringIO()
-        with mock.patch.object(CT, "load", return_value=config), redirect_stdout(out):
-            CT.cmd_classify(args)
-        self.assertIn("flagged: 1 / 1", out.getvalue())
+        code, out, err = self._call(config, ["classify", "--run", self.ID, "--dry-run"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("flagged: 1 / 1", out)
+        self.assertNotIn("Newly", out)
+        self.assertEqual(db.read_bytes(), before)
+        conn = sqlite3.connect(db)
+        try:
+            columns = [row[1] for row in conn.execute("PRAGMA table_info(run_meta)")]
+        finally:
+            conn.close()
+        self.assertNotIn("classified_at", columns)
 
     def test_non_dry_run_mutates_db(self):
         config = make_config(self)
-        root = config.repo_root
-        (root / "fp.yaml").write_text("version: 1\nrules:\n  - id: R1\n    why: test\n    when: {response_code: 400}\n")
+        (config.repo_root / "fp.yaml").write_text(self.RULE_400)
         db = make_db(self, config)
         before = db.read_bytes()
-
-        args = argparse.Namespace(db=str(db), dry_run=False, rules=None)
-        with mock.patch.object(CT, "load", return_value=config), redirect_stdout(io.StringIO()):
-            CT.cmd_classify(args)
-
+        code, _out, err = self._call(config, ["classify", "--run", self.ID])
+        self.assertEqual(code, 0, err)
         self.assertNotEqual(db.read_bytes(), before)
 
-    def test_dry_run_with_rules_override_touches_neither_db_nor_configured_rules(self):
-        """--rules lets a caller classify against a draft rules file — e.g. one rule
-        not yet added anywhere — without writing to config.false_positives (fp.yaml)
-        or the real database, even in a real (non-dry-run) sense for the rules file:
-        classify never writes rules files at all, only --db does the dry-run copy."""
+    def test_draft_rules_come_from_stdin_and_touch_neither_database_nor_rules_file(self):
         config = make_config(self)
-        root = config.repo_root
         db = make_db(self, config)
         before_db = db.read_bytes()
-        before_configured_rules = (root / "fp.yaml").read_text()
+        before_rules = (config.repo_root / "fp.yaml").read_text()
+        draft = "- id: DRAFT\n  why: test\n  when: {response_code: 400}\n"
+        code, out, err = self._call(config, ["classify", "--run", self.ID, "--dry-run", "--draft"], draft)
+        self.assertEqual(code, 0, err)
+        self.assertIn("flagged: 1 / 1", out)
+        self.assertIn("By rule", out)
+        self.assertIn("DRAFT", out)
+        self.assertEqual(db.read_bytes(), before_db)
+        self.assertEqual((config.repo_root / "fp.yaml").read_text(), before_rules)
 
-        draft = root / "draft-rules.yaml"
-        draft.write_text("version: 1\nrules:\n  - id: DRAFT\n    why: test\n    when: {response_code: 400}\n")
+    def test_draft_without_dry_run_exits_2(self):
+        config = make_config(self)
+        make_db(self, config)
+        code, _out, err = self._call(config, ["classify", "--draft"], "- id: X\n")
+        self.assertEqual(code, 2)
+        self.assertIn("--draft needs --dry-run", err)
 
-        args = argparse.Namespace(db=str(db), dry_run=True, rules=str(draft))
-        out = io.StringIO()
-        with mock.patch.object(CT, "load", return_value=config), redirect_stdout(out):
-            CT.cmd_classify(args)
+    def test_a_bad_draft_names_stdin(self):
+        config = make_config(self)
+        (config.repo_root / "fp.yaml").write_text(self.RULE_400)
+        db = make_db(self, config)
+        before = db.read_bytes()
+        one = "- id: A\n  why: w\n  when: {response_code: 400}\n"
+        for draft in (one + one, "id: not-a-list\n", "- id: R1\n  why: w\n  when: {response_code: 400}\n"):
+            with self.subTest(draft=draft):
+                code, _out, err = self._call(config, ["classify", "--run", self.ID, "--dry-run", "--draft"], draft)
+                self.assertEqual(code, 2)
+                self.assertIn("<stdin>", err)
+        self.assertEqual(db.read_bytes(), before)
 
-        self.assertIn("flagged: 1 / 1", out.getvalue())
-        self.assertIn("DRAFT", out.getvalue())
-        self.assertEqual(db.read_bytes(), before_db, "dry-run must not mutate the real database")
-        self.assertEqual(
-            (root / "fp.yaml").read_text(),
-            before_configured_rules,
-            "--rules must not modify the configured rules file",
-        )
+    def test_an_empty_draft_exits_2(self):
+        config = make_config(self)
+        make_db(self, config)
+        for draft in ("", "[]\n", "   \n"):
+            with self.subTest(draft=draft):
+                code, _out, err = self._call(config, ["classify", "--run", self.ID, "--dry-run", "--draft"], draft)
+                self.assertEqual(code, 2)
+                self.assertIn("<stdin>", err)
+
+
+class TestCmdReport(unittest.TestCase):
+    def _report(self, config, *argv):
+        with mock.patch.object(CT, "load", return_value=config):
+            return run_main(["report", *argv])
+
+    def test_report_is_written_beside_its_database_and_printed(self):
+        config = make_config(self)
+        db = make_db(self, config)
+        code, out, err = self._report(config)  # the default is latest
+        self.assertEqual(code, 2, "no latest.db yet")
+        results.point_latest(config.results_dir, db)
+        code, out, err = self._report(config)
+        self.assertEqual(code, 0, err)
+        expected = db.parent / f"cats-report.{runfiles.EXAMPLE_RUN_ID}.html"
+        self.assertIn(f"report: {expected}", out)
+        self.assertIn("<html", expected.read_text(encoding="utf-8").lower())
+
+    def test_report_of_a_legacy_database_keeps_the_legacy_name(self):
+        config = make_config(self)
+        make_db(self, config, "20260727T204514Z")
+        code, out, err = self._report(config, "--run", "20260727T204514Z")
+        self.assertEqual(code, 0, err)
+        self.assertTrue((config.results_dir / "report-20260727T204514Z.html").is_file())
+        self.assertIn("report-20260727T204514Z.html", out)
+
+    def test_report_twice_replaces_the_file(self):
+        config = make_config(self)
+        db = make_db(self, config)
+        for _ in range(2):
+            code, _out, err = self._report(config, "--run", runfiles.EXAMPLE_RUN_ID)
+            self.assertEqual(code, 0, err)
+        names = sorted(p.name for p in db.parent.iterdir() if "report" in p.name)
+        self.assertEqual(names, [f"cats-report.{runfiles.EXAMPLE_RUN_ID}.html"])
 
 
 class TestTypedErrorsReachExit2(unittest.TestCase):
@@ -257,36 +369,23 @@ class TestTypedErrorsReachExit2(unittest.TestCase):
 
     def test_rule_error(self):
         config = make_config(self)
-        db = make_db(self, config)
+        make_db(self, config)
         with (
             mock.patch.object(CT, "load", return_value=config),
             mock.patch.object(CT, "load_rules", side_effect=RuleError("boom rules")),
         ):
-            code, err = self._run_main(["classify", "--db", str(db)])
+            code, err = self._run_main(["classify", "--run", runfiles.EXAMPLE_RUN_ID])
         self.assertEqual(code, 2)
         self.assertIn("boom rules", err)
 
-    def test_rule_error_from_rules_override_names_the_override_file(self):
-        """A malformed --rules file must exit 2 through load_rules' real (unmocked)
-        validation, naming the override path — not the configured false_positives
-        path — since that's the file the caller actually pointed at."""
-        config = make_config(self)
-        db = make_db(self, config)
-        bad_rules = config.repo_root / "bad-draft.yaml"
-        bad_rules.write_text("version: 1\nrules:\n  - id: BAD\n    why: test\n")  # no when/any_of
-        with mock.patch.object(CT, "load", return_value=config):
-            code, err = self._run_main(["classify", "--db", str(db), "--rules", str(bad_rules)])
-        self.assertEqual(code, 2)
-        self.assertIn(str(bad_rules), err)
-
     def test_classify_error(self):
         config = make_config(self)
-        db = make_db(self, config)
+        make_db(self, config)
         with (
             mock.patch.object(CT, "load", return_value=config),
             mock.patch.object(CT, "classify_db", side_effect=ClassifyError("boom classify")),
         ):
-            code, err = self._run_main(["classify", "--db", str(db)])
+            code, err = self._run_main(["classify", "--run", runfiles.EXAMPLE_RUN_ID])
         self.assertEqual(code, 2)
         self.assertIn("boom classify", err)
 
@@ -342,15 +441,15 @@ class TestTypedErrorsReachExit2(unittest.TestCase):
 
 class TestQueryCleanErrors(unittest.TestCase):
     """The `query` default (canned-summary) branch is the path a stale or
-    mistyped --db actually hits; the --sql branch was already guarded."""
+    mistyped run actually hits; the --sql branch was already guarded."""
 
     def test_query_on_non_sqlite_db_exits_2_cleanly(self):
         config = make_config(self)
-        config.results_dir.mkdir(parents=True, exist_ok=True)
-        garbage = config.results_dir / "garbage.db"
+        garbage = results.db_path(config.repo_root, runfiles.EXAMPLE_RUN_ID)
+        garbage.parent.mkdir(parents=True, exist_ok=True)
         garbage.write_text("nope")
 
-        args = argparse.Namespace(db=str(garbage), sql=None, json=False)
+        args = argparse.Namespace(run=runfiles.EXAMPLE_RUN_ID, sql=None, json=False)
         err = io.StringIO()
         with (
             mock.patch.object(CT, "load", return_value=config),
@@ -364,14 +463,14 @@ class TestQueryCleanErrors(unittest.TestCase):
 
     def test_query_on_non_catslib_db_exits_2_cleanly(self):
         config = make_config(self)
-        config.results_dir.mkdir(parents=True, exist_ok=True)
-        bogus = config.results_dir / "bogus.db"
+        bogus = results.db_path(config.repo_root, runfiles.EXAMPLE_RUN_ID)
+        bogus.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(bogus)
         conn.execute("CREATE TABLE foo (x int)")
         conn.commit()
         conn.close()
 
-        args = argparse.Namespace(db=str(bogus), sql=None, json=False)
+        args = argparse.Namespace(run=runfiles.EXAMPLE_RUN_ID, sql=None, json=False)
         err = io.StringIO()
         with (
             mock.patch.object(CT, "load", return_value=config),
@@ -388,7 +487,7 @@ class TestQueryCleanErrors(unittest.TestCase):
         db = make_db(self, config)
         before = db.read_bytes()
 
-        args = argparse.Namespace(db=str(db), sql="DROP TABLE tests", json=False)
+        args = argparse.Namespace(run=runfiles.EXAMPLE_RUN_ID, sql="DROP TABLE tests", json=False)
         err = io.StringIO()
         with (
             mock.patch.object(CT, "load", return_value=config),
@@ -402,7 +501,7 @@ class TestQueryCleanErrors(unittest.TestCase):
         self.assertEqual(db.read_bytes(), before, "query must open the database read-only")
 
     def test_json_without_sql_rejected(self):
-        args = argparse.Namespace(db=None, sql=None, json=True)
+        args = argparse.Namespace(run=None, sql=None, json=True)
         err = io.StringIO()
         with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
             CT.cmd_query(args)
@@ -411,8 +510,8 @@ class TestQueryCleanErrors(unittest.TestCase):
 
     def test_json_with_sql_still_works(self):
         config = make_config(self)
-        db = make_db(self, config)
-        args = argparse.Namespace(db=str(db), sql="SELECT COUNT(*) AS n FROM tests", json=True)
+        make_db(self, config)
+        args = argparse.Namespace(run=runfiles.EXAMPLE_RUN_ID, sql="SELECT COUNT(*) AS n FROM tests", json=True)
         out = io.StringIO()
         with mock.patch.object(CT, "load", return_value=config), redirect_stdout(out):
             CT.cmd_query(args)
@@ -606,6 +705,33 @@ class TestCmdInit(unittest.TestCase):
                 self.assertIn(flag, err)
                 self.assertFalse((root / ".local").exists())
                 self.assertFalse((root / "test").exists())
+
+    def test_init_refuses_an_empty_or_top_level_spec_or_rules_value(self):
+        for flag, value in (("--spec", ""), ("--spec", "."), ("--spec", "a/.."), ("--rules", ""), ("--rules", ".")):
+            with self.subTest(flag=flag, value=value):
+                root = self._repo()
+                self._chdir(root)
+                code, _, err = self._main("init", "--non-interactive", flag, value)
+                self.assertEqual(code, 2)
+                self.assertIn(flag, err)
+                self.assertFalse((root / ".local").exists())
+                self.assertFalse((root / "test").exists())
+
+    def test_init_in_a_linked_worktree_writes_config_and_results_in_main_and_rules_in_the_worktree(self):
+        main = self._repo()
+        (main / ".local").mkdir()
+        (main / ".gitignore").write_text(".local/\n")
+        git_commit_all(main)
+        linked = _tmp_dir(self).resolve() / "linked"
+        runfiles._git(main, "worktree", "add", "-q", str(linked), "-b", "side")
+        self._chdir(linked)
+        code, _, err = self._main("init", "--non-interactive")
+        self.assertEqual(code, 0, err)
+        self.assertTrue((main / ".local" / "cats" / "config.yaml").is_file())
+        self.assertTrue((main / ".local" / "cats" / "results").is_dir())
+        self.assertTrue((linked / CT.DEFAULT_RULES).is_file())
+        self.assertFalse((main / CT.DEFAULT_RULES).exists())
+        self.assertFalse((linked / ".local").exists())
 
     def test_init_notes_an_unignored_results_directory(self):
         root = self._repo()

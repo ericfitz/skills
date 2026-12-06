@@ -77,71 +77,71 @@ it can never match; use `{path: {in: [a, b]}}`.
 
 ## `add` — draft, validate, then write
 
-`classify --rules PATH` classifies against a rules file other than the
-configured one, for that invocation only — it never reads or writes
-`.local/cats/config.yaml`'s `false_positives:` file. That's what makes it
-possible to fully validate a draft rule with **zero writes to the committed
-rules file** until it has actually passed: no revert-on-failure branch to get
-wrong, because nothing was ever written there to revert.
+`classify --dry-run --draft` classifies a run's database against the
+configured rules plus draft rules read from standard input, for that
+invocation only: `--dry-run` opens the database read-only and writes nothing,
+and the committed rules file is only read. That's what makes it possible to
+fully validate a draft rule with **zero writes** until it has actually passed:
+no revert-on-failure branch to get wrong, because nothing was ever written to
+revert. `--draft` without `--dry-run` is refused.
 
 1. **Draft the rule.** Write the YAML block above, with a real `why`.
 
-2. **Build a scratch rules file.** Copy the configured rules file's contents
-   (the path in `.local/cats/config.yaml`'s `false_positives:` key) to a
-   temporary file, and append the draft rule to its `rules:` list — same
-   position it would occupy if added for real (the end of the file). This
-   scratch file, not the committed one, is what gets tested; delete it when
-   this workflow ends, on every branch (success, refusal, or decline).
-
-3. **Dry-run against the scratch file:**
+2. **Dry-run the draft.** Pipe the draft rule, as a one-item YAML list, to
+   `classify --dry-run --draft` (the draft is appended after the committed
+   rules, the position it would occupy if added for real; its id must not
+   already exist):
 
    ```
-   uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py classify --db latest --dry-run --rules <scratch-file>
+   uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py classify --run latest --dry-run --draft <<'EOF'
+   - id: NEW_RULE_ID
+     why: why this is not a real finding
+     when: {response_code: 400}
+   EOF
    ```
 
-   This classifies a throwaway copy of the database against the scratch
-   rules — the real database, `latest.db`, and the committed rules file are
-   all untouched regardless of outcome. Read the output:
+   This classifies the database read-only against the committed rules plus
+   the draft — the real database, `latest.db`, and the committed rules file
+   are all untouched regardless of outcome. Read the output:
    - **"By rule"** — the new rule's own match count. This is always
      populated when the rule matched anything, and is the number to trust.
    - **"Newly suppressed"** — the exact test ids it would newly mark as
      false positive. Show these to the user; this is the whole point of the
      dry run. **This list is empty on a database that has never been
-     classified before** (fresh `--db` pointing at a raw parse), even if the
+     classified before** (a `--run` naming a raw parse), even if the
      rule matched — that's expected, not a sign the rule did nothing; check
-     "By rule" instead. (`--db latest` is normally already classified once,
+     "By rule" instead. (`--run latest` is normally already classified once,
      since a run classifies before `latest.db` is updated — see
      `/test-api-fuzzing:report`.)
    - **"N rule match(es) refused for hitting a 5xx response"** (exit code 1)
      — if the new rule's id appears here, it matched at least one 5xx.
 
-4. **Refuse on any 5xx match, unconditionally.** If step 3's violations
-   list names this rule, delete the scratch file and stop — the committed
-   rules file was never touched, so there is nothing to revert. Do not ask
-   the user to override this one; a 5xx is always a real bug (see
-   `/test-api-fuzzing:report`, query 3, and `/test-api-fuzzing:analyze`, which enforces the same
-   rule). If the rule matched cleanly, keep going.
+3. **Refuse on any 5xx match, unconditionally.** If step 2's violations
+   list names this rule, stop — the committed rules file was never touched,
+   so there is nothing to revert. Do not ask the user to override this one; a
+   5xx is always a real bug (see `/test-api-fuzzing:report`, query 3, and
+   `/test-api-fuzzing:analyze`, which enforces the same rule). If the rule
+   matched cleanly, keep going.
 
-5. **Warn if it suppresses more than 5% of remaining true positives.**
+4. **Warn if it suppresses more than 5% of remaining true positives.**
    Compare the new rule's match count (from "By rule") against the current
    true-positive total (`SELECT COUNT(*) FROM true_positives_view` on the
    *real* database, unaffected by the dry run — see `/test-api-fuzzing:report` for query
    syntax). If the ratio exceeds 5%, tell the user explicitly and get
    confirmation before continuing — a rule that broad is more often an
    overly generic condition than a genuinely narrow class of noise. If the
-   user declines, delete the scratch file and stop; the committed file is
-   still untouched.
+   user declines, stop; the committed file is still untouched.
 
-6. **Only now write it.** Append the same draft rule to the *committed*
+5. **Only now write it.** Append the same draft rule to the *committed*
    rules file — the first and only write to it in this workflow — then
    reclassify the real database for real:
 
    ```
-   uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py classify --db latest
+   uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py classify --run latest
    ```
 
    Report the "Newly suppressed" delta this produces (should match the dry
-   run) as confirmation the rule is now live. Delete the scratch file.
+   run) as confirmation the rule is now live.
 
 ## `review` — find zero-match and over-broad rules
 
@@ -149,7 +149,7 @@ wrong, because nothing was ever written there to revert.
 bug in their condition:
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --db latest --sql "
+uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --run latest --sql "
   SELECT rule_id, why FROM fp_rules WHERE enabled = 1 AND match_count = 0
 "
 ```
@@ -160,7 +160,7 @@ the same 5% judgment call `add` uses when deciding which ones are worth a
 closer look — the query itself doesn't filter, it just ranks:
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --db latest --sql "
+uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --run latest --sql "
   SELECT r.rule_id, r.why, r.match_count,
          ROUND(100.0 * r.match_count /
                ((SELECT COUNT(*) FROM true_positives_view) + r.match_count), 2) AS pct
@@ -180,7 +180,7 @@ For when the rules file changed outside this workflow (manual edit, merge
 from another branch) and the database needs to catch up:
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py classify --db latest
+uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py classify --run latest
 ```
 
 This is a fast, re-runnable pass (seconds, unlike a 30-40 minute fuzz run —

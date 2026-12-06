@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import shutil
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -113,3 +115,112 @@ def test_point_latest_replaces_a_link_a_dangling_link_and_a_regular_file(tmp_pat
     assert os.readlink(latest) == db2.name
     assert sorted(p.name for p in d.iterdir() if p.name.startswith(".")) == []
     assert Path(latest).resolve() == db2.resolve()
+
+
+def _make_db(root, run_id, *, run_meta_id=None):
+    """A minimal results database named for ``run_id`` whose run_meta carries ``run_meta_id`` (default: ``run_id``)."""
+    path = results.db_path(root, run_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE run_meta (run_id TEXT)")
+    conn.execute("INSERT INTO run_meta VALUES (?)", (run_meta_id or run_id,))
+    conn.commit()
+    conn.close()
+    return path
+
+
+def test_latest_is_the_pointer_not_the_newest_id(root):
+    older = _make_db(root, NEW)
+    _make_db(root, NEW2)
+    results.point_latest(older.parent, older)
+    assert results.resolve(root, None) == (NEW, older)
+    assert results.resolve(root, "latest") == (NEW, older)
+
+
+def test_latest_naming_a_legacy_database_resolves(root):
+    legacy = _make_db(root, LEGACY)
+    results.point_latest(legacy.parent, legacy)
+    assert results.resolve(root, None) == (LEGACY, legacy)
+
+
+@pytest.mark.parametrize("kind", ["missing", "dangling", "file", "parent", "absolute", "not-a-db-name"])
+def test_a_bad_latest_pointer_is_refused(root, kind):
+    directory = results.results_dir(root)
+    directory.mkdir(parents=True)
+    latest = directory / results.LATEST
+    if kind == "dangling":
+        latest.symlink_to(f"cats-results.{NEW}.db")
+    elif kind == "file":
+        latest.write_text("not a link")
+    elif kind == "parent":
+        (directory.parent / "elsewhere.db").write_text("x")
+        latest.symlink_to("../elsewhere.db")
+    elif kind == "absolute":
+        target = _make_db(root, NEW)
+        latest.symlink_to(target.resolve())
+    elif kind == "not-a-db-name":
+        (directory / "notes.db").write_text("x")
+        latest.symlink_to("notes.db")
+    with pytest.raises(results.ResultsError) as caught:
+        results.resolve(root, None)
+    message = str(caught.value)
+    assert "latest.db" in message
+    assert "cats_tool.py run" in message
+    assert "--run <id>" in message
+
+
+def test_an_id_resolves_in_either_form_and_a_missing_database_is_named(root):
+    new, legacy = _make_db(root, NEW), _make_db(root, LEGACY)
+    assert results.resolve(root, NEW) == (NEW, new)
+    assert results.resolve(root, LEGACY) == (LEGACY, legacy)
+    with pytest.raises(results.ResultsError) as caught:
+        results.resolve(root, NEW2)
+    assert f"cats-results.{NEW2}.db" in str(caught.value)
+    assert NEW2 in str(caught.value)
+
+
+def test_an_id_naming_a_link_is_refused(root):
+    real = _make_db(root, NEW)
+    link = results.db_path(root, NEW2)
+    link.symlink_to(real.name)
+    with pytest.raises(results.ResultsError):
+        results.resolve(root, NEW2)
+
+
+def test_a_database_under_another_runs_name_is_refused(root):
+    a = _make_db(root, NEW)
+    shutil.copy(a, results.db_path(root, NEW2))
+    with pytest.raises(results.ResultsError) as caught:
+        results.resolve(root, NEW2)
+    assert NEW in str(caught.value) and NEW2 in str(caught.value)
+
+
+def test_a_file_that_is_not_the_expected_database_passes_resolve(root):
+    garbage = results.db_path(root, NEW)
+    garbage.parent.mkdir(parents=True)
+    garbage.write_text("not sqlite")
+    assert results.resolve(root, NEW) == (NEW, garbage)
+    bare = results.db_path(root, NEW2)
+    conn = sqlite3.connect(bare)
+    conn.execute("CREATE TABLE foo (x int)")
+    conn.commit()
+    conn.close()
+    assert results.resolve(root, NEW2) == (NEW2, bare)
+
+
+@pytest.mark.parametrize("value", ["../x", "/etc/passwd", "", NEW + "\n", NEW.upper()])
+def test_resolve_vets_the_value_first(root, value):
+    with pytest.raises(results.ResultsError):
+        results.resolve(root, value)
+    assert not results.results_dir(root).exists()
+
+
+def test_write_report_names_and_replaces(root):
+    new = results.write_report(root, NEW, "<html>one</html>")
+    assert new == results.results_dir(root) / f"cats-report.{NEW}.html"
+    legacy = results.write_report(root, LEGACY, "<html>one</html>")
+    assert legacy == results.results_dir(root) / f"report-{LEGACY}.html"
+    for path in (new, legacy):
+        results.write_report(root, NEW if path == new else LEGACY, "<html>two</html>")
+        assert path.read_text(encoding="utf-8") == "<html>two</html>"
+    assert sorted(p.name for p in results.results_dir(root).iterdir()) == sorted([new.name, legacy.name])

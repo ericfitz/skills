@@ -100,7 +100,7 @@ def record_from_db(conn: sqlite3.Connection, test_row_id: int) -> dict[str, Any]
     return _record(conn, row)
 
 
-def _ensure_classified_at_column(conn: sqlite3.Connection, db_path: Path) -> None:
+def _ensure_classified_at_column(conn: sqlite3.Connection, db_path: Path, *, alter: bool = True) -> bool:
     """Idempotent migration: add run_meta.classified_at if this DB predates it.
 
     `parse.create_schema` only ever runs `CREATE TABLE IF NOT EXISTS`, so a database
@@ -117,14 +117,21 @@ def _ensure_classified_at_column(conn: sqlite3.Connection, db_path: Path) -> Non
 
     Raises `ClassifyError` (not a raw `sqlite3.OperationalError`) if `run_meta`
     itself is missing — a database this module didn't create at all.
+
+    Returns whether the column exists. With `alter=False` (a dry run on a read-only
+    connection) a missing column is not added; the caller treats it as a first pass.
     """
     tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     if "run_meta" not in tables:
         raise ClassifyError(f"{db_path}: no run_meta table — not created by catslib.parse.create_schema")
     columns = {row[1] for row in conn.execute("PRAGMA table_info(run_meta)")}
-    if "classified_at" not in columns:
+    if "classified_at" in columns:
+        return True
+    if alter:
         conn.execute("ALTER TABLE run_meta ADD COLUMN classified_at TEXT")
         conn.commit()
+        return True
+    return False
 
 
 def _is_first_pass(conn: sqlite3.Connection) -> bool:
@@ -143,15 +150,17 @@ def _is_first_pass(conn: sqlite3.Connection) -> bool:
     return row is None or row[0] is None
 
 
-def classify_db(db_path: Path, rules: list[Rule], *, allow_5xx: bool) -> ClassifyResult:
-    conn = sqlite3.connect(db_path)
+def classify_db(db_path: Path, rules: list[Rule], *, allow_5xx: bool, dry_run: bool = False) -> ClassifyResult:
+    """Classify every candidate row. A dry run opens the database read-only and writes nothing."""
+    # The read-only URI form is the one cats_tool.open_results_db uses: as_uri() percent-encodes reserved characters.
+    conn = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True) if dry_run else sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     result = ClassifyResult()
     counts = {rule.id: 0 for rule in rules}
     updates: list[tuple[int, str | None, int]] = []
     try:
-        _ensure_classified_at_column(conn, db_path)
-        first_pass = _is_first_pass(conn)
+        has_column = _ensure_classified_at_column(conn, db_path, alter=not dry_run)
+        first_pass = _is_first_pass(conn) if has_column else True
         for row in conn.execute(SELECT_CANDIDATES, {"test_row_id": None}):
             result.total += 1
             record = _record(conn, row)
@@ -172,21 +181,28 @@ def classify_db(db_path: Path, rules: list[Rule], *, allow_5xx: bool) -> Classif
                     counts[rule_id] = counts.get(rule_id, 0) + 1
             updates.append((1 if is_fp else 0, rule_id, row["id"]))
 
-        with conn:
-            conn.executemany("UPDATE tests SET is_false_positive = ?, fp_rule = ? WHERE id = ?", updates)
-            conn.execute("DELETE FROM fp_rules")
-            conn.executemany(
-                "INSERT INTO fp_rules (rule_id, why, order_index, enabled, match_count) VALUES (?, ?, ?, ?, ?)",
-                [(r.id, r.why, r.order_index, 1 if r.enabled else 0, counts.get(r.id, 0)) for r in rules],
-            )
-            # No WHERE clause: run_meta always has at most one row (parse_report
-            # inserts exactly one). If that row is missing, this affects zero rows
-            # rather than fabricating one — _is_first_pass's docstring covers why.
-            conn.execute(
-                "UPDATE run_meta SET classified_at = ?",
-                (datetime.now(UTC).isoformat(),),
-            )
+        if not dry_run:
+            _write_classification(conn, rules, updates, counts)
         result.by_rule = {k: v for k, v in counts.items() if v}
     finally:
         conn.close()
     return result
+
+
+def _write_classification(
+    conn: sqlite3.Connection, rules: list[Rule], updates: list[tuple[int, str | None, int]], counts: dict[str, int]
+) -> None:
+    with conn:
+        conn.executemany("UPDATE tests SET is_false_positive = ?, fp_rule = ? WHERE id = ?", updates)
+        conn.execute("DELETE FROM fp_rules")
+        conn.executemany(
+            "INSERT INTO fp_rules (rule_id, why, order_index, enabled, match_count) VALUES (?, ?, ?, ?, ?)",
+            [(r.id, r.why, r.order_index, 1 if r.enabled else 0, counts.get(r.id, 0)) for r in rules],
+        )
+        # No WHERE clause: run_meta always has at most one row (parse_report
+        # inserts exactly one). If that row is missing, this affects zero rows
+        # rather than fabricating one — _is_first_pass's docstring covers why.
+        conn.execute(
+            "UPDATE run_meta SET classified_at = ?",
+            (datetime.now(UTC).isoformat(),),
+        )

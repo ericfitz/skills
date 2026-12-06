@@ -337,5 +337,18 @@ class TestSchemaMigration(unittest.TestCase):
         self.assertIn(str(db), str(ctx.exception))
 
 
+class TestDryRun(unittest.TestCase):
+    def test_dry_run_leaves_the_database_byte_identical_and_reports_the_same_result_as_a_real_pass(self):
+        db = build_db([cats_json(), cats_json(testId="Test 2", result="warn")])
+        C.classify_db(db, write_rules(ONE_RULE), allow_5xx=False)  # a first pass, so deltas are real
+        rules = write_rules(ONE_RULE.replace("response_code: 400", "response_code: 500"))
+        before = db.read_bytes()
+        dry = C.classify_db(db, rules, allow_5xx=False, dry_run=True)
+        self.assertEqual(db.read_bytes(), before)
+        real = C.classify_db(db, rules, allow_5xx=False)
+        self.assertEqual(dry, real)
+        self.assertNotEqual(db.read_bytes(), before)
+
+
 if __name__ == "__main__":
     unittest.main()
