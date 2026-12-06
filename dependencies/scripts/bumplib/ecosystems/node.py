@@ -256,6 +256,23 @@ def satisfies(version: str, rng: str):
 _DEP_KEYS = ("dependencies", "devDependencies", "optionalDependencies")
 
 
+_RESOLVED_NAME = re.compile(r"^https?://[^/]+/((?:@[^/]+/)?[^/@]+)/-/")
+
+
+def _real_name(key: str, child: dict) -> str:
+    """The package an entry really is: an alias key (`sem-old`) names a copy of another package.
+
+    pnpm records the real name in `from`; npm only in the registry tarball URL in `resolved`.
+    Anything else (file:, git) falls back to the map key.
+    """
+    origin = child.get("from")
+    if isinstance(origin, str) and origin:
+        return origin
+    resolved = child.get("resolved")
+    match = _RESOLVED_NAME.match(resolved) if isinstance(resolved, str) else None
+    return match.group(1) if match else key
+
+
 def installed_versions(json_text: str):
     """name -> every version found in `pnpm ls -r --json` / `npm ls --all --json` output.
 
@@ -285,7 +302,7 @@ def installed_versions(json_text: str):
             for name, child in deps.items():
                 if isinstance(child, dict):
                     if isinstance(child.get("version"), str):
-                        found.setdefault(name, set()).add(child["version"])
+                        found.setdefault(_real_name(name, child), set()).add(child["version"])
                     stack.append(child)
     return found
 
@@ -321,10 +338,9 @@ def _verify(mgr: str, specs: list) -> tuple:
     if not targets:
         return list(specs), []
     names = sorted({name for name, _ in targets.values()})
-    if mgr == "pnpm":
-        cmd = ["pnpm", "ls", "-r", "--json", "--depth", "99", *names]
-    else:
-        cmd = ["npm", "ls", "--all", "--json", *names]
+    # npm lists the whole tree, no names: an alias copy sits under its alias name and a name
+    # filter would hide it (#162).
+    cmd = ["pnpm", "ls", "-r", "--json", "--depth", "99", *names] if mgr == "pnpm" else ["npm", "ls", "--all", "--json"]
     # Exit status is not checked: npm ls exits non-zero on any extraneous or missing
     # package while still printing the tree; unparseable output is the failure signal.
     found = installed_versions(_run(cmd).stdout)
@@ -507,7 +523,9 @@ def handle(verb, argv):
             groups = [update_names]
         for names in groups:
             if names:
-                err = _checked([mgr, "update", *names])
+                # In a pnpm workspace a bare `update` only touches the root importer (#162).
+                recursive = ["-r"] if mgr == "pnpm" and (root / "pnpm-workspace.yaml").exists() else []
+                err = _checked([mgr, *recursive, "update", *names])
                 if err:
                     return err
         err = _checked([mgr, "install"])

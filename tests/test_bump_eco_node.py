@@ -358,6 +358,36 @@ class TestInstalledVersions(unittest.TestCase):
         )
         self.assertEqual(node.installed_versions(text), {"a": {"1.0.0"}, "b": {"2.0.0"}})
 
+    def test_a_pnpm_alias_counts_under_its_real_name(self):
+        text = json.dumps(
+            [
+                {
+                    "dependencies": {
+                        "sem-old": {"from": "semver", "version": "6.3.0"},
+                        "semver": {"from": "semver", "version": "7.6.0"},
+                    }
+                }
+            ]
+        )
+        found = node.installed_versions(text)
+        self.assertEqual(found, {"semver": {"6.3.0", "7.6.0"}})
+        self.assertNotIn("sem-old", found)
+
+    def test_an_npm_alias_counts_under_the_name_in_resolved(self):
+        def one(key, version, resolved):
+            return node.installed_versions(
+                json.dumps({"dependencies": {key: {"version": version, "resolved": resolved}}})
+            )
+
+        self.assertEqual(
+            one("sem-old", "6.3.0", "https://registry.npmjs.org/semver/-/semver-6.3.0.tgz"), {"semver": {"6.3.0"}}
+        )
+        self.assertEqual(
+            one("alias", "1.0.0", "https://registry.npmjs.org/@scope/pkg/-/pkg-1.0.0.tgz"), {"@scope/pkg": {"1.0.0"}}
+        )
+        self.assertEqual(one("local", "1.0.0", "file:../local"), {"local": {"1.0.0"}})
+        self.assertEqual(one("g", "1.0.0", "git+ssh://git@github.com/o/g.git#abc"), {"g": {"1.0.0"}})
+
     def test_unreadable_output_is_none(self):
         for text in ("", "not json", "42", '"x"'):
             with self.subTest(text=text):
@@ -428,7 +458,39 @@ class TestApplyTransitive(unittest.TestCase):
         (self.root / "pnpm-lock.yaml").unlink()
         (self.root / "package-lock.json").write_text("{}")
         node.handle("apply", ["ms@2.1.3", "cross-spawn@7.1.0"])
-        self.assertEqual(self.calls[-1], ["npm", "ls", "--all", "--json", "cross-spawn", "ms"])
+        self.assertEqual(self.calls[-1], ["npm", "ls", "--all", "--json"])
+
+    def test_an_alias_copy_below_the_target_blocks_the_spec(self):
+        self.ls_stdout = json.dumps(
+            [
+                {
+                    "dependencies": {
+                        "semver": {"from": "semver", "version": "6.3.1"},
+                        "sem-old": {"from": "semver", "version": "6.3.0"},
+                    }
+                }
+            ]
+        )
+        res = node.handle("apply", ["semver@6.3.1"])
+        self.assertEqual(res["applied"], [])
+        self.assertEqual(
+            res["notApplied"], [{"spec": "semver@6.3.1", "installed": ["6.3.0", "6.3.1"], "reason": "below target"}]
+        )
+
+    def test_npm_reads_back_the_whole_tree(self):
+        (self.root / "pnpm-lock.yaml").unlink()
+        (self.root / "package-lock.json").write_text("{}")
+        node.handle("apply", ["ms@2.1.3"])
+        self.assertEqual(self.calls[-1], ["npm", "ls", "--all", "--json"])
+
+    def test_pnpm_updates_recursively_in_a_workspace(self):
+        node.handle("apply", ["ms@2.1.3", "cross-spawn@7.1.0"])
+        self.assertIn(["pnpm", "update", "ms"], self.calls)
+        self.calls.clear()
+        (self.root / "pnpm-workspace.yaml").write_text("packages:\n  - 'packages/*'\n")
+        node.handle("apply", ["ms@2.1.3", "cross-spawn@7.1.0"])
+        updates = [c for c in self.calls if "update" in c]
+        self.assertEqual(updates, [["pnpm", "-r", "update", "ms"], ["pnpm", "-r", "update", "cross-spawn"]])
 
     def test_moved_transitive_is_applied(self):
         for fixture in ("pnpm10_ls_transitive_moved.json", "pnpm12_ls_transitive_moved.json"):
