@@ -545,3 +545,11 @@ def test_a_tool_format_file_may_be_a_json_array_and_a_contract_may_not(target):
     runfiles.claim_draft(other, "stack.json").write_text("[]", encoding="utf-8")
     with pytest.raises(runfiles.RunFilesError, match="not a JSON object"):
         runfiles.seal(other, "stack.json")
+
+
+@pytest.mark.parametrize("text", ["5", "null", '"x"', "true"])
+def test_a_tool_format_file_that_is_a_scalar_is_refused(target, text):
+    run = new_run(target, skill="test-api-workflows:arazzo")
+    runfiles.claim_draft(run, "arazzo.vacuum.json").write_text(text, encoding="utf-8")
+    with pytest.raises(runfiles.RunFilesError, match="not a JSON object or array"):
+        runfiles.seal(run, "arazzo.vacuum.json")

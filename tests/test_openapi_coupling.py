@@ -75,6 +75,11 @@ class TestArazzoSkill(unittest.TestCase):
                 self.assertIn("docs/journeys.md", text)
         self.assertNotIn("journeys-doc-path", shortcut.split("---", 2)[1])
 
+    def test_a_ruleset_report_needs_a_new_run_after_the_document_is_fixed(self):
+        text = " ".join(ARAZZO.read_text(encoding="utf-8").split())
+        self.assertIn("The report seals once, so a `--force` rerun reads the same report", text)
+        self.assertIn("a ruleset report needs a new run (`runfiles.py open`)", text)
+
     def test_arazzo_hands_the_report_its_own_run(self):
         text = " ".join(ARAZZO.read_text(encoding="utf-8").split())
         self.assertIn("handing it `[path] --run <run_id>`", text)

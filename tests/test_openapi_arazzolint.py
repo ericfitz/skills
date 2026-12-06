@@ -911,3 +911,50 @@ def test_live_vacuum_still_reports_the_recorded_auth_noise(tmp_path, doc):
     proc = project.lint()
     assert proc.returncode in (0, 1), proc.stderr
     assert json.loads(proc.stdout)["known_noise"] == {"count": 3, "groups": GROUPS}
+
+
+# ---- spec paths stay inside the repository
+
+
+@pytest.mark.parametrize("key", ["openapi_spec", "arazzo_spec"])
+@pytest.mark.parametrize("value", ["../outside.yaml", "/etc/hosts", "~/x.yaml", "a/../../outside.yaml"])
+def test_a_spec_path_outside_the_repository_is_refused(project, key, value):
+    project.seal_report(MIXED_REPORT)
+    config = {"openapi_spec": "openapi.yaml", "arazzo_spec": MIXED.name, key: value}
+    project.write_config(config)
+    proc = project.lint()
+    assert proc.returncode == 2
+    assert key in _error(proc) and repr(value) in _error(proc) and "outside the repository" in _error(proc)
+    assert not project.findings_file().exists()
+
+
+def test_a_spec_symlink_pointing_outside_is_refused(project, tmp_path):
+    project.seal_report(MIXED_REPORT)
+    outside = tmp_path / "outside.yaml"
+    outside.write_text(OPENAPI.read_text(encoding="utf-8"), encoding="utf-8")
+    (project.root / "linked.yaml").symlink_to(outside)
+    project.write_config({"openapi_spec": "linked.yaml", "arazzo_spec": MIXED.name})
+    proc = project.lint()
+    assert proc.returncode == 2 and "outside the repository" in _error(proc)
+
+
+def test_a_run_opened_on_a_subdirectory_resolves_specs_from_the_top(tmp_path):
+    from repobuilder import git_commit_all, git_init
+
+    top = (tmp_path / "repo").resolve()
+    sub = top / "sub"
+    sub.mkdir(parents=True)
+    git_init(top)
+    (top / "openapi.yaml").write_text(OPENAPI.read_text(encoding="utf-8"), encoding="utf-8")
+    (top / MIXED.name).write_text(MIXED.read_text(encoding="utf-8"), encoding="utf-8")
+    config = top / ".local" / "openapi"
+    config.mkdir(parents=True)
+    (config / "config.yaml").write_text(f"openapi_spec: openapi.yaml\narazzo_spec: {MIXED.name}\n", encoding="utf-8")
+    git_commit_all(top)
+    run = new_run(sub, skill="test-api-workflows:arazzo")
+    draft = runfiles.claim_draft(run, "arazzo.vacuum.json")
+    draft.write_bytes(MIXED_REPORT.read_bytes())
+    runfiles.seal(run, "arazzo.vacuum.json")
+    proc = _cli(sub, "--run", run.run_id)
+    assert proc.returncode == 1, proc.stderr
+    assert json.loads(proc.stdout)["total"] == 8

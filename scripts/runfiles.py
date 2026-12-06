@@ -649,7 +649,12 @@ def check_document(run: Run, row: Row, path: Path, text: str) -> None:
             "fix it or start a new run"
         ) from exc
     if row.kind == "tool":
-        return  # a tool's own format: an object or an array (a vacuum report), with no run_id of ours
+        # a tool's own format has no run_id of ours: an object or an array (a vacuum report), never a scalar
+        if not isinstance(document, (dict, list)):
+            raise RunFilesError(
+                f"run {run.run_id}: {path.name} is not a JSON object or array; fix it or start a new run"
+            )
+        return
     if not isinstance(document, dict):
         raise RunFilesError(f"run {run.run_id}: {path.name} is not a JSON object; fix it or start a new run")
     found = document.get("run_id")

@@ -119,7 +119,10 @@ hint counts.
    claim the report with `runfiles.py draft [path] --run <run_id>
    arazzo.vacuum.json`, write the JSON report into the path printed, then
    `runfiles.py seal [path] --run <run_id> arazzo.vacuum.json`. The script
-   then classifies that sealed report and does not run vacuum.
+   then classifies that sealed report and does not run vacuum. The report
+   seals once, so a `--force` rerun reads the same report: after fixing the
+   document, a ruleset report needs a new run (`runfiles.py open`), the
+   ruleset rerun and sealed in it, and the lint run with that run's id.
 
    The script always writes every classified finding to the run as
    `arazzo.lint.json` and prints its path as `findings_file`. A second lint
@@ -131,10 +134,10 @@ hint counts.
    - **1**: `other.count` findings remain. Report `other.by_rule` and the listed
      findings (rule (`code`), severity, line, message). Only the first
      `other.listed` findings appear (the cap is `MAX_LISTED`, 20): all of them
-     are in the run's `arazzo.lint.json`. After fixing them, run the script
-     again with `--force`. Fix the ones that are defects
-     in the emitted document; a fix that would change the approved mapping goes
-     back to the user. Never report success while `other.count` is above zero.
+     are in the run's `arazzo.lint.json`. Fix the ones that are defects in the
+     emitted document, then run the script again with `--force`; a fix that
+     would change the approved mapping goes back to the user. Never report
+     success while `other.count` is above zero.
    - **3**: `vacuum` is not installed. Go to step 2.
    - **2**: the script could not lint; its one `{"error": ...}` line says why.
      Exit 2 is never success. If the line starts with `vacuum exited`, or names
