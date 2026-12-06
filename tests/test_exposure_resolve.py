@@ -119,16 +119,19 @@ def test_ambiguous_journey_lists_candidates_with_location(run):
     assert all(set(c) == {"node_id", "label", "location"} for c in entry["candidates"])
 
 
-def test_journeys_come_from_the_run_or_the_published_document(repo, capsys):
+def test_a_confirmed_document_wins_and_the_run_is_the_fallback(repo, capsys):
     (repo / "docs").mkdir()
     (repo / "docs" / "journeys.md").write_text(fixture_journeys_md(), encoding="utf-8")
-    both = make_run(repo)  # a sealed journeys.json and a published document: the run's file is read first
+    both = make_run(repo)  # a sealed journeys.json and a person-confirmed document: the document wins
     assert cli(args_for(both)) == 0
-    assert resolution(both)["journey_source"] == "candidate"
+    assert resolution(both)["journey_source"] == "confirmed"
     only_document = make_run(repo, journeys=None)
     assert cli(args_for(only_document)) == 0
     assert resolution(only_document)["journey_source"] == "confirmed"
     (repo / "docs" / "journeys.md").unlink()
+    only_run = make_run(repo)
+    assert cli(args_for(only_run)) == 0
+    assert resolution(only_run)["journey_source"] == "candidate"
     neither = make_run(repo, journeys=None)
     capsys.readouterr()
     assert cli(args_for(neither)) == 2

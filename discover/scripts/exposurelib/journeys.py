@@ -1,4 +1,4 @@
-"""Read the journey set: the run's sealed journeys.json, else the confirmed docs/journeys.md block."""
+"""Read the journey set: the person-confirmed docs/journeys.md block when it exists, else the run's journeys.json."""
 
 from __future__ import annotations
 
@@ -102,23 +102,28 @@ def _journeys(doc: object, label: str) -> list[dict]:
 
 
 def load_journeys(run: runfiles.Run) -> tuple[str, list[dict]]:
-    """Return ("candidate" | "confirmed", journeys by id): the run's sealed journeys.json, else docs/journeys.md."""
-    if runfiles.sealed_path(run, SEALED_KEY).exists():
-        try:
-            doc = runfiles.read_json(run, SEALED_KEY)
-        except runfiles.RunFilesError as exc:
-            raise JourneyInputError(str(exc)) from exc
-        return "candidate", _journeys(doc, SEALED_KEY)
+    """Return ("confirmed" | "candidate", journeys by id).
+
+    A person-confirmed ``docs/journeys.md`` under the scan root wins over the run's sealed ``journeys.json``: it holds
+    the user's trims and edits. Otherwise the run's sealed candidates are read; with neither, the caller is told to
+    run discover:journeys in this run.
+    """
     confirmed = run.scan_root / CONFIRMED_DOC
-    if not confirmed.exists():
+    if confirmed.exists():
+        if not confirmed.is_file():
+            raise JourneyInputError(f"{CONFIRMED_DOC}: exists but is not a regular file")
+        try:
+            text = confirmed.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise JourneyInputError(f"{CONFIRMED_DOC}: cannot be read ({exc})") from exc
+        return "confirmed", _journeys(_last_json_block(text, CONFIRMED_DOC), CONFIRMED_DOC)
+    if not runfiles.sealed_path(run, SEALED_KEY).exists():
         raise JourneyInputError(
             f"run {run.run_id} has no sealed {SEALED_KEY} and there is no {CONFIRMED_DOC} under {run.scan_root}; "
             "run discover:journeys in this run first"
         )
-    if not confirmed.is_file():
-        raise JourneyInputError(f"{CONFIRMED_DOC}: exists but is not a regular file")
     try:
-        text = confirmed.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise JourneyInputError(f"{CONFIRMED_DOC}: cannot be read ({exc})") from exc
-    return "confirmed", _journeys(_last_json_block(text, CONFIRMED_DOC), CONFIRMED_DOC)
+        doc = runfiles.read_json(run, SEALED_KEY)
+    except runfiles.RunFilesError as exc:
+        raise JourneyInputError(str(exc)) from exc
+    return "candidate", _journeys(doc, SEALED_KEY)

@@ -16,8 +16,8 @@ another run's id is refused. The scan root is the run's, from its manifest.
 
 resolve reads the run's sealed synthesis.json and depscan.json, builds the code graph into the run's graphify-out
 directory, writes graph.calls.json, resolves each journey entry point and each dependency site to a graph node, and
-writes exposure.resolution.json (path printed). Journeys come from the run's sealed journeys.json, else from
-docs/journeys.md under the scan root. The resolution file may hold LLM edits, so an existing one is never replaced
+writes exposure.resolution.json (path printed). Journeys come from a person-confirmed
+docs/journeys.md under the scan root, else from the run's sealed journeys.json. The resolution file may hold LLM edits, so an existing one is never replaced
 without --force; once exposure.json exists it is frozen and a new run is needed. A refused run writes nothing.
 
 link re-validates the resolution file in full (it may hold LLM edits), finds the graphs in the run, queries paths,

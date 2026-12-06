@@ -33,11 +33,18 @@ def _md_with(doc):
     return f"# Journeys\n\n```json\n{json.dumps(doc)}\n```\n"
 
 
-def test_the_runs_journeys_win_over_the_published_document(tmp_path):
-    run = _run(tmp_path)
+def test_a_person_confirmed_document_wins_over_the_runs_journeys(tmp_path):
+    run = _run(tmp_path)  # the run holds a sealed journeys.json with six candidates
     confirmed = fixture_journeys()
     confirmed["candidates"] = confirmed["candidates"][:2]
     _journeys_md(run, _md_with(confirmed))
+    source, journeys = load_journeys(run)
+    assert source == "confirmed"
+    assert [j["id"] for j in journeys] == ["J1", "J2"]
+
+
+def test_the_runs_journeys_are_read_when_there_is_no_published_document(tmp_path):
+    run = _run(tmp_path)
     source, journeys = load_journeys(run)
     assert source == "candidate"
     assert [j["id"] for j in journeys] == ["J1", "J2", "J3", "J4", "J5", "J6"]
@@ -49,6 +56,13 @@ def test_the_runs_journeys_win_over_the_published_document(tmp_path):
         "evidence": [],
     }
     assert journeys[4]["evidence"][0] == "README.md:3"
+
+
+def test_a_malformed_confirmed_document_does_not_fall_back_to_the_runs_journeys(tmp_path):
+    run = _run(tmp_path)
+    _journeys_md(run, "# Journeys\n\n```json\n{not json\n```\n")
+    with pytest.raises(JourneyInputError, match=r"docs/journeys\.md"):
+        load_journeys(run)
 
 
 def test_the_published_document_is_read_when_the_run_has_no_journeys(tmp_path):

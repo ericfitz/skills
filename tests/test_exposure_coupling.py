@@ -189,7 +189,8 @@ def test_skill_hands_journeys_the_run_dir_and_reads_the_saved_file():
         "seals its contract as `journeys.json` in the run",
         "never rewrite the contract from the reply",
         "reported as candidates, not confirmed journeys",
-        "otherwise `<scan_root>/docs/journeys.md`, a published document read at its fixed path",
+        "`resolve` reads `<scan_root>/docs/journeys.md` when it exists, a published document read at its fixed path",
+        "A person-confirmed `docs/journeys.md` wins over the run's `journeys.json`",
     ):
         assert phrase in step3, phrase
     assert "file-writing tool" not in step3
