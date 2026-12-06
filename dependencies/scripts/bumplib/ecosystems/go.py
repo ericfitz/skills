@@ -256,6 +256,95 @@ def _run(args):
     return subprocess.run(args, capture_output=True, text=True)
 
 
+_SEMVER = re.compile(r"^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
+
+
+def version_key(v: str):
+    """Semver precedence key for a Go module version, None when it is not vMAJOR.MINOR.PATCH.
+
+    Build metadata (+incompatible) is dropped. A release sorts above any pre-release of the
+    same triple; pre-release identifiers compare one by one, numbers below text.
+    """
+    m = _SEMVER.match(v) if isinstance(v, str) else None
+    if not m:
+        return None
+    major, minor, patch, pre = m.groups()
+    triple = (int(major), int(minor), int(patch))
+    if pre is None:
+        return (*triple, 1, ())
+    return (*triple, 0, tuple((0, int(i)) if i.isdigit() else (1, i) for i in pre.split(".")))
+
+
+def parse_modules(json_text: str):
+    """{path: record} from the concatenated JSON objects `go list -m -json` prints.
+
+    Unlike parse_list_stream this keeps records carrying an `Error`. None when the text is
+    empty or any part of it is not a JSON object with a Path.
+    """
+    dec = json.JSONDecoder()
+    text, pos, mods = json_text or "", 0, {}
+    while True:
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+        if pos >= len(text):
+            break
+        try:
+            rec, pos = dec.raw_decode(text, pos)
+        except ValueError:
+            return None
+        if not isinstance(rec, dict) or not isinstance(rec.get("Path"), str):
+            return None
+        mods[rec["Path"]] = rec
+    return mods or None
+
+
+def _verify(specs: list) -> tuple:
+    """Split specs into (applied, notApplied) by what `go list -m` reports after the last step.
+
+    A spec without a semver target (a bare module path) only asked for a move and stays
+    applied. -mod=readonly: a plain `go list -m` fails with "inconsistent vendoring" in a
+    vendored module after `go get`, and -mod=mod is refused in a workspace.
+    """
+    targets = {}
+    for spec in specs:
+        path, _, version = spec.partition("@")
+        if version_key(version):
+            targets[spec] = (path, version)
+    if not targets:
+        return list(specs), []
+    paths = sorted({path for path, _ in targets.values()})
+    cmd = ["go", "list", "-mod=readonly", "-m", "-e", "-json=Path,Version,Replace,Error", *paths]
+    # Exit status is not checked, as for node: unparseable output is the failure signal.
+    mods = parse_modules(_run(cmd).stdout)
+    applied, not_applied = [], []
+    for spec in specs:
+        if spec not in targets:
+            applied.append(spec)
+            continue
+        path, version = targets[spec]
+        rec = mods.get(path) if mods is not None else None
+        installed, reason = [], None
+        if mods is None:
+            reason = "installed versions unreadable"
+        elif rec is None or rec.get("Error"):
+            reason = "not installed"
+        elif isinstance(rec.get("Replace"), dict):
+            rep = rec["Replace"]
+            installed, reason = [rep.get("Version") or rep.get("Path") or ""], "replaced"
+        else:
+            have = rec.get("Version") or ""
+            installed = [have]
+            if version_key(have) is None:
+                reason = "installed versions unreadable"
+            elif version_key(have) < version_key(version):
+                reason = "below target"
+        if reason:
+            not_applied.append({"spec": spec, "installed": installed, "reason": reason})
+        else:
+            applied.append(spec)
+    return applied, not_applied
+
+
 def _run_shell(cmd):
     """ONLY for trusted, config-sourced command strings that may use shell operators
     (e.g. 'go vet ./...'). Never pass per-run/user data here — use _run(list) for that.
@@ -303,7 +392,12 @@ def handle(verb, argv):
                 if renamed := parse_renamed(text):
                     res["renamed"] = renamed
                 return res
-        return {"applied": argv, "filesModified": changed_files(["go.mod", "go.sum"], cwd=root)}
+        applied, not_applied = _verify(list(argv))
+        return {
+            "applied": applied,
+            "notApplied": not_applied,
+            "filesModified": changed_files(["go.mod", "go.sum"], cwd=root),
+        }
     if verb == "validate":
         results = {}
         for step, cmd in (("build", "go build ./..."), ("test", "go test ./..."), ("lint", "go vet ./...")):

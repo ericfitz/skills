@@ -102,9 +102,7 @@ class TestGoParseVuln(unittest.TestCase):
             self.assertEqual(go.handle("audit", []), [])
 
 
-class TestApplyReportsFailure(unittest.TestCase):
-    """apply must surface a failed go command, never report success (#32)."""
-
+class _ApplyBase(unittest.TestCase):
     def setUp(self):
         self._tmp = TemporaryDirectory()
         self.root = Path(self._tmp.name)
@@ -112,6 +110,7 @@ class TestApplyReportsFailure(unittest.TestCase):
         (self.root / "go.mod").write_text("module x\n")
         self.calls = []
         self.fail_on = None
+        self.list_stdout = '{"Path": "github.com/foo/bar", "Version": "v1.2.3"}\n'
         self.enterContext(mock.patch("bumplib.ecosystems.go.Path", side_effect=self._path))
         self.enterContext(mock.patch("bumplib.ecosystems.go._run", side_effect=self._record))
         self.enterContext(
@@ -126,7 +125,13 @@ class TestApplyReportsFailure(unittest.TestCase):
         self.calls.append(args)
         if self.fail_on and self.fail_on in args:
             return mock.Mock(returncode=1, stdout="", stderr="invalid version: unknown revision")
+        if args[:2] == ["go", "list"]:
+            return mock.Mock(returncode=0, stdout=self.list_stdout, stderr="")
         return mock.Mock(returncode=0, stdout="", stderr="")
+
+
+class TestApplyReportsFailure(_ApplyBase):
+    """apply must surface a failed go command, never report success (#32)."""
 
     def test_go_get_failure_surfaces_error(self):
         self.fail_on = "get"
@@ -145,8 +150,111 @@ class TestApplyReportsFailure(unittest.TestCase):
     def test_success_reports_git_verified_files(self):
         res = go.handle("apply", ["github.com/foo/bar@v1.2.3"])
         self.assertEqual(res["applied"], ["github.com/foo/bar@v1.2.3"])
+        self.assertEqual(res["notApplied"], [])
         self.assertEqual(res["filesModified"], ["go.mod", "go.sum"])
         self.assertNotIn("error", res)
+
+
+def _stream(*recs):
+    return "".join(json.dumps(r, indent=1) + "\n" for r in recs)
+
+
+NET = "golang.org/x/net@v0.20.0"
+TEXT = "golang.org/x/text@v0.13.0"
+
+
+class TestApplyReadsBack(_ApplyBase):
+    def _apply(self, specs, *recs, stdout=None):
+        self.list_stdout = _stream(*recs) if stdout is None else stdout
+        return go.handle("apply", specs)
+
+    def test_a_spec_another_go_get_downgraded_is_not_applied(self):
+        res = self._apply(
+            [NET, TEXT],
+            {"Path": "golang.org/x/net", "Version": "v0.17.0"},
+            {"Path": "golang.org/x/text", "Version": "v0.13.0"},
+        )
+        self.assertEqual(res["applied"], [TEXT])
+        self.assertEqual(res["notApplied"], [{"spec": NET, "installed": ["v0.17.0"], "reason": "below target"}])
+
+    def test_a_version_above_the_target_is_applied(self):
+        res = self._apply([TEXT], {"Path": "golang.org/x/text", "Version": "v0.14.0"})
+        self.assertEqual(res["applied"], [TEXT])
+        self.assertEqual(res["notApplied"], [])
+
+    def test_a_replaced_module_is_not_applied(self):
+        res = self._apply(
+            [TEXT],
+            {"Path": "golang.org/x/text", "Version": "v0.14.0", "Replace": {"Path": "x", "Version": "v0.12.0"}},
+        )
+        self.assertEqual(res["applied"], [])
+        self.assertEqual(res["notApplied"], [{"spec": TEXT, "installed": ["v0.12.0"], "reason": "replaced"}])
+        res = self._apply(
+            [TEXT], {"Path": "golang.org/x/text", "Version": "v0.14.0", "Replace": {"Path": "../local/text"}}
+        )
+        self.assertEqual(res["notApplied"], [{"spec": TEXT, "installed": ["../local/text"], "reason": "replaced"}])
+
+    def test_an_error_record_or_a_missing_record_is_not_installed(self):
+        res = self._apply(
+            [NET, TEXT],
+            {"Path": "golang.org/x/net", "Error": {"Err": "not a known dependency"}},
+        )
+        self.assertEqual(res["applied"], [])
+        self.assertEqual(
+            res["notApplied"],
+            [
+                {"spec": NET, "installed": [], "reason": "not installed"},
+                {"spec": TEXT, "installed": [], "reason": "not installed"},
+            ],
+        )
+
+    def test_unreadable_output_is_not_applied(self):
+        for out in ("", "not json"):
+            with self.subTest(out=out):
+                res = self._apply([NET, TEXT], stdout=out)
+                self.assertEqual(res["applied"], [])
+                self.assertEqual(
+                    res["notApplied"],
+                    [{"spec": s, "installed": [], "reason": "installed versions unreadable"} for s in (NET, TEXT)],
+                )
+
+    def test_an_unparseable_version_is_unreadable(self):
+        res = self._apply([TEXT], {"Path": "golang.org/x/text", "Version": "latest"})
+        self.assertEqual(
+            res["notApplied"], [{"spec": TEXT, "installed": ["latest"], "reason": "installed versions unreadable"}]
+        )
+
+    def test_readback_runs_once_after_the_last_step(self):
+        (self.root / "go.work").write_text("go 1.22\n")
+        self.enterContext(mock.patch("bumplib.ecosystems.go.proj.enter_root", return_value=self.root))
+        self._apply([TEXT], {"Path": "golang.org/x/text", "Version": "v0.13.0"})
+        lists = [c for c in self.calls if c[:2] == ["go", "list"]]
+        self.assertEqual(len(lists), 1)
+        self.assertEqual(self.calls[-1], lists[0])
+        self.assertIn("-mod=readonly", lists[0])
+        self.assertIn("golang.org/x/text", lists[0])
+        self.assertEqual(self.calls[-3:-1], [["go", "mod", "tidy"], ["go", "work", "sync"]])
+
+    def test_a_bare_module_path_stays_applied(self):
+        res = self._apply(["golang.org/x/text"], stdout="")
+        self.assertEqual(res["applied"], ["golang.org/x/text"])
+        self.assertEqual(res["notApplied"], [])
+        self.assertFalse(any(c[:2] == ["go", "list"] for c in self.calls))
+
+
+class TestVersionKey(unittest.TestCase):
+    def test_precedence(self):
+        key = go.version_key
+        self.assertGreater(key("v0.14.0"), key("v0.13.0"))
+        self.assertGreater(key("v1.2.3"), key("v1.2.3-rc.1"))
+        self.assertGreater(key("v1.2.3-rc.10"), key("v1.2.3-rc.9"))
+        self.assertLess(key("v0.0.0-20240101000000-abcdef123456"), key("v0.0.0-20240201000000-abcdef123456"))
+        self.assertEqual(key("v2.0.0+incompatible"), key("v2.0.0"))
+
+    def test_rejects_non_semver(self):
+        for bad in ("latest", "", "1.2.3", "v1.2", "v1.2.3.4", "vx.y.z"):
+            with self.subTest(bad=bad):
+                self.assertIsNone(go.version_key(bad))
 
 
 class _InTempDir(unittest.TestCase):
@@ -201,7 +309,12 @@ class TestGoProjects(_InTempDir):
     def test_project_dot_is_accepted_and_is_not_a_spec(self):
         self._write("go.mod", "module x\n")
         with (
-            mock.patch("bumplib.ecosystems.go._run", return_value=mock.Mock(returncode=0, stdout="", stderr="")) as run,
+            mock.patch(
+                "bumplib.ecosystems.go._run",
+                return_value=mock.Mock(
+                    returncode=0, stdout='{"Path": "github.com/foo/bar", "Version": "v1.2.3"}', stderr=""
+                ),
+            ) as run,
             mock.patch("bumplib.ecosystems.go.changed_files", return_value=["go.mod"]),
         ):
             res = go.handle("apply", ["github.com/foo/bar@v1.2.3", "--project", "."])
