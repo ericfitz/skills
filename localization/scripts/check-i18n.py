@@ -244,7 +244,7 @@ def confirm_overwrite(file_path, auto_yes):
 
 
 def rename_and_save_json(data, original_path, auto_yes, run, root, dry_run=False):
-    """Copy the original into the run's scratch, then save the sorted JSON in place (the caller has confirmed)."""
+    """Copy the original into the run's scratch, then save the sorted JSON in place (the caller has asked the user)."""
     path = Path(original_path)
     if dry_run:
         print(f"[DRY RUN] Would copy {path} into the run's scratch for 'analyze'")
@@ -299,6 +299,10 @@ def main(root, main_file_path, diff_files=None, auto_yes=False, dry_run=False, r
             print(f"\n=== Comparing {main_file_path} with {diff_file} ===")
             compare_keys(main_data, diff_data, main_file_path, diff_file, allowlist)
 
+            if not dry_run and not confirm_overwrite(Path(diff_file), auto_yes):
+                print(f"Error: Cannot overwrite {diff_file}. Operation aborted.")
+                success = False
+                continue
             diff_success = rename_and_save_json(diff_data, diff_file, auto_yes, run, root, dry_run)
             if not diff_success:
                 success = False

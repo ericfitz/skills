@@ -293,6 +293,21 @@ def test_declining_the_overwrite_opens_no_run(tmp_path, answer):
     assert snapshot(project) == before
 
 
+def test_each_existing_diff_file_is_prompted_for_before_it_is_rewritten(tmp_path):
+    project = make_project(tmp_path / "p")
+    locales = project / "src" / "i18n"
+    before = {name: (locales / name).read_bytes() for name in ("de-DE.json", "fr-FR.json")}
+    result = run_script(
+        project, "src/i18n/en-US.json", "--diff", "src/i18n/de-DE.json", "src/i18n/fr-FR.json", stdin="y\nn\ny\n"
+    )
+    assert result.stdout.count("Overwrite? (y/n)") == 3, result.stdout
+    assert (locales / "en-US.json").read_text(encoding="utf-8") == sorted_text(MASTER)
+    assert (locales / "de-DE.json").read_bytes() == before["de-DE.json"]  # declined
+    assert (locales / "fr-FR.json").read_text(encoding="utf-8") == sorted_text(FR)  # accepted
+    assert result.returncode == 1
+    assert "Cannot overwrite" in result.stdout
+
+
 def test_a_backup_never_creates_directories_through_a_planted_link(tmp_path):
     sys.path.insert(0, str(SCRIPT.parent))
     try:

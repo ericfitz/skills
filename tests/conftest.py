@@ -1,5 +1,6 @@
 """Shared pytest fixtures."""
 
+import os
 import tempfile
 
 import pytest
@@ -16,3 +17,9 @@ def estack_tmp(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(tempfile, "tempdir", str(directory))
     monkeypatch.setenv("TMPDIR", str(directory))
     return directory
+
+
+@pytest.fixture(autouse=True)
+def restore_cwd(monkeypatch):
+    """Put the working directory back after any test; ``bump``'s verbs change into the git top level (#156)."""
+    monkeypatch.chdir(os.getcwd())
