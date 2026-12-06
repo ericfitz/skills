@@ -403,6 +403,31 @@ class TestStagingBesideTheCache(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in cache.parent.iterdir()), names)
             self.assertEqual(list(cache.parent.glob(".gh-projects.json.*")), [])
 
+    def test_an_existing_staging_file_is_never_overwritten_or_removed(self):
+        with tempfile.TemporaryDirectory() as d:
+            _root, cache, _bindir = self._setup(d)
+            other = cache.with_name(".gh-projects.json.deadbeef.tmp")
+            other.write_text("the other writer's data")
+            before = cache.read_bytes()
+            with (
+                mock.patch.object(rgp.secrets, "token_hex", return_value="deadbeef"),
+                self.assertRaises(FileExistsError),
+            ):
+                rgp._atomic_write(cache, {"x": 1})
+            self.assertEqual(other.read_text(), "the other writer's data")
+            self.assertEqual(cache.read_bytes(), before)
+
+    def test_a_crash_leftover_is_left_alone_and_the_next_run_succeeds(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, cache, bindir = self._setup(d)
+            leftover = cache.with_name(".gh-projects.json.0badc0de.tmp")
+            leftover.write_text("{half")
+            before = cache.read_bytes()
+            result = self._run_script(root, bindir)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotEqual(cache.read_bytes(), before)
+            self.assertEqual(leftover.read_text(), "{half")
+
     def test_the_rewritten_cache_is_owner_only(self):
         with tempfile.TemporaryDirectory() as d:
             _root, cache, _bindir = self._setup(d)

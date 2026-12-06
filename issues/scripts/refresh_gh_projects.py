@@ -206,8 +206,10 @@ def _strip_cached_at(cache: dict) -> dict:
 def _atomic_write(path: Path, data: dict) -> None:
     """Replace ``path`` through a staging file beside it (same file system), created exclusively, owner-only."""
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+    fd = os.open(
+        str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
+    )  # a name another writer holds raises here, untouched
     try:
-        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as f:
             f.write(json.dumps(data, indent=2) + "\n")
         os.replace(str(tmp), str(path))
