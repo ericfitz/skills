@@ -179,3 +179,37 @@ Changed beyond "Flags and arguments removed": `check-i18n.py` and `find_duplicat
 the latter `--force`; their config and file arguments are relative to the git top level (breaking for an invocation
 from a subdirectory with subdirectory-relative paths); a config carrying `dedupe_plan_file` is rejected; `update-json`
 no longer leaves `<file>.bak` beside a locale file.
+
+## #161 addendum (2026-12-06)
+
+### Human decision (Eric Fitzgerald, 2026-12-06)
+
+One rule for every `.local/` reader: if the target's git top level has no `.local/` directory and the target is in a
+linked worktree, use the main checkout's `.local/`. The fallback is for the whole directory, exactly what
+`scripts/runfiles.py` `local_dir` does. It applies to `environment:check` (`env_check.py`), the `issues` scripts,
+`test-ui`, and every other `.local/` reader. Prefer a central fix over per-plugin copies; plugins still never reach
+into another plugin's directory by path.
+
+This supersedes call 7 of the landing 3 addendum (`env_check.py`, `issues` and `test-ui` not falling back).
+
+### Calls made by the design agent applying it; not yet confirmed by Eric
+
+Rationale for each: `docs/superpowers/specs/2026-12-06-backlog-157-162-design.md`, section "#161".
+
+1. The resolver's `local_dir` stays the single definition and is not changed. `environment` and `issues` get no
+   resolver copy (calls 3 and 6 of the landing 3 addendum stand): `env_check.py` and `refresh_gh_projects.py` carry
+   the same few lines with their own bounded git calls.
+2. One conformance test (`tests/test_local_dir_rule.py`) drives every reader through one fixture matrix and compares
+   each with `runfiles.local_dir`; a structural test fails on a script or skill that names `.local/` and is in
+   neither the reader table nor the list of non-readers.
+3. A skill that must itself open or create a `.local/` path carries one lookup snippet, identical wherever it
+   appears. A skill that only says where a script looks carries the landing 2 phrase ("at the git top level; the
+   main checkout's in a linked worktree"). `repo-state.sh` carries the same logic as a function of its own. The
+   conformance test holds all three.
+4. `session/scripts/repo-state.sh` moves from a per-file fallback for `.local/state-checks.sh` to the
+   whole-directory rule: a worktree with its own `.local/` and no script reports "not configured".
+5. `issues:create-issue` and `test-ui:vrt` no longer say "walk up from `pwd`"; a `.local/` in a subdirectory or
+   above the repository is not found. `vrt` matches the project by the git top level or the main checkout's path.
+6. The `test-api-workflows` prose (`init` reads and its write, `api-workflows`, the `arazzo` preflight) follows the
+   rule, and `test-api-fuzzing:init` and `chaos-plan` no longer say "the repository's top level" or "the project
+   root". Writers follow it because a `.local/` created inside a linked worktree hides the main checkout's.
