@@ -178,6 +178,11 @@ def _inventory(repo, cwd, run_id):
         assert done.returncode == 0, done.stderr
 
 
+def _dependencies_document(run_id):
+    """What dependency-report writes: the title, then the provenance line that opens with ``Run <run_id>``."""
+    return f"# Dependencies\n\nRun {run_id}. Target example, ref main.\n"
+
+
 def _synthesize(repo, cwd, run):
     run_id, directory = run["run_id"], Path(run["directory"])
     _inventory(repo, cwd, run_id)
@@ -203,7 +208,7 @@ def test_stage_synthesis(tmp_path):
     assert not [p.name for p in directory.iterdir() if ".draft." in p.name]
     # the report is a rendering of the sealed synthesis: sealed in the run, published to docs/ for a working tree
     claimed = script("discover", "runfiles.py", "draft", repo, "--run", run_id, "dependencies.md", cwd=cwd)
-    Path(claimed.stdout.strip()).write_text(f"<!-- run {run_id} -->\n# Dependencies\n")
+    Path(claimed.stdout.strip()).write_text(_dependencies_document(run_id))
     seal(repo, cwd, run_id, "dependencies.md")
     published = script("discover", "runfiles.py", "publish", repo, "--run", run_id, "dependencies.md", cwd=cwd)
     assert published.returncode == 0, published.stderr
@@ -221,7 +226,7 @@ def test_stage_synthesis_a_ref_run_publishes_nothing(tmp_path):
     run_id = run["run_id"]
     directory = _synthesize(repo, cwd, run)
     done = script("discover", "runfiles.py", "draft", repo, "--run", run_id, "dependencies.md", cwd=cwd)
-    Path(done.stdout.strip()).write_text(f"<!-- run {run_id} -->\n# Dependencies\n")
+    Path(done.stdout.strip()).write_text(_dependencies_document(run_id))
     seal(repo, cwd, run_id, "dependencies.md")
     assert (directory / f"dependencies.{run_id}.md").is_file()
     published = script("discover", "runfiles.py", "publish", repo, "--run", run_id, "dependencies.md", cwd=cwd)
@@ -389,7 +394,7 @@ def test_stage_chaos(tmp_path):
     plan = repo / ".local" / "chaos" / f"chaos-plan.{run_id}.json"
     assert json.loads(generated.stdout)["plan"] == str(plan)
     assert json.loads(plan.read_text(encoding="utf-8"))["run_id"] == run_id
-    assert script("test-integration", "chaos_plan.py", "check", repo, cwd=cwd).returncode == 0
+    assert script("test-integration", "chaos_plan.py", "check", repo, "--run", run_id, cwd=cwd).returncode == 0
     report = script("test-integration", "chaos_report.py", repo, cwd=cwd)
     assert report.returncode == 0, report.stderr
     page = repo / ".local" / "chaos" / f"chaos-plan.{run_id}.html"
@@ -548,3 +553,182 @@ def test_stage_arazzo_lint(tmp_path):
     assert forced.returncode == 1, forced.stderr
     assert listing(cwd) == []
     assert listing(repo) == before  # the findings live in the run, not in the repository
+
+
+# ---------- the whole chain ----------
+
+
+def _exposure_resolve(monkeypatch, cwd, run_id):
+    """``exposure.py resolve`` in process (its code graph is a fake), from the unrelated working directory."""
+    import sys
+
+    sys.path.insert(0, str(REPO / "discover" / "scripts"))
+    import exposure
+    from exposure_fixture import bfs_runner, fake_build
+
+    monkeypatch.chdir(cwd)
+    return exposure.main(["resolve", "--run", run_id], build=fake_build, runner=bfs_runner, version=lambda: "0.9.123")
+
+
+def _run_whole_chain(repo, cwd, run, monkeypatch, *, publish=True):
+    """Every stage in skill order for one run, each with only the target, ``--run`` and value flags; returns stages."""
+    run_id, directory = run["run_id"], Path(run["directory"])
+    stages = []
+
+    def stage(name, done):
+        assert done.returncode == 0, f"{name}: {done.stderr or done.stdout}"
+        stages.append(name)
+
+    _synthesize(repo, cwd, run)  # depscan, stack, topology, syft, idmap, six envelopes, depgraph, health, synthesis
+    stages += ["depscan", "inventory", "depgraph", "health", "validate and seal"]
+    for stem in ("personas", "journeys"):
+        draft_as(repo, cwd, run_id, f"{stem}.json", example(stem))
+        stage(stem, script("discover", "validate.py", stem, "--run", run_id, cwd=cwd))
+    assert _exposure_resolve(monkeypatch, cwd, run_id) == 0
+    stages.append("exposure resolve")
+    stage("exposure link", script("discover", "exposure.py", "link", "--run", run_id, cwd=cwd))
+    draft_as(repo, cwd, run_id, "exposure.review.json", {"reviews": []})
+    seal(repo, cwd, run_id, "exposure.review.json")
+    for name in ("review", "enrich"):
+        stage(f"exposure {name}", script("discover", "exposure.py", name, "--run", run_id, cwd=cwd))
+    stage("exposure validate", script("discover", "validate.py", "exposure", "--run", run_id, cwd=cwd))
+    stage("exposure report", script("discover", "exposure_report.py", "--run", run_id, cwd=cwd))
+    _, worklist = _worklist(repo, cwd, run_id)
+    stages.append("resilience evidence")
+    recorded = {**example("resilience"), "target": worklist["target"], "ref": worklist["ref"]}
+    recorded["inputs"] = worklist["inputs"]
+    draft_as(repo, cwd, run_id, "resilience.json", recorded)
+    stage("resilience check", script("discover", "resilience_check.py", "--run", run_id, cwd=cwd))
+    stage("resilience report", script("discover", "resilience_report.py", "--run", run_id, cwd=cwd))
+    claimed = script("discover", "runfiles.py", "draft", repo, "--run", run_id, "dependencies.md", cwd=cwd)
+    Path(claimed.stdout.strip()).write_text(_dependencies_document(run_id), encoding="utf-8")
+    seal(repo, cwd, run_id, "dependencies.md")
+    if publish:
+        stage(
+            "dependency report",
+            script("discover", "runfiles.py", "publish", repo, "--run", run_id, "dependencies.md", cwd=cwd),
+        )
+    stage("chaos generate", script("test-integration", "chaos_plan.py", "generate", repo, "--run", run_id, cwd=cwd))
+    stage("chaos check", script("test-integration", "chaos_plan.py", "check", repo, "--run", run_id, cwd=cwd))
+    stage("chaos report", script("test-integration", "chaos_report.py", repo, "--run", run_id, cwd=cwd))
+    draft_as(repo, cwd, run_id, "docs.json", example("docs"))
+    seal(repo, cwd, run_id, "docs.json")
+    _itest_contract(repo, cwd, run_id, "scenarios")
+    stage("project report", script("report", "project_report.py", repo, "--run", run_id, cwd=cwd))
+    assert (directory / f"run-report.{run_id}.html").is_file()
+    return stages
+
+
+def test_the_chain_runs_with_only_target_and_run(tmp_path, monkeypatch):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    before = listing(repo)
+    run = open_run(repo, cwd)
+    stages = _run_whole_chain(repo, cwd, run, monkeypatch)
+    assert len(stages) >= 20
+    assert listing(cwd) == []
+    gained = sorted(set(listing(repo)) - set(before))
+    run_id = run["run_id"]
+    assert gained == [
+        ".local",
+        ".local/chaos",
+        f".local/chaos/chaos-plan.{run_id}.html",
+        f".local/chaos/chaos-plan.{run_id}.json",
+        "docs",
+        "docs/dependencies.md",
+    ]
+    assert not [p.name for p in Path(run["directory"]).iterdir() if ".draft." in p.name]
+
+
+# Each consumer, the arguments it takes, and the run-scoped keys it reads. syft.json is absent on purpose: it is
+# syft's own format and carries no run_id, so its reader cannot tell a second run's copy (it is tool-kind).
+CONSUMERS = [
+    ("discover", ["depgraph.py", "--run"], ("service.json", "topology.json", "ids.json")),
+    ("discover", ["idmap.py", "--run", "--force"], ("topology.json",)),
+    ("discover", ["exposure.py", "resolve", "--run", "--force"], ("synthesis.json", "depscan.json", "journeys.json")),
+    ("discover", ["exposure.py", "link", "--run"], ("exposure.resolution.json",)),
+    ("discover", ["exposure.py", "review", "--run"], ("exposure.json", "exposure.review.json")),
+    ("discover", ["exposure.py", "enrich", "--run"], ("exposure.json",)),
+    ("discover", ["exposure_report.py", "--run"], ("exposure.json",)),
+    ("discover", ["resilience_evidence.py", "--run"], ("synthesis.json", "depscan.json", "synthesis.exposure.json")),
+    ("discover", ["resilience_check.py", "--run"], ("resilience.json",)),
+    ("discover", ["resilience_report.py", "--run"], ("resilience.json",)),
+    (
+        "test-integration",
+        ["chaos_plan.py", "generate", "TARGET", "--run", "--force"],
+        ("resilience.json", "synthesis.json", "exposure.json"),
+    ),
+    ("test-integration", ["chaos_report.py", "TARGET", "--run", "--force"], ("chaos-plan.json",)),
+    (
+        "report",
+        ["project_report.py", "TARGET", "--run"],
+        ("stack.json", "topology.json", "docs.json", "scenarios.json"),
+    ),
+]
+PAIRS = [(plugin, args, key) for plugin, args, keys in CONSUMERS for key in keys]
+
+
+def _consumer_args(args, repo, run_id):
+    out = []
+    for word in args:
+        out.append(str(repo) if word == "TARGET" else word)
+        if word == "--run":
+            out.append(run_id)
+    return out
+
+
+def _file_of(repo, run, key):
+    stem, _, ext = key.rpartition(".")
+    if key == "chaos-plan.json":
+        return repo / ".local" / "chaos" / f"chaos-plan.{run['run_id']}.json"
+    return Path(run["directory"]) / f"{stem}.{run['run_id']}.{ext}"
+
+
+def test_each_consumer_rejects_a_file_of_a_second_run(tmp_path, monkeypatch):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    mine, theirs = open_run(repo, cwd), open_run(repo, cwd)
+    _run_whole_chain(repo, cwd, mine, monkeypatch, publish=False)
+    _run_whole_chain(repo, cwd, theirs, monkeypatch, publish=False)
+    wrong = []
+    for plugin, args, key in PAIRS:
+        planted = _file_of(repo, mine, key)
+        kept, mode = planted.read_bytes(), planted.stat().st_mode & 0o777
+        planted.chmod(0o600)
+        planted.write_bytes(_file_of(repo, theirs, key).read_bytes())
+        try:
+            done = script(plugin, *_consumer_args(args, repo, mine["run_id"]), cwd=cwd)
+            try:
+                message = json.loads(done.stderr)["error"]
+            except (ValueError, KeyError):
+                message = done.stderr
+            if done.returncode != 2 or mine["run_id"] not in message or theirs["run_id"] not in message:
+                wrong.append((args[0], key, done.returncode, message[:200]))
+        finally:
+            planted.write_bytes(kept)
+            planted.chmod(mode)
+    assert not wrong, wrong
+
+
+def test_a_failed_runs_leftovers_are_never_picked_up(tmp_path, monkeypatch):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    good = open_run(repo, cwd)
+    _run_whole_chain(repo, cwd, good, monkeypatch, publish=False)
+    bad = open_run(repo, cwd)  # newer than the good run, and it failed
+    bad_id = bad["run_id"]
+    for key in ("synthesis.json", "resilience.json", "exposure.json"):
+        stale = script("discover", "runfiles.py", "draft", repo, "--run", bad_id, key, cwd=cwd)
+        assert stale.returncode == 0, stale.stderr
+        Path(stale.stdout.strip()).write_text('{"run_id": "' + bad_id + '", "targ', encoding="utf-8")
+    for need in (["synthesis.json"], ["synthesis.json", "resilience.json"], ["stack.json", "scenarios.json"]):
+        args = [word for key in need for word in ("--need", key)]
+        joined = script("discover", "runfiles.py", "join", repo, "--run", "latest", *args, cwd=cwd)
+        if need == ["stack.json", "scenarios.json"]:
+            assert joined.returncode == 0 and json.loads(joined.stdout)["run_id"] == good["run_id"]
+        else:
+            assert joined.returncode == 0, joined.stderr
+            assert json.loads(joined.stdout)["run_id"] == good["run_id"], need
+    byid = script("discover", "runfiles.py", "join", repo, "--run", bad_id, cwd=cwd)
+    assert json.loads(byid.stdout)["run_id"] == bad_id
+    done = script("discover", "validate.py", "synthesis", "--run", bad_id, cwd=cwd)
+    assert done.returncode == 2, done.stderr
+    assert "synthesis" in json.loads(done.stderr)["error"] and bad_id in done.stderr
+    assert not (Path(bad["directory"]) / f"synthesis.{bad_id}.json").exists()

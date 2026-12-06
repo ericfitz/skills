@@ -6,8 +6,11 @@ the same commit; a task that adds an argument classifies it. Both directions fai
 
 from __future__ import annotations
 
+import ast
+import re
 import subprocess
 import textwrap
+from pathlib import Path
 
 import pytest
 from runfiles_structure import (
@@ -22,9 +25,11 @@ from runfiles_structure import (
     found_arguments,
     found_code,
     found_prose,
+    plugin_scripts,
     scan_arguments,
     scan_code,
     scan_prose,
+    skill_files,
 )
 
 
@@ -138,3 +143,63 @@ def test_the_file_scan_sees_untracked_files_and_survives_a_plain_rm(tmp_path):
     (tmp_path / "fresh.py").write_text("x = 3\n", encoding="utf-8")  # untracked
     (tmp_path / "ignored.py").write_text("x = 4\n", encoding="utf-8")
     assert _tracked("*.py", root=tmp_path) == ["fresh.py", "kept.py"]
+
+
+LATER_PLUGINS = ("test-api-fuzzing", "localization", "environment", "dependencies", "issues", "session")
+
+
+def _plugin_of(path: str) -> str:
+    return path.split("/", 1)[0]
+
+
+def test_landing_1_plugins_hold_no_pending_entry():
+    pending = [
+        (path, name)
+        for path, rows in ARGUMENTS.items()
+        for name, cls in rows
+        if cls in ("generated", "target-cwd") and _plugin_of(path) in LANDING_1
+    ]
+    assert not pending, f"landing 1 plugins still pass a generated file or read the cwd: {pending}"
+    for table in (CODE, PROSE):
+        assert not [p for p in table if _plugin_of(p) in LANDING_1], table
+    remaining = {_plugin_of(p) for p in CODE} | {_plugin_of(p) for p in PROSE}
+    remaining |= {
+        _plugin_of(p) for p, rows in ARGUMENTS.items() if any(c in ("generated", "target-cwd") for _, c in rows)
+    }
+    assert remaining <= set(LATER_PLUGINS), remaining
+
+
+def test_no_landing_1_script_imports_tempfile_or_reads_the_cwd():
+    offenders = []
+    for path in plugin_scripts():
+        if _plugin_of(path) not in LANDING_1 or not path.endswith(".py") or Path(path).name == "runfiles.py":
+            continue
+        for node in ast.walk(ast.parse((ROOT / path).read_text(encoding="utf-8"), filename=path)):
+            if isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names):
+                offenders.append(f"{path}:{node.lineno}: imports tempfile")
+            elif isinstance(node, ast.ImportFrom) and node.module == "tempfile":
+                offenders.append(f"{path}:{node.lineno}: imports from tempfile")
+            elif (
+                isinstance(node, ast.Attribute)
+                and node.attr in ("cwd", "getcwd")
+                and isinstance(node.value, ast.Name)
+                and node.value.id in ("Path", "os")
+            ):
+                offenders.append(f"{path}:{node.lineno}: reads the cwd")
+    assert not offenders, offenders
+
+
+def test_no_old_name_is_left_in_prose():
+    files = [p for p in skill_files() if _plugin_of(p) in LANDING_1]
+    files.append("discover/references/running-discovery.md")
+    assert len(files) == 28
+    banned = ("<run_dir>/", "synthesis_sha256", "--synthesis", "--resilience", "--exposure", "--input")
+    problems = []
+    for path in files:
+        text = " ".join((ROOT / path).read_text(encoding="utf-8").split())
+        problems += [f"{path}: {token}" for token in banned if token in text]
+        for hit in re.finditer(r"depscan\.json", text):
+            before = text[max(0, hit.start() - 120) : hit.start()]
+            if "runfiles.py" not in before and "sealed in the run" not in before:  # the key form only
+                problems.append(f"{path}: depscan.json without a run-id form")
+    assert not problems, problems
