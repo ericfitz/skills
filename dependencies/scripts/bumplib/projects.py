@@ -5,10 +5,24 @@ manifests belong to it>]}`. Ecosystem `detect` verbs report them, the categorize
 them, and `apply`/`validate` take `--project DIR` to act on one.
 """
 
+import os
 import posixpath
+from pathlib import Path
+
+import runfiles
 
 ROOT = "."
 DEFAULT = [{"dir": ROOT, "members": [ROOT]}]
+
+
+def enter_root() -> Path:
+    """Change into the git top level (the cwd outside a repository) and return it.
+
+    Every verb covers the whole repository, so it works from the top level wherever it was started, and the
+    commands it runs inherit that directory."""
+    root = runfiles.cli_target(None)
+    os.chdir(root)
+    return root
 
 
 def norm(path: str) -> str:

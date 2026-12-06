@@ -273,7 +273,7 @@ def _known_project(root: Path, project: str, mgr: str) -> None:
 
 def handle(verb, argv):
     """Handle bump operations for Python ecosystem."""
-    root = Path(".")
+    root = proj.enter_root()
     det = detect(root)
     mgr = det.get("packageManager", "pip")
     if verb == "detect":
@@ -291,6 +291,8 @@ def handle(verb, argv):
         if shutil.which(probe) is None:
             return []
         if mgr == "uv":
+            if not det["projects"]:
+                return []
             run = runfiles.open_run(root, skill="dependencies:bump", script=BUMP_SCRIPT)
             scratch = runfiles.scratch(run, "bump")
             return [a for n, p in enumerate(det["projects"]) for a in _audit_uv(root, p["dir"], scratch / str(n))]

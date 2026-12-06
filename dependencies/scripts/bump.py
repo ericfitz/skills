@@ -6,6 +6,7 @@
 Usage:
   bump.py <axis> <name> <verb> [args...]   run an adapter verb
   bump.py categorize [--root DIR]          read a payload JSON from stdin, print Categories
+                                           (default root: the git top level)
 """
 
 import json
@@ -15,11 +16,12 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import runfiles  # noqa: E402
 from bumplib import contracts, dispatch, orchestrate  # noqa: E402
 
 
 def _categorize(argv):
-    root = "."
+    root = str(runfiles.cli_target(None))
     if len(argv) >= 2 and argv[0] == "--root":
         root = argv[1]
     payload = json.load(sys.stdin)

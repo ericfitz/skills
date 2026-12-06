@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -160,6 +161,16 @@ class _InTempDir(unittest.TestCase):
     def _write(self, rel, text=""):
         (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
         (self.root / rel).write_text(text)
+
+
+class TestGoFromASubdirectory(_InTempDir):
+    def test_detect_covers_the_whole_repository(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self._write("go.mod", "module x\n")
+        (self.root / "cmd" / "tool").mkdir(parents=True)
+        os.chdir(self.root / "cmd" / "tool")
+        self.assertTrue(go.handle("detect", [])["present"])
+        self.assertEqual(Path.cwd().resolve(), self.root)
 
 
 class TestGoProjects(_InTempDir):

@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -165,7 +166,7 @@ class TestOutdatedFromLockfile(_Repo):
     def test_one_frozen_tree_call_per_project(self):
         py.handle("outdated", [])
         trees = [c for c in self.calls if c[:2] == ["uv", "tree"]]
-        self.assertEqual([t[t.index("--project") + 1] for t in trees], [".", NESTED])
+        self.assertEqual([t[t.index("--project") + 1] for t in trees], [str(self.root), str(self.root / NESTED)])
         for t in trees:
             self.assertEqual(t[:5], ["uv", "tree", "--outdated", "--frozen", "--all-groups"])
 
@@ -284,15 +285,15 @@ class TestApplyPerProject(_Repo):
     def test_default_project_is_the_root(self):
         with mock.patch("bumplib.ecosystems.python.changed_files", return_value=["uv.lock"]) as cf:
             py.handle("apply", ["requests==2.32.4"])
-        self.assertEqual(self.calls[0], ["uv", "lock", "--project", ".", "--upgrade-package", "requests"])
-        self.assertEqual(self.calls[1], ["uv", "sync", "--project", "."])
+        self.assertEqual(self.calls[0], ["uv", "lock", "--project", str(self.root), "--upgrade-package", "requests"])
+        self.assertEqual(self.calls[1], ["uv", "sync", "--project", str(self.root)])
         self.assertEqual(cf.call_args.args[0], ["pyproject.toml", "uv.lock"])
 
     def test_nested_project_locks_there_and_reports_repo_relative_files(self):
         locked = [f"{NESTED}/uv.lock"]
         with mock.patch("bumplib.ecosystems.python.changed_files", return_value=locked) as cf:
             res = py.handle("apply", ["--project", NESTED, "spacy==3.8.16"])
-        where = NESTED
+        where = str(self.root / NESTED)
         self.assertEqual(self.calls[0], ["uv", "lock", "--project", where, "--upgrade-package", "spacy"])
         self.assertEqual(self.calls[1], ["uv", "sync", "--project", where])
         self.assertEqual(cf.call_args.args[0], [f"{NESTED}/pyproject.toml", f"{NESTED}/uv.lock"])
@@ -302,7 +303,7 @@ class TestApplyPerProject(_Repo):
         with mock.patch("bumplib.ecosystems.python.changed_files", return_value=["x"]):
             res = py.handle("apply", ["spacy==3.8.16", "--project", f"{NESTED}/"])
         self.assertEqual(res["applied"], ["spacy==3.8.16"])
-        self.assertIn(NESTED, self.calls[0])
+        self.assertIn(str(self.root / NESTED), self.calls[0])
 
     def test_unknown_project_is_rejected_before_anything_runs(self):
         for bad in ("elsewhere", "../x", "/etc", NESTED + "/sub"):
@@ -342,7 +343,7 @@ class TestValidateRunsWhatIsDeclared(_Repo):
         res = py.handle("validate", ["--project", NESTED])
         self.assertEqual((res["test"], res["lint"]), ("pass", "pass"))
         self.assertEqual(self.calls, ["uv run pytest", "uv run ruff check ."])
-        self.assertEqual(self.cwds, [Path(NESTED)] * 2)
+        self.assertEqual(self.cwds, [self.root / NESTED] * 2)
 
     def test_undeclared_pytest_is_skipped_not_failed(self):
         """boring declares ruff (a [tool.ruff] table) but no pytest."""
@@ -431,7 +432,7 @@ class TestAuditAgainstLockfile(_Repo):
         self.assertEqual(exp[:2], ["uv", "export"])
         self.assertIn("--frozen", exp)  # never re-resolve to audit
         self.assertEqual(exp[exp.index("--format") + 1], "pylock.toml")
-        self.assertEqual(exp[exp.index("--project") + 1], ".")
+        self.assertEqual(exp[exp.index("--project") + 1], str(self.root))
 
     def test_export_includes_every_extra_and_group(self):
         """A package reached only through an optional extra (nltk via `boring`) is
@@ -527,6 +528,47 @@ class TestAuditAgainstLockfile(_Repo):
         self.assertEqual(self.calls, [["pip-audit", "--format", "json"]])
 
 
+class TestAuditOpensNoUselessRun(_Repo):
+    def test_uv_missing_opens_no_run(self):
+        with mock.patch("bumplib.ecosystems.python.shutil.which", return_value=None):
+            self.assertEqual(py.handle("audit", []), [])
+        self.assertEqual(_run_dirs(), [])
+        self.assertEqual(self.calls, [])
+
+    def test_no_projects_opens_no_run(self):
+        with mock.patch("bumplib.ecosystems.python.detect", return_value={**UV, "projects": []}):
+            self.assertEqual(py.handle("audit", []), [])
+        self.assertEqual(_run_dirs(), [])
+
+
+class TestRootIsTheGitTopLevel(_Repo):
+    """From a subdirectory every verb covers the whole repository, as every other plugin's default target does."""
+
+    def setUp(self):
+        super().setUp()
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        sub = self.root / "docs" / "deep"
+        sub.mkdir(parents=True)
+        os.chdir(sub)
+
+    def test_detect_reads_the_top_level_and_the_verbs_run_there(self):
+        with mock.patch("bumplib.ecosystems.python.detect", return_value=UV) as detect:
+            py.handle("detect", [])
+        detect.assert_called_with(self.root)
+        self.assertEqual(Path.cwd().resolve(), self.root)
+
+    def test_the_audit_run_targets_the_top_level(self):
+        py.handle("audit", [])
+        (run_dir,) = _run_dirs()
+        manifest = json.loads((run_dir / f"run.{run_dir.name}.json").read_text())
+        self.assertEqual(manifest["target"], str(self.root))
+
+    def test_apply_names_the_top_level_project(self):
+        py.handle("apply", ["requests==2.32.4"])
+        lock = next(c for c in self.calls if c[:2] == ["uv", "lock"])
+        self.assertEqual(lock[lock.index("--project") + 1], str(self.root / "."))
+
+
 class TestAuditEveryProject(_Repo):
     manager = TWO
 
@@ -534,7 +576,7 @@ class TestAuditEveryProject(_Repo):
         self.responses["pip-audit"] = (1, (FIX / "pip_audit.json").read_text())
         advs = py.handle("audit", [])
         exports = [c for c in self.calls if "export" in c]
-        self.assertEqual([e[e.index("--project") + 1] for e in exports], [".", NESTED])
+        self.assertEqual([e[e.index("--project") + 1] for e in exports], [str(self.root), str(self.root / NESTED)])
         per = len(advs) // 2
         self.assertTrue(per)
         self.assertEqual([a.location for a in advs], ["uv.lock"] * per + [f"{NESTED}/uv.lock"] * per)

@@ -47,6 +47,7 @@ Aliases: `py` → python; `npm`/`pnpm`/`js`/`ts` → node.
    - `go` → Go only. `python`/`py`/`pip`/`uv` → Python only. `node`/`npm`/`pnpm`/`js`/`ts` → Node only.
    - If invoked via the `/bump` wrapper, the user's arguments are the skill's args — parse them the same way.
    - No hint → auto-detect all ecosystems.
+   - Run from a subdirectory, `bump.py` still covers the whole repository: the ecosystem verbs and `categorize` work from the git top level (the working directory only outside a repository).
 
 2. Detect each candidate ecosystem via the CLI:
    ```bash
@@ -183,7 +184,7 @@ echo '{
 
 `projects` is optional (default: the root project alone, which treats a manifest in any subdirectory as a separate project this run does not cover). Categorize matches each advisory to the update record of its **own** project, so two projects locking one package at different versions are judged separately, and adds a `project` key to every item; Phase 7 groups on it.
 
-`bump.py categorize` reads the payload JSON from stdin (optional `--root DIR`, default `.`), merges disk exclusions/holds, and prints a `Categories` value with four buckets: `securityFixes`, `safe`, `needsPlan`, `skipped` (each an UpdateRecord with an added `reason`, and `advisory` when one applies). See `reference/contracts.md`.
+`bump.py categorize` reads the payload JSON from stdin (optional `--root DIR`, default the git top level), merges disk exclusions/holds, and prints a `Categories` value with four buckets: `securityFixes`, `safe`, `needsPlan`, `skipped` (each an UpdateRecord with an added `reason`, and `advisory` when one applies). See `reference/contracts.md`.
 
 **Categorization rules.** The rules below marked *(CLI)* are mechanically enforced by `bump.py categorize` from bump level, exclude globs, holds, replace targets, and pins. Rules marked *(judgment)* are not implemented by the categorizer — they are applied by you, the skill, when reading gathered issues/Dependabot context/changelogs, and should route a package into Needs Plan manually even though the CLI would otherwise call it safe:
 - **Security Fix** (auto-apply) *(CLI)*: patch/minor bump that resolves an advisory, not excluded/held/pinned. Major security fixes go to Needs Plan. An advisory on a package with no update record (a transitive dependency) becomes a `kind: "transitive"` record from the advisory's current and fixed versions and is bucketed by the same rules.
@@ -437,8 +438,7 @@ The `Pull Request:` line reflects the actual outcome:
 - **Empty `outdated` beside non-empty `audit`:** an ecosystem whose `audit` lists advisories while its `outdated` is `[]` is inconsistent — the environment query was probably vacuous. Re-run that `outdated` once; if still empty, surface the discrepancy in the report (list the advisories as un-actioned) instead of reporting a clean run.
 - **Optional tool not installed** (`govulncheck`, `safety`, `pip-audit`, `gh`): the adapter returns the empty contract shape (`[]`, empty `Context`) — treat as "nothing found," display a brief note where useful, and continue. Never fail the whole run because one optional tool is missing.
 - **Audit/alerts fail**: adapters return empty; continue with outdated checks. An audit failure never blocks updates.
-- **Audit exits 1 with a run-files error**: the `audit` could not open its run (the temp directory is unusable). That is an
-  error to fix and re-run, not an empty result; never read it as "no advisories".
+- **Audit exits 1 with a run-files error**: the `audit` could not open its run (the run directory is unusable). That is an error to fix and re-run, not an empty result; never read it as "no advisories".
 - **Non-GitHub remote**: `HOST`/`TRACKER` resolve to `none`; gather calls return empty shapes. Skip GitHub-specific behavior gracefully — not an error.
 - **Build/test fails after apply**: enter bisect (Phase 7). Never leave the project broken.
 - **ALL packages fail during bisection**: revert everything, report that no updates could be safely applied, still display the Phase 10 plan.

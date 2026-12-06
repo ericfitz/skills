@@ -4,7 +4,7 @@
    "id": "bump",
    "entry_point": "/dependencies:bump",
    "evidence": [
-    "dependencies/scripts/bump.py:31",
+    "dependencies/scripts/bump.py:33",
     "README.md:88"
    ],
    "expect_resolved": true,

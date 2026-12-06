@@ -264,7 +264,7 @@ def _run_shell(cmd):
 
 
 def handle(verb, argv):
-    root = Path(".")
+    root = proj.enter_root()
     if verb == "detect":
         present = (root / "go.mod").exists()
         out = {"present": present, "ecosystem": "go", "packageManager": "", "workspace": (root / "go.work").exists()}

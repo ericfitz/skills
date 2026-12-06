@@ -2,7 +2,9 @@
 
 ``ARGUMENTS`` classifies every ``add_argument`` call under the plugin directories. ``scan_code`` and ``scan_prose``
 find the temp-directory, cwd and "beside the" uses that the run-files scheme retires; the tests require both to find
-nothing, so no table of pending violations exists. The classes are ``value``, ``run``, ``target`` and
+nothing, so no table of pending violations exists. The scans are token scans: a path read from ``sys.argv`` by hand,
+a relative-path write, or ``PWD`` (which the session scripts use legitimately) is not caught, and only ``*.py`` and
+``*.sh`` scripts are scanned. The classes are ``value``, ``run``, ``target`` and
 ``project-file``: a path argument that leaves the command line has no class to be filed under.
 """
 
@@ -22,8 +24,20 @@ LANDING_3 = ("localization", "environment", "dependencies", "issues", "session")
 
 CLASSES = ("value", "run", "target", "project-file")
 
-CODE_TOKENS = ("tempfile", "mktemp", "gettempdir", "getcwd", "Path.cwd")
-PROSE_TOKENS = ("mktemp", "--out", "scratchpad", "beside the", "current directory")
+CODE_TOKENS = (
+    "tempfile",
+    "mktemp",
+    "gettempdir",
+    "getcwd",
+    "Path.cwd",
+    "/tmp",
+    "TMPDIR",
+    'Path(".")',
+    "Path('.')",
+    "Path()",
+    "os.curdir",
+)
+PROSE_TOKENS = ("mktemp", "--out", "scratchpad", "beside the", "current directory", "/tmp/", "$tmpdir", "-o <path>")
 RESOLVER_NAME = "runfiles.py"
 
 

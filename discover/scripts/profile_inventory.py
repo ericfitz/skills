@@ -18,7 +18,6 @@ Exit codes:
 
 import json
 import sys
-from pathlib import Path
 
 import runfiles
 from inventorylib.report import build_inventory
@@ -35,7 +34,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     try:
-        root = runfiles.resolve_target(args.path, Path("."))
+        root = runfiles.cli_target(args.path)
     except runfiles.RunFilesError as exc:
         json.dump({"error": str(exc)}, sys.stderr)
         sys.stderr.write("\n")

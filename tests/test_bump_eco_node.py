@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -212,14 +213,11 @@ class TestApply(unittest.TestCase):
         )
         (self.root / "package-lock.json").write_text("{}")
         self.calls = []
-        self.enterContext(mock.patch("bumplib.ecosystems.node.Path", side_effect=self._path))
+        self.enterContext(mock.patch("bumplib.ecosystems.node.proj.enter_root", return_value=self.root))
         self.enterContext(mock.patch("bumplib.ecosystems.node._run", side_effect=self._record))
         self.enterContext(
             mock.patch("bumplib.ecosystems.node.changed_files", side_effect=lambda cands, cwd=None: list(cands))
         )
-
-    def _path(self, p):
-        return self.root if str(p) == "." else Path(p)
 
     def _record(self, args):
         self.calls.append(list(args))
@@ -287,14 +285,11 @@ class TestApplyReportsFailure(unittest.TestCase):
         (self.root / "package-lock.json").write_text("{}")
         self.calls = []
         self.fail_on = None
-        self.enterContext(mock.patch("bumplib.ecosystems.node.Path", side_effect=self._path))
+        self.enterContext(mock.patch("bumplib.ecosystems.node.proj.enter_root", return_value=self.root))
         self.enterContext(mock.patch("bumplib.ecosystems.node._run", side_effect=self._record))
         self.enterContext(
             mock.patch("bumplib.ecosystems.node.changed_files", side_effect=lambda cands, cwd=None: list(cands))
         )
-
-    def _path(self, p):
-        return self.root if str(p) == "." else Path(p)
 
     def _record(self, args):
         args = list(args)
@@ -405,6 +400,22 @@ class TestPnpmMetadataCache(unittest.TestCase):
                 out = node.handle("cache-clear", [])
             self.assertEqual(len(out["warnings"]), 1)
             self.assertTrue((cache / "metadata-v1.3").exists())
+
+
+class TestNodeFromASubdirectory(unittest.TestCase):
+    def test_detect_covers_the_whole_repository(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            _write(root / "package.json", {"name": "mono"})
+            (root / "packages" / "viewer").mkdir(parents=True)
+            old = os.getcwd()
+            os.chdir(root / "packages" / "viewer")
+            try:
+                self.assertTrue(node.handle("detect", [])["present"])
+                self.assertEqual(Path.cwd().resolve(), root)
+            finally:
+                os.chdir(old)
 
 
 class TestNodeProjects(unittest.TestCase):

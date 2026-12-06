@@ -28,7 +28,6 @@ Exit codes:
 
 import json
 import sys
-from pathlib import Path
 
 import runfiles
 from depscanlib.report import build_scan
@@ -70,7 +69,7 @@ def main(argv=None):
             return 0
         if args.force:
             return _fail("--force replaces a run's scan and needs --run")
-        root = runfiles.resolve_target(args.path, Path("."))
+        root = runfiles.cli_target(args.path)
     except (runfiles.RunFilesError, RefError) as exc:
         return _fail(str(exc))
     except OSError as exc:

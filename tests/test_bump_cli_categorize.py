@@ -167,6 +167,33 @@ class TestCategorizePayload(unittest.TestCase):
             self.assertIn(k, result)
             self.assertEqual(result[k], [])
 
+    def test_cli_categorize_reads_the_top_level_from_a_subdirectory(self):
+        import importlib
+        import io
+        import json
+        import os
+        import subprocess
+        from unittest import mock
+
+        bump_cli = importlib.import_module("bump")
+        payload = {"updates": [_rec("eslint", "9.38.0", "9.39.2", "minor")], "advisories": []}
+        with tempfile.TemporaryDirectory() as td:
+            top = Path(td).resolve()
+            subprocess.run(["git", "init", "-q"], cwd=top, check=True)
+            (top / "CLAUDE.md").write_text("## Bump Exclusions\n- eslint\n", encoding="utf-8")
+            (top / "src").mkdir()
+            old = os.getcwd()
+            os.chdir(top / "src")
+            try:
+                buf = io.StringIO()
+                with mock.patch("sys.stdin", io.StringIO(json.dumps(payload))), mock.patch("sys.stdout", buf):
+                    self.assertEqual(bump_cli.main(["categorize"]), 0)
+            finally:
+                os.chdir(old)
+        result = json.loads(buf.getvalue())
+        self.assertEqual(result["safe"], [])  # without the top level's exclusion eslint would be safe
+        self.assertEqual([r["name"] for r in result["needsPlan"]], ["eslint"])
+
 
 if __name__ == "__main__":
     unittest.main()

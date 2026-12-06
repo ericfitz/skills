@@ -12,6 +12,7 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+import gen_runfiles
 import pytest
 from runfiles_structure import (
     ARGUMENTS,
@@ -104,6 +105,49 @@ def test_detectors_on_synthetic_sources(tmp_path):
     quiet.write_text("echo hello\n", encoding="utf-8")
     assert found_code(quiet) == 0
     assert found_prose(quiet) == {}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'root = Path("/tmp/estack-x")',
+        'base = os.environ.get("TMPDIR")',
+        "out=${TMPDIR:-/tmp}/x.$$",
+        'out="$TMPDIR/x"',
+        'here = Path(".")',
+        "here = Path('.')",
+        "here = Path().resolve()",
+        "here = os.curdir",
+        "import tempfile",
+        "here = Path.cwd()",
+    ],
+)
+def test_every_code_token_is_detected(tmp_path, line):
+    script = tmp_path / "tool.py"
+    script.write_text(f"{line}\n", encoding="utf-8")
+    assert found_code(script) == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "token"),
+    [
+        ("Write it to /tmp/plan.txt.", "/tmp/"),
+        ("Write it to $TMPDIR/plan.txt.", "$tmpdir"),
+        ("Run tool -o <path> now.", "-o <path>"),
+        ("Run tool --out <path> now.", "--out"),
+    ],
+)
+def test_every_prose_token_is_detected(tmp_path, text, token):
+    skill = tmp_path / "SKILL.md"
+    skill.write_text(text + "\n", encoding="utf-8")
+    assert token in found_prose(skill)
+
+
+def test_every_runfiles_py_is_a_generated_copy():
+    allowed = {f"{plugin}/scripts/runfiles.py" for plugin in gen_runfiles.PLUGINS}
+    found = {p for p in _tracked("*runfiles.py") if p.rsplit("/", 1)[-1] == "runfiles.py"}
+    stray = sorted(found - allowed - {"scripts/runfiles.py"})
+    assert not stray, f"not a generated copy (the scan exempts runfiles.py by name): {stray}"
 
 
 def test_the_resolver_is_exempt_by_name_only(tmp_path):

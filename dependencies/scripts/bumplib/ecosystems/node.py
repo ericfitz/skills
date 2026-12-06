@@ -338,7 +338,7 @@ def clear_pnpm_metadata(cache_dir):
 
 
 def handle(verb, argv):
-    root = Path(".")
+    root = proj.enter_root()
     det = detect(root)
     mgr = det.get("packageManager", "npm")
     if verb == "detect":
