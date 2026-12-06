@@ -18,7 +18,7 @@ sys.path.insert(0, str(REPO / "report" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import project_report as cli
-from run_report_fixtures import FULL, SUMMARIES, Document, copy_full, new_run, where, write_config
+from run_report_fixtures import FULL, SUMMARIES, Document, copy_full, new_run, render_edited, where, write_config
 from runfiles_fixtures import install
 
 from runreport import render as render_module
@@ -340,37 +340,37 @@ def _resolve(document, pointer):
 MATRIX_POINTERS = re.compile(r"/cells/\d+(, /cells/\d+)*|/cells")
 
 
-def test_a_matrix_persona_with_no_cells_points_at_the_bare_cells_list(tmp_path):
-    target = tmp_path / "project"
-    target.mkdir()
-    run = copy_full(new_run(target), ["access-matrix.json", "personas.json"])  # personas supply the rows
-    path = where(run, "access-matrix.json")
-    matrix = json.loads(path.read_text(encoding="utf-8"))
+def _without_one_personas_cells(files):
+    matrix = files["access-matrix.json"]
     quiet = matrix["cells"][0]["persona_id"]
     matrix["cells"] = [c for c in matrix["cells"] if c["persona_id"] != quiet]
     assert matrix["cells"]
-    path.write_text(json.dumps(matrix), encoding="utf-8")
-    from runreport.model import build_model
-    from runreport.render import render_report
-    from runreport.runinputs import load_run_bundle
-    from runreport.summaries import load_summaries
 
-    model = build_model(load_run_bundle(run))
-    page = Document(render_report(model, load_summaries(None, model)))
+
+def _render_matrix_without_cells(tmp_path):
+    """The rendered page and the edited documents of a run whose first persona has no access-matrix cells."""
+    documents = {}
+
+    def edit(files):
+        _without_one_personas_cells(files)
+        documents.update(files)
+
+    return Document(render_edited(tmp_path, edit, ["access-matrix.json", "personas.json"])), documents
+
+
+def test_a_matrix_persona_with_no_cells_points_at_the_bare_cells_list(tmp_path):
+    page, _ = _render_matrix_without_cells(tmp_path)
     (table,) = [t for t in page.root.all("table") if "matrix" in t.classes]
     controls = [d for d in table.all("details") if "raw" in d.classes]
     bare = [
         d for d in controls if next(p for p in d.all("p") if "raw-src" in p.classes).text.split(" · ")[1] == "/cells"
     ]
     assert len(bare) == 1  # the persona with no cells; every other control names its cell indexes
-    resolved = _resolve(matrix, "/cells")  # a bare pointer loops zero times in the test above, so resolve it here
-    assert isinstance(resolved, list) and resolved == matrix["cells"]
     assert json.loads(next(iter(bare[0].all("pre"))).text)["cells"] == []
 
 
-def test_every_raw_control_points_at_its_record(tmp_path):
-    text, run = render_in(tmp_path, summaries=FULL / "summaries.json")
-    page = Document(text)
+def _check_raw_controls(page, document_of):
+    """Check that every raw control shows what its pointer resolves to; returns (checked, derived) counts."""
     pointer_form = re.compile(r"^(/([^/~]|~[01])*)*$")
     # The renderer marks the access matrix with `<table class="matrix">`; its controls are the ones inside it.
     matrix_tables = [t for t in page.root.all("table") if "matrix" in t.classes]
@@ -387,12 +387,16 @@ def test_every_raw_control_points_at_its_record(tmp_path):
         if contract == "summaries (accepted findings)":
             derived += 1
             continue
-        document = _contract(run, contract)
+        document = document_of(contract)
         if id(control) in matrix_controls:
             assert contract.startswith("access-matrix") and MATRIX_POINTERS.fullmatch(pointer), source
             seen_matrix += 1
-            for k, p in enumerate(pointer.split(", ")):
-                assert _resolve(document, p) == shown["cells"][k], source
+            if pointer == "/cells":  # a persona with no cells: the row shows none and the contract holds none for it
+                assert shown["cells"] == [], source
+                assert not [c for c in document["cells"] if c["persona_id"] == shown["persona_id"]], source
+            else:
+                for k, p in enumerate(pointer.split(", ")):
+                    assert _resolve(document, p) == shown["cells"][k], source
         else:
             assert pointer_form.match(pointer), source
             value = _resolve(document, pointer)
@@ -401,5 +405,18 @@ def test_every_raw_control_points_at_its_record(tmp_path):
             assert value == shown, source
         checked += 1
     assert seen_matrix == len(matrix_controls)
+    return checked, derived
+
+
+def test_every_raw_control_points_at_its_record(tmp_path):
+    text, run = render_in(tmp_path, summaries=FULL / "summaries.json")
+    checked, derived = _check_raw_controls(Document(text), lambda name: _contract(run, name))
     assert derived == 2
     assert checked >= 90
+
+
+def test_every_raw_control_points_at_its_record_when_a_persona_has_no_cells(tmp_path):
+    page, documents = _render_matrix_without_cells(tmp_path)
+    checked, derived = _check_raw_controls(page, documents.__getitem__)
+    assert derived == 0
+    assert checked >= 1

@@ -570,3 +570,23 @@ def test_a_summaries_draft_that_is_a_fifo_is_refused_without_blocking(tmp_path):
         signal.alarm(0)
         signal.signal(signal.SIGALRM, previous)
     assert errors and "not a regular file" in errors[0]
+
+
+@pytest.mark.parametrize(
+    ("exposure", "synthesis", "notes"),
+    [
+        ({}, {}, ["synthesis: using synthesis.exposure.json"]),
+        ({}, [], ["synthesis: using synthesis.exposure.json"]),
+        ([], {}, ["synthesis: using synthesis.json"]),
+        ([], [], []),
+    ],
+)
+def test_the_synthesis_note_names_the_file_in_use(tmp_path, exposure, synthesis, notes):
+    loaded = {
+        kind: inputs.LoadedInput(kind, name, tmp_path / name, None, data, False)
+        for kind, name, data in (
+            ("synthesis-exposure", "synthesis.exposure.json", exposure),
+            ("synthesis", "synthesis.json", synthesis),
+        )
+    }
+    assert inputs.assemble(loaded, [], []).notes == notes

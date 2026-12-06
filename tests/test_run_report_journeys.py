@@ -12,7 +12,8 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "report" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from run_report_fixtures import FULL, PLUGINS, Document, copy_full, new_run, render, where
+from run_report_fixtures import FULL, Document, copy_full, new_run, render, where
+from run_report_fixtures import render_edited as shared_render_edited
 
 from runreport.layout import LABEL_MAX_PX, layered, track_path
 from runreport.model import build_model
@@ -34,16 +35,7 @@ JSON_NAMES = [
 
 
 def render_edited(tmp_path, edit, names=JSON_NAMES, summaries=None, validate=True):
-    """Render fixtures after `edit(files)` changes the parsed JSON of the copied files in place."""
-    target = tmp_path / "project"
-    target.mkdir(parents=True)
-    run = copy_full(new_run(target, records=PLUGINS if validate else ()), names)
-    files = {n: json.loads(where(run, n).read_text()) for n in names if n.endswith(".json")}
-    edit(files)
-    for name, data in files.items():
-        where(run, name).write_text(json.dumps(data), encoding="utf-8")
-    model = build_model(load_run_bundle(run))
-    return render_report(model, load_summaries(summaries, model))
+    return shared_render_edited(tmp_path, edit, names, summaries=summaries, validate=validate)
 
 
 def section(html, title):

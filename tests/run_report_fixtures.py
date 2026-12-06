@@ -208,3 +208,26 @@ def render(
 
     model = build_model(load(tmp_path, names, openapi=openapi))
     return render_report(model, load_summaries(summaries, model), title)
+
+
+def render_edited(tmp_path, edit, names, *, openapi=None, summaries=None, validate=True):
+    """Render fixtures after ``edit(files)`` changes the parsed JSON of the copied files in place.
+
+    ``openapi`` names the OpenAPI file to install and configure; ``validate`` holds the plugin records in the run.
+    """
+    from runreport.model import build_model
+    from runreport.render import render_report
+    from runreport.runinputs import load_run_bundle
+    from runreport.summaries import load_summaries
+
+    target = tmp_path / "project"
+    target.mkdir(parents=True)
+    run = copy_full(
+        new_run(target, records=PLUGINS if validate else ()), [*names, *([openapi] if openapi else [])], openapi=openapi
+    )
+    files = {n: json.loads(where(run, n).read_text()) for n in names if n.endswith(".json")}
+    edit(files)
+    for name, data in files.items():
+        where(run, name).write_text(json.dumps(data), encoding="utf-8")
+    model = build_model(load_run_bundle(run))
+    return render_report(model, load_summaries(summaries, model))

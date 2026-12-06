@@ -12,6 +12,7 @@ sys.path.insert(0, str(REPO / "report" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from run_report_fixtures import Document, copy_full, new_run, render, where
+from run_report_fixtures import render_edited as shared_render_edited
 from runfiles_fixtures import install
 
 from runreport.layout import LABEL_MAX_PX
@@ -35,15 +36,7 @@ NAMES = [
 
 
 def render_edited(tmp_path, edit, names=NAMES, openapi="openapi.json"):
-    target = tmp_path / "project"
-    target.mkdir(parents=True)
-    run = copy_full(new_run(target, records=()), [*names, *([openapi] if openapi else [])], openapi=openapi)
-    files = {n: json.loads(where(run, n).read_text()) for n in names if n.endswith(".json")}
-    edit(files)
-    for name, data in files.items():
-        where(run, name).write_text(json.dumps(data), encoding="utf-8")
-    model = build_model(load_run_bundle(run))
-    return render_report(model, load_summaries(None, model))
+    return shared_render_edited(tmp_path, edit, names, openapi=openapi, validate=False)
 
 
 def within(element, identifier):
