@@ -328,6 +328,34 @@ def _resolve(document, pointer):
 MATRIX_POINTERS = re.compile(r"/cells/\d+(, /cells/\d+)*|/cells")
 
 
+def test_a_matrix_persona_with_no_cells_points_at_the_bare_cells_list(tmp_path):
+    copy_full(tmp_path, ["access-matrix.json", "personas.json"])  # personas supply the rows
+    path = tmp_path / "access-matrix.json"
+    matrix = json.loads(path.read_text(encoding="utf-8"))
+    quiet = matrix["cells"][0]["persona_id"]
+    matrix["cells"] = [c for c in matrix["cells"] if c["persona_id"] != quiet]
+    assert matrix["cells"]
+    path.write_text(json.dumps(matrix), encoding="utf-8")
+    from runreport.inputs import InputSpec, load_bundle
+    from runreport.model import build_model
+    from runreport.render import render_report
+    from runreport.summaries import load_summaries
+
+    model = build_model(
+        load_bundle([InputSpec(tmp_path / n, None) for n in ("access-matrix.json", "personas.json")], None)
+    )
+    page = Document(render_report(model, load_summaries(None, model)))
+    (table,) = [t for t in page.root.all("table") if "matrix" in t.classes]
+    controls = [d for d in table.all("details") if "raw" in d.classes]
+    bare = [
+        d for d in controls if next(p for p in d.all("p") if "raw-src" in p.classes).text.split(" · ")[1] == "/cells"
+    ]
+    assert len(bare) == 1  # the persona with no cells; every other control names its cell indexes
+    resolved = _resolve(matrix, "/cells")  # a bare pointer loops zero times in the test above, so resolve it here
+    assert isinstance(resolved, list) and resolved == matrix["cells"]
+    assert json.loads(next(iter(bare[0].all("pre"))).text)["cells"] == []
+
+
 def test_every_raw_control_points_at_its_record(tmp_path):
     page = Document(render(tmp_path, summaries=FULL / "summaries.json"))
     pointer_form = re.compile(r"^(/([^/~]|~[01])*)*$")

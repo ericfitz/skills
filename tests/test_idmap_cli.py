@@ -7,9 +7,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from stderr_json import last_error
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from stderr_json import last_error
+
 SCRIPT = REPO / "discover" / "scripts" / "idmap.py"
 TMI = REPO / "tests" / "fixtures" / "dependency_model" / "topology_tmi.json"
 

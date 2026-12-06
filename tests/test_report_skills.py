@@ -15,7 +15,7 @@ sys.path.insert(0, str(REPO / "report" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import project_report as cli
-from run_report_fixtures import copy_full, pairs
+from run_report_fixtures import SIDE_FILES, copy_full, pairs
 
 PROJECT = REPO / "report" / "skills" / "project" / "SKILL.md"
 PROFILE = REPO / "report" / "skills" / "profile" / "SKILL.md"
@@ -132,8 +132,7 @@ def test_project_command_parses_with_the_real_parser(heading, shape, tmp_path):
     if shape == "two-inputs-and-openapi":
         inputs = [(path, schema if path.name == "stack.json" else None) for path, schema in inputs]
     # Derived from the directory listing, not from `pairs`, so "every input" is not compared with itself.
-    side_files = {"openapi.json", "openapi.yaml", "summaries.json"}
-    expected_inputs = len(names) if names else len([p for p in full.iterdir() if p.name not in side_files])
+    expected_inputs = len(names) if names else len([p for p in full.iterdir() if p.name not in SIDE_FILES])
     assert len(inputs) == expected_inputs
     out = tmp_path / "run-report.html"
     summaries = tmp_path / "summaries.json"

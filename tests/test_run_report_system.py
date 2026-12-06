@@ -429,7 +429,10 @@ def _bezier_points(d, steps=200):
         for k in range(steps + 1):
             t, u = k / steps, 1 - k / steps
             points.append(
-                tuple(u**3 * a + 3 * u * u * t * b + 3 * u * t * t * c + t**3 * f for a, b, c, f in zip(p0, p1, p2, p3))
+                tuple(
+                    u**3 * a + 3 * u * u * t * b + 3 * u * t * t * c + t**3 * f
+                    for a, b, c, f in zip(p0, p1, p2, p3, strict=True)
+                )
             )
         p0 = p3
     return points
@@ -465,7 +468,7 @@ def test_every_station_label_fits_inside_the_viewbox_in_the_first_and_last_colum
     svg = _graph_svg(render_edited(tmp_path, edit))
     width = float(svg.attrs["viewbox"].split()[2])
     centers = [float(c.attrs["cx"]) for c in svg.all("circle") if "station" in c.classes]
-    assert len({c for c in centers}) >= 2  # the first and the last column both hold a station
+    assert len(set(centers)) >= 2  # the first and the last column both hold a station
     half = LABEL_MAX_PX / 2
     assert min(centers) - half >= 0 and max(centers) + half <= width, (min(centers), max(centers), width)
 
@@ -526,3 +529,10 @@ def test_an_unknown_coverage_gap_axis_is_diagnosed_and_still_listed(tmp_path):
     html = render_edited(tmp_path, edit)
     assert "scenarios.json:$.coverage_gaps[0].axis: unknown axis 'persona'" in Document(html).root.text
     assert "persona" in Document(html).section("Test plans").text
+    gap_row = next(
+        tr
+        for tr in Document(html).section("Test plans").all("tr")
+        if len(tr.all("td")) > 1 and tr.all("td")[1].text == "persona"
+    )
+    id_cell = gap_row.all("td")[0]
+    assert id_cell.text == "J4" and not id_cell.all("a")  # the id stays plain text: nothing to link to

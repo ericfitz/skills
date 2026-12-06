@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test-integration" / "scripts"))
 
 from chaos_fixtures import EXAMPLES
+from stderr_json import last_error
 from chaoslib.check import check_plan
 from chaoslib.generate import basis_for
 from chaoslib.inputs import STATUSES, read_profile
@@ -455,7 +456,7 @@ class TestPipeline:
         assert "service:postgres-primary/error_response" in html
         # a second generate never replaces a plan that may hold results
         refused = self._generate(tmp_path)
-        assert refused.returncode == 2 and "--force" in json.loads(refused.stderr)["error"]
+        assert refused.returncode == 2 and "--force" in last_error(refused.stderr, only=True)["error"]
         # a hand edit that breaks a rule is caught by check (exit 1, one error per line) and by the report
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
         plan["scenarios"][_two_signal_index(plan)]["result"] = {
@@ -471,10 +472,9 @@ class TestPipeline:
     def test_accept_proposed_and_failures_are_one_json_error(self, tmp_path):
         bad = self._generate(tmp_path, "--accept-proposed", "not_a_mode")
         assert bad.returncode == 2 and bad.stdout == ""
-        body = bad.stderr.splitlines()
-        assert len(body) == 1 and list(json.loads(body[0])) == ["error"]
+        assert list(last_error(bad.stderr, only=True)) == ["error"]
         missing = run(PLAN_SCRIPT, "generate", "--resilience", tmp_path / "nope.json", "--synthesis", tmp_path / "x")
-        assert missing.returncode == 2 and len(missing.stderr.splitlines()) == 1
+        assert missing.returncode == 2 and last_error(missing.stderr, only=True)
         assert "Traceback" not in missing.stderr
 
 

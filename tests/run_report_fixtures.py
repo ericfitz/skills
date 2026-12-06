@@ -29,6 +29,7 @@ SCHEMAS: dict[str, Path] = {
 }
 
 _OPENAPI = {"openapi.json", "openapi.yaml"}
+SIDE_FILES = _OPENAPI | {"summaries.json"}  # fixture files that are not report inputs
 
 
 def copy_full(dest: Path, names: Iterable[str] | None = None) -> Path:
@@ -44,7 +45,7 @@ def pairs(directory: Path, names: Iterable[str] | None = None) -> list[tuple[Pat
     wanted = set(names) if names is not None else None
     result = []
     for path in sorted(directory.iterdir()):
-        if path.name in _OPENAPI or path.name == "summaries.json" or not path.is_file():
+        if path.name in SIDE_FILES or not path.is_file():
             continue
         if wanted is not None and path.name not in wanted:
             continue

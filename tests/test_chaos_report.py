@@ -12,6 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test-integration" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from stderr_json import last_error
 from chaos_fixtures import (
     PLAN_SCHEMA,
     exposure_doc,
@@ -569,10 +570,8 @@ def run(*args) -> subprocess.CompletedProcess:
 def error_of(proc):
     assert proc.returncode == 2, (proc.returncode, proc.stderr[-300:])
     assert proc.stdout == ""
-    lines = proc.stderr.splitlines()
-    assert len(lines) == 1, proc.stderr[-300:]
     assert "Traceback" not in proc.stderr
-    body = json.loads(lines[0])
+    body = last_error(proc.stderr, only=True)
     assert list(body) == ["error"] and isinstance(body["error"], str)
     return body["error"]
 
@@ -1029,7 +1028,11 @@ def _plan_from_before_the_change(tmp_path):
 
 def test_a_plan_from_before_the_contract_change_is_refused_by_the_report(tmp_path):
     proc = run(_plan_from_before_the_change(tmp_path), "--out", tmp_path / "old.html")
-    assert proc.returncode == 2 and list(json.loads(proc.stderr)) == ["error"] and "Traceback" not in proc.stderr
+    assert (
+        proc.returncode == 2
+        and list(last_error(proc.stderr, only=True)) == ["error"]
+        and "Traceback" not in proc.stderr
+    )
     assert not (tmp_path / "old.html").exists()
 
 

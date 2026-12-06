@@ -18,6 +18,7 @@ sys.path.insert(0, str(REPO / "test-integration" / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 
 import schema_check
+from stderr_json import last_error
 from chaoslib import schema
 from chaoslib.cli import (
     ChaosError,
@@ -368,9 +369,7 @@ def test_run_guarded_reports_chaos_error(capsys):
     assert run_guarded(main) == 2
     captured = capsys.readouterr()
     assert captured.out == ""
-    lines = captured.err.splitlines()
-    assert len(lines) == 1
-    assert json.loads(lines[0]) == {"error": "boom"}
+    assert last_error(captured.err, only=True) == {"error": "boom"}
 
 
 @pytest.mark.parametrize("exc", [RecursionError("deep"), KeyError("k"), ZeroDivisionError("z" * 500)])
@@ -381,9 +380,7 @@ def test_run_guarded_reports_unexpected_errors_without_traceback(capsys, exc):
     assert run_guarded(main) == 2
     err = capsys.readouterr().err
     assert "Traceback" not in err
-    lines = err.splitlines()
-    assert len(lines) == 1
-    message = json.loads(lines[0])["error"]
+    message = last_error(err, only=True)["error"]
     assert message.startswith(f"internal error: {type(exc).__name__}: ")
     assert len(message) <= len(f"internal error: {type(exc).__name__}: ") + 200
 
@@ -403,8 +400,7 @@ def test_parser_usage_error_is_json(capsys):
         parser.parse_args([])
     assert info.value.code == 2
     err = capsys.readouterr().err
-    assert len(err.splitlines()) == 1
-    assert json.loads(err)["error"].startswith("usage: ")
+    assert last_error(err, only=True)["error"].startswith("usage: ")
 
 
 def test_parser_help_stays_plain_text(capsys):

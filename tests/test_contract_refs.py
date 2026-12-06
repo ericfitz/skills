@@ -11,6 +11,7 @@ REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "discover" / "scripts" / "validate.py"
 sys.path.insert(0, str(REPO / "discover" / "scripts"))
 
+from stderr_json import last_error
 from contractrefs import is_trimmed, journey_errors, kept_journey_ids, matrix_errors, persona_errors
 
 EXAMPLES = REPO / "discover" / "references" / "contracts" / "examples"
@@ -428,7 +429,7 @@ def errors(result):
 
 def usage_error(result):
     assert result.returncode == 2 and result.stdout == ""
-    return json.loads(result.stderr)["error"]
+    return last_error(result.stderr, only=True)["error"]
 
 
 def test_cli_examples_valid():

@@ -3,10 +3,10 @@ import json
 import sys
 import unittest
 from pathlib import Path
-from stderr_json import last_error
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from depgraphlib.graph import (
     build_graph,
@@ -16,6 +16,7 @@ from depgraphlib.graph import (
     role_conflicts,
     slug,
 )
+from stderr_json import last_error
 
 
 def dep(id_, name, lifecycle="run", related=None, depends=None):
