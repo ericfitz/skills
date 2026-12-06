@@ -259,21 +259,21 @@ _DEP_KEYS = ("dependencies", "devDependencies", "optionalDependencies")
 _RESOLVED_NAME = re.compile(r"^https?://[^/]+/(?:.*?/)??((?:@[^/]+/)?[^/@]+)/-/")
 
 
-def _real_name(key: str, child: dict) -> str:
+def _real_name(key: str, child: dict, mgr: str) -> str:
     """The package an entry really is: an alias key (`sem-old`) names a copy of another package.
 
-    pnpm records the real name in `from`; npm only in the registry tarball URL in `resolved`.
-    Anything else (file:, git) falls back to the map key.
+    pnpm records the real name in `from` (npm never emits it, so it is not trusted there); npm
+    only in the registry tarball URL in `resolved`. Anything else (file:, git) falls back to the map key.
     """
     origin = child.get("from")
-    if isinstance(origin, str) and origin:
+    if mgr == "pnpm" and isinstance(origin, str) and origin:
         return origin
     resolved = child.get("resolved")
     match = _RESOLVED_NAME.match(resolved) if isinstance(resolved, str) else None
     return match.group(1) if match else key
 
 
-def installed_versions(json_text: str):
+def installed_versions(json_text: str, mgr: str = "pnpm"):
     """name -> every version found in `pnpm ls -r --json` / `npm ls --all --json` output.
 
     Both shapes nest packages under dependency maps keyed by name, each entry carrying its
@@ -302,7 +302,7 @@ def installed_versions(json_text: str):
             for name, child in deps.items():
                 if isinstance(child, dict):
                     if isinstance(child.get("version"), str):
-                        found.setdefault(_real_name(name, child), set()).add(child["version"])
+                        found.setdefault(_real_name(name, child, mgr), set()).add(child["version"])
                     stack.append(child)
     return found
 
@@ -343,7 +343,7 @@ def _verify(mgr: str, specs: list) -> tuple:
     cmd = ["pnpm", "ls", "-r", "--json", "--depth", "99", *names] if mgr == "pnpm" else ["npm", "ls", "--all", "--json"]
     # Exit status is not checked: npm ls exits non-zero on any extraneous or missing
     # package while still printing the tree; unparseable output is the failure signal.
-    found = installed_versions(_run(cmd).stdout)
+    found = installed_versions(_run(cmd).stdout, mgr)
     applied, not_applied = [], []
     for spec in specs:
         if spec not in targets:

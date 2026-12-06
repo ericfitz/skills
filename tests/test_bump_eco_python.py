@@ -311,9 +311,7 @@ class TestApplyPerProject(_LockRepo):
         self.set_locks([("requests", "2.31.0")], [("requests", "2.32.4")])
         with mock.patch("bumplib.ecosystems.python.changed_files", return_value=["uv.lock"]) as cf:
             py.handle("apply", ["requests==2.32.4"])
-        self.assertEqual(
-            self.calls[0], ["uv", "lock", "--project", str(self.root), "--upgrade-package", "requests==2.32.4"]
-        )
+        self.assertEqual(self.calls[0], ["uv", "lock", "--project", str(self.root), "--upgrade-package", "requests"])
         self.assertEqual(self.calls[1], ["uv", "sync", "--project", str(self.root)])
         self.assertEqual(cf.call_args.args[0], ["pyproject.toml", "uv.lock"])
 
@@ -323,7 +321,7 @@ class TestApplyPerProject(_LockRepo):
         with mock.patch("bumplib.ecosystems.python.changed_files", return_value=locked) as cf:
             res = py.handle("apply", ["--project", NESTED, "spacy==3.8.16"])
         where = str(self.root / NESTED)
-        self.assertEqual(self.calls[0], ["uv", "lock", "--project", where, "--upgrade-package", "spacy==3.8.16"])
+        self.assertEqual(self.calls[0], ["uv", "lock", "--project", where, "--upgrade-package", "spacy"])
         self.assertEqual(self.calls[1], ["uv", "sync", "--project", where])
         self.assertEqual(cf.call_args.args[0], [f"{NESTED}/pyproject.toml", f"{NESTED}/uv.lock"])
         self.assertEqual(res, {"applied": ["spacy==3.8.16"], "notApplied": [], "filesModified": locked})
@@ -651,6 +649,12 @@ class TestApplyReportsFailure(_LockRepo):
         self.assertIn("error", res)
         self.assertFalse(any("sync" in c for c in self.calls))  # stops at first failure
 
+    def test_error_return_has_no_notapplied(self):
+        self.responses["lock"] = (1, "")
+        res = py.handle("apply", ["tqdm==4.70.0"])
+        self.assertIn("error", res)
+        self.assertNotIn("notApplied", res)
+
     def test_uv_sync_failure_surfaces_error(self):
         self.responses["sync"] = (1, "")
         res = py.handle("apply", ["tqdm==4.70.0"])
@@ -705,12 +709,12 @@ class TestLockedVersions(unittest.TestCase):
 
 
 class TestUvApplyReadsBack(_LockRepo):
-    def test_uv_is_given_the_target_version(self):
+    def test_uv_is_given_the_package_name_only(self):
+        # An exact pin makes uv fail the whole batch when a target is capped (#162).
         self.set_locks([("requests", "2.31.0")], [("requests", "2.32.4")])
         self.apply("requests==2.32.4")
-        self.assertIn(
-            ["--upgrade-package", "requests==2.32.4"], [c[-2:] for c in self.calls if c[:2] == ["uv", "lock"]]
-        )
+        self.assertIn(["--upgrade-package", "requests"], [c[-2:] for c in self.calls if c[:2] == ["uv", "lock"]])
+        self.assertFalse(any("requests==2.32.4" in c for c in self.calls if c[:2] == ["uv", "lock"]))
 
     def test_a_batch_reports_only_the_spec_that_moved(self):
         self.set_locks([("requests", "2.31.0"), ("urllib3", "2.0.0")], [("requests", "2.32.4"), ("urllib3", "2.0.0")])

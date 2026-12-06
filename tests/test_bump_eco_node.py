@@ -319,6 +319,12 @@ class TestApplyReportsFailure(unittest.TestCase):
         self.assertIn("ERESOLVE", res["error"])
         self.assertFalse(any(c[-1:] == ["install"] for c in self.calls))  # stops before final install
 
+    def test_error_return_has_no_notapplied(self):
+        self.fail_on = "update"
+        res = node.handle("apply", ["eslint@10.8.0"])
+        self.assertIn("error", res)
+        self.assertNotIn("notApplied", res)
+
     def test_install_failure_surfaces_error(self):
         self.fail_on = "install"
         res = node.handle("apply", ["eslint@10.8.0"])
@@ -372,6 +378,22 @@ class TestInstalledVersions(unittest.TestCase):
         found = node.installed_versions(text)
         self.assertEqual(found, {"semver": {"6.3.0", "7.6.0"}})
         self.assertNotIn("sem-old", found)
+
+    def test_npm_ignores_a_from_field(self):
+        text = json.dumps(
+            {
+                "dependencies": {
+                    "semver": {
+                        "from": "bogus@^1",
+                        "version": "7.6.0",
+                        "resolved": "https://registry.npmjs.org/semver/-/semver-7.6.0.tgz",
+                    },
+                    "other": {"from": "bogus", "version": "1.0.0"},
+                }
+            }
+        )
+        found = node.installed_versions(text, "npm")
+        self.assertEqual(found, {"semver": {"7.6.0"}, "other": {"1.0.0"}})
 
     def test_an_npm_alias_counts_under_the_name_in_resolved(self):
         def one(key, version, resolved):

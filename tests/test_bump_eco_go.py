@@ -141,6 +141,12 @@ class TestApplyReportsFailure(_ApplyBase):
         self.assertIn("unknown revision", res["error"])
         self.assertFalse(any("tidy" in c for c in self.calls))
 
+    def test_error_return_has_no_notapplied(self):
+        self.fail_on = "get"
+        res = go.handle("apply", ["github.com/foo/bar@v9.9.9"])
+        self.assertIn("error", res)
+        self.assertNotIn("notApplied", res)
+
     def test_go_mod_tidy_failure_surfaces_error(self):
         self.fail_on = "tidy"
         res = go.handle("apply", ["github.com/foo/bar@v1.2.3"])

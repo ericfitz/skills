@@ -92,6 +92,9 @@ class TestApplyProse(unittest.TestCase):
             "uv reads `uv.lock` before and after; pip reads `pip list --format json` after the install",
             "(landed or exceeded; Node uses the release line",
             "-r update",
+            "two causes: a later spec in the same batch pulling the module down, or `go mod tidy` dropping",
+            "Go non-semver query such as `m@latest`",
+            "`--upgrade-package name` for each target",
         ):
             self.assertIn(needle, row, needle)
         self.assertNotIn('adds `"notApplied"`', row)
@@ -104,6 +107,9 @@ class TestApplyProse(unittest.TestCase):
         self.assertIn("**If a result carries a non-empty `notApplied`**", text)
         self.assertIn("`replaced`", text)
         self.assertNotIn("except a Go", text)
+        self.assertIn("two causes. (1) A later spec in the same batch pulled the module down", text)
+        self.assertIn("(2) `go mod tidy` dropped the requirement because nothing imports the module", text)
+        self.assertNotIn("only possible when the batch held other specs", text)
 
     def test_adding_adapters_names_every_adapter(self):
         text = (self.ROOT / "reference" / "adding-adapters.md").read_text()

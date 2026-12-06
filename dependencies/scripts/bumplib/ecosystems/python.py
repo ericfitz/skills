@@ -426,7 +426,10 @@ def handle(verb, argv):
         if mgr == "uv":
             flags = []
             for a in argv:  # a e.g. "requests==2.31.0"
-                flags += ["--upgrade-package", a]
+                # Name only: an exact pin makes uv fail the whole batch when one target is
+                # capped by a constraint, while the name moves it as far as the cap allows
+                # and `_verify` reports the shortfall as `below target` (#162).
+                flags += ["--upgrade-package", a.split("==")[0]]
             steps = [["uv", "lock", "--project", where, *flags], ["uv", "sync", "--project", where]]
             candidates = [proj.join(project, "pyproject.toml"), proj.join(project, "uv.lock")]
         else:

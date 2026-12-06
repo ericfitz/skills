@@ -79,12 +79,12 @@ def handle(verb, argv):
 
     if verb == "apply":
         # argv: list of specs to apply (e.g., ["requests==2.31.0", "flask==3.0.0"])
-        # Return: {"applied": [spec, ...], "filesModified": [path, ...]}
+        # Return: {"applied": [spec, ...], "notApplied": [...], "filesModified": [path, ...]}
         # On failure: {"applied": [], "filesModified": [], "error": "<failed command>: <output tail>"}
         # filesModified must list only files that actually changed (git-verified).
         # Never echo argv as applied unverified: read the result back, and a spec whose target
         # did not land goes in "notApplied": [{"spec", "installed", "reason"}] (reasons:
-        # below target, not installed, installed versions unreadable). Node, Go and Python
+        # below target, not installed, installed versions unreadable; Go also has replaced). Node, Go and Python
         # all do this: `ls --json`, `go list -m -e -json`, `pip list` / `uv.lock`.
         ...
 
