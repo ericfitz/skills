@@ -143,8 +143,8 @@ would describe a system that exists on neither.
 
 ## The six skills
 
-Each names its own category and consumes the scan output at `depscan.<run_id>.json` in the run dir plus its own contract and reference documents. Run
-any or all of the following, in any order:
+Each names its own category and consumes the scan output at `depscan.<run_id>.json` in the
+run dir plus its own contract and reference documents. Run any or all of the following, in any order:
 
 - `/discover:package`
 - `/discover:service`

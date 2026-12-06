@@ -506,11 +506,12 @@ def test_synthesis_for_another_ref_than_the_scan_is_refused(
 ):
     run_dir = write_scan(tmp_path / "run", scan_ref)
     _synthesis_at(inputs, synthesis_ref)
+    before = listing(run_dir)
     assert cli(args_for(repo, inputs, run_dir)) == 2
     error = json.loads(capsys.readouterr().err)["error"]
     assert all(name in error for name in names), error
     assert "re-run discover:synthesize on the current ref" in error
-    assert not (run_dir / "exposure.resolution.json").exists()
+    assert listing(run_dir) == before  # a refused run writes nothing
 
 
 def test_same_commit_under_another_ref_name_is_accepted(repo, inputs, tmp_path):

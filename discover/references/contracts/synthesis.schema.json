@@ -13,7 +13,7 @@
     },
     "ref": {
       "type": ["object", "null"],
-      "description": "The git ref this was synthesized from, as depscan.py --ref recorded it. Absent or null means the working tree, uncommitted edits included.",
+      "description": "The git ref this was synthesized from, as the run's manifest recorded it (the `ref` that `runfiles.py open --ref` was given). Absent or null means the working tree, uncommitted edits included.",
       "required": ["name", "commit"],
       "properties": {
         "name": { "type": "string", "description": "The ref as given, e.g. main." },

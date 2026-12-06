@@ -74,7 +74,7 @@
    "id": "depscan",
    "entry_point": "/discover:service",
    "evidence": [
-    "discover/scripts/depscan.py:44",
+    "discover/scripts/depscan.py:45",
     "README.md:88"
    ],
    "expect_resolved": true,
@@ -260,10 +260,10 @@
    ]
   },
   {
-   "id": "service:git-rev-parse",
+   "id": "service:git-archive",
    "sites": [
     {
-     "site": "discover/scripts/depscanlib/run.py:80",
+     "site": "discover/scripts/depscanlib/run.py:79",
      "expect_node": {
       "file": "discover/scripts/depscanlib/run.py",
       "name": "_extract"
@@ -334,7 +334,7 @@
   },
   {
    "journey": "depscan",
-   "dependency": "service:git-rev-parse",
+   "dependency": "service:git-archive",
    "blind_spot": null
   },
   {

@@ -145,7 +145,7 @@ def _ref_text(ref: dict | None) -> str:
 def _require_scan_ref(run_dir: Path, synthesis: dict, synthesis_path: Path) -> None:
     """Refuse a synthesis that is not for the ref of the scan in `run_dir` (both the working tree, or one commit)."""
     try:
-        run = runfiles.load_run(run_dir.name, script=__file__)
+        run = runfiles.load_run(run_dir.name)
         if os.path.realpath(run.directory) != os.path.realpath(run_dir):
             raise runfiles.RunFilesError(f"{run_dir} is not the directory of run {run.run_id} ({run.directory})")
         scan_path = runfiles.sealed_path(run, "depscan.json")

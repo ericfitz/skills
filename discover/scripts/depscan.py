@@ -17,7 +17,8 @@ Usage:
 `runfiles.py open` recorded for RUN_ID, writes the index as the run's depscan
 file and prints that file's path. A run's scan is written once; --force
 replaces it. A path is refused with --run: the run names its target and ref.
-Without --run the index of the working tree goes to stdout, indented by --indent (PATH
+--indent shapes the stdout index only; the run's file uses the resolver's format.
+Without --run the index of the working tree goes to stdout (PATH
 defaults to the git top level of the current directory) and nothing is written.
 
 Exit codes:
@@ -49,7 +50,7 @@ def main(argv=None):
     parser.add_argument("--json", action="store_true", help="emit JSON (default; accepted for explicitness)")
     parser.add_argument("--run", help="run id from `runfiles.py open`: scan its target and write its scan file")
     parser.add_argument("--force", action="store_true", help="replace the run's existing scan")
-    parser.add_argument("--indent", type=int, default=2, help="JSON indent; 0 for compact output")
+    parser.add_argument("--indent", type=int, default=2, help="stdout JSON indent; 0 for compact (ignored with --run)")
     args = parser.parse_args(argv)
 
     try:

@@ -74,7 +74,7 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
    contract handed for another ref is refused: re-run `discover:synthesize` on
    the current ref.
    Either way, validate it with `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis <run_dir>/synthesis.json`.
-   The scan root is `<path>`, or `<run_dir>/snapshot` for a `--ref` run.
+   The scan root is the `scan_root` that `runfiles.py open` printed: `<path>`, or the commit's snapshot for a `--ref` run.
 
 3. Journeys: when `<scan_root>/docs/journeys.md` exists the script reads its
    last `json` block (the confirmed set) and ignores any journeys file.

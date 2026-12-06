@@ -4,6 +4,7 @@
 import errno
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -17,7 +18,7 @@ import depscanlib.run as scanrun
 import pytest
 import runfiles
 from depscanlib.report import build_scan
-from pipeline_fixtures import elsewhere, open_run, script
+from pipeline_fixtures import REPO, elsewhere, open_run, script
 from repobuilder import build_repo, git_commit_all, git_init
 
 
@@ -100,6 +101,9 @@ class TestSymlinks(unittest.TestCase):
             self.assertEqual(scan["unsafe_links"], list(prepared.refused))
 
 
+SCRIPT = REPO / "discover" / "scripts" / "depscan.py"
+
+
 def depscan(run_id, *extra, cwd):
     return script("discover", "depscan.py", "--run", run_id, *extra, cwd=cwd)
 
@@ -134,11 +138,26 @@ def test_depscan_takes_target_and_ref_from_the_manifest(repo, tmp_path):
     assert not list(Path(run["directory"]).glob("depscan.*"))
 
 
-@pytest.mark.parametrize("flags", [["--write"], ["--ref", "main"], ["--run"], ["--run", "latest"]])
+@pytest.mark.parametrize("flags", [["--write"], ["--ref", "main"]])
 def test_write_and_ref_flags_are_gone(flags, repo, tmp_path):
     done = script("discover", "depscan.py", str(repo), *flags, cwd=elsewhere(tmp_path))
     assert done.returncode == 2
-    assert "error" in json.loads(done.stderr)
+    assert "unrecognized" in json.loads(done.stderr)["error"]
+
+
+@pytest.mark.parametrize("run_id", ["", "latest", "../x", "20261206T141503Z-3FA9C1", "x"])
+def test_a_run_value_that_is_not_a_run_id_is_refused(run_id, tmp_path):
+    done = script("discover", "depscan.py", "--run", run_id, cwd=elsewhere(tmp_path))
+    assert done.returncode == 2
+    assert "run id" in json.loads(done.stderr)["error"]
+    assert not runfiles.default_root().exists()
+
+
+def test_force_without_a_run_is_refused(repo, tmp_path):
+    done = script("discover", "depscan.py", str(repo), "--force", cwd=elsewhere(tmp_path))
+    assert done.returncode == 2
+    assert "--run" in json.loads(done.stderr)["error"]
+    assert not runfiles.default_root().exists()
 
 
 def test_stdout_mode_writes_nothing(repo, tmp_path):
@@ -171,12 +190,21 @@ def test_a_ref_run_scans_the_commits_snapshot(repo, tmp_path):
     assert not os.access(snapshot / "requirements.txt", os.W_OK)
 
 
-def test_a_snapshot_is_fresh_for_the_retention_floor(repo):
-    run = runfiles.open_run(repo, skill="discover:package", ref="HEAD")
-    old = 1_000_000_000
-    os.utime(repo / "requirements.txt", (old, old))
+def test_a_snapshot_is_fresh_for_the_retention_floor(tmp_path):
+    root = git_init(build_repo(tmp_path / "old", {"requirements.txt": "flask==3.0\n", "sub/a.py": "x = 1\n"}))
+    old = "2001-09-09T01:46:40"
+    env = {**os.environ, "GIT_COMMITTER_DATE": old, "GIT_AUTHOR_DATE": old}
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    subprocess.run(
+        ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@e.com", "commit", "-q", "-m", "old"],
+        check=True,
+        env=env,
+    )
+    run = runfiles.open_run(root, skill="discover:package", ref="HEAD")
     snapshot = scanrun.prepare(run).scan_root
-    assert runfiles._newest_change(snapshot) > old + 10**8
+    assert os.lstat(snapshot / "requirements.txt").st_mtime < 1_100_000_000  # extraction restores the old time
+    assert runfiles._newest_change(snapshot) > 1_700_000_000
+    assert os.lstat(snapshot).st_mtime > 1_700_000_000  # the directory itself, not an entry, is what is fresh
 
 
 def test_two_runs_of_one_commit_share_one_snapshot(repo, monkeypatch):
@@ -193,23 +221,35 @@ def test_two_runs_of_one_commit_share_one_snapshot(repo, monkeypatch):
     assert [p.name for p in (runfiles.default_root() / "snapshots").iterdir()] == [first.ref["commit"]]
 
 
-def test_a_lost_extraction_race_uses_the_winners_tree(repo, monkeypatch):
+def test_a_lost_extraction_race_uses_the_winners_tree(repo):
+    """The second extraction renames onto the first's read-only snapshot; the OS error varies, the outcome must not."""
     run = runfiles.open_run(repo, skill="discover:package", ref="HEAD")
     snapshots = runfiles.default_root() / "snapshots"
-
-    def lose(source, destination):
-        winner = Path(destination)
-        winner.mkdir(parents=True)
-        (winner / "winner.txt").write_text("won\n")
-        (winner / ".git").mkdir()
-        (winner / ".git" / scanrun.REFUSED_NAME).write_text("[]")
-        raise OSError(errno.ENOTEMPTY, "Directory not empty")
-
-    with monkeypatch.context() as patched:
-        patched.setattr(scanrun.os, "rename", lose)
-        prepared = scanrun.prepare(run)
-    assert (prepared.scan_root / "winner.txt").is_file()
+    snapshots.mkdir(mode=0o700)
+    destination = runfiles.snapshot_dir(run)
+    first = scanrun._extract(run.target, run.ref["commit"], destination)
+    again = scanrun._extract(run.target, run.ref["commit"], destination)
+    assert again == first
     assert [p.name for p in snapshots.iterdir()] == [run.ref["commit"]]
+    assert (destination / "requirements.txt").is_file()
+
+
+def test_concurrent_depscan_runs_of_one_commit_all_succeed(repo, tmp_path):
+    cwd = elsewhere(tmp_path)
+    ids = [open_run(repo, cwd, "--ref", "HEAD")["run_id"] for _ in range(4)]
+    processes = [
+        subprocess.Popen(
+            [sys.executable, str(SCRIPT), "--run", run_id],
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for run_id in ids
+    ]
+    results = [(p.wait(timeout=120), p.stderr.read()) for p in processes]
+    assert all(code == 0 for code, _ in results), results
+    assert len(list((runfiles.default_root() / "snapshots").iterdir())) == 1
 
 
 def test_a_failed_extraction_leaves_nothing_and_the_next_run_extracts(repo, monkeypatch):

@@ -6,7 +6,6 @@ nothing to the repository, which ``git worktree add`` would. The snapshot lives 
 run root (the resolver names it), so every run of one commit shares one extraction.
 """
 
-import errno
 import json
 import os
 import secrets
@@ -89,8 +88,8 @@ def _extract(target, commit, destination):
         _read_only(staging)
         try:
             os.rename(staging, destination)
-        except OSError as exc:
-            if exc.errno in (errno.ENOTEMPTY, errno.EEXIST) and destination.is_dir():
+        except OSError:
+            if destination.is_dir():  # ENOTEMPTY, EEXIST or, on macOS, EACCES onto the read-only winner
                 _discard(staging)
                 return list(_read_refused(destination))  # another run of this commit won the race
             raise
