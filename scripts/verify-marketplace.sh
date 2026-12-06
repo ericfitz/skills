@@ -114,6 +114,7 @@ done
 hdr "Bundled scripts: presence at plugin-root scripts/"
 
 declare -a SCRIPTS=(
+  "dependencies/scripts/runfiles.py"
   "localization/scripts/check-i18n.py"
   "localization/scripts/find_duplicate_localizations.py"
   "issues/scripts/gh-issues.py"

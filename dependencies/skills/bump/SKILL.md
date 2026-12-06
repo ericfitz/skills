@@ -437,6 +437,8 @@ The `Pull Request:` line reflects the actual outcome:
 - **Empty `outdated` beside non-empty `audit`:** an ecosystem whose `audit` lists advisories while its `outdated` is `[]` is inconsistent — the environment query was probably vacuous. Re-run that `outdated` once; if still empty, surface the discrepancy in the report (list the advisories as un-actioned) instead of reporting a clean run.
 - **Optional tool not installed** (`govulncheck`, `safety`, `pip-audit`, `gh`): the adapter returns the empty contract shape (`[]`, empty `Context`) — treat as "nothing found," display a brief note where useful, and continue. Never fail the whole run because one optional tool is missing.
 - **Audit/alerts fail**: adapters return empty; continue with outdated checks. An audit failure never blocks updates.
+- **Audit exits 1 with a run-files error**: the `audit` could not open its run (the temp directory is unusable). That is an
+  error to fix and re-run, not an empty result; never read it as "no advisories".
 - **Non-GitHub remote**: `HOST`/`TRACKER` resolve to `none`; gather calls return empty shapes. Skip GitHub-specific behavior gracefully — not an error.
 - **Build/test fails after apply**: enter bisect (Phase 7). Never leave the project broken.
 - **ALL packages fail during bisection**: revert everything, report that no updates could be safely applied, still display the Phase 10 plan.

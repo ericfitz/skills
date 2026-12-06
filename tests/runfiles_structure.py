@@ -239,7 +239,6 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
 }
 
 CODE: dict[str, int] = {
-    "dependencies/scripts/bumplib/ecosystems/python.py": 2,
     "localization/scripts/check-i18n.py": 3,
     "localization/scripts/find_duplicate_localizations.py": 1,
 }

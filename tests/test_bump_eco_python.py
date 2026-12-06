@@ -1,11 +1,14 @@
 import contextlib
 import io
+import json
 import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+import bump
+import runfiles
 from bumplib.ecosystems import python as py
 
 BASE = Path(__file__).resolve().parents[1]
@@ -103,6 +106,17 @@ class TestParseTreeOutdated(unittest.TestCase):
     def test_empty_and_garbage_output(self):
         self.assertEqual(py.parse_tree_outdated(""), [])
         self.assertEqual(py.parse_tree_outdated("error: no lockfile\n"), [])
+
+
+def _run_dirs():
+    root = runfiles.default_root()
+    if not root.is_dir():
+        return []
+    return sorted(p for p in root.rglob("*") if p.is_dir() and runfiles.is_run_id(p.name))
+
+
+def _export_path(call):
+    return Path(call[call.index("-o") + 1])
 
 
 class _Repo(unittest.TestCase):
@@ -450,6 +464,46 @@ class TestAuditAgainstLockfile(_Repo):
         self.assertNotIn(str(self.root), str(written.resolve()))
         self.assertFalse((self.root / "pylock.toml").exists())
 
+    def test_the_export_is_in_the_runs_scratch(self):
+        py.handle("audit", [])
+        written = _export_path(self._export_call())
+        run_dir = written.parents[3]
+        self.assertEqual(written.relative_to(run_dir), Path("work/bump/0/pylock.toml"))
+        self.assertTrue(runfiles.is_run_id(run_dir.name))
+        manifest = json.loads((run_dir / f"run.{run_dir.name}.json").read_text())
+        self.assertEqual(manifest["opened_by"], "dependencies:bump")
+        self.assertEqual(manifest["target"], str(self.root))
+        self.assertTrue((run_dir / f"plugin.dependencies.{run_dir.name}.json").is_file())
+
+    def test_a_second_audit_is_a_new_run(self):
+        py.handle("audit", [])
+        py.handle("audit", [])
+        self.assertEqual(len(_run_dirs()), 2)
+
+    def test_an_audit_that_cannot_open_a_run_fails(self):
+        with (
+            mock.patch("runfiles.open_run", side_effect=runfiles.RunFilesError("temp directory unusable")),
+            self.assertRaises(runfiles.RunFilesError),
+        ):
+            py.handle("audit", [])
+        self.assertFalse(any("export" in c for c in self.calls))
+
+    def test_an_audit_that_cannot_open_a_run_is_exit_1_through_the_cli(self):
+        err = io.StringIO()
+        with (
+            mock.patch("runfiles.open_run", side_effect=runfiles.RunFilesError("temp directory unusable")),
+            contextlib.redirect_stderr(err),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            code = bump.main(["ecosystem", "python", "audit"])
+        self.assertEqual(code, 1)
+        self.assertIn("temp directory unusable", err.getvalue())
+
+    def test_pip_audit_opens_no_run(self):
+        with mock.patch("bumplib.ecosystems.python.detect", return_value={"packageManager": "pip", "present": True}):
+            py.handle("audit", [])
+        self.assertEqual(_run_dirs(), [])
+
     def test_advisories_parsed_from_audit_output(self):
         self.responses["pip-audit"] = (1, (FIX / "pip_audit.json").read_text())
         advs = py.handle("audit", [])
@@ -484,6 +538,14 @@ class TestAuditEveryProject(_Repo):
         per = len(advs) // 2
         self.assertTrue(per)
         self.assertEqual([a.location for a in advs], ["uv.lock"] * per + [f"{NESTED}/uv.lock"] * per)
+
+    def test_one_run_per_audit_however_many_projects(self):
+        py.handle("audit", [])
+        exports = [_export_path(c) for c in self.calls if "export" in c]
+        run_dir = exports[0].parents[3]
+        self.assertEqual(exports[0].relative_to(run_dir), Path("work/bump/0/pylock.toml"))
+        self.assertEqual(exports[1].relative_to(run_dir), Path("work/bump/1/pylock.toml"))
+        self.assertEqual(len(_run_dirs()), 1)
 
     def test_one_projects_failed_export_does_not_hide_the_other(self):
         results = iter([(2, ""), (0, ""), (1, (FIX / "pip_audit.json").read_text())])

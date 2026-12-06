@@ -5,13 +5,16 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
+
+import runfiles
 
 from .. import contracts as c
 from .. import projects as proj
 from ..categorize import classify_bump
 from ..gitfiles import changed_files
+
+BUMP_SCRIPT = Path(__file__).resolve().parents[2] / "bump.py"
 
 try:
     import tomllib
@@ -128,7 +131,7 @@ def parse_audit(json_text: str) -> list:
     return advs
 
 
-def _audit_uv(root: Path, project: str = proj.ROOT) -> list:
+def _audit_uv(root: Path, project: str, work: Path) -> list:
     """Audit one project's LOCKFILE rather than the installed environment.
 
     pip-audit's default source asks pip to enumerate installed distributions, and in a
@@ -139,50 +142,51 @@ def _audit_uv(root: Path, project: str = proj.ROOT) -> list:
 
     Exporting uv.lock to PEP 751 pylock.toml and auditing that file takes pip out of the
     path entirely; against this repo's pre-fix lock it scanned 58 packages and caught the
-    nltk advisories the environment mode missed. The export goes to a temp directory and
-    is discarded: uv has no notion of pylock.toml as an input -- given one in place of
-    uv.lock it silently re-resolves from pyproject.toml -- so a copy left in the project
-    could be mistaken for a lockfile while pinning nothing.
+    nltk advisories the environment mode missed. The export goes to ``work``, a directory
+    of the audit's run scratch, outside the project, and is pruned with the run. uv has no
+    notion of pylock.toml as an input -- given one in place of uv.lock it silently
+    re-resolves from pyproject.toml -- so a copy left in the project could be mistaken for
+    a lockfile while pinning nothing.
     """
-    with tempfile.TemporaryDirectory() as tmp:
-        pylock = Path(tmp) / "pylock.toml"
-        # Every extra and group: a package reached only through an optional extra is
-        # still pinned in uv.lock and still ships to whoever installs that extra.
-        exported = _run(
-            [
-                "uv",
-                "export",
-                "--frozen",
-                "--project",
-                str(root / project),
-                "--all-extras",
-                "--all-groups",
-                "--format",
-                "pylock.toml",
-                "-o",
-                str(pylock),
-            ]
-        )
-        if exported.returncode != 0:
-            return []  # no lockfile, or stale under --frozen: report nothing found
-        out = _run(
-            [
-                "uv",
-                "tool",
-                "run",
-                "pip-audit",
-                "--locked",
-                str(pylock.parent),
-                "--format",
-                "json",
-                "--progress-spinner",
-                "off",
-            ]
-        )
-        advs = _parse_audit_lenient(out.stdout)
-        for a in advs:
-            a.location = proj.join(project, "uv.lock")
-        return advs
+    work.mkdir(parents=True, exist_ok=True)
+    pylock = work / "pylock.toml"
+    # Every extra and group: a package reached only through an optional extra is
+    # still pinned in uv.lock and still ships to whoever installs that extra.
+    exported = _run(
+        [
+            "uv",
+            "export",
+            "--frozen",
+            "--project",
+            str(root / project),
+            "--all-extras",
+            "--all-groups",
+            "--format",
+            "pylock.toml",
+            "-o",
+            str(pylock),
+        ]
+    )
+    if exported.returncode != 0:
+        return []  # no lockfile, or stale under --frozen: report nothing found
+    out = _run(
+        [
+            "uv",
+            "tool",
+            "run",
+            "pip-audit",
+            "--locked",
+            str(pylock.parent),
+            "--format",
+            "json",
+            "--progress-spinner",
+            "off",
+        ]
+    )
+    advs = _parse_audit_lenient(out.stdout)
+    for a in advs:
+        a.location = proj.join(project, "uv.lock")
+    return advs
 
 
 def _outdated_uv(root: Path, project: str) -> list:
@@ -287,7 +291,9 @@ def handle(verb, argv):
         if shutil.which(probe) is None:
             return []
         if mgr == "uv":
-            return [a for p in det["projects"] for a in _audit_uv(root, p["dir"])]
+            run = runfiles.open_run(root, skill="dependencies:bump", script=BUMP_SCRIPT)
+            scratch = runfiles.scratch(run, "bump")
+            return [a for n, p in enumerate(det["projects"]) for a in _audit_uv(root, p["dir"], scratch / str(n))]
         out = _run(["pip-audit", "--format", "json"])
         return parse_audit(out.stdout)
     if verb in ("apply", "validate"):
