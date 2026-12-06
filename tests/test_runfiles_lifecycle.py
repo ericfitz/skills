@@ -1,0 +1,651 @@
+"""The resolver's joining, ``latest``, freeze rule, retention, snapshots, project data and publishing (#156)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+import runfiles
+from runfiles_fixtures import install, new_run
+
+NEED = "synthesis.json"
+OWN = "resilience.json"
+DAY = 24 * 60 * 60
+
+
+@pytest.fixture(autouse=True)
+def tick(monkeypatch):
+    """Each run starts one second after the last, so ids sort in the order the test opens them."""
+    clock = {"now": datetime(2026, 12, 6, 14, 0, 0, tzinfo=UTC)}
+
+    def now():
+        clock["now"] += timedelta(seconds=1)
+        return clock["now"]
+
+    monkeypatch.setattr(runfiles, "_now", now)
+
+
+def git(repo: Path, *args: str) -> str:
+    done = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            *args,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout.strip()
+
+
+def make_repo(path: Path) -> Path:
+    path.mkdir(parents=True)
+    git(path, "init", "-q", "-b", "main")
+    git(path, "commit", "-q", "--allow-empty", "-m", "first")
+    return path.resolve()
+
+
+def commit(repo: Path) -> str:
+    git(repo, "commit", "-q", "--allow-empty", "-m", "next")
+    return git(repo, "rev-parse", "HEAD")
+
+
+def cli(*args, cwd=None):
+    return subprocess.run(
+        [sys.executable, runfiles.__file__, *map(str, args)], capture_output=True, text=True, cwd=cwd, check=False
+    )
+
+
+def error_of(done) -> str:
+    assert done.returncode == 2 and done.stdout == "", (done.returncode, done.stdout, done.stderr)
+    return json.loads(done.stderr)["error"]
+
+
+def age(path: Path, seconds: int = 2 * DAY) -> None:
+    stamp = time.time() - seconds
+    for entry in [*path.rglob("*"), path]:
+        os.utime(entry, (stamp, stamp), follow_symlinks=False)
+
+
+def surviving(target_root: Path) -> set[str]:
+    return {p.name for p in (target_root / "runs").iterdir()}
+
+
+@pytest.fixture
+def repo(tmp_path):
+    return make_repo(tmp_path / "repo")
+
+
+def manifest_path(run) -> Path:
+    return run.directory / f"run.{run.run_id}.json"
+
+
+# ---------- joining by id ----------
+
+
+def test_join_by_id_checks_target_and_ref(tmp_path, repo):
+    other = make_repo(tmp_path / "other")
+    first = git(repo, "rev-parse", "HEAD")
+    run = new_run(repo, ref="main")
+    wrong_target = error_of(cli("join", other, "--run", run.run_id))
+    assert str(repo) in wrong_target and first in wrong_target and str(other) in wrong_target
+    moved = commit(repo)
+    wrong_ref = error_of(cli("join", repo, "--run", run.run_id, "--ref", "main"))
+    assert first in wrong_ref and moved in wrong_ref
+    assert runfiles.join_run(repo, run.run_id).run_id == run.run_id
+    assert runfiles.join_run(repo, run.run_id).ref["commit"] == first
+
+
+def test_join_prints_what_open_prints(repo):
+    run = new_run(repo)
+    done = cli("join", repo, "--run", run.run_id)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {
+        "run_id": run.run_id,
+        "directory": str(run.directory),
+        "target": str(repo),
+        "ref": None,
+        "scan_root": str(repo),
+    }
+
+
+def test_join_rejects_an_unknown_need_or_lacks_key(repo):
+    new_run(repo)
+    assert "not-a-key.json" in error_of(cli("join", repo, "--run", "latest", "--need", "not-a-key.json"))
+    assert "x.json" in error_of(cli("join", repo, "--run", "latest", "--lacks", "x.json"))
+
+
+def test_only_join_takes_latest(repo):
+    run = new_run(repo)
+    for verb in ("path", "draft", "seal", "publish"):
+        done = cli(verb, repo, "--run", "latest", "depscan.json")
+        assert "latest" in error_of(done), verb
+    assert run.directory.is_dir()
+
+
+# ---------- latest ----------
+
+
+def _newer_lacks_need(repo, newer):
+    pass
+
+
+def _newer_holds_a_draft_of_a_need(repo, newer):
+    runfiles.claim_draft(newer, NEED)
+
+
+def _newer_holds_a_sealed_own_file(repo, newer):
+    install(newer, NEED, {})
+    install(newer, OWN, {})
+
+
+def _newer_holds_a_draft_of_the_own_file(repo, newer):
+    install(newer, NEED, {})
+    runfiles.claim_draft(newer, OWN)
+
+
+@pytest.mark.parametrize(
+    "arrange",
+    [
+        _newer_lacks_need,
+        _newer_holds_a_draft_of_a_need,
+        _newer_holds_a_sealed_own_file,
+        _newer_holds_a_draft_of_the_own_file,
+    ],
+)
+def test_latest_takes_the_newest_run_that_holds_every_need_and_lacks_its_own(repo, arrange):
+    older = new_run(repo)
+    install(older, NEED, {})
+    newer = new_run(repo)
+    arrange(repo, newer)
+    chosen = runfiles.join_run(repo, "latest", need=[NEED], lacks=OWN)
+    assert chosen.run_id == older.run_id
+
+
+def test_latest_passes_over_a_run_for_another_target(tmp_path, repo):
+    other = make_repo(tmp_path / "other")
+    older = new_run(repo)
+    install(older, NEED, {})
+    install(new_run(other), NEED, {})
+    assert runfiles.join_run(repo, "latest", need=[NEED]).run_id == older.run_id
+
+
+def test_latest_passes_over_a_run_for_another_commit(repo):
+    older = new_run(repo, ref="main")
+    install(older, NEED, {})
+    git(repo, "branch", "other")
+    git(repo, "checkout", "-q", "other")
+    commit(repo)
+    git(repo, "checkout", "-q", "main")
+    newer = new_run(repo, ref="other")
+    install(newer, NEED, {})
+    assert runfiles.join_run(repo, "latest", ref="main", need=[NEED]).run_id == older.run_id
+
+
+def test_latest_with_ref_matches_on_the_commit(repo):
+    run = new_run(repo, ref="main")
+    install(run, NEED, {})
+    assert runfiles.join_run(repo, "latest", ref="main", need=[NEED]).run_id == run.run_id
+    commit(repo)  # main moves
+    with pytest.raises(runfiles.RunFilesError, match="no run for"):
+        runfiles.join_run(repo, "latest", ref="main", need=[NEED])
+    with pytest.raises(runfiles.RunFilesError, match="no run for"):
+        runfiles.join_run(repo, "latest", need=[NEED])  # a ref run is not a run of the working tree
+
+
+def test_latest_with_none_exits_2_naming_what_is_missing(repo):
+    new_run(repo)
+    message = error_of(cli("join", repo, "--run", "latest", "--need", NEED, "--need", "depscan.json", "--lacks", OWN))
+    assert NEED in message and "depscan.json" in message and OWN in message and "start a new run" in message
+
+
+def test_latest_with_no_root_at_all_is_the_same_error(repo):
+    assert "no run for" in error_of(cli("join", repo, "--run", "latest", "--need", NEED))
+
+
+def test_a_rendering_owner_is_not_filtered_by_lacks(repo):
+    run = new_run(repo)
+    runfiles.write_text(run, "run-report.html", "<html></html>")
+    assert runfiles.join_run(repo, "latest", lacks="run-report.html").run_id == run.run_id
+
+
+def _no_manifest(run):
+    manifest_path(run).unlink()
+
+
+def _unparseable(run):
+    manifest_path(run).write_text("{", encoding="utf-8")
+
+
+def _layout_2(run):
+    manifest_path(run).write_text(json.dumps({"layout": 2, "run_id": run.run_id}), encoding="utf-8")
+
+
+def _other_run_id(run):
+    body = json.loads(manifest_path(run).read_text(encoding="utf-8"))
+    body["run_id"] = "20200101T000000Z-aaaaaa"
+    manifest_path(run).write_text(json.dumps(body), encoding="utf-8")
+
+
+@pytest.mark.parametrize("damage", [_no_manifest, _unparseable, _layout_2, _other_run_id])
+def test_latest_passes_over_a_run_that_is_not_ours(repo, damage):
+    older = new_run(repo)
+    newer = new_run(repo)
+    damage(newer)
+    assert runfiles.join_run(repo, "latest").run_id == older.run_id
+    assert not list(newer.directory.glob("plugin.*"))  # a run passed over is not written to
+
+
+def test_naming_a_foreign_layout_is_an_error_with_a_remedy(repo):
+    run = new_run(repo)
+    _layout_2(run)
+    message = error_of(cli("join", repo, "--run", run.run_id))
+    assert run.run_id in message and "update the plugin or start a new run" in message
+
+
+def test_a_sealed_file_appearing_between_two_calls_is_seen(repo):
+    run = new_run(repo)
+    with pytest.raises(runfiles.RunFilesError, match="no run for"):
+        runfiles.join_run(repo, "latest", need=[NEED])
+    install(run, NEED, {})
+    assert runfiles.join_run(repo, "latest", need=[NEED]).run_id == run.run_id
+
+
+# ---------- freeze rule ----------
+
+
+def test_script_write_is_refused_once_a_derived_contract_exists(repo):
+    run = new_run(repo)
+    path = install(run, "depscan.json", {"a": 1})
+    install(run, "resilience.json", {})
+    before = path.read_bytes()
+    with pytest.raises(runfiles.RunFilesError, match=r"resilience\.json"):
+        runfiles.write_json(run, "depscan.json", {"a": 2}, force=True)
+    assert path.read_bytes() == before
+
+
+def test_the_freeze_names_every_derived_file(repo):
+    run = new_run(repo)
+    install(run, "depscan.json", {})
+    install(run, "synthesis.json", {})
+    install(run, "resilience.json", {})
+    install(run, "stack.json", {})  # nothing is derived from stack
+    with pytest.raises(runfiles.RunFilesError) as caught:
+        runfiles.write_json(run, "depscan.json", {}, force=True)
+    assert "resilience.json" in str(caught.value) and "synthesis.json" in str(caught.value)
+    runfiles.write_json(run, "stack.json", {"again": True}, force=True)
+
+
+def test_renderings_freeze_nothing(repo):
+    run = new_run(repo)
+    runfiles.write_text(run, "exposure.html", "<html></html>")
+    runfiles.write_json(run, "exposure.json", {"first": True})
+    runfiles.write_json(run, "exposure.json", {"second": True}, force=True)
+    # a rendering may always be rewritten, even with a derived contract present
+    runfiles.write_json(run, "summaries.json", {"a": 1})
+    runfiles.write_json(run, "summaries.json", {"a": 2})
+
+
+# ---------- retention ----------
+
+
+def old_runs(target, count):
+    runs = [new_run(target) for _ in range(count)]
+    for run in runs:
+        age(run.directory)
+    return runs
+
+
+def test_open_keeps_the_five_newest_runs_of_its_target(tmp_path, repo):
+    other = make_repo(tmp_path / "other")
+    mine = old_runs(repo, 7)
+    theirs = old_runs(other, 3)
+    new = new_run(repo)
+    left = surviving(new.root)
+    assert left == {r.run_id for r in mine[-4:]} | {r.run_id for r in theirs} | {new.run_id}
+    assert new.unpruned == ()
+
+
+def test_nothing_modified_in_the_last_24_hours_is_pruned(repo):
+    runs = [new_run(repo) for _ in range(7)]
+    new = new_run(repo)
+    assert surviving(new.root) == {r.run_id for r in runs} | {new.run_id}
+
+
+def test_a_run_touched_inside_24_hours_survives_among_old_ones(repo):
+    runs = old_runs(repo, 7)
+    age(runs[0].directory, seconds=DAY // 2)
+    new = new_run(repo)
+    assert runs[0].run_id in surviving(new.root)
+    assert runs[1].run_id not in surviving(new.root)
+
+
+def test_a_directory_without_a_manifest_is_pruned_and_a_foreign_layout_never(repo):
+    first = new_run(repo)
+    runs = first.root / "runs"
+    bare = runs / "20200101T000000Z-aaaaaa"
+    bare.mkdir(mode=0o700)
+    (bare / "half.json").write_text("{}", encoding="utf-8")
+    foreign = runs / "20200101T000001Z-bbbbbb"
+    foreign.mkdir(mode=0o700)
+    (foreign / "run.20200101T000001Z-bbbbbb.json").write_text(json.dumps({"layout": 2}), encoding="utf-8")
+    garbage = runs / "20200101T000002Z-cccccc"
+    garbage.mkdir(mode=0o700)
+    (garbage / "run.20200101T000002Z-cccccc.json").write_text("{", encoding="utf-8")
+    for directory in (bare, foreign, garbage):
+        age(directory)
+    new_run(repo)
+    assert not bare.exists() and not garbage.exists()
+    assert foreign.is_dir()
+
+
+def test_a_directory_without_a_manifest_that_is_recent_is_kept(repo):
+    first = new_run(repo)
+    bare = first.root / "runs" / "20200101T000000Z-aaaaaa"
+    bare.mkdir(mode=0o700)
+    new_run(repo)
+    assert bare.is_dir()
+
+
+def test_a_prune_failure_never_fails_open(repo, monkeypatch, capsys):
+    old_runs(repo, 7)
+    monkeypatch.setattr(shutil, "rmtree", lambda *a, **k: (_ for _ in ()).throw(OSError("busy")))
+    new = new_run(repo)
+    assert new.run_id and len(new.unpruned) == 3 and all("busy" in entry for entry in new.unpruned)
+    assert runfiles.main(["open", str(repo), "--skill", "discover:stack"]) == 0
+    info = json.loads(capsys.readouterr().out)
+    assert len(info["unpruned"]) >= 3
+
+
+def test_a_run_another_prune_already_deleted_is_not_a_failure(repo, monkeypatch):
+    old_runs(repo, 7)
+    real = shutil.rmtree
+
+    def raced(path, *args, **kwargs):
+        real(path)
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(shutil, "rmtree", raced)
+    assert new_run(repo).unpruned == ()
+
+
+def test_pruning_from_a_half_deleted_runs_leftovers(repo):
+    runs = old_runs(repo, 7)
+    victim = runs[0].directory
+    manifest_path(runs[0]).unlink()  # a prune died after removing the manifest
+    age(victim)
+    new = new_run(repo)
+    assert not victim.exists() and new.unpruned == ()
+
+
+def test_open_never_touches_what_is_not_a_run(repo):
+    first = new_run(repo)
+    stray = first.root / "runs" / "notes"
+    stray.mkdir(mode=0o700)
+    age(stray)
+    new_run(repo)
+    assert stray.is_dir()
+
+
+# ---------- snapshots ----------
+
+
+def test_a_snapshot_lives_while_a_manifest_names_its_commit(repo):
+    first = new_run(repo, ref="main")
+    second = new_run(repo, ref="main")
+    snapshot = runfiles.snapshot_dir(first)
+    assert snapshot == runfiles.snapshot_dir(second) and snapshot.parent == first.root / "snapshots"
+    snapshot.mkdir(parents=True)
+    (snapshot / "file.txt").write_text("x", encoding="utf-8")
+    (snapshot / "file.txt").chmod(0o400)
+    snapshot.chmod(0o500)  # depscan leaves a snapshot read-only
+    age(first.directory)
+    for _ in range(5):  # five newer runs push the first beyond the retained five
+        new_run(repo)
+    assert not first.directory.exists() and second.directory.is_dir()
+    assert snapshot.is_dir(), "the second run still names the commit"
+    age(second.directory)
+    for _ in range(5):
+        new_run(repo)
+    assert not second.directory.exists()
+    assert not snapshot.exists(), "no run names the commit any more"
+
+
+def test_a_snapshot_name_that_is_not_a_commit_is_left_alone(repo):
+    run = new_run(repo)
+    staging = run.root / "snapshots" / ".staging-123"
+    staging.mkdir(parents=True)
+    runfiles.prune(run.root, repo)
+    assert staging.is_dir()
+
+
+def test_a_run_without_a_ref_has_no_snapshot(repo):
+    with pytest.raises(runfiles.RunFilesError, match="no ref"):
+        runfiles.snapshot_dir(new_run(repo))
+
+
+def test_scan_root_is_the_snapshot_for_a_ref_run(repo):
+    run = new_run(repo, ref="main")
+    assert run.scan_root == runfiles.snapshot_dir(run)
+    assert runfiles.load_run(run.run_id).scan_root == runfiles.snapshot_dir(run)
+    assert new_run(repo).scan_root == repo
+
+
+def test_open_with_ref_records_name_and_commit(repo):
+    done = cli("open", repo, "--ref", "main", "--skill", "discover:stack")
+    assert done.returncode == 0, done.stderr
+    info = json.loads(done.stdout)
+    assert info["ref"] == {"name": "main", "commit": git(repo, "rev-parse", "HEAD")}
+    manifest = json.loads(Path(info["directory"], f"run.{info['run_id']}.json").read_text(encoding="utf-8"))
+    assert manifest["ref"] == info["ref"]
+
+
+def test_an_unknown_ref_exits_2(repo):
+    message = error_of(cli("open", repo, "--ref", "no-such-branch", "--skill", "discover:stack"))
+    assert "no-such-branch" in message
+
+
+# ---------- project data ----------
+
+
+def test_project_data_is_under_dot_local_of_the_top_level(repo):
+    sub = repo / "pkg" / "inner"
+    sub.mkdir(parents=True)
+    run = new_run(sub)
+    path = runfiles.write_project_json(run, "chaos-plan.json", {"plan": 1})
+    assert path == repo / ".local" / "chaos" / f"chaos-plan.{run.run_id}.json"
+    assert runfiles.project_path(sub, "chaos-plan.json", run.run_id) == path
+    assert json.loads(path.read_text(encoding="utf-8"))["run_id"] == run.run_id
+    assert (path.stat().st_mode & 0o777) == 0o644
+
+
+def test_dot_local_falls_back_to_the_main_checkout_in_a_linked_worktree(tmp_path, repo):
+    (repo / ".local").mkdir()
+    linked = tmp_path / "linked"
+    git(repo, "worktree", "add", "-q", str(linked), "-b", "side")
+    linked = linked.resolve()
+    assert runfiles.local_dir(linked, "chaos") == repo / ".local" / "chaos"
+    shutil.rmtree(repo / ".local")
+    assert runfiles.local_dir(linked, "chaos") == linked / ".local" / "chaos"
+    assert not (linked / ".local").exists()  # naming it creates nothing
+
+
+def test_without_git_the_target_is_the_directory_given(tmp_path):
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert runfiles.local_dir(plain, "chaos") == plain / ".local" / "chaos"
+
+
+def test_project_latest_is_the_newest_id_in_the_directory(repo):
+    runs = [new_run(repo) for _ in range(3)]
+    for run in (runs[1], runs[0], runs[2]):
+        runfiles.write_project_json(run, "chaos-plan.json", {})
+    runfiles.write_project_text(runs[0], "chaos-plan.html", "<html></html>")
+    assert runfiles.project_latest(repo, "chaos-plan.json") == runs[2].run_id
+    assert runfiles.read_project_json(repo, "chaos-plan.json", "latest")["run_id"] == runs[2].run_id
+    assert runfiles.read_project_json(repo, "chaos-plan.json", runs[0].run_id)["run_id"] == runs[0].run_id
+    empty = runfiles.local_dir(repo, "chaos")
+    for plan in empty.glob("chaos-plan.*.json"):
+        plan.unlink()
+    with pytest.raises(runfiles.RunFilesError, match=r"chaos-plan\.json"):
+        runfiles.project_latest(repo, "chaos-plan.json")
+
+
+def test_a_project_file_must_agree_with_its_name(repo):
+    named, inside = "20261206T141503Z-3fa9c1", "20261206T141503Z-aaaaaa"
+    path = runfiles.project_path(repo, "chaos-plan.json", named)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"run_id": inside}), encoding="utf-8")
+    with pytest.raises(runfiles.RunFilesError) as caught:
+        runfiles.read_project_json(repo, "chaos-plan.json", named)
+    assert named in str(caught.value) and inside in str(caught.value)
+    path.write_text(json.dumps({}), encoding="utf-8")
+    with pytest.raises(runfiles.RunFilesError, match="None"):
+        runfiles.read_project_json(repo, "chaos-plan.json", named)
+    with pytest.raises(runfiles.RunFilesError, match="does not exist"):
+        runfiles.read_project_json(repo, "chaos-plan.json", "20261206T141503Z-bbbbbb")
+
+
+def test_project_functions_refuse_a_run_file_and_a_bad_id(repo):
+    run = new_run(repo)
+    with pytest.raises(runfiles.RunFilesError, match="not project data"):
+        runfiles.project_path(repo, "synthesis.json", run.run_id)
+    with pytest.raises(runfiles.RunFilesError, match="not project data"):
+        runfiles.write_project_json(run, "synthesis.json", {})
+    with pytest.raises(runfiles.RunFilesError, match="not a run id"):
+        runfiles.project_path(repo, "chaos-plan.json", "../x")
+    with pytest.raises(runfiles.RunFilesError, match="not a permitted file"):
+        runfiles.project_latest(repo, "other.json")
+
+
+def test_project_data_is_never_pruned(repo):
+    runs = [new_run(repo) for _ in range(7)]
+    plans = [runfiles.write_project_json(run, "chaos-plan.json", {}) for run in runs]
+    for run, plan in zip(runs, plans, strict=True):
+        age(run.directory)
+        age(plan)
+    new = new_run(repo)
+    assert all(plan.is_file() for plan in plans)
+    assert not runs[0].directory.exists() and new.directory.is_dir()
+
+
+def test_a_profile_name_is_never_a_path_and_a_good_one_is_under_local(repo):
+    assert runfiles.profile_path(repo, "lab-1") == repo / ".local" / "chaos" / "profiles" / "lab-1.json"
+
+
+@pytest.mark.parametrize("name", ["../x", "/abs", "A", "", "a/b", "a\n", "-a", ".hidden"])
+def test_a_profile_name_is_never_a_path(repo, name, monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("a path was built")
+
+    monkeypatch.setattr(runfiles, "local_dir", forbidden)
+    with pytest.raises(runfiles.RunFilesError, match="profile name"):
+        runfiles.profile_path(repo, name)
+
+
+def test_two_opens_of_one_target_do_not_interact(repo):
+    first, second = new_run(repo), new_run(repo)
+    one = runfiles.write_json(first, "stack.json", {"which": 1})
+    two = runfiles.write_json(second, "stack.json", {"which": 2})
+    assert one != two and one.parent != two.parent
+    assert runfiles.read_json(first, "stack.json")["which"] == 1
+    assert runfiles.read_json(second, "stack.json")["run_id"] == second.run_id
+
+
+# ---------- publishing ----------
+
+
+def test_publish_copies_the_run_file_to_its_fixed_path(repo):
+    run = new_run(repo)
+    runfiles.write_text(run, "dependencies.md", f"run {run.run_id}\nbody\n")
+    published = runfiles.publish(run, "dependencies.md")
+    assert published == repo / "docs" / "dependencies.md"
+    assert published.read_text(encoding="utf-8") == f"run {run.run_id}\nbody\n"
+    assert (published.stat().st_mode & 0o777) == 0o644
+
+
+def test_publish_from_the_cli_prints_the_path_or_nothing(repo):
+    run = new_run(repo)
+    runfiles.write_text(run, "journeys.md", f"run {run.run_id}\nbody\n")
+    first = cli("publish", repo, "--run", run.run_id, "journeys.md")
+    assert first.returncode == 0 and first.stdout.strip() == str(repo / "docs" / "journeys.md")
+    again = cli("publish", repo, "--run", run.run_id, "journeys.md")
+    assert again.returncode == 0 and again.stdout == ""
+
+
+def test_publish_leaves_a_document_alone_when_only_the_id_differs(repo):
+    first, second = new_run(repo), new_run(repo)
+    runfiles.write_text(first, "dependencies.md", f"run {first.run_id}\nbody\n")
+    runfiles.write_text(second, "dependencies.md", f"run {second.run_id}\nbody\n")
+    published = runfiles.publish(first, "dependencies.md")
+    assert published is not None
+    os.utime(published, (1_000_000_000, 1_000_000_000))
+    before = (published.read_bytes(), published.stat().st_mtime)
+    assert runfiles.publish(second, "dependencies.md") is None
+    assert (published.read_bytes(), published.stat().st_mtime) == before
+    runfiles.write_text(second, "dependencies.md", f"run {second.run_id}\nchanged\n", force=True)
+    assert runfiles.publish(second, "dependencies.md") == published
+    assert "changed" in published.read_text(encoding="utf-8")
+
+
+def test_a_ref_run_never_publishes(repo):
+    run = new_run(repo, ref="main")
+    runfiles.write_text(run, "dependencies.md", "x\n")
+    assert runfiles.publish(run, "dependencies.md") is None
+    assert not (repo / "docs").exists()
+
+
+def test_publish_needs_a_sealed_file_and_a_published_row(repo):
+    run = new_run(repo)
+    with pytest.raises(runfiles.RunFilesError, match="not sealed"):
+        runfiles.publish(run, "dependencies.md")
+    with pytest.raises(runfiles.RunFilesError, match="no published path"):
+        runfiles.publish(run, "stack.json")
+    with pytest.raises(runfiles.RunFilesError, match="not a permitted file"):
+        runfiles.publish(run, "../docs/x.md")
+
+
+def test_publish_refuses_a_docs_directory_that_leaves_the_target(tmp_path, repo):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (repo / "docs").symlink_to(elsewhere)
+    run = new_run(repo)
+    runfiles.write_text(run, "dependencies.md", "x\n")
+    with pytest.raises(runfiles.RunFilesError, match="outside the target"):
+        runfiles.publish(run, "dependencies.md")
+    assert not list(elsewhere.iterdir())
+
+
+# ---------- runs directory ----------
+
+
+def test_a_symlinked_runs_directory_is_refused(tmp_path, repo):
+    run = new_run(repo)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(mode=0o700)
+    (run.root / "runs").rename(run.root / "moved")
+    (run.root / "runs").symlink_to(elsewhere)
+    for call in (
+        lambda: new_run(repo),
+        lambda: runfiles.load_run(run.run_id),
+        lambda: runfiles.join_run(repo, "latest"),
+    ):
+        with pytest.raises(runfiles.RunFilesError, match=rf"{re.escape(str(run.root / 'runs'))} is a symlink"):
+            call()
+    assert not list(elsewhere.iterdir())

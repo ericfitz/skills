@@ -429,6 +429,7 @@ def test_a_filesystem_error_is_one_json_error_exit_2(target):
     assert ".local" in message and "file system error" in message
 
 
+@pytest.mark.skipif(os.getuid() == 0, reason="root can write to a mode 0500 directory")
 def test_an_unwritable_root_is_one_json_error_exit_2(target):
     root = runfiles.default_root()
     root.mkdir(mode=0o700)
@@ -482,7 +483,7 @@ def test_a_failed_open_leaves_an_empty_run_directory(target, monkeypatch):
     assert len(leftovers) == 1 and list(leftovers[0].iterdir()) == []
 
 
-def test_a_killed_writer_leaves_only_a_part_file(target, monkeypatch):
+def test_a_killed_writer_cleans_up_the_part_file(target, monkeypatch):
     run = new_run(target)
 
     def die(*args, **kwargs):
