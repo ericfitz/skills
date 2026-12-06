@@ -441,6 +441,22 @@ EOF
 _FAKE_CATS_FAIL = 'echo "boom" >&2\nexit 9\n'
 
 
+_FAKE_CONTAMINATED = """
+OUTPUT=""
+for arg in "$@"; do
+  case "$arg" in
+    --output=*) OUTPUT="${arg#--output=}" ;;
+  esac
+done
+mkdir -p "$OUTPUT"
+cat > "$OUTPUT/Test1.json" <<'EOF'
+{"testId":"Test 1","traceId":"t1","scenario":"s1","expectedResult":"2XX","result":"error",
+ "fuzzer":"FakeFuzzer","path":"/x","server":"http://x","request":{"httpMethod":"GET","url":"http://x/x","headers":[]},
+ "response":{"httpMethod":"GET","responseCode":999,"headers":[]}}
+EOF
+"""
+
+
 class TestExecute(unittest.TestCase):
     def setUp(self):
         self.server = _LiveServer()
@@ -683,30 +699,43 @@ done
         self.assertEqual(path.parent.parent.parent.name, result.run_id)
         self.assertFalse(path.exists())
 
+    def _latest_after_good_run(self, c):
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+        step_clock(self)
+        good = run.execute(c)
+        latest = c.results_dir / "latest.db"
+        self.assertEqual(os.readlink(latest), good.db_path.name)
+        return good
+
+    def test_contaminated_run_leaves_latest_db_on_the_good_run(self):
+        c = self._config()
+        good = self._latest_after_good_run(c)
+        _with_fake_cats(Path(self.bindir), _FAKE_CONTAMINATED)
+        bad = run.execute(c)
+        self.assertTrue(bad.contaminated)
+        self.assertNotEqual(bad.db_path, good.db_path)
+        self.assertTrue(bad.db_path.exists())
+        self.assertEqual(os.readlink(c.results_dir / "latest.db"), good.db_path.name)
+
+    def test_classify_failure_leaves_latest_db_on_the_good_run_and_keeps_the_partial_database(self):
+        c = self._config()
+        good = self._latest_after_good_run(c)
+        with mock.patch.object(run, "classify_db", side_effect=ClassifyError("boom")), self.assertRaises(ClassifyError):
+            run.execute(c)
+        self.assertEqual(os.readlink(c.results_dir / "latest.db"), good.db_path.name)
+        partial = [p for p in c.results_dir.glob("cats-results.*.db") if p != good.db_path]
+        self.assertEqual(len(partial), 1)
+
     def test_contaminated_run_does_not_prune(self):
         # A single connection-error (999) test with no other tests puts the
         # connection-error rate at 100%, over the default 1% threshold.
-        _fake_contaminated = """
-OUTPUT=""
-for arg in "$@"; do
-  case "$arg" in
-    --output=*) OUTPUT="${arg#--output=}" ;;
-  esac
-done
-mkdir -p "$OUTPUT"
-cat > "$OUTPUT/Test1.json" <<'EOF'
-{"testId":"Test 1","traceId":"t1","scenario":"s1","expectedResult":"2XX","result":"error",
- "fuzzer":"FakeFuzzer","path":"/x","server":"http://x","request":{"httpMethod":"GET","url":"http://x/x","headers":[]},
- "response":{"httpMethod":"GET","responseCode":999,"headers":[]}}
-EOF
-"""
         c = self._config(CONFIG.replace("identities:", "keep_runs: 1\nidentities:"))
         step_clock(self)
 
         _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
         run.execute(c)
 
-        _with_fake_cats(Path(self.bindir), _fake_contaminated)
+        _with_fake_cats(Path(self.bindir), _FAKE_CONTAMINATED)
         result = run.execute(c)
 
         self.assertTrue(result.contaminated)
