@@ -360,11 +360,29 @@ do_end() {
   rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/session-plugin/idle/$sid" 2>/dev/null
 }
 
+# state_scratch NAME: print the path of a new private directory under the plugin's state home
+# (never a temp directory) and return 0, or print nothing and return 1. Entries of the parent
+# older than a day and a leftover of this name and pid are removed first; the plain mkdir
+# makes an existing directory a failure.
+state_scratch() {
+  local base=${XDG_STATE_HOME:-$HOME/.local/state}/session-plugin/scratch dir
+  [[ -n ${1:-} ]] || return 1
+  dir=$base/$1.$$
+  (umask 077 && mkdir -p "$base") 2>/dev/null || return 1
+  chmod 700 "$base" 2>/dev/null || return 1
+  find "$base" -mindepth 1 -maxdepth 1 -mtime +0 -exec rm -rf {} + 2>/dev/null
+  rm -rf "$dir" 2>/dev/null
+  (umask 077 && mkdir "$dir") 2>/dev/null || return 1
+  printf '%s\n' "$dir"
+}
+
 selftest() {
   local self tmp fails=0 rc err out
   case "$0" in /*) self=$0 ;; *) self=$PWD/$0 ;; esac
-  tmp=$(mktemp -d) || exit 1
+  tmp=$(state_scratch selftest) || exit 1
   trap 'rm -rf "$tmp"' EXIT
+  tmp=$(cd "$tmp" && pwd -P) || exit 1
+  export GIT_CEILING_DIRECTORIES=$tmp
   # shellcheck disable=SC2046
   unset $(compgen -v GROK_)
   export XDG_STATE_HOME=$tmp/state

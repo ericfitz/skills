@@ -49,10 +49,15 @@ class TestSessionScripts(unittest.TestCase):
 
     def test_self_test_passes_and_leaves_cwd_clean(self):
         for script in SCRIPTS:
-            with self.subTest(script=script.name), tempfile.TemporaryDirectory() as tmp:
+            with (
+                self.subTest(script=script.name),
+                tempfile.TemporaryDirectory() as tmp,
+                tempfile.TemporaryDirectory() as home,
+            ):
                 result = subprocess.run(
                     ["bash", str(script), "--self-test"],
                     cwd=tmp,
+                    env={**os.environ, "XDG_STATE_HOME": home},
                     capture_output=True,
                     text=True,
                     timeout=180,
@@ -63,6 +68,125 @@ class TestSessionScripts(unittest.TestCase):
                     f"self-test failed:\nstdout: {result.stdout}\nstderr: {result.stderr}",
                 )
                 self.assertEqual(os.listdir(tmp), [], "self-test left files in its cwd")
+                scratch = Path(home) / "session-plugin" / "scratch"
+                self.assertEqual(os.listdir(scratch) if scratch.exists() else [], [], "self-test left scratch")
+
+    @staticmethod
+    def _state_scratch_text(script):
+        lines = script.read_text(encoding="utf-8").splitlines()
+        start = lines.index("state_scratch() {")
+        end = lines.index("}", start)
+        return "\n".join(lines[start : end + 1])
+
+    def test_state_scratch_is_identical_in_every_script(self):
+        texts = {s.name: self._state_scratch_text(s) for s in SCRIPTS}
+        self.assertEqual(len(set(texts.values())), 1, texts)
+
+    def test_no_script_names_a_temp_directory(self):
+        for script in SCRIPTS:
+            text = script.read_text(encoding="utf-8")
+            for word in ("mktemp", "TMPDIR", "/tmp"):
+                with self.subTest(script=script.name, word=word):
+                    self.assertNotIn(word, text)
+
+    def test_self_test_fails_when_the_state_home_is_unusable(self):
+        for script in SCRIPTS:
+            with self.subTest(script=script.name), tempfile.TemporaryDirectory() as d:
+                blocker = Path(d) / "file"
+                blocker.write_text("x")
+                result = subprocess.run(
+                    ["bash", str(script), "--self-test"],
+                    cwd=d,
+                    env={**os.environ, "XDG_STATE_HOME": str(blocker)},
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(os.listdir(d), ["file"])
+
+    def test_self_test_passes_when_the_state_home_is_inside_a_repository(self):
+        for script in SCRIPTS:
+            with self.subTest(script=script.name), tempfile.TemporaryDirectory() as d:
+                repo = Path(d).resolve()
+                subprocess.run(["git", "init", "-q", str(repo)], check=True)
+                home = repo / "home"
+                home.mkdir()
+                result = subprocess.run(
+                    ["bash", str(script), "--self-test"],
+                    cwd=d,
+                    env={**os.environ, "XDG_STATE_HOME": str(home)},
+                    capture_output=True,
+                    text=True,
+                    timeout=180,
+                )
+                self.assertEqual(result.returncode, 0, f"stdout: {result.stdout}\nstderr: {result.stderr}")
+
+    def test_state_scratch_sweeps_only_old_leftovers(self):
+        script = PLUGIN / "scripts" / "handoff-hint.sh"
+        with tempfile.TemporaryDirectory() as home:
+            scratch = Path(home) / "session-plugin" / "scratch"
+            scratch.mkdir(parents=True)
+            old, new = scratch / "old.1", scratch / "new.1"
+            old.mkdir()
+            new.mkdir()
+            past = time.time() - 2 * 86400
+            os.utime(old, (past, past))
+            result = subprocess.run(
+                ["bash", str(script), "--self-test"],
+                env={**os.environ, "XDG_STATE_HOME": home},
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(old.exists())
+            self.assertTrue(new.exists())
+
+    def _repo_with_checks(self, root, body):
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        (root / ".local").mkdir()
+        checks = root / ".local" / "state-checks.sh"
+        checks.write_text(body)
+        return root
+
+    def _repo_state(self, repo, home, **extra):
+        env = {**os.environ, "XDG_STATE_HOME": str(home), "REPO_STATE_GH": "gh-absent", **extra}
+        return subprocess.run(
+            ["bash", str(PLUGIN / "scripts" / "repo-state.sh")],
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    def test_state_checks_survive_an_unusable_state_home(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = self._repo_with_checks(Path(d) / "repo", "echo hi\n")
+            blocker = Path(d) / "file"
+            blocker.write_text("x")
+            result = self._repo_state(repo, blocker)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("== state-checks", result.stdout)
+            self.assertIn("STATE-CHECKS: FAILED (state directory)", result.stdout)
+
+    def test_state_checks_leave_no_scratch_behind(self):
+        cases = [
+            ("echo hi\n", {}, "STATE-CHECKS: exit 0"),
+            ("echo bad\nexit 3\n", {}, "STATE-CHECKS: FAILED (exit 3)"),
+            ("sleep 30\n", {"REPO_STATE_TIMEOUT": "1"}, "STATE-CHECKS: TIMEOUT"),
+        ]
+        for body, extra, want in cases:
+            with self.subTest(want=want), tempfile.TemporaryDirectory() as d:
+                repo = self._repo_with_checks(Path(d) / "repo", body)
+                home = Path(d) / "home"
+                home.mkdir()
+                result = self._repo_state(repo, home, **extra)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(want, result.stdout)
+                scratch = home / "session-plugin" / "scratch"
+                self.assertEqual(os.listdir(scratch), [])
 
     def test_hint_names_plugin_qualified_skill(self):
         text = (PLUGIN / "scripts" / "handoff-hint.sh").read_text(encoding="utf-8")

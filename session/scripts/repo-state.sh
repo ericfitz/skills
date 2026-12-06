@@ -1,6 +1,7 @@
 #!/bin/bash
 # repo-state.sh: collect facts about the git repo containing the current directory.
-# Never changes anything. Used by the /session:go and /session:handoff skills.
+# Never changes anything in the repository; the output of .local/state-checks.sh passes through a
+# private directory under the plugin's state home. Used by the /session:go and /session:handoff skills.
 # Part of the session plugin.
 #
 # Exit 0 whenever a report was produced; exit 2 when not inside a git repo.
@@ -203,8 +204,24 @@ print(line)' "$sha" 2>/dev/null \
     || echo "MAIN CI: unavailable"
 }
 
+# state_scratch NAME: print the path of a new private directory under the plugin's state home
+# (never a temp directory) and return 0, or print nothing and return 1. Entries of the parent
+# older than a day and a leftover of this name and pid are removed first; the plain mkdir
+# makes an existing directory a failure.
+state_scratch() {
+  local base=${XDG_STATE_HOME:-$HOME/.local/state}/session-plugin/scratch dir
+  [[ -n ${1:-} ]] || return 1
+  dir=$base/$1.$$
+  (umask 077 && mkdir -p "$base") 2>/dev/null || return 1
+  chmod 700 "$base" 2>/dev/null || return 1
+  find "$base" -mindepth 1 -maxdepth 1 -mtime +0 -exec rm -rf {} + 2>/dev/null
+  rm -rf "$dir" 2>/dev/null
+  (umask 077 && mkdir "$dir") 2>/dev/null || return 1
+  printf '%s\n' "$dir"
+}
+
 state_section() {
-  local script="$ROOT/.local/state-checks.sh" out start elapsed rc
+  local script="$ROOT/.local/state-checks.sh" dir out start elapsed rc
   echo "== state-checks"
   if [[ ! -f $script && -n $MAIN_ROOT && $MAIN_ROOT != "$ROOT" ]]; then
     script="$MAIN_ROOT/.local/state-checks.sh"
@@ -213,7 +230,8 @@ state_section() {
     echo "STATE-CHECKS: not configured"
     return 0
   fi
-  out=$(mktemp) || { echo "STATE-CHECKS: FAILED (mktemp)"; return 0; }
+  dir=$(state_scratch state-checks) || { echo "STATE-CHECKS: FAILED (state directory)"; return 0; }
+  out=$dir/output
   start=$(date +%s)
   # Output goes to a file, not a pipe: a timed-out child left behind would otherwise
   # hold the pipe open and stall this report.
@@ -221,7 +239,7 @@ state_section() {
   rc=$?
   elapsed=$(($(date +%s) - start))
   [[ -s $out ]] && cat "$out"
-  rm -f "$out"
+  rm -rf "$dir"
   if ((rc == 0)); then
     echo "STATE-CHECKS: exit 0 (${elapsed}s)"
   elif ((rc == 142)); then
@@ -254,12 +272,16 @@ main() {
 selftest() {
   local self tmp bin out rc fails=0
   case "$0" in /*) self=$0 ;; *) self=$PWD/$0 ;; esac
-  tmp=$(cd "$(mktemp -d)" && pwd -P) || exit 1
+  tmp=$(state_scratch selftest) || exit 1
+  trap 'rm -rf "$tmp"' EXIT
+  tmp=$(cd "$tmp" && pwd -P) || exit 1
+  export GIT_CEILING_DIRECTORIES=$tmp
   bin="$tmp/bin"
   mkdir -p "$bin"
   ln -s "$(command -v git)" "$bin/git"
   # gh is deliberately unusable: REPO_STATE_GH names a missing command, because PATH alone
   # cannot hide a gh installed in /usr/bin (as on GitHub-hosted runners)
+  export XDG_STATE_HOME=$tmp/state
   export REPO_STATE_GH=gh-absent-for-self-test PATH="$bin:/usr/bin:/bin" GIT_CONFIG_GLOBAL=/dev/null REPO_STATE_TIMEOUT=1
 
   gitc() { git -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
@@ -393,7 +415,7 @@ GH
   out=$(cd "$tmp/plain" && bash "$self" 2>/dev/null); rc=$?
   [[ $rc == 2 ]] || { echo "FAIL: not-a-repo rc=$rc"; fails=1; }
 
-  cd / && rm -rf "$tmp"
+  cd / || exit 1
   ((fails == 0)) && echo ok
   exit $fails
 }

@@ -242,10 +242,6 @@ CODE: dict[str, int] = {
     "dependencies/scripts/bumplib/ecosystems/python.py": 2,
     "localization/scripts/check-i18n.py": 3,
     "localization/scripts/find_duplicate_localizations.py": 1,
-    "session/scripts/apply-title.sh": 1,
-    "session/scripts/handoff-hint.sh": 1,
-    "session/scripts/idle-handoff.sh": 1,
-    "session/scripts/repo-state.sh": 2,
 }
 
 PROSE: dict[str, dict[str, int]] = {
