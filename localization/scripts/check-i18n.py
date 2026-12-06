@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run
 # /// script
-# requires-python = ">=3.8"
+# requires-python = ">=3.9"
 # dependencies = []
 # ///
 
@@ -9,8 +9,9 @@
 What it does
 ------------
 For a master locale JSON file and a set of target locale files, this script:
-  1. Recursively sorts each file's keys and writes a sorted copy in place
-     (the original is moved to ``$TMPDIR/old-<basename>``).
+  1. Copies each file's original bytes into the run's scratch directory
+     (``work/analyze/<path under the project root>``; the first copy made in a run
+     is kept), then recursively sorts the file's keys and rewrites it in place.
   2. Reports keys present in the master but missing in each target.
   3. Reports keys present in a target but missing in the master.
   4. Reports keys whose values are identical to the master's value
@@ -19,19 +20,25 @@ For a master locale JSON file and a set of target locale files, this script:
      in-file ``.comment`` annotations of the form
      ``"... should not be translated."``.
 
+Runs
+----
+Unless ``--dry-run`` is given the script opens a run for the project and prints
+``Run: <run_id>``; ``--run <run_id>`` joins an existing run of the same project
+instead. A dry run opens nothing and writes nothing.
+
 Configuration discovery
 -----------------------
-When invoked without positional arguments the script walks up from the
-current working directory looking for ``.claude/i18n.config.json``
-(see `find_i18n_config`). If found, it derives the master file and the
-list of target files from the config:
+The project root is the git top level of the working directory (the working
+directory itself outside a repository), so the script may be run from any
+directory of the project. When invoked without a positional argument the script
+reads ``<root>/.claude/i18n.config.json`` and nowhere else (no walk-up):
 
-  - ``locales_dir`` (required)
+  - ``locales_dir`` (required, relative to the root, inside the repository)
   - ``master_locale`` (required, basename without extension)
   - ``file_extension`` (default ``"json"``)
 
-Explicit arguments always override config-derived paths so existing
-``pnpm run check-i18n`` invocations remain backward compatible.
+Explicit file arguments (the master, and ``--diff`` files or glob patterns) are
+relative to the root too, and must stay inside the repository.
 
 Dependencies
 ------------
@@ -40,68 +47,29 @@ declares ``dependencies = []`` so ``uv run`` reuses the system Python.
 
 Usage examples
 --------------
-  # Backward-compatible explicit invocation:
+  # Explicit invocation:
   uv run check-i18n.py src/assets/i18n/en-US.json --diff src/assets/i18n/* -y
 
-  # Config-driven invocation (reads .claude/i18n.config.json):
+  # Config-driven invocation (reads <root>/.claude/i18n.config.json):
   uv run check-i18n.py -y
 
-  # Override config file path:
-  uv run check-i18n.py --config path/to/i18n.config.json -y
+  # Another pass inside the same run (keeps the first originals):
+  uv run check-i18n.py -y --run 20261206T141503Z-3fa9c1
 """
+
+from __future__ import annotations
 
 import argparse
 import glob
 import json
 import os
 import sys
-import tempfile
 from collections import OrderedDict
 from pathlib import Path
 
-CONFIG_FILENAME = ".claude/i18n.config.json"
+import i18n_files
 
-
-def find_i18n_config(start: Path | None = None, override: str | None = None):
-    """Locate an i18n config file by walking up the directory tree.
-
-    Args:
-        start: Directory to start from (defaults to cwd).
-        override: Explicit path to a config file; returned as-is if it exists.
-
-    Returns:
-        Path to the config file, or None if not found.
-    """
-    if override:
-        path = Path(override).expanduser()
-        return path if path.is_file() else None
-    start = (start or Path.cwd()).resolve()
-    for d in [start, *start.parents]:
-        candidate = d / CONFIG_FILENAME
-        if candidate.is_file():
-            return candidate
-    return None
-
-
-def load_i18n_config(config_path: Path):
-    """Load and minimally validate an i18n config file."""
-    with open(config_path, encoding="utf-8") as f:
-        config = json.load(f)
-    for required in ("locales_dir", "master_locale"):
-        if required not in config:
-            raise ValueError(f"i18n config {config_path} is missing required field: {required!r}")
-    config.setdefault("file_extension", "json")
-    return config
-
-
-def derive_paths_from_config(config_path: Path, config: dict):
-    """Return (master_file, list_of_diff_files) derived from config."""
-    base = config_path.parent.parent  # parent of .claude/
-    locales_dir = (base / config["locales_dir"]).resolve()
-    ext = config["file_extension"]
-    master = locales_dir / f"{config['master_locale']}.{ext}"
-    diff_files = sorted(str(p) for p in locales_dir.glob(f"*.{ext}") if p != master)
-    return str(master), diff_files
+import runfiles
 
 
 def sort_json(obj):
@@ -113,14 +81,15 @@ def sort_json(obj):
     return obj
 
 
-def load_and_sort_json(file_path):
+def load_and_sort_json(file_path, root=None):
     """Load a JSON file and sort its keys."""
     try:
         with open(file_path, encoding="utf-8") as f:
             data = json.load(f)
         return sort_json(data)
     except FileNotFoundError:
-        print(f"Error: File {file_path} not found.")
+        note = f" (paths are relative to {root})" if root is not None else ""
+        print(f"Error: File {file_path} not found{note}.")
         return None
     except json.JSONDecodeError:
         print(f"Error: File {file_path} is not valid JSON.")
@@ -271,49 +240,40 @@ def confirm_overwrite(file_path, auto_yes):
     return True
 
 
-def rename_and_save_json(data, original_path, auto_yes, dry_run=False):
-    """Move original to ``$TMPDIR/old-<basename>`` and save sorted JSON in place."""
-    base_name = os.path.basename(original_path)
-    tmp_dir = tempfile.gettempdir()
-    old_path = os.path.join(tmp_dir, f"old-{base_name}")
-
+def rename_and_save_json(data, original_path, auto_yes, run, root, dry_run=False):
+    """Copy the original into the run's scratch, then save the sorted JSON in place."""
+    path = Path(original_path)
     if dry_run:
-        print(f"[DRY RUN] Would rename {original_path} to {old_path}")
-        print(f"[DRY RUN] Would save sorted JSON to {original_path}")
+        print(f"[DRY RUN] Would copy {path} into the run's scratch for 'analyze'")
+        print(f"[DRY RUN] Would save sorted JSON to {path}")
         return True
 
-    if not confirm_overwrite(old_path, auto_yes):
-        print(f"Error: Cannot overwrite {old_path}. Operation aborted.")
+    if not confirm_overwrite(path, auto_yes):
+        print(f"Error: Cannot overwrite {path}. Operation aborted.")
         return False
-    if not confirm_overwrite(original_path, auto_yes):
-        print(f"Error: Cannot overwrite {original_path}. Operation aborted.")
-        return False
-
-    if os.path.exists(original_path):
-        try:
-            os.rename(original_path, old_path)
-            print(f"Renamed {original_path} to {old_path}")
-        except OSError as e:
-            print(f"Error: Failed to rename {original_path} to {old_path}: {e}")
-            return False
 
     try:
-        with open(original_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
-            f.write("\n")
-        print(f"Saved sorted JSON to {original_path}")
+        copy = i18n_files.back_up(run, "analyze", root, path)
+        print(f"Copied the original of {path} to {copy}")
+        i18n_files.replace_file(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        print(f"Saved sorted JSON to {path}")
         return True
-    except OSError as e:
-        print(f"Error: Failed to save sorted JSON to {original_path}: {e}")
+    except (OSError, i18n_files.I18nError) as e:
+        print(f"Error: Failed to save sorted JSON to {path}: {e}")
         return False
 
 
-def main(main_file_path, diff_files=None, auto_yes=False, dry_run=False):
-    main_data = load_and_sort_json(main_file_path)
+def main(root, main_file_path, diff_files=None, auto_yes=False, dry_run=False, run_id=None):
+    main_data = load_and_sort_json(main_file_path, root)
     if main_data is None:
         return False
 
-    success = rename_and_save_json(main_data, main_file_path, auto_yes, dry_run)
+    run = None
+    if not dry_run:
+        run = i18n_files.get_run(root, run_id, skill="localization:analyze", script=__file__)
+        print(f"Run: {run.run_id}")
+
+    success = rename_and_save_json(main_data, main_file_path, auto_yes, run, root, dry_run)
     if not success:
         return False
 
@@ -326,10 +286,10 @@ def main(main_file_path, diff_files=None, auto_yes=False, dry_run=False):
             if os.path.basename(diff_file) == "i18n-allowlist.json":
                 continue
             if not os.path.exists(diff_file):
-                print(f"Warning: Diff file {diff_file} not found, skipping.")
+                print(f"Warning: Diff file {diff_file} not found (paths are relative to {root}), skipping.")
                 continue
 
-            diff_data = load_and_sort_json(diff_file)
+            diff_data = load_and_sort_json(diff_file, root)
             if diff_data is None:
                 print(f"Warning: Failed to load {diff_file}, skipping comparison.")
                 continue
@@ -337,14 +297,25 @@ def main(main_file_path, diff_files=None, auto_yes=False, dry_run=False):
             print(f"\n=== Comparing {main_file_path} with {diff_file} ===")
             compare_keys(main_data, diff_data, main_file_path, diff_file, allowlist)
 
-            diff_success = rename_and_save_json(diff_data, diff_file, auto_yes, dry_run)
+            diff_success = rename_and_save_json(diff_data, diff_file, auto_yes, run, root, dry_run)
             if not diff_success:
                 success = False
 
     return success
 
 
-if __name__ == "__main__":
+def expand_diff(root, pattern):
+    """The files a ``--diff`` value names under ``root`` (a glob expands there), each inside the repository."""
+    joined = i18n_files.project_file(root, pattern, label=f"--diff {pattern}")
+    found = sorted(glob.glob(os.path.join(glob.escape(str(root)), os.path.relpath(joined, root))))
+    if not found:
+        return [str(joined)]
+    for match in found:
+        i18n_files.project_file(root, os.path.relpath(match, root), label=f"--diff {pattern} (matches {match})")
+    return found
+
+
+def build_parser():
     parser = argparse.ArgumentParser(
         description="Sort JSON file(s) and compare key/value coverage against a master locale.",
         epilog="""
@@ -353,24 +324,25 @@ Examples:
   %(prog)s config.json --diff other.json        # Sort both and compare other.json with config.json
   %(prog)s config.json --diff *.json            # Compare every match against config.json
   %(prog)s config.json --dry-run                # Show what would happen
-  %(prog)s -y                                    # Read .claude/i18n.config.json from cwd
-  %(prog)s --config path/to/i18n.config.json -y  # Read explicit config file
+  %(prog)s -y                                    # Read <top level>/.claude/i18n.config.json
+  %(prog)s -y --run <run_id>                     # Another pass in an existing run
         """,
         formatter_class=argparse.RawDescriptionHelpFormatter,
+        allow_abbrev=False,
     )
     parser.add_argument(
         "file",
         nargs="?",
-        help="Path to master JSON file. If omitted, derived from --config or .claude/i18n.config.json.",
+        help="Path to master JSON file, relative to the repository top level. If omitted, derived from the config.",
     )
     parser.add_argument(
         "--diff",
         nargs="+",
-        help="Files or glob patterns to compare against the master file.",
+        help="Files or glob patterns (relative to the repository top level) to compare against the master file.",
     )
     parser.add_argument(
-        "--config",
-        help="Path to i18n config file (defaults to walking up for .claude/i18n.config.json).",
+        "--run",
+        help="Join this run (the id printed as 'Run: <run_id>') instead of opening one.",
     )
     parser.add_argument(
         "-y",
@@ -381,39 +353,47 @@ Examples:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Show what would be done without actually writing files.",
+        help="Show what would be done without opening a run or writing files.",
     )
-    args = parser.parse_args()
+    return parser
 
-    main_file = args.file
+
+def resolve_inputs(args, root):
+    """The master file and the expanded diff files, every one vetted to be inside the repository."""
     diff_inputs = args.diff or []
-
-    if not main_file:
-        # Derive from config.
-        config_path = find_i18n_config(override=args.config)
-        if not config_path:
-            print(
-                "Error: no master file argument provided and no .claude/i18n.config.json found "
-                "by walking up from the current directory. Pass an explicit file or --config.",
-                file=sys.stderr,
-            )
-            sys.exit(2)
-        config = load_i18n_config(config_path)
-        main_file, derived_diffs = derive_paths_from_config(config_path, config)
-        if not diff_inputs:
-            diff_inputs = derived_diffs
-        print(f"Using i18n config: {config_path}")
-        print(f"Master file:       {main_file}")
-        print(f"Diff files:        {len(diff_inputs)} locale file(s)")
-
-    # Expand glob patterns in diff inputs.
+    if args.file:
+        main_file = i18n_files.project_file(root, args.file, label=f"master file argument {args.file}")
+        diff_files = []
+        for pattern in diff_inputs:
+            diff_files.extend(expand_diff(root, pattern))
+        return str(main_file), diff_files
+    config = i18n_files.load_config(root)
+    if config is None:
+        raise i18n_files.I18nError(
+            f"no master file argument and no {i18n_files.CONFIG_RELPATH} at {root} (the repository top level). "
+            "Create it there or pass the master file."
+        )
+    master, derived = i18n_files.locale_files(root, config)
     diff_files = []
     for pattern in diff_inputs:
-        expanded = glob.glob(pattern)
-        if expanded:
-            diff_files.extend(expanded)
-        else:
-            diff_files.append(pattern)
+        diff_files.extend(expand_diff(root, pattern))
+    if not diff_inputs:
+        diff_files = [str(p) for p in derived]
+    print(f"Using i18n config: {root / i18n_files.CONFIG_RELPATH}")
+    print(f"Master file:       {master}")
+    print(f"Diff files:        {len(diff_files)} locale file(s)")
+    return str(master), diff_files
 
-    if not main(main_file, diff_files, args.yes, args.dry_run):
+
+if __name__ == "__main__":
+    args = build_parser().parse_args()
+    try:
+        i18n_files.vet_run_arg(args.run)
+        root = i18n_files.project_root()
+        main_file, diff_files = resolve_inputs(args, root)
+        ok = main(root, main_file, diff_files, args.yes, args.dry_run, args.run)
+    except (i18n_files.I18nError, runfiles.RunFilesError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(2)
+    if not ok:
         sys.exit(1)

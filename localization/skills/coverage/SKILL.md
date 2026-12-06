@@ -9,13 +9,13 @@ Generate a coverage report for all locales by running the bundled `scripts/check
 
 ## Bundled tool
 
-`scripts/check-i18n.py` — the same self-contained Python 3.8+ analyzer used by [[analyze]]. See that skill for the full description.
+`scripts/check-i18n.py` — the same self-contained Python 3.9+ analyzer used by [[analyze]]. See that skill for the full description.
 
 When you see `${CLAUDE_PLUGIN_ROOT}` below, it refers to this plugin's install root — typically `~/.claude/plugins/cache/estack/localization/<version>/`. The analyzer lives at the plugin root's `scripts/` directory, so the analyzer is at `${CLAUDE_PLUGIN_ROOT}/scripts/check-i18n.py` (plugin-root `scripts/`, NOT a `skills/<skill>/scripts/` subpath). If Claude Code does not pre-substitute the variable when you read this file, resolve it yourself: locate the directory containing this SKILL.md, walk up to the plugin root, and use the absolute path to `scripts/check-i18n.py`. Do **NOT** fall back to the legacy `$SKILL_DIR` form.
 
 ## Configuration
 
-Reads `.claude/i18n.config.json` (walked up from `pwd`). Required fields: `locales_dir`, `master_locale`, `file_extension`.
+Reads `<top level>/.claude/i18n.config.json` and nowhere else; the script may be run from any directory of the project, and `locales_dir` and file arguments are relative to the top level. Handed `--run <id>`, pass `--run <id>` to the script; otherwise it opens a run and prints `Run: <run_id>`. Required fields: `locales_dir`, `master_locale`, `file_extension`.
 
 Optional:
 
@@ -68,7 +68,7 @@ None beyond the config file.
 uv run "${CLAUDE_PLUGIN_ROOT}/scripts/check-i18n.py" -y
 ```
 
-`${CLAUDE_PLUGIN_ROOT}/skills/coverage` is the absolute path to this skill's directory (provided by the harness at invocation). The script auto-discovers `.claude/i18n.config.json`.
+`${CLAUDE_PLUGIN_ROOT}/skills/coverage` is the absolute path to this skill's directory (provided by the harness at invocation). The script reads `.claude/i18n.config.json` at the top level.
 
 ### 2. Parse output
 
@@ -113,7 +113,7 @@ coverage_percent = round(((total_keys - missing_count) / total_keys) * 100, 2)
 
 ## Notes
 
-1. The script sorts locale files in place and moves originals to `$TMPDIR/old-<basename>`. Pass `--dry-run` if this is undesirable.
+1. The script sorts locale files in place after copying each original into the run's scratch (the first copy in a run is kept). Pass `--dry-run` if this is undesirable.
 2. The leaf-counting method here must match the script's: skip `.comment` keys, count only string-valued leaves.
 3. Locale codes are BCP 47. Do not maintain a code-to-name map — let callers derive display names from `Intl.DisplayNames` if needed.
 4. Extra keys can legitimately exist (locale-specific content) but usually indicate stale translations.

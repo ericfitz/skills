@@ -1,0 +1,113 @@
+"""Where the localization scripts find the project root, the i18n config, locale files and their run (#156).
+
+Standard library and ``runfiles`` only. The root is the git top level (the working directory outside a repository);
+the config is read at ``<root>/.claude/i18n.config.json`` and nowhere else; locale files stay inside the repository.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import shutil
+from pathlib import Path
+
+import runfiles
+
+CONFIG_RELPATH = ".claude/i18n.config.json"
+
+
+class I18nError(Exception):
+    """A problem the user can fix; the message is one plain line."""
+
+
+def project_root() -> Path:
+    try:
+        return runfiles.cli_target(None)
+    except runfiles.RunFilesError as exc:
+        raise I18nError(str(exc)) from exc
+
+
+def load_config(root: Path) -> dict | None:
+    """The config at the top level, or None when absent; I18nError when unusable."""
+    path = root / CONFIG_RELPATH
+    if not path.exists():
+        return None
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise I18nError(f"{path} is not readable JSON: {exc}") from exc
+    if not isinstance(config, dict):
+        raise I18nError(f"{path} must hold a JSON object")
+    for required in ("locales_dir", "master_locale"):
+        if required not in config:
+            raise I18nError(f"{path} is missing the required key {required!r}")
+    if "dedupe_plan_file" in config:
+        raise I18nError(
+            f"{path} carries dedupe_plan_file, which is no longer read: the dedupe plan is written to the run as "
+            "dedupe-plan.<run_id>.txt. Remove the key."
+        )
+    config.setdefault("file_extension", "json")
+    return config
+
+
+def project_file(root: Path, value: str, *, label: str) -> Path:
+    try:
+        return runfiles.project_file(root, value, label=label)
+    except runfiles.RunFilesError as exc:
+        raise I18nError(str(exc)) from exc
+
+
+def locale_files(root: Path, config: dict) -> tuple[Path, list[Path]]:
+    """The master locale file and the other locale files of ``locales_dir``, sorted."""
+    for key in ("locales_dir", "master_locale", "file_extension"):
+        if not isinstance(config.get(key), str):
+            raise I18nError(f"{CONFIG_RELPATH}: {key!r} must be a string")
+    locales_dir = project_file(root, config["locales_dir"], label="locales_dir")
+    ext = config["file_extension"]
+    master = locales_dir / f"{config['master_locale']}.{ext}"
+    return master, sorted(p for p in locales_dir.glob(f"*.{ext}") if p != master)
+
+
+def vet_run_arg(value: str | None) -> None:
+    if value is not None and not runfiles.is_run_id(value):
+        raise I18nError(f"--run {value!r} is not a run id; pass the id printed as 'Run: <run_id>'")
+
+
+def get_run(root: Path, run_id: str | None, *, skill: str, script: str) -> runfiles.Run:
+    try:
+        if run_id is None:
+            return runfiles.open_run(root, skill=skill, script=script)
+        return runfiles.join_run(root, run_id, script=script)
+    except runfiles.RunFilesError as exc:
+        raise I18nError(str(exc)) from exc
+
+
+def back_up(run, skill: str, root: Path, path: Path) -> Path:
+    """Copy ``path`` into the run's scratch for ``skill``, keeping its place under ``root``; the first copy wins."""
+    try:
+        target = runfiles.scratch(run, skill) / path.relative_to(root)
+    except (runfiles.RunFilesError, ValueError) as exc:
+        raise I18nError(str(exc)) from exc
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(target, "xb") as out, open(path, "rb") as source:
+            shutil.copyfileobj(source, out)
+    except FileExistsError:
+        pass
+    return target
+
+
+def replace_file(path: Path, text: str) -> None:
+    """Write ``text`` over ``path`` through a staged sibling and ``os.replace``, keeping the permission bits."""
+    mode = path.stat().st_mode & 0o7777 if path.exists() else 0o644
+    staged = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
+    try:
+        fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.chmod(staged, mode)
+        os.replace(staged, path)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise

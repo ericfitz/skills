@@ -173,7 +173,7 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
     "localization/scripts/check-i18n.py": [
         ("file", "project-file"),
         ("--diff", "project-file"),
-        ("--config", "generated"),
+        ("--run", "run"),
         ("-y", "value"),
         ("--dry-run", "value"),
     ],
@@ -239,7 +239,6 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
 }
 
 CODE: dict[str, int] = {
-    "localization/scripts/check-i18n.py": 3,
     "localization/scripts/find_duplicate_localizations.py": 1,
 }
 

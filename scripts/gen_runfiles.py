@@ -11,7 +11,15 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-PLUGINS = ("discover", "test-integration", "report", "test-api-workflows", "test-api-fuzzing", "dependencies")
+PLUGINS = (
+    "discover",
+    "test-integration",
+    "report",
+    "test-api-workflows",
+    "test-api-fuzzing",
+    "dependencies",
+    "localization",
+)
 CANONICAL = Path("scripts") / "runfiles.py"
 
 

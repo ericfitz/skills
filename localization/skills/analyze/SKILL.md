@@ -13,16 +13,16 @@ When you see `${CLAUDE_PLUGIN_ROOT}` below, it refers to this plugin's install r
 
 ## Bundled tool
 
-`scripts/check-i18n.py` is a self-contained Python 3.8+ script with PEP 723 inline metadata. Invoke it with `uv run` (recommended — no setup) or `python3` directly. It:
+`scripts/check-i18n.py` is a self-contained Python 3.9+ script with PEP 723 inline metadata. Invoke it with `uv run` (recommended — no setup) or `python3` directly. It:
 
-- Sorts the master and target JSON files in place (originals moved to `$TMPDIR/old-<basename>`).
+- Sorts the master and target JSON files in place. Each original is first copied into the run's scratch (`work/analyze/<path under the project root>`); the first copy made in a run is kept.
 - Reports keys present in master but missing in each target, and vice versa.
 - Reports keys whose values are identical to the master ("potentially untranslated").
-- Walks up from `pwd` to find `.claude/i18n.config.json` when invoked with no positional file argument.
+- Reads `.claude/i18n.config.json` at the project's top level when invoked with no positional file argument.
 
 ## Configuration
 
-The script reads `.claude/i18n.config.json` (walked up from `pwd`):
+The script reads `<top level>/.claude/i18n.config.json` and nowhere else; it may be run from any directory of the project. `locales_dir` and every file argument are relative to the top level and must stay inside the repository:
 
 ```jsonc
 {
@@ -32,11 +32,11 @@ The script reads `.claude/i18n.config.json` (walked up from `pwd`):
 }
 ```
 
-If no config exists, either pass `--config <path>` or provide an explicit master file argument.
+If no config exists at the top level, provide an explicit master file argument.
 
 ## Inputs
 
-None beyond the config file. Optionally accepts an explicit path to the i18n config.
+None beyond the config file. When handed `--run <id>`, pass `--run <id>` to the script; otherwise the script opens a run and prints `Run: <run_id>`.
 
 ## Output
 
@@ -78,7 +78,7 @@ From the user's project root:
 uv run "${CLAUDE_PLUGIN_ROOT}/scripts/check-i18n.py" -y
 ```
 
-`${CLAUDE_PLUGIN_ROOT}/skills/analyze` is the absolute path to this skill's directory (the harness announces it when the skill is invoked). The script auto-discovers `.claude/i18n.config.json` and processes every locale file in `locales_dir`.
+`${CLAUDE_PLUGIN_ROOT}/skills/analyze` is the absolute path to this skill's directory (the harness announces it when the skill is invoked). The script reads `.claude/i18n.config.json` at the top level and processes every locale file in `locales_dir`.
 
 Capture stdout for parsing.
 
@@ -114,7 +114,7 @@ Produce one entry per locale, including locales with no missing keys (`missing_k
 
 ## Notes
 
-1. The bundled script sorts locale files in place and moves originals to `$TMPDIR/old-<basename>`. Pass `--dry-run` to suppress this if needed.
+1. The bundled script sorts locale files in place after copying each original into the run's scratch; a second pass in the same run keeps the first copy. Pass `--dry-run` to suppress this (no run is opened) if needed.
 2. If a key path doesn't exist in the master, record the entry with an empty string and surface a warning. This usually indicates the tool's output disagrees with the file.
 3. Deeply nested keys (5+ levels) must be supported by the traversal.
 4. The output is intentionally code-only — no `language_name` field — so the skill remains tool- and locale-agnostic. Use `Intl.DisplayNames` if a display name is needed.
