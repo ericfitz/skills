@@ -58,15 +58,32 @@ def project_file(root: Path, value: str, *, label: str) -> Path:
         raise I18nError(str(exc)) from exc
 
 
+def _plain_name(config: dict, key: str) -> str:
+    value = config.get(key)
+    if not isinstance(value, str) or not value:
+        raise I18nError(f"{CONFIG_RELPATH}: {key!r} must be a non-empty string")
+    if "/" in value or os.sep in value or "\\" in value or ".." in value or value.startswith("~"):
+        raise I18nError(f"{CONFIG_RELPATH}: {key!r} is {value!r}; give a plain name with no path separators or '..'")
+    return value
+
+
 def locale_files(root: Path, config: dict) -> tuple[Path, list[Path]]:
-    """The master locale file and the other locale files of ``locales_dir``, sorted."""
-    for key in ("locales_dir", "master_locale", "file_extension"):
-        if not isinstance(config.get(key), str):
-            raise I18nError(f"{CONFIG_RELPATH}: {key!r} must be a string")
+    """The master locale file and the other locale files of ``locales_dir``, sorted; each kept inside the repository."""
+    if not isinstance(config.get("locales_dir"), str):
+        raise I18nError(f"{CONFIG_RELPATH}: 'locales_dir' must be a string")
+    master_name = _plain_name(config, "master_locale")
+    ext = _plain_name(config, "file_extension")
     locales_dir = project_file(root, config["locales_dir"], label="locales_dir")
-    ext = config["file_extension"]
-    master = locales_dir / f"{config['master_locale']}.{ext}"
-    return master, sorted(p for p in locales_dir.glob(f"*.{ext}") if p != master)
+
+    def inside(path: Path, label: str) -> Path:
+        return project_file(root, os.path.relpath(path, root), label=label)
+
+    master = inside(locales_dir / f"{master_name}.{ext}", "master_locale")
+    others = []
+    for path in sorted(locales_dir.glob(f"*.{ext}")):
+        if path != master:
+            others.append(inside(path, f"locales_dir entry {path.name}"))
+    return master, others
 
 
 def vet_run_arg(value: str | None) -> None:
@@ -86,13 +103,24 @@ def get_run(root: Path, run_id: str | None, *, skill: str, script: str) -> runfi
 def back_up(run, skill: str, root: Path, path: Path) -> Path:
     """Copy ``path`` into the run's scratch for ``skill``, keeping its place under ``root``; the first copy wins."""
     try:
-        target = runfiles.scratch(run, skill) / path.relative_to(root)
+        base = runfiles.scratch(run, skill)
+        target = base / path.relative_to(root)
     except (runfiles.RunFilesError, ValueError) as exc:
         raise I18nError(str(exc)) from exc
     target.parent.mkdir(parents=True, exist_ok=True)
+    real_base = Path(os.path.realpath(base))
+    real_parent = Path(os.path.realpath(target.parent))
+    if real_parent != real_base and real_base not in real_parent.parents:
+        raise I18nError(f"the backup of {path} would land outside {base}; refusing")
     try:
-        with open(target, "xb") as out, open(path, "rb") as source:
-            shutil.copyfileobj(source, out)
+        with open(target, "xb") as out:
+            try:
+                with open(path, "rb") as source:
+                    shutil.copyfileobj(source, out)
+            except BaseException:
+                out.close()
+                target.unlink(missing_ok=True)
+                raise
     except FileExistsError:
         pass
     return target

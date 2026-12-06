@@ -54,7 +54,7 @@ Usage examples
   uv run check-i18n.py -y
 
   # Another pass inside the same run (keeps the first originals):
-  uv run check-i18n.py -y --run 20261206T141503Z-3fa9c1
+  uv run check-i18n.py -y --run <run_id>
 """
 
 from __future__ import annotations
@@ -370,8 +370,8 @@ def resolve_inputs(args, root):
     config = i18n_files.load_config(root)
     if config is None:
         raise i18n_files.I18nError(
-            f"no master file argument and no {i18n_files.CONFIG_RELPATH} at {root} (the repository top level). "
-            "Create it there or pass the master file."
+            f"no master file argument and no {i18n_files.CONFIG_RELPATH} at {root} (the repository top level), "
+            f"that is {root / i18n_files.CONFIG_RELPATH}. Create it there or pass the master file."
         )
     master, derived = i18n_files.locale_files(root, config)
     diff_files = []

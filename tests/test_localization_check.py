@@ -160,6 +160,7 @@ def test_a_config_below_the_top_level_is_not_used(tmp_path):
     result = run_script(project / "src", "-y")
     assert result.returncode == 2
     assert f"no .claude/i18n.config.json at {project.resolve()} (the repository top level)" in result.stderr
+    assert str(project.resolve() / ".claude" / "i18n.config.json") in result.stderr
     assert str(project / "src") not in result.stderr
     assert snapshot(project) == before
     assert run_dirs() == []
@@ -230,6 +231,64 @@ def test_locales_dir_outside_the_repository_is_refused(tmp_path):
     assert "locales_dir" in result.stderr
     assert run_dirs() == []
     assert snapshot(project) == before
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("master_locale", "../../outside/secret"),
+        ("master_locale", "sub/en-US"),
+        ("master_locale", ""),
+        ("file_extension", "../x"),
+        ("file_extension", "json/.."),
+    ],
+)
+def test_master_locale_and_file_extension_must_be_plain_names(tmp_path, key, value):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.json").write_text(dump({"k": "v"}), encoding="utf-8")
+    project = make_project(tmp_path / "p", config={**CONFIG, key: value})
+    before = snapshot(project)
+    result = run_script(project, "-y")
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert key in result.stderr
+    assert run_dirs() == []
+    assert snapshot(project) == before
+    assert (outside / "secret.json").read_text(encoding="utf-8") == dump({"k": "v"})
+
+
+def test_a_symlink_in_locales_dir_pointing_outside_is_refused(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "es-ES.json").write_text(dump({"k": "v"}), encoding="utf-8")
+    project = make_project(tmp_path / "p")
+    (project / "src" / "i18n" / "es-ES.json").symlink_to(outside / "es-ES.json")
+    before = snapshot(project)
+    result = run_script(project, "-y")
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "es-ES.json" in result.stderr
+    assert run_dirs() == []
+    assert (project / "src" / "i18n" / "es-ES.json").is_symlink()
+    assert (outside / "es-ES.json").read_text(encoding="utf-8") == dump({"k": "v"})
+    assert {k: v for k, v in snapshot(project).items() if "es-ES" not in k} == {
+        k: v for k, v in before.items() if "es-ES" not in k
+    }
+
+
+def test_a_failed_backup_leaves_no_partial_original(tmp_path):
+    sys.path.insert(0, str(SCRIPT.parent))
+    try:
+        import i18n_files
+        import runfiles
+    finally:
+        sys.path.remove(str(SCRIPT.parent))
+    project = make_project(tmp_path / "p")
+    root = project.resolve()
+    run = runfiles.open_run(root, skill="localization:analyze")
+    with pytest.raises(OSError):
+        i18n_files.back_up(run, "analyze", root, root / "src" / "i18n" / "missing.json")
+    copy = runfiles.scratch(run, "analyze") / "src" / "i18n" / "missing.json"
+    assert not copy.exists()
 
 
 def test_dedupe_plan_file_in_the_config_is_rejected(tmp_path):
