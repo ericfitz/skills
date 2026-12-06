@@ -93,7 +93,9 @@ def test_a_document_without_run_id_still_validates(stem):
 
 
 @pytest.mark.parametrize("name", sorted(inputs.FILE_NAMES))
-def test_kind_is_recognized_with_a_run_id_in_the_name(tmp_path, name):
+def test_kind_is_recognized_with_a_run_id_in_the_name(tmp_path, monkeypatch, name):
+    # the content-key fallback would recover the kind from the document; switch it off so only the name decides
+    monkeypatch.setattr(inputs, "_by_keys", lambda data: None)
     source = FULL / name
     if not source.exists():
         pytest.skip(f"no fixture for {name}")
