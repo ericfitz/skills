@@ -354,15 +354,28 @@ def test_all_offenders_are_named_in_one_error(res_path, capsys):
     assert "ghost_one" in err and "ghost_two" in err
 
 
-def test_link_is_deterministic_and_resets_reviews(res_path, exposure_path):
+def test_link_is_deterministic_and_force_resets_reviews(res_path, exposure_path):
     assert cli(link_args(res_path)) == 0
     first = exposure_path.read_bytes()
+    assert cli(link_args(res_path)) == 0  # no reviews yet: a second link replaces the file with the same bytes
+    assert exposure_path.read_bytes() == first
     review_file = review_path(res_path)
     write_review(review_file, [("J2", "service:redis", "corroborated", "read app/cache.py:4")])
     assert cli(review_args(exposure_path)) == 0
-    assert exposure_path.read_bytes() != first
-    assert cli(link_args(res_path)) == 0
+    reviewed = exposure_path.read_bytes()
+    assert reviewed != first
+    assert cli([*link_args(res_path), "--force"]) == 0
     assert exposure_path.read_bytes() == first
+
+
+def test_a_second_link_refuses_to_drop_review_decisions(res_path, exposure_path, capsys):
+    assert cli(link_args(res_path)) == 0
+    write_review(review_path(res_path), [("J2", "service:redis", "corroborated", "read app/cache.py:4")])
+    assert cli(review_args(exposure_path)) == 0
+    reviewed = exposure_path.read_bytes()
+    message = fails(capsys, link_args(res_path))
+    assert "review" in message and "--force" in message and "exposure.json" in message
+    assert exposure_path.read_bytes() == reviewed
 
 
 def test_link_writes_only_its_output_and_no_leftovers(res_path, run_dir, repo, exposure_path):

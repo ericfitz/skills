@@ -138,9 +138,10 @@ There is no path flag: every file the skill reads or writes is a file of the run
    naming the file and saying to run resolve again in a new run. It also exits 2 when the resolution's `engine.relations` are not the
    relations this tool searches (a resolution from an older version): rerun
    step 4 with `--force`.
-   It writes `exposure.json` in the run (path printed) and replaces
-   `exposure.json` and resets every review to `none` on each run, so after any
-   re-run redo steps 8 through 11 (review, enrich, validate, report). Once step 9 has
+   It writes `exposure.json` in the run (path printed) and resets every review to `none`,
+   so a re-run refuses to replace an `exposure.json` that holds reviews and exits 2; add
+   `--force` only to discard them, then redo steps 8 through 11 (review, enrich, validate,
+   report). Once step 9 has
    written `synthesis.exposure.json`, `exposure.json` is frozen: start a new run to change it.
 
 7. Review the `not_reached` links, the ones with a `structural_hint` first

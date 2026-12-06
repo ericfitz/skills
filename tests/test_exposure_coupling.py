@@ -226,7 +226,8 @@ def test_skill_states_the_enforced_status_rules():
     for phrase in (
         "only a `not_reached` link can be reviewed",
         "reviewed more than once",
-        "replaces `exposure.json` and resets every review to `none`",
+        "resets every review to `none`",
+        "refuses to replace an `exposure.json` that holds reviews and exits 2",
         "a null `node_id` needs a `reason`",
     ):
         assert phrase in text, phrase

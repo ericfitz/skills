@@ -7,7 +7,7 @@
 
 Usage:
     uv run --script exposure.py resolve --run RUN_ID [--force]
-    uv run --script exposure.py link --run RUN_ID
+    uv run --script exposure.py link --run RUN_ID [--force]
     uv run --script exposure.py review --run RUN_ID
     uv run --script exposure.py enrich --run RUN_ID
 
@@ -23,7 +23,8 @@ needed. A refused run writes nothing.
 
 link re-validates the resolution file in full (it may hold LLM edits), finds the graphs in the run, queries paths,
 and writes exposure.json (path printed). It is deterministic and replaces its output, which resets every review to
-none; it never replaces the resolution file itself.
+none, so it refuses to replace an exposure.json that holds reviews without --force; it never replaces the resolution
+file itself.
 review reads the run's sealed exposure.review.json and applies it to exposure.json in place; applying one file twice
 gives identical bytes. Once synthesis.exposure.json exists exposure.json is frozen and the review is refused.
 enrich writes synthesis.exposure.json: a copy of the run's synthesis.json whose health[].conditions[].required_for[]
@@ -177,6 +178,12 @@ def resolve(args, build, version) -> int:
 
 def link(args, runner) -> int:
     run = _load(args.run)
+    reviewed = _reviewed_links(run)
+    if reviewed and not args.force:
+        raise ExposureError(
+            f"run {run.run_id}: {EXPOSURE_KEY} already holds {reviewed} review(s) that a new link would reset to none; "
+            "pass --force to discard them"
+        )
     resolution = runfiles.read_json(run, RESOLUTION_KEY)
     graph_json = run.directory / GRAPH_DIR / "graph.json"
     if not graph_json.is_file():
@@ -196,6 +203,13 @@ def link(args, runner) -> int:
         raise ExposureError(f"{RESOLUTION_KEY}: {exc}") from exc
     print(runfiles.write_json(run, EXPOSURE_KEY, contract, force=True))
     return 0
+
+
+def _reviewed_links(run) -> int:
+    """How many links of the run's sealed exposure.json carry a review; 0 when there is none."""
+    if not runfiles.sealed_path(run, EXPOSURE_KEY).exists():
+        return 0
+    return sum(1 for item in runfiles.read_json(run, EXPOSURE_KEY).get("links", []) if item.get("review") != "none")
 
 
 def review(args) -> int:
@@ -248,6 +262,7 @@ def main(argv=None, *, build=build_graph, runner=graphify_path, version=graphify
     p.add_argument("--force", action="store_true", help="replace an existing resolution file")
     p = sub.add_parser("link", help="query paths and write the exposure contract")
     p.add_argument("--run", required=True, help="run id from `runfiles.py open`")
+    p.add_argument("--force", action="store_true", help="replace an exposure contract that holds reviews")
     p = sub.add_parser("review", help="apply second-look reviews to the exposure contract")
     p.add_argument("--run", required=True, help="run id from `runfiles.py open`")
     p = sub.add_parser("enrich", help="write journey ids into a copy of the synthesis document")
