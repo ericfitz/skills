@@ -510,3 +510,38 @@ def test_draft_names_are_recognized_by_their_own_helpers():
     assert runfiles.is_draft(draft) and not runfiles.is_draft("synthesis.20261206T141503Z-3fa9c1.json")
     assert runfiles.key_of_draft(draft) == ("synthesis.json", "20261206T141503Z-3fa9c1")
     assert runfiles.key_of_draft("synthesis.json") == ("synthesis.json", None)
+
+
+def test_read_regular_text_reads_a_file_and_refuses_a_fifo_without_blocking(tmp_path):
+    import signal
+
+    plain = tmp_path / "plain.json"
+    plain.write_text("hello", encoding="utf-8")
+    assert runfiles.read_regular_text(plain) == "hello"
+    fifo = tmp_path / "fifo.json"
+    os.mkfifo(fifo)
+
+    def _timeout(*_):
+        raise TimeoutError("read blocked on a FIFO")
+
+    previous = signal.signal(signal.SIGALRM, _timeout)
+    signal.alarm(5)
+    try:
+        with pytest.raises(runfiles.NotRegularFile, match="not a regular file"):
+            runfiles.read_regular_text(fifo)
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def test_a_tool_format_file_may_be_a_json_array_and_a_contract_may_not(target):
+    run = new_run(target, skill="test-api-workflows:arazzo")
+    draft = runfiles.claim_draft(run, "arazzo.vacuum.json")
+    draft.write_text('[{"code": "x"}]', encoding="utf-8")
+    sealed = runfiles.seal(run, "arazzo.vacuum.json")
+    assert json.loads(runfiles.read_text(run, "arazzo.vacuum.json")) == [{"code": "x"}]
+    assert sealed.name == f"arazzo.vacuum.{run.run_id}.json"
+    other = new_run(target)
+    runfiles.claim_draft(other, "stack.json").write_text("[]", encoding="utf-8")
+    with pytest.raises(runfiles.RunFilesError, match="not a JSON object"):
+        runfiles.seal(other, "stack.json")

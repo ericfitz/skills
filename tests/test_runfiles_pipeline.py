@@ -515,3 +515,36 @@ def test_a_contract_of_another_run_stops_the_chain_at_the_report(tmp_path):
     message = json.loads(done.stderr)["error"]
     assert mine["run_id"] in message and theirs["run_id"] in message
     assert not list(Path(mine["directory"]).glob("run-report.*"))
+
+
+def test_stage_arazzo_lint(tmp_path):
+    fixtures = REPO / "tests" / "fixtures" / "arazzo_auth_lint"
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    (repo / "openapi.yaml").write_text((fixtures / "openapi.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    (repo / "mixed.arazzo.yaml").write_text((fixtures / "mixed.arazzo.yaml").read_text(encoding="utf-8"), "utf-8")
+    config = repo / ".local" / "openapi"
+    config.mkdir(parents=True)
+    (config / "config.yaml").write_text(
+        "openapi_spec: openapi.yaml\narazzo_spec: mixed.arazzo.yaml\n", encoding="utf-8"
+    )
+    before = listing(repo)
+    run = open_run(repo, cwd, skill="test-api-workflows:arazzo")
+    run_id, directory = run["run_id"], Path(run["directory"])
+    done = script("test-api-workflows", "runfiles.py", "draft", repo, "--run", run_id, "arazzo.vacuum.json", cwd=cwd)
+    assert done.returncode == 0, done.stderr
+    Path(done.stdout.strip()).write_text((fixtures / "mixed.vacuum.json").read_text(encoding="utf-8"), encoding="utf-8")
+    sealed = script("test-api-workflows", "runfiles.py", "seal", repo, "--run", run_id, "arazzo.vacuum.json", cwd=cwd)
+    assert sealed.returncode == 0, sealed.stderr
+    lint = script("test-api-workflows", "arazzo_lint.py", repo, "--run", run_id, cwd=cwd)
+    assert lint.returncode == 1, lint.stderr  # findings other than the known noise remain
+    summary = json.loads(lint.stdout)
+    assert summary["known_noise"]["count"] == 3 and summary["findings_file"] == str(
+        directory / f"arazzo.lint.{run_id}.json"
+    )
+    assert json.loads(Path(summary["findings_file"]).read_text(encoding="utf-8"))["run_id"] == run_id
+    again = script("test-api-workflows", "arazzo_lint.py", repo, "--run", run_id, cwd=cwd)
+    assert again.returncode == 2 and "--force" in json.loads(again.stderr)["error"]
+    forced = script("test-api-workflows", "arazzo_lint.py", repo, "--run", run_id, "--force", cwd=cwd)
+    assert forced.returncode == 1, forced.stderr
+    assert listing(cwd) == []
+    assert listing(repo) == before  # the findings live in the run, not in the repository

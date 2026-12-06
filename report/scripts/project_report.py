@@ -114,8 +114,8 @@ def _check_summaries(run: runfiles.Run) -> int:
         errors = schema_errors(path)
         if not errors:
             try:
-                runfiles.check_document(run, runfiles.TABLE[SUMMARIES_KEY], path, path.read_text(encoding="utf-8"))
-            except runfiles.RunFilesError as exc:
+                runfiles.check_document(run, runfiles.TABLE[SUMMARIES_KEY], path, runfiles.read_regular_text(path))
+            except (runfiles.RunFilesError, OSError) as exc:
                 errors = [str(exc)]
     if errors:
         json.dump({"errors": errors}, sys.stderr)

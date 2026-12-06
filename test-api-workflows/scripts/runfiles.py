@@ -532,11 +532,19 @@ class NotRegularFile(OSError):
 
 
 def _read_regular(path: Path, *, binary: bool = False):
-    """The contents of ``path`` once ``lstat`` shows a regular file; a FIFO is never opened (it would block)."""
+    """The contents of ``path`` once ``lstat`` shows a regular file; a FIFO is never opened (it would block).
+
+    A best-effort check: it is an ``lstat`` and then an open, so a local swap that races between the two is not caught.
+    """
     info = os.lstat(path)
     if not stat.S_ISREG(info.st_mode):
         raise NotRegularFile(f"{path} is not a regular file")
     return path.read_bytes() if binary else path.read_text(encoding="utf-8")
+
+
+def read_regular_text(path: str | os.PathLike) -> str:
+    """The UTF-8 text of ``path``, refusing a FIFO, device, directory or link (``NotRegularFile``, an ``OSError``)."""
+    return _read_regular(Path(path))
 
 
 def _read_run(run_id: str, base: Path) -> Run:
@@ -640,10 +648,10 @@ def check_document(run: Run, row: Row, path: Path, text: str) -> None:
             f"run {run.run_id}: {path.name} is not valid JSON ({type(exc).__name__}: {str(exc)[:80]}); "
             "fix it or start a new run"
         ) from exc
+    if row.kind == "tool":
+        return  # a tool's own format: an object or an array (a vacuum report), with no run_id of ours
     if not isinstance(document, dict):
         raise RunFilesError(f"run {run.run_id}: {path.name} is not a JSON object; fix it or start a new run")
-    if row.kind == "tool":
-        return
     found = document.get("run_id")
     if found is None:
         raise RunFilesError(f'run {run.run_id}: {path.name} has no run_id; add "run_id": "{run.run_id}"')

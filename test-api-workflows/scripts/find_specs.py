@@ -8,6 +8,9 @@ verified: structural parse first (rules out grep false positives), then an
 external validator (vacuum, redocly, spectral) when one is on PATH and
 supports the document kind. Prints JSON findings to stdout; an empty result
 is data, not an error.
+
+With no ``root`` the search covers the git top level containing the working directory (the working directory
+itself outside a git repository), so it does not depend on where in the repository it is run from.
 """
 
 import argparse
@@ -19,6 +22,8 @@ import sys
 from pathlib import Path
 
 import yaml
+
+import runfiles
 
 GLOBS = ("*.yaml", "*.yml", "*.json")
 EXCLUDE_DIRS = {".git", "node_modules", "vendor", ".venv", "venv", "dist", "build", "target"}
@@ -161,9 +166,15 @@ def discover(root):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root", nargs="?", default=".", help="repository root to search (default: .)")
+    parser.add_argument("root", nargs="?", default=None, help="repository root to search (default: the git top level)")
     args = parser.parse_args(argv)
-    print(json.dumps(discover(Path(args.root)), indent=2))
+    try:
+        root = runfiles.cli_target(args.root)
+    except runfiles.RunFilesError as exc:
+        json.dump({"error": str(exc)}, sys.stderr)
+        sys.stderr.write("\n")
+        return 2
+    print(json.dumps(discover(root), indent=2))
     return 0
 
 

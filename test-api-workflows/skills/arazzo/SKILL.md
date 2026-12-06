@@ -12,10 +12,18 @@ Authoring reference: `${CLAUDE_PLUGIN_ROOT}/references/arazzo-authoring.md`
 
 ## Usage
 
-    /test-api-workflows:arazzo [journeys-doc-path]
+    /test-api-workflows:arazzo [path] [--run <id>]
 
-The journeys doc defaults to `docs/journeys.md` — the file
-`test-integration:integration-test-plan` writes after its human gate.
+`path` is the project the Arazzo spec is for; the default is the current
+repo. The journeys doc is `docs/journeys.md` in it, the file
+`test-integration:integration-test-plan` publishes after its human gate; it
+has no argument of its own.
+
+Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the
+`run_id` it prints as `<run_id>`; otherwise run
+`runfiles.py open [path] --skill test-api-workflows:arazzo` and use the same.
+The lint reads and writes files of that run by `--run <run_id>`; no path to
+a generated file is ever passed.
 
 ## Preflight
 
@@ -25,10 +33,9 @@ than bailing out:
 - **`.local/openapi/config.yaml` missing** → offer to run
   `/test-api-workflows:init` in this session. Stop only if the user declines or
   cancels init.
-- **Journeys doc missing** (default `docs/journeys.md`, or the path given as an
-  argument) → offer to run `/test-integration:integration-test-plan`, noting
-  that it is a long, human-gated discovery workflow. Stop only if the user
-  declines.
+- **Journeys doc missing** (`docs/journeys.md`) → offer to run
+  `/test-integration:integration-test-plan`, noting that it is a long,
+  human-gated discovery workflow. Stop only if the user declines.
 
 Read the journeys contract from the doc's fenced JSON block. If the block is
 absent, fall back to the prose sections and say that you did; the fallback reads
@@ -101,30 +108,37 @@ After emission, lint the document. Validation succeeds only with zero findings
 other than known auth-header noise. Severity does not matter: a warning or a
 hint counts.
 
-1. Run the lint script. It runs `vacuum` itself and checks its own inputs:
+1. Run the lint script. It reads `openapi_spec` and `arazzo_spec` from
+   `.local/openapi/config.yaml` itself, runs `vacuum`, and checks its own
+   inputs:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/arazzo_lint.py --arazzo <arazzo_spec> --openapi <openapi_spec>
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/arazzo_lint.py [path] --run <run_id>
 
    When the repo has its own Arazzo ruleset (for example a spectral or vacuum
-   ruleset file), run `vacuum lint --format json` with that ruleset yourself and
-   pass its JSON report with `--report`; the script then classifies that report
-   and does not run vacuum.
+   ruleset file), run `vacuum lint --format json` with that ruleset yourself:
+   claim the report with `runfiles.py draft [path] --run <run_id>
+   arazzo.vacuum.json`, write the JSON report into the path printed, then
+   `runfiles.py seal [path] --run <run_id> arazzo.vacuum.json`. The script
+   then classifies that sealed report and does not run vacuum.
+
+   The script always writes every classified finding to the run as
+   `arazzo.lint.json` and prints its path as `findings_file`. A second lint
+   in one run exits 2 until it is run again with `--force`.
 
    It prints one JSON summary and exits with one of:
 
    - **0**: no finding other than known noise. Report success.
    - **1**: `other.count` findings remain. Report `other.by_rule` and the listed
      findings (rule (`code`), severity, line, message). Only the first
-     `other.listed` findings appear (the cap is `MAX_LISTED`, 20): after fixing
-     them, run the script again, or add `--out FILE` to get all of them (write
-     it in the run's scratch or output directory, never beside the Arazzo
-     document or inside the target repo's source). Fix the ones that are defects
+     `other.listed` findings appear (the cap is `MAX_LISTED`, 20): all of them
+     are in the run's `arazzo.lint.json`. After fixing them, run the script
+     again with `--force`. Fix the ones that are defects
      in the emitted document; a fix that would change the approved mapping goes
      back to the user. Never report success while `other.count` is above zero.
    - **3**: `vacuum` is not installed. Go to step 2.
    - **2**: the script could not lint; its one `{"error": ...}` line says why.
      Exit 2 is never success. If the line starts with `vacuum exited`, or names
-     `--arazzo`, the document is the likely cause: fix it and rerun step 1.
+     `arazzo_spec`, the document is the likely cause: fix it and rerun step 1.
      Otherwise report the error line and stop. Step 2 and step 3 do not apply to
      exit 2.
 
@@ -174,12 +188,12 @@ hint counts.
 ## Run report
 
 Optional. When `report:project` is an available skill, invoke it by name,
-handing it `[path] --run latest` (this skill has no run of its own yet) and no
-file: it finds the newest run's sealed contracts, the confirmed
-`docs/journeys.md`, and the `openapi_spec` and `arazzo_spec` files that
-`.local/openapi/config.yaml` names, itself. Report the saved report path. When
-`report:project` is not an available skill, say: "The run report was skipped:
-the `report` plugin is not installed." and end as this skill does without it.
+handing it `[path] --run <run_id>` and no file: it finds this run's sealed
+contracts, the confirmed `docs/journeys.md`, and the `openapi_spec` and
+`arazzo_spec` files that `.local/openapi/config.yaml` names, itself. Report the
+saved report path. When `report:project` is not an available skill, say: "The
+run report was skipped: the `report` plugin is not installed." and end as this
+skill does without it.
 
 ## Rules
 

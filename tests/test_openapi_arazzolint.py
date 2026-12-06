@@ -1,5 +1,8 @@
 # tests/test_openapi_arazzolint.py
-"""arazzo_lint.py: known auth-header noise is separated from every other vacuum finding, fail-closed."""
+"""arazzo_lint.py: known auth-header noise is separated from every other vacuum finding, fail-closed.
+
+The script works by run id: specs come from the project's local config, the vacuum report is the run's sealed
+``arazzo.vacuum.json`` when there is one, and the findings are always written to the run (#156)."""
 
 import copy
 import json
@@ -11,7 +14,9 @@ import sys
 from pathlib import Path
 
 import pytest
+import runfiles
 import yaml
+from runfiles_fixtures import new_run
 
 sys.dont_write_bytecode = True
 
@@ -69,11 +74,61 @@ def _error(proc):
     return json.loads(lines[0])["error"]
 
 
+class Project:
+    """A project directory with local config, the specs it names, and one open run for it."""
+
+    def __init__(self, root, arazzo_src=MIXED, openapi_src=OPENAPI, config=True):
+        self.root = Path(root).resolve() / "proj"
+        self.root.mkdir()
+        (self.root / "openapi.yaml").write_text(openapi_src.read_text(encoding="utf-8"), encoding="utf-8")
+        self.arazzo = self.root / arazzo_src.name
+        self.arazzo.write_text(arazzo_src.read_text(encoding="utf-8"), encoding="utf-8")
+        if config:
+            self.write_config({"openapi_spec": "openapi.yaml", "arazzo_spec": arazzo_src.name})
+        self.run = new_run(self.root, skill="test-api-workflows:arazzo")
+        self.run_id = self.run.run_id
+
+    def write_config(self, document):
+        directory = self.root / ".local" / "openapi"
+        directory.mkdir(parents=True, exist_ok=True)
+        text = document if isinstance(document, str) else yaml.safe_dump(document)
+        (directory / "config.yaml").write_text(text, encoding="utf-8")
+
+    def plant_report(self, source):
+        """Put bytes the seal step would refuse (not JSON, not UTF-8) where a sealed report would be."""
+        path = runfiles.sealed_path(self.run, "arazzo.vacuum.json")
+        path.write_bytes(source if isinstance(source, bytes) else source.encode())
+        return path
+
+    def seal_report(self, source):
+        """Seal ``source`` (a file, text or bytes) as the run's ``arazzo.vacuum.json``, the way the skill does."""
+        draft = runfiles.claim_draft(self.run, "arazzo.vacuum.json")
+        if isinstance(source, bytes):
+            draft.write_bytes(source)
+        elif isinstance(source, Path):
+            draft.write_bytes(source.read_bytes())
+        else:
+            draft.write_text(source, encoding="utf-8")
+        return runfiles.seal(self.run, "arazzo.vacuum.json")
+
+    def lint(self, *extra, env=None):
+        return _cli(self.root, "--run", self.run_id, *extra, env=env)
+
+    def findings_file(self):
+        return runfiles.sealed_path(self.run, "arazzo.lint.json")
+
+
+@pytest.fixture
+def project(tmp_path):
+    return Project(tmp_path)
+
+
 # ---- recorded vacuum 0.43.0 output
 
 
-def test_recorded_mixed_report_separates_noise_from_other_findings():
-    proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, "--report", MIXED_REPORT)
+def test_recorded_mixed_report_separates_noise_from_other_findings(project):
+    project.seal_report(MIXED_REPORT)
+    proc = project.lint()
     assert proc.returncode == 1, proc.stderr
     summary = json.loads(proc.stdout)
     assert summary["validator"] == "vacuum"
@@ -96,8 +151,10 @@ def test_recorded_mixed_report_separates_noise_from_other_findings():
     assert summary["clean"] is False
 
 
-def test_recorded_noise_only_report_is_clean():
-    proc = _cli("--arazzo", NOISE_ONLY, "--openapi", OPENAPI, "--report", NOISE_ONLY_REPORT)
+def test_recorded_noise_only_report_is_clean(tmp_path):
+    project = Project(tmp_path, arazzo_src=NOISE_ONLY)
+    project.seal_report(NOISE_ONLY_REPORT)
+    proc = project.lint()
     assert proc.returncode == 0, proc.stderr
     summary = json.loads(proc.stdout)
     assert summary["total"] == 3
@@ -107,9 +164,9 @@ def test_recorded_noise_only_report_is_clean():
 
 
 def test_empty_report_is_clean(tmp_path):
-    report = tmp_path / "empty.json"
-    report.write_text("[]", encoding="utf-8")
-    proc = _cli("--arazzo", NOISE_ONLY, "--openapi", OPENAPI, "--report", report)
+    project = Project(tmp_path, arazzo_src=NOISE_ONLY)
+    project.seal_report("[]")
+    proc = project.lint()
     assert proc.returncode == 0, proc.stderr
     summary = json.loads(proc.stdout)
     assert (summary["total"], summary["known_noise"]["count"], summary["clean"]) == (0, 0, True)
@@ -349,87 +406,352 @@ def test_two_schemes_on_one_header_are_both_named():
 def test_two_source_descriptions_skip_classification_and_say_so(tmp_path):
     arazzo = _yaml(NOISE_ONLY)
     arazzo["sourceDescriptions"].append({"name": "other", "url": "other.yaml", "type": "openapi"})
-    doc = tmp_path / NOISE_ONLY.name
-    doc.write_text(yaml.safe_dump(arazzo), encoding="utf-8")
-    proc = _cli("--arazzo", doc, "--openapi", OPENAPI, "--report", NOISE_ONLY_REPORT)
+    project = Project(tmp_path, arazzo_src=NOISE_ONLY)
+    project.arazzo.write_text(yaml.safe_dump(arazzo), encoding="utf-8")
+    project.seal_report(NOISE_ONLY_REPORT)
+    proc = project.lint()
     assert proc.returncode == 1
     summary = json.loads(proc.stdout)
     assert summary["known_noise"]["count"] == 0 and summary["other"]["count"] == 3
     assert summary["notes"] == ["auth classification skipped: 2 source descriptions declared, exactly 1 required"]
 
 
-# ---- output volume and --out
+# ---- the lint takes only a target and a run
 
 
-def test_other_findings_are_listed_up_to_the_cap(tmp_path):
+@pytest.mark.parametrize(
+    "flag", ["--arazzo", "--openapi", "--report", "--out", "--ara", "--rep", "--bogus"], ids=lambda f: f.lstrip("-")
+)
+def test_the_lint_takes_only_target_and_run(project, flag):
+    project.seal_report(MIXED_REPORT)
+    proc = project.lint(flag, "x.yaml")
+    assert proc.returncode == 2
+    assert _error(proc).startswith("usage: ") and "Traceback" not in proc.stderr
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        (),
+        ("--force",),
+        ("one", "two", "--run", "20261206T141503Z-3fa9c1"),
+    ],
+)
+def test_usage_errors_exit_two_without_a_traceback(tmp_path, args):
+    proc = _cli(*args)
+    assert proc.returncode == 2
+    assert _error(proc).startswith("usage: ")
+    assert "Traceback" not in proc.stderr
+
+
+@pytest.mark.parametrize("run_id", ["../x", "/etc", "", "20261206T141503Z-3FA9C1", "20261206T141503Z-3fa9c1\n", "nope"])
+def test_a_run_value_that_is_a_path_in_disguise_is_refused(project, run_id):
+    proc = _cli(project.root, "--run", run_id)
+    assert proc.returncode == 2
+    assert "run id" in _error(proc) or "run " in _error(proc)
+
+
+def test_a_run_that_does_not_exist_is_exit_two_with_a_remedy(project):
+    proc = _cli(project.root, "--run", "20261206T141503Z-3fa9c1")
+    assert proc.returncode == 2
+    assert "20261206T141503Z-3fa9c1" in _error(proc) and "new run" in _error(proc)
+
+
+def test_a_run_for_another_target_is_refused(project, tmp_path):
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    proc = _cli(other, "--run", project.run_id)
+    assert proc.returncode == 2
+    assert project.run_id in _error(proc)
+
+
+def test_the_target_defaults_to_the_working_directory_repository(project):
+    project.seal_report(MIXED_REPORT)
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), "--run", project.run_id],
+        capture_output=True,
+        text=True,
+        cwd=project.root,
+        timeout=60,
+    )
+    assert proc.returncode == 1, proc.stderr
+    assert json.loads(proc.stdout)["total"] == 8
+
+
+# ---- specs come from local config
+
+
+def test_specs_come_from_local_config(tmp_path):
+    present = Project(tmp_path)
+    present.seal_report(MIXED_REPORT)
+    assert present.lint().returncode == 1
+    absent_root = tmp_path / "second"
+    absent_root.mkdir()
+    absent = Project(absent_root, config=False)
+    absent.seal_report(MIXED_REPORT)
+    proc = absent.lint()
+    assert proc.returncode == 2
+    assert "test-api-workflows:init" in _error(proc) and ".local/openapi/config.yaml" in _error(proc)
+
+
+@pytest.mark.parametrize(
+    "config, needle",
+    [
+        ("{", "config.yaml"),
+        ("just a string\n", "mapping"),
+        ({"arazzo_spec": "mixed.arazzo.yaml"}, "openapi_spec"),
+        ({"openapi_spec": "openapi.yaml"}, "arazzo_spec"),
+        ({"openapi_spec": "", "arazzo_spec": "mixed.arazzo.yaml"}, "openapi_spec"),
+        ({"openapi_spec": 3, "arazzo_spec": "mixed.arazzo.yaml"}, "openapi_spec"),
+    ],
+    ids=["unparseable", "scalar", "no-openapi", "no-arazzo", "empty", "not-a-string"],
+)
+def test_a_config_without_both_spec_paths_is_exit_two(project, config, needle):
+    project.seal_report(MIXED_REPORT)
+    project.write_config(config)
+    proc = project.lint()
+    assert proc.returncode == 2
+    assert needle in _error(proc) and "test-api-workflows:init" in _error(proc)
+
+
+def test_a_config_that_is_a_fifo_is_refused_without_blocking(project):
+    import signal
+
+    project.seal_report(MIXED_REPORT)
+    config = project.root / ".local" / "openapi" / "config.yaml"
+    config.unlink()
+    os.mkfifo(config)
+    previous = signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError("blocked on a FIFO")))
+    signal.alarm(20)
+    try:
+        proc = project.lint()
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+    assert proc.returncode == 2 and "not a regular file" in _error(proc)
+
+
+def test_unreadable_and_wrong_kind_documents_are_rejected(tmp_path):
+    cases = []
+    for name, text, label, needle in [
+        ("missing", None, "arazzo_spec", "cannot read arazzo_spec"),
+        ("broken", "a: [1\n", "arazzo_spec", "cannot read arazzo_spec"),
+        ("scalar", "just a string\n", "arazzo_spec", "expected a mapping at the top level"),
+        ("openapi-as-arazzo", OPENAPI.read_text(encoding="utf-8"), "arazzo_spec", "not an Arazzo document"),
+    ]:
+        root = tmp_path / name
+        root.mkdir()
+        project = Project(root)
+        project.seal_report(MIXED_REPORT)
+        if text is None:
+            project.arazzo.unlink()
+        else:
+            project.arazzo.write_text(text, encoding="utf-8")
+        cases.append((project, label, needle))
+    for name, needle in [
+        ("openapi-missing", "cannot read openapi_spec"),
+        ("arazzo-as-openapi", "not an OpenAPI document"),
+    ]:
+        root = tmp_path / name
+        root.mkdir()
+        project = Project(root)
+        project.seal_report(MIXED_REPORT)
+        if name == "openapi-missing":
+            (project.root / "openapi.yaml").unlink()
+        else:
+            (project.root / "openapi.yaml").write_text(MIXED.read_text(encoding="utf-8"), encoding="utf-8")
+        cases.append((project, "openapi_spec", needle))
+    for project, label, needle in cases:
+        proc = project.lint()
+        assert proc.returncode == 2, (label, needle)
+        assert needle in _error(proc), (label, needle)
+
+
+def test_empty_parser_error_message_does_not_crash(tmp_path, monkeypatch):
+    def boom(_text):
+        raise arazzo_lint.yaml.YAMLError()
+
+    monkeypatch.setattr(arazzo_lint.yaml, "safe_load", boom)
+    with pytest.raises(arazzo_lint.LintError, match=r"cannot read arazzo_spec .*: YAMLError"):
+        arazzo_lint._load_document(MIXED, "arazzo_spec")
+
+
+# ---- a saved vacuum report is used when it is sealed
+
+
+def test_a_saved_vacuum_report_is_used_when_sealed(project, tmp_path):
+    empty = tmp_path / "empty-bin"
+    empty.mkdir()
+    env = {**os.environ, "PATH": str(empty)}
+    without = project.lint(env=env)
+    assert without.returncode == 3
+    assert _error(without).startswith("vacuum is not on PATH")
+    project.seal_report(MIXED_REPORT)
+    proc = project.lint(env=env)
+    assert proc.returncode == 1, proc.stderr
+    assert json.loads(proc.stdout)["known_noise"] == {"count": 3, "groups": GROUPS}
+
+
+def test_a_draft_report_is_not_used(project, tmp_path):
+    empty = tmp_path / "empty-bin"
+    empty.mkdir()
+    runfiles.claim_draft(project.run, "arazzo.vacuum.json").write_text("[]", encoding="utf-8")
+    proc = project.lint(env={**os.environ, "PATH": str(empty)})
+    assert proc.returncode == 3
+
+
+def test_non_utf8_report_is_exit_two(project):
+    project.plant_report(b"[\xff\xfe]")
+    proc = project.lint()
+    assert proc.returncode == 2
+    assert "arazzo.vacuum" in _error(proc) and "is unreadable" in _error(proc) and "Traceback" not in proc.stderr
+
+
+def test_unexpected_exception_is_exit_two_with_one_json_line(project, monkeypatch, capsys):
+    def boom(*_args):
+        raise RuntimeError("kaboom")
+
+    project.seal_report(MIXED_REPORT)
+    monkeypatch.setattr(arazzo_lint, "classify", boom)
+    code = arazzo_lint.main([str(project.root), "--run", project.run_id])
+    captured = capsys.readouterr()
+    assert code == 2 and captured.out == ""
+    assert json.loads(captured.err.strip())["error"] == "unexpected RuntimeError: kaboom"
+
+
+# ---- the findings are always written to the run
+
+
+def test_findings_are_always_written_to_the_run(project):
+    project.seal_report(MIXED_REPORT)
+    proc = project.lint()
+    assert proc.returncode == 1, proc.stderr
+    path = project.findings_file()
+    assert path.name == f"arazzo.lint.{project.run_id}.json"
+    detail = json.loads(path.read_text(encoding="utf-8"))
+    assert detail["run_id"] == project.run_id
+    assert [(f["line"], f["scheme"], f["header"]) for f in detail["known_noise"]] == [
+        (26, "bearerAuth", "Authorization"),
+        (43, "bearerAuth", "Authorization"),
+        (55, "apiKeyAuth", "X-Api-Key"),
+    ]
+    assert len(detail["other"]) == 5
+    assert json.loads(proc.stdout)["findings_file"] == str(path)
+
+
+def test_a_second_lint_in_a_run_needs_force(project):
+    project.seal_report(MIXED_REPORT)
+    assert project.lint().returncode == 1
+    before = project.findings_file().read_bytes()
+    again = project.lint()
+    assert again.returncode == 2
+    assert "--force" in _error(again) and project.run_id in _error(again)
+    assert project.findings_file().read_bytes() == before
+    forced = project.lint("--force")
+    assert forced.returncode == 1, forced.stderr
+    assert project.findings_file().read_bytes() == before
+
+
+def test_a_second_lint_without_force_stops_before_vacuum_runs(project, tmp_path):
+    project.seal_report(MIXED_REPORT)
+    assert project.lint().returncode == 1
+    empty = tmp_path / "empty-bin"
+    empty.mkdir()
+    # a late check would run vacuum first and exit 3 for want of it
+    proc = _cli(project.root, "--run", project.run_id, env={**os.environ, "PATH": str(empty)})
+    assert proc.returncode == 2 and "--force" in _error(proc)
+
+
+def test_a_failed_forced_run_removes_the_previous_findings_file(project, tmp_path):
+    good = _stub_vacuum(tmp_path / "good", f'/bin/cat "{MIXED_REPORT}"\n')
+    assert project.lint(env=good).returncode == 1
+    assert project.findings_file().exists()
+    bad = _stub_vacuum(tmp_path / "bad", 'echo "boom" >&2\nexit 2\n')
+    proc = project.lint("--force", env=bad)
+    assert proc.returncode == 2
+    assert not project.findings_file().exists()
+
+
+def test_an_input_failure_keeps_the_previous_findings_file(project):
+    project.seal_report(MIXED_REPORT)
+    assert project.lint().returncode == 1
+    before = project.findings_file().read_bytes()
+    project.arazzo.write_text("workflows: not-a-list\n", encoding="utf-8")
+    assert project.lint("--force").returncode == 2
+    assert project.findings_file().read_bytes() == before
+
+
+def test_a_run_started_from_failed_leftovers_is_a_fresh_run(project):
+    project.seal_report(MIXED_REPORT)
+    project.arazzo.write_text("workflows: not-a-list\n", encoding="utf-8")
+    assert project.lint().returncode == 2
+    assert not project.findings_file().exists()
+    # nothing was left behind that blocks the next lint of this run
+    project.arazzo.write_text(MIXED.read_text(encoding="utf-8"), encoding="utf-8")
+    assert project.lint().returncode == 1
+
+
+def test_a_findings_file_of_another_run_under_this_runs_name_is_not_trusted(project, tmp_path):
+    other_root = tmp_path / "second"
+    other_root.mkdir()
+    other = Project(other_root)
+    other.seal_report(MIXED_REPORT)
+    assert other.lint().returncode == 1
+    planted = project.findings_file()
+    planted.parent.mkdir(parents=True, exist_ok=True)
+    planted.write_bytes(other.findings_file().read_bytes())
+    with pytest.raises(runfiles.RunFilesError, match=rf"{project.run_id}.*{other.run_id}"):
+        runfiles.read_json(project.run, "arazzo.lint.json")
+
+
+# ---- output volume and the source checks (#143)
+
+
+def test_other_findings_are_listed_up_to_the_cap(project):
     findings = [dict(_report(MIXED_REPORT)[2]) for _ in range(25)]
-    report = tmp_path / "many.json"
-    report.write_text(json.dumps(findings), encoding="utf-8")
-    proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, "--report", report)
+    project.seal_report(json.dumps(findings))
+    proc = project.lint()
     summary = json.loads(proc.stdout)
     assert proc.returncode == 1
     assert (summary["other"]["count"], summary["other"]["listed"], len(summary["other"]["findings"])) == (25, 20, 20)
+    assert len(json.loads(project.findings_file().read_text(encoding="utf-8"))["other"]) == 25
 
 
-def test_out_holds_every_classified_finding_and_a_second_run_replaces_it(tmp_path):
-    out = tmp_path / "detail.json"
-    for _ in range(2):
-        proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, "--report", MIXED_REPORT, "--out", out)
-        assert proc.returncode == 1, proc.stderr
-        detail = json.loads(out.read_text(encoding="utf-8"))
-        assert [(f["line"], f["scheme"], f["header"]) for f in detail["known_noise"]] == [
-            (26, "bearerAuth", "Authorization"),
-            (43, "bearerAuth", "Authorization"),
-            (55, "apiKeyAuth", "X-Api-Key"),
-        ]
-        assert len(detail["other"]) == 5
-
-
-def test_out_in_a_missing_directory_is_refused(tmp_path):
-    proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, "--report", MIXED_REPORT, "--out", tmp_path / "no" / "d.json")
-    assert proc.returncode == 2
-    assert "--out: directory" in _error(proc) and "does not exist" in _error(proc)
-
-
-# ---- final-review fixes (#143)
-
-
-def _mixed_copy(tmp_path, openapi_name="openapi.yaml", openapi=None, arazzo=None):
-    """The mixed Arazzo document next to a spec copy, so its relative source url resolves."""
-    spec = tmp_path / openapi_name
+def _with_spec_copy(tmp_path, openapi_name="openapi.yaml", openapi=None, arazzo=None, config_openapi=None):
+    """The mixed Arazzo document and a spec copy in a project whose config names ``config_openapi``."""
+    project = Project(tmp_path)
+    spec = project.root / openapi_name
     spec.write_text(yaml.safe_dump(_yaml(OPENAPI) if openapi is None else openapi), encoding="utf-8")
-    doc = tmp_path / MIXED.name
-    doc.write_text(yaml.safe_dump(_yaml(MIXED) if arazzo is None else arazzo), encoding="utf-8")
-    return doc, spec
+    if arazzo is not None:
+        project.arazzo.write_text(yaml.safe_dump(arazzo), encoding="utf-8")
+    project.write_config({"openapi_spec": config_openapi or openapi_name, "arazzo_spec": MIXED.name})
+    project.seal_report(MIXED_REPORT)
+    return project, spec
 
 
 def test_matching_spec_copy_keeps_classification(tmp_path):
-    doc, spec = _mixed_copy(tmp_path)
-    proc = _cli("--arazzo", doc, "--openapi", spec, "--report", MIXED_REPORT)
-    summary = json.loads(proc.stdout)
+    project, _spec = _with_spec_copy(tmp_path)
+    summary = json.loads(project.lint().stdout)
     assert (summary["known_noise"]["count"], summary["notes"]) == (3, [])
 
 
 def test_source_url_that_is_not_the_openapi_file_skips_classification(tmp_path):
-    other = tmp_path / "other"
-    other.mkdir()
-    spec = other / "spec-copy.yaml"
     openapi = _yaml(OPENAPI)
     openapi["paths"]["/health"]["get"].pop("security", None)  # a copy that differs from the real target
-    spec.write_text(yaml.safe_dump(openapi), encoding="utf-8")
-    doc, _unused = _mixed_copy(tmp_path)
-    proc = _cli("--arazzo", doc, "--openapi", spec, "--report", MIXED_REPORT)
+    project, _spec = _with_spec_copy(tmp_path, openapi_name="spec-copy.yaml", openapi=openapi)
+    proc = project.lint()
     summary = json.loads(proc.stdout)
     assert proc.returncode == 1
     assert (summary["known_noise"]["count"], summary["other"]["count"]) == (0, 8)
-    assert len(summary["notes"]) == 1 and "openapi.yaml" in summary["notes"][0] and "--openapi" in summary["notes"][0]
+    assert (
+        len(summary["notes"]) == 1 and "openapi.yaml" in summary["notes"][0] and "openapi_spec" in summary["notes"][0]
+    )
 
 
 def test_missing_source_file_skips_classification(tmp_path):
-    doc, spec = _mixed_copy(tmp_path)
-    spec.rename(tmp_path / "renamed.yaml")
-    proc = _cli("--arazzo", doc, "--openapi", tmp_path / "renamed.yaml", "--report", MIXED_REPORT)
-    summary = json.loads(proc.stdout)
+    project, _spec = _with_spec_copy(tmp_path, openapi_name="renamed.yaml")  # the Arazzo url names openapi.yaml
+    (project.root / "openapi.yaml").unlink(missing_ok=True)
+    summary = json.loads(project.lint().stdout)
     assert summary["known_noise"]["count"] == 0 and len(summary["notes"]) == 1
 
 
@@ -437,9 +759,8 @@ def test_missing_source_file_skips_classification(tmp_path):
 def test_remote_source_url_skips_classification(tmp_path, url):
     arazzo = _yaml(MIXED)
     arazzo["sourceDescriptions"][0]["url"] = url
-    doc, spec = _mixed_copy(tmp_path, arazzo=arazzo)
-    proc = _cli("--arazzo", doc, "--openapi", spec, "--report", MIXED_REPORT)
-    summary = json.loads(proc.stdout)
+    project, _spec = _with_spec_copy(tmp_path, arazzo=arazzo)
+    summary = json.loads(project.lint().stdout)
     assert (summary["known_noise"]["count"], summary["other"]["count"]) == (0, 8)
     assert len(summary["notes"]) == 1 and "remote" in summary["notes"][0]
 
@@ -447,77 +768,10 @@ def test_remote_source_url_skips_classification(tmp_path, url):
 def test_single_non_openapi_source_says_why_it_skipped(tmp_path):
     arazzo = _yaml(MIXED)
     arazzo["sourceDescriptions"][0]["type"] = "arazzo"
-    doc, spec = _mixed_copy(tmp_path, arazzo=arazzo)
-    summary = json.loads(_cli("--arazzo", doc, "--openapi", spec, "--report", MIXED_REPORT).stdout)
+    project, _spec = _with_spec_copy(tmp_path, arazzo=arazzo)
+    summary = json.loads(project.lint().stdout)
     assert summary["known_noise"]["count"] == 0
     assert len(summary["notes"]) == 1 and "not an openapi source" in summary["notes"][0]
-
-
-def test_non_utf8_report_is_exit_two(tmp_path):
-    report = tmp_path / "bad.json"
-    report.write_bytes(b"[\xff\xfe]")
-    proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, "--report", report)
-    assert proc.returncode == 2
-    assert "cannot read --report" in _error(proc) and "Traceback" not in proc.stderr
-
-
-def test_unexpected_exception_is_exit_two_with_one_json_line(monkeypatch, capsys):
-    def boom(*_args):
-        raise RuntimeError("kaboom")
-
-    monkeypatch.setattr(arazzo_lint, "classify", boom)
-    code = arazzo_lint.main(["--arazzo", str(MIXED), "--openapi", str(OPENAPI), "--report", str(MIXED_REPORT)])
-    captured = capsys.readouterr()
-    assert code == 2 and captured.out == ""
-    assert json.loads(captured.err.strip())["error"] == "unexpected RuntimeError: kaboom"
-
-
-@pytest.mark.parametrize("flag", ["--arazzo", "--openapi", "--report"])
-def test_out_that_is_an_input_file_is_refused_and_left_intact(tmp_path, flag):
-    doc, spec = _mixed_copy(tmp_path)
-    report = tmp_path / "report.json"
-    report.write_text(MIXED_REPORT.read_text(encoding="utf-8"), encoding="utf-8")
-    paths = {"--arazzo": doc, "--openapi": spec, "--report": report}
-    before = paths[flag].read_bytes()
-    proc = _cli("--arazzo", doc, "--openapi", spec, "--report", report, "--out", paths[flag])
-    assert proc.returncode == 2
-    assert flag in _error(proc) and "input file" in _error(proc)
-    assert paths[flag].read_bytes() == before
-
-
-def test_out_that_is_an_input_file_via_another_path_is_refused(tmp_path):
-    doc, spec = _mixed_copy(tmp_path)
-    alias = tmp_path / "." / "openapi.yaml"
-    proc = _cli("--arazzo", doc, "--openapi", spec, "--report", MIXED_REPORT, "--out", alias)
-    assert proc.returncode == 2 and "--openapi" in _error(proc)
-
-
-def test_failed_run_removes_the_previous_out_file(tmp_path):
-    out = tmp_path / "detail.json"
-    assert _cli("--arazzo", MIXED, "--openapi", OPENAPI, "--report", MIXED_REPORT, "--out", out).returncode == 1
-    assert out.exists()
-    bad = tmp_path / "bad.json"
-    bad.write_text("{}", encoding="utf-8")
-    proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, "--report", bad, "--out", out)
-    assert proc.returncode == 2
-    assert not out.exists()
-
-
-def test_out_that_exists_with_a_missing_report_is_a_cannot_read_report_error(tmp_path):
-    out = tmp_path / "detail.json"
-    out.write_text("previous", encoding="utf-8")
-    proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, "--report", tmp_path / "nope.json", "--out", out)
-    assert proc.returncode == 2
-    assert _error(proc).startswith(f"cannot read --report {tmp_path / 'nope.json'}")
-    assert out.read_text(encoding="utf-8") == "previous"
-
-
-def test_input_validation_failure_keeps_the_previous_out_file(tmp_path):
-    out = tmp_path / "detail.json"
-    out.write_text("previous", encoding="utf-8")
-    proc = _cli("--arazzo", tmp_path / "nope.yaml", "--openapi", OPENAPI, "--report", MIXED_REPORT, "--out", out)
-    assert proc.returncode == 2
-    assert out.read_text(encoding="utf-8") == "previous"
 
 
 # ---- unrecognized input is rejected (exit 2, one JSON error line, nothing on stdout)
@@ -550,71 +804,14 @@ def _bad_reports():
 
 
 @pytest.mark.parametrize("case", sorted(_bad_reports()))
-def test_unrecognized_report_is_rejected(tmp_path, case):
+def test_unrecognized_report_is_rejected(project, case):
     text, needle = _bad_reports()[case]
-    report = tmp_path / "report.json"
-    report.write_text(text, encoding="utf-8")
-    proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, "--report", report)
+    (project.plant_report if case == "not_json" else project.seal_report)(text)
+    proc = project.lint()
     assert proc.returncode == 2
     message = _error(proc)
-    assert str(report) in message and needle in message
-
-
-def test_unreadable_and_wrong_kind_documents_are_rejected(tmp_path):
-    scalar = tmp_path / "scalar.yaml"
-    scalar.write_text("just a string\n", encoding="utf-8")
-    broken = tmp_path / "broken.yaml"
-    broken.write_text("a: [1\n", encoding="utf-8")
-    cases = [
-        (("--arazzo", tmp_path / "nope.yaml", "--openapi", OPENAPI), "cannot read --arazzo"),
-        (("--arazzo", MIXED, "--openapi", tmp_path / "nope.yaml"), "cannot read --openapi"),
-        (("--arazzo", broken, "--openapi", OPENAPI), "cannot read --arazzo"),
-        (("--arazzo", scalar, "--openapi", OPENAPI), "expected a mapping at the top level"),
-        (("--arazzo", OPENAPI, "--openapi", OPENAPI), "not an Arazzo document (no workflows array)"),
-        (("--arazzo", MIXED, "--openapi", MIXED), "not an OpenAPI document (no paths mapping)"),
-        (("--arazzo", MIXED, "--openapi", OPENAPI, "--report", tmp_path / "nope.json"), "cannot read --report"),
-    ]
-    for args, needle in cases:
-        proc = _cli(*args, "--report", MIXED_REPORT) if "--report" not in args else _cli(*args)
-        assert proc.returncode == 2, args
-        assert needle in _error(proc), args
-
-
-@pytest.mark.parametrize(
-    "args",
-    [
-        (),
-        ("--arazzo", "a.yaml"),
-        ("--openapi", "o.yaml"),
-        ("--arazzo", "a.yaml", "--openapi", "o.yaml", "--bogus"),
-        ("--arazzo", "a.yaml", "--openapi", "o.yaml", "extra"),
-        ("--ara", "a.yaml", "--openapi", "o.yaml"),
-    ],
-)
-def test_usage_errors_exit_two_without_a_traceback(args):
-    proc = _cli(*args)
-    assert proc.returncode == 2
-    assert _error(proc).startswith("usage: ")
-    assert "Traceback" not in proc.stderr
-
-
-def test_empty_parser_error_message_does_not_crash(tmp_path, monkeypatch):
-    def boom(_text):
-        raise arazzo_lint.yaml.YAMLError()
-
-    monkeypatch.setattr(arazzo_lint.yaml, "safe_load", boom)
-    with pytest.raises(arazzo_lint.LintError, match=r"cannot read --arazzo .*: YAMLError"):
-        arazzo_lint._load_document(MIXED, "--arazzo")
-
-
-def test_out_directory_is_checked_before_vacuum_runs(tmp_path):
-    # No vacuum on PATH: a late --out check would exit 3, the early one exits 2.
-    empty = tmp_path / "empty-bin"
-    empty.mkdir()
-    env = {**os.environ, "PATH": str(empty)}
-    proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, "--out", tmp_path / "no" / "d.json", env=env)
-    assert proc.returncode == 2
-    assert "--out: directory" in _error(proc)
+    assert "arazzo.vacuum" in message and needle in message
+    assert not project.findings_file().exists()
 
 
 def test_help_states_the_exit_code_table():
@@ -629,17 +826,17 @@ def test_help_states_the_exit_code_table():
 
 def _stub_vacuum(tmp_path, body):
     bindir = tmp_path / "bin"
-    bindir.mkdir()
+    bindir.mkdir(parents=True)
     stub = bindir / "vacuum"
     stub.write_text("#!/bin/sh\n" + body, encoding="utf-8")
     stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
     return {**os.environ, "PATH": str(bindir)}
 
 
-def test_runs_vacuum_with_the_recorded_command_and_classifies_its_stdout(tmp_path):
+def test_runs_vacuum_with_the_recorded_command_and_classifies_its_stdout(project, tmp_path):
     argv_file = tmp_path / "argv.txt"
     env = _stub_vacuum(tmp_path, f'printf "%s\\n" "$@" > "{argv_file}"\n/bin/cat "{MIXED_REPORT}"\n')
-    proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, env=env)
+    proc = project.lint(env=env)
     assert proc.returncode == 1, proc.stderr
     assert json.loads(proc.stdout)["known_noise"] == {"count": 3, "groups": GROUPS}
     assert argv_file.read_text(encoding="utf-8").splitlines() == [
@@ -651,20 +848,20 @@ def test_runs_vacuum_with_the_recorded_command_and_classifies_its_stdout(tmp_pat
         "none",
         "--format",
         "json",
-        str(MIXED),
+        str(project.arazzo),
     ]
 
 
-def test_vacuum_tool_error_is_exit_two_with_its_first_stderr_line(tmp_path):
+def test_vacuum_tool_error_is_exit_two_with_its_first_stderr_line(project, tmp_path):
     env = _stub_vacuum(tmp_path, 'echo "Unable to process spec: boom" >&2\necho "second line" >&2\nexit 2\n')
-    proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, env=env)
+    proc = project.lint(env=env)
     assert proc.returncode == 2
     assert _error(proc) == "vacuum exited 2: Unable to process spec: boom"
 
 
-def test_vacuum_output_that_is_not_a_findings_array_is_exit_two(tmp_path):
+def test_vacuum_output_that_is_not_a_findings_array_is_exit_two(project, tmp_path):
     env = _stub_vacuum(tmp_path, 'echo "vacuuming..."\n')
-    proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, env=env)
+    proc = project.lint(env=env)
     assert proc.returncode == 2
     assert _error(proc).startswith("vacuum output: not JSON")
 
@@ -674,49 +871,43 @@ def test_vacuum_output_that_is_not_a_findings_array_is_exit_two(tmp_path):
     ["exit 0\n", "printf '['\n", 'echo "[]x"\n', 'echo "{}"\n'],
     ids=["empty-stdout", "truncated-json", "trailing-garbage", "object-not-array"],
 )
-def test_vacuum_exiting_zero_with_unusable_stdout_is_exit_two(tmp_path, body):
+def test_vacuum_exiting_zero_with_unusable_stdout_is_exit_two(project, tmp_path, body):
     env = _stub_vacuum(tmp_path, body)
-    proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, env=env)
+    proc = project.lint(env=env)
     assert proc.returncode == 2
     assert _error(proc).startswith("vacuum output: ")
 
 
-def test_vacuum_timeout_is_exit_two_naming_the_timeout(tmp_path, monkeypatch, capsys):
+def test_vacuum_timeout_is_exit_two_naming_the_timeout(project, tmp_path, monkeypatch, capsys):
     # exec: the stub is the sleeper itself, so the kill on timeout leaves no orphan holding the pipes open.
     env = _stub_vacuum(tmp_path, "exec /bin/sleep 30\n")
     monkeypatch.setenv("PATH", env["PATH"])
     monkeypatch.setattr(arazzo_lint, "VACUUM_TIMEOUT_SECONDS", 0.5)
-    code = arazzo_lint.main(["--arazzo", str(MIXED), "--openapi", str(OPENAPI)])
+    code = arazzo_lint.main([str(project.root), "--run", project.run_id])
     captured = capsys.readouterr()
     assert code == 2 and captured.out == ""
     error = json.loads(captured.err.strip())["error"]
     assert error.startswith("vacuum failed to run: ") and "timed out" in error
 
 
-def test_missing_vacuum_is_exit_three(tmp_path):
+def test_missing_vacuum_is_exit_three(project, tmp_path):
     empty = tmp_path / "empty-bin"
     empty.mkdir()
-    proc = _cli("--arazzo", MIXED, "--openapi", OPENAPI, env={**os.environ, "PATH": str(empty)})
+    proc = project.lint(env={**os.environ, "PATH": str(empty)})
     assert proc.returncode == 3
     assert _error(proc).startswith("vacuum is not on PATH")
-
-
-def test_missing_vacuum_does_not_matter_with_a_report(tmp_path):
-    empty = tmp_path / "empty-bin"
-    empty.mkdir()
-    env = {**os.environ, "PATH": str(empty)}
-    proc = _cli("--arazzo", NOISE_ONLY, "--openapi", OPENAPI, "--report", NOISE_ONLY_REPORT, env=env)
-    assert proc.returncode == 0, proc.stderr
+    assert not project.findings_file().exists()
 
 
 @pytest.mark.skipif(shutil.which("vacuum") is None, reason="vacuum not installed")
 @pytest.mark.parametrize("doc", [MIXED, NOISE_ONLY], ids=["mixed", "noise-only"])
-def test_live_vacuum_still_reports_the_recorded_auth_noise(doc):
+def test_live_vacuum_still_reports_the_recorded_auth_noise(tmp_path, doc):
     """Drift check: the installed vacuum still words and locates arazzo-parameter findings as recorded.
 
     Only the auth noise is asserted. The other findings depend on which rules the installed vacuum ships, so
     neither their count nor the exit code (0 or 1) is pinned here.
     """
-    proc = _cli("--arazzo", doc, "--openapi", OPENAPI)
+    project = Project(tmp_path, arazzo_src=doc)
+    proc = project.lint()
     assert proc.returncode in (0, 1), proc.stderr
     assert json.loads(proc.stdout)["known_noise"] == {"count": 3, "groups": GROUPS}

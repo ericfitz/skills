@@ -1,7 +1,7 @@
 ---
 name: api-workflows
 description: Shortcut that produces an Arazzo workflow spec — init when no OpenAPI spec is recorded in .local/openapi/config.yaml, then arazzo. Chains existing skills only.
-argument-hint: "[journeys-doc-path]"
+argument-hint: "[path] [--run <id>]"
 disable-model-invocation: true
 ---
 
@@ -15,12 +15,13 @@ needed, then generate the workflows.
 1. Invoke `test-api-workflows:init`, only if `.local/openapi/config.yaml` is
    missing or has no `openapi_spec`. Otherwise say that this step was
    skipped.
-2. Invoke `test-api-workflows:arazzo` with `[journeys-doc-path]`. Its own
-   preflight offers apply.
+2. Invoke `test-api-workflows:arazzo` with the same `[path]` and `--run <id>`
+   when one was given. It reads the journeys doc from `docs/journeys.md`.
+   Its own preflight offers apply.
 
 ## Usage
 
-    /test-api-workflows:api-workflows [journeys-doc-path]
+    /test-api-workflows:api-workflows [path] [--run <id>]
 
 The bare form `/api-workflows` also works in Claude Code when no other command has
 that name; Codex uses the namespaced form only.

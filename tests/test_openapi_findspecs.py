@@ -258,6 +258,30 @@ class TestDiscoverAndMain(TempTree):
         data = json.loads(proc.stdout)
         self.assertEqual(data, {"openapi": [], "arazzo": []})
 
+    def test_find_specs_defaults_to_the_top_level(self):
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        self.write("openapi.yaml", MINIMAL_OPENAPI_YAML)
+        nested = self.root / "sub" / "dir"
+        nested.mkdir(parents=True)
+        proc = subprocess.run(
+            [sys.executable, str(REPO / "test-api-workflows" / "scripts" / "find_specs.py")],
+            capture_output=True,
+            text=True,
+            cwd=nested,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual([e["path"] for e in json.loads(proc.stdout)["openapi"]], ["openapi.yaml"])
+
+    def test_a_root_that_is_not_a_directory_is_exit_two_with_one_json_error(self):
+        proc = subprocess.run(
+            [sys.executable, str(REPO / "test-api-workflows" / "scripts" / "find_specs.py"), str(self.root / "nope")],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stdout, "")
+        self.assertIn("not a directory", json.loads(proc.stderr)["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

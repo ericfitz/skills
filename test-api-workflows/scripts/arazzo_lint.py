@@ -11,9 +11,12 @@ finding of a vacuum JSON report as known noise (an arazzo-parameter finding on a
 scheme of the step's target operation) or as "other". Anything it cannot positively attribute is "other".
 
 Usage:
-    uv run --script arazzo_lint.py --arazzo ARAZZO --openapi OPENAPI [--report VACUUM.json] [--out FILE]
+    uv run --script arazzo_lint.py [TARGET] --run RUN_ID [--force]
 
-Without --report the script runs vacuum itself. Read-only: nothing is written unless --out is given.
+The OpenAPI and Arazzo documents are the ``openapi_spec`` and ``arazzo_spec`` that the target's
+``.local/openapi/config.yaml`` names (written by test-api-workflows:init). The vacuum report is the run's sealed
+``arazzo.vacuum.json`` when there is one; without it the script runs vacuum itself. The classified findings are
+always written to the run as ``arazzo.lint.json``; a second lint in one run needs --force.
 """
 
 import argparse
@@ -27,15 +30,19 @@ from pathlib import Path
 
 import yaml
 
+import runfiles
+
 _EPILOG = """\
 Exit codes:
   0  No finding other than known auth-header noise. One JSON summary on stdout.
   1  At least one other finding. One JSON summary on stdout.
   2  Usage or input error, or vacuum failed. One {"error": "..."} JSON line on stderr.
-  3  vacuum is not on PATH and --report was not given. One {"error": "..."} JSON line on stderr.
+  3  vacuum is not on PATH and the run has no sealed arazzo.vacuum.json. One {"error": "..."} JSON line on stderr.
 """
 
 RULE = "arazzo-parameter"
+REPORT_KEY = "arazzo.vacuum.json"
+FINDINGS_KEY = "arazzo.lint.json"
 VACUUM_ARGV = ("vacuum", "lint", "-b", "-q", "--no-update-check", "--fail-severity", "none", "--format", "json")
 VACUUM_TIMEOUT_SECONDS = 120
 MAX_LISTED = 20
@@ -61,7 +68,7 @@ class _Parser(argparse.ArgumentParser):
 
 def _load_document(path, label):
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        text = runfiles.read_regular_text(path)
         doc = json.loads(text) if str(path).endswith(".json") else yaml.safe_load(text)
     except (OSError, ValueError, yaml.YAMLError) as exc:
         raise LintError(f"cannot read {label} {path}: {(str(exc).splitlines() or [type(exc).__name__])[0]}") from exc
@@ -74,7 +81,8 @@ def run_vacuum(arazzo_path):
     """Run vacuum on the Arazzo document and return its stdout (a JSON array of findings)."""
     if shutil.which("vacuum") is None:
         raise VacuumMissing(
-            "vacuum is not on PATH; install it (brew install daveshanley/vacuum/vacuum) or use --report"
+            "vacuum is not on PATH; install it (brew install daveshanley/vacuum/vacuum) or seal a vacuum report "
+            "as arazzo.vacuum.json in the run"
         )
     try:
         proc = subprocess.run(
@@ -269,16 +277,18 @@ def skip_reason(arazzo, arazzo_path, openapi_path):
         return f"auth classification skipped: the source description is not an openapi source (type {kind!r})"
     url = source.get("url")
     if not isinstance(url, str) or not url:
-        return "auth classification skipped: the source description has no url to tie to --openapi"
+        return "auth classification skipped: the source description has no url to tie to openapi_spec"
     if _REMOTE_URL.match(url):
-        return f"auth classification skipped: the source description url {url} is remote, not tied to --openapi"
+        return f"auth classification skipped: the source description url {url} is remote, not tied to openapi_spec"
     target = Path(arazzo_path).parent / url
     try:
         same = target.exists() and os.path.samefile(target, openapi_path)
     except OSError:
         same = False
     if not same:
-        return f"auth classification skipped: the source description url {url} is not the --openapi file {openapi_path}"
+        return (
+            f"auth classification skipped: the source description url {url} is not the openapi_spec file {openapi_path}"
+        )
     return None
 
 
@@ -313,71 +323,88 @@ def summarize(noise, other, arazzo_path, openapi_path, reason=None):
     }
 
 
-def _same_file(first, second):
-    """True when both paths exist and name one file; a missing path (say an unreadable --report) is not the same."""
-    try:
-        return os.path.samefile(first, second)
-    except OSError:
-        return False
-
-
-def _write_detail(out, noise, other):
-    out = Path(out)
-    detail = {
+def _detail(noise, other):
+    return {
         "known_noise": [{**_row(finding), "scheme": scheme, "header": header} for finding, scheme, header in noise],
         "other": [_row(finding) for finding in other],
     }
+
+
+INIT_REMEDY = "run /test-api-workflows:init in the target repository"
+
+
+def _spec_paths(target):
+    """(openapi, arazzo) paths named by the project's ``.local/openapi/config.yaml``, relative to the target."""
+    path = runfiles.local_dir(target, "openapi") / "config.yaml"
     try:
-        out.write_text(json.dumps(detail, indent=2) + "\n", encoding="utf-8")
-    except OSError as exc:
-        raise LintError(f"--out: cannot write {out}: {exc}") from exc
+        text = runfiles.read_regular_text(path)
+    except FileNotFoundError:
+        raise LintError(f"no spec configuration at {path}; {INIT_REMEDY}") from None
+    except (OSError, UnicodeDecodeError) as exc:
+        raise LintError(f"cannot read {path}: {exc}; {INIT_REMEDY}") from exc
+    try:
+        config = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise LintError(f"{path} is not valid YAML ({type(exc).__name__}); {INIT_REMEDY}") from exc
+    if not isinstance(config, dict):
+        raise LintError(f"{path}: expected a mapping at the top level; {INIT_REMEDY}")
+    paths = []
+    for key in ("openapi_spec", "arazzo_spec"):
+        value = config.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise LintError(f"{path}: {key} must be a non-empty string; {INIT_REMEDY}")
+        paths.append(Path(target) / value)
+    return tuple(paths)
+
+
+def _saved_report(run):
+    """(text, label) of the run's sealed vacuum report, or None when the run has none (a draft is never read)."""
+    sealed = runfiles.sealed_path(run, REPORT_KEY)
+    if not sealed.exists():
+        return None
+    return runfiles.read_text(run, REPORT_KEY), sealed.name
 
 
 def _run(argv):
     parser = _Parser(
         description=__doc__, epilog=_EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False
     )
-    parser.add_argument("--arazzo", required=True, type=Path, help="the Arazzo document to lint (YAML or JSON)")
-    parser.add_argument("--openapi", required=True, type=Path, help="the OpenAPI spec the document's steps target")
-    parser.add_argument("--report", type=Path, help="a saved `vacuum lint --format json` report; vacuum is not run")
-    parser.add_argument("--out", type=Path, help="also write every classified finding to this JSON file")
+    parser.add_argument(
+        "target", nargs="?", default=None, help="the project holding .local/openapi (default: this one)"
+    )
+    parser.add_argument("--run", required=True, help="run id of the arazzo skill's run, or latest")
+    parser.add_argument("--force", action="store_true", help="replace this run's findings file")
     args = parser.parse_args(argv)
 
-    arazzo = _load_document(args.arazzo, "--arazzo")
-    openapi = _load_document(args.openapi, "--openapi")
+    target = runfiles.cli_target(args.target)
+    run = runfiles.join_run(target, args.run, script=__file__)
+    final = runfiles.sealed_path(run, FINDINGS_KEY)
+    if final.exists() and not args.force:
+        raise LintError(
+            f"run {run.run_id}: {final.name} already exists; start a new run, or pass --force to replace it"
+        )
+    openapi_path, arazzo_path = _spec_paths(target)
+    arazzo = _load_document(arazzo_path, "arazzo_spec")
+    openapi = _load_document(openapi_path, "openapi_spec")
     if not isinstance(arazzo.get("workflows"), list):
-        raise LintError(f"--arazzo {args.arazzo}: not an Arazzo document (no workflows array)")
+        raise LintError(f"arazzo_spec {arazzo_path}: not an Arazzo document (no workflows array)")
     if not isinstance(openapi.get("paths"), dict):
-        raise LintError(f"--openapi {args.openapi}: not an OpenAPI document (no paths mapping)")
-    if args.out is not None:
-        if not args.out.parent.is_dir():
-            raise LintError(f"--out: directory {args.out.parent} does not exist")
-        for flag, path in (("--arazzo", args.arazzo), ("--openapi", args.openapi), ("--report", args.report)):
-            if path is not None and _same_file(args.out, path):
-                raise LintError(f"--out {args.out} is the {flag} input file; choose a different path")
-    if args.report is not None:
-        try:
-            text = args.report.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            raise LintError(f"cannot read --report {args.report}: {exc}") from exc
-        label = str(args.report)
-    if args.out is not None:
-        try:
-            args.out.unlink(missing_ok=True)  # a failed run must not leave a previous run's file looking current
-        except OSError as exc:
-            raise LintError(f"--out: cannot replace {args.out}: {exc}") from exc
-    if args.report is None:
-        text = run_vacuum(args.arazzo)
-        label = "vacuum output"
+        raise LintError(f"openapi_spec {openapi_path}: not an OpenAPI document (no paths mapping)")
+    saved = _saved_report(run)
+    if args.force:
+        final.unlink(missing_ok=True)  # a failed run must not leave a previous run's file looking current
+    if saved is None:
+        text, label = run_vacuum(arazzo_path), "vacuum output"
+    else:
+        text, label = saved
     findings = parse_report(text, label)
-    reason = skip_reason(arazzo, args.arazzo, args.openapi)
+    reason = skip_reason(arazzo, arazzo_path, openapi_path)
     if reason is None:
-        noise, other = classify(findings, arazzo, openapi, args.arazzo.name)
+        noise, other = classify(findings, arazzo, openapi, arazzo_path.name)
     else:
         noise, other = [], list(findings)
-    summary = summarize(noise, other, args.arazzo, args.openapi, reason)
-    if args.out is not None:
-        _write_detail(args.out, noise, other)
+    summary = summarize(noise, other, arazzo_path, openapi_path, reason)
+    summary["findings_file"] = str(runfiles.write_json(run, FINDINGS_KEY, _detail(noise, other), force=args.force))
     print(json.dumps(summary, indent=2))
     return 0 if summary["clean"] else 1
 
@@ -387,7 +414,7 @@ def main(argv=None):
         return _run(argv)
     except VacuumMissing as exc:
         code, message = 3, str(exc)
-    except LintError as exc:
+    except (LintError, runfiles.RunFilesError) as exc:
         code, message = 2, str(exc)
     except Exception as exc:  # exit 1 means "other findings", so no crash may reach it
         code, message = 2, f"unexpected {type(exc).__name__}: {(str(exc).splitlines() or [''])[0]}"

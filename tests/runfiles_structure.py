@@ -211,13 +211,8 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
         ("--keep", "value"),
         ("--dry-run", "value"),
     ],
-    "test-api-workflows/scripts/arazzo_lint.py": [
-        ("--arazzo", "generated"),
-        ("--openapi", "generated"),
-        ("--report", "generated"),
-        ("--out", "generated"),
-    ],
-    "test-api-workflows/scripts/find_specs.py": [("root", "target-cwd")],
+    "test-api-workflows/scripts/arazzo_lint.py": [("target", "target"), ("--run", "run"), ("--force", "value")],
+    "test-api-workflows/scripts/find_specs.py": [("root", "target")],
     "test-integration/scripts/chaos_plan.py": [
         ("target", "target"),
         ("--run", "run"),
@@ -254,5 +249,4 @@ PROSE: dict[str, dict[str, int]] = {
     "localization/skills/backfill/SKILL.md": {"current directory": 1},
     "session/skills/go/SKILL.md": {"--out": 1},
     "test-api-fuzzing/skills/report/SKILL.md": {"--out": 2},
-    "test-api-workflows/skills/arazzo/SKILL.md": {"--out": 1, "beside the": 1},
 }

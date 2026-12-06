@@ -14,7 +14,8 @@ Bootstraps `.local/openapi/config.yaml` (machine-local, gitignored):
 
     /test-api-workflows:init [path]
 
-`path` is the repo root to configure; default is the current repo.
+`path` is the repo root to configure; the default is the git top level
+containing the working directory.
 
 ## Procedure
 

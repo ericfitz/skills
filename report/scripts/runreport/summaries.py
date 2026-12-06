@@ -6,6 +6,8 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import runfiles
+
 from .model import Model, resolve_cite
 from .schema import validate
 
@@ -48,7 +50,7 @@ class Prose:
 def _read(path: Path) -> tuple[object | None, list[str]]:
     """Parse and schema-validate a summaries file: (data, errors). data is None when errors are non-empty."""
     try:
-        text = path.read_text(encoding="utf-8")
+        text = runfiles.read_regular_text(path)
     except (OSError, UnicodeDecodeError) as exc:
         return None, [f"$: cannot read summaries: {exc}"]
     try:

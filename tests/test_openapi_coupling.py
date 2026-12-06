@@ -66,6 +66,20 @@ class TestArazzoSkill(unittest.TestCase):
         self.assertIn("docs/journeys.md", arazzo)
         self.assertIn("docs/journeys.md", itest)
 
+    def test_the_journeys_document_has_one_path(self):
+        arazzo = ARAZZO.read_text(encoding="utf-8")
+        shortcut = (REPO / "test-api-workflows" / "skills" / "api-workflows" / "SKILL.md").read_text(encoding="utf-8")
+        for name, text in (("arazzo", arazzo), ("api-workflows", shortcut)):
+            with self.subTest(skill=name):
+                self.assertNotIn("[journeys-doc-path]", text)
+                self.assertIn("docs/journeys.md", text)
+        self.assertNotIn("journeys-doc-path", shortcut.split("---", 2)[1])
+
+    def test_arazzo_hands_the_report_its_own_run(self):
+        text = " ".join(ARAZZO.read_text(encoding="utf-8").split())
+        self.assertIn("handing it `[path] --run <run_id>`", text)
+        self.assertNotIn("--run latest", text)
+
     def test_arazzo_documents_gate_version_and_overwrite_protection(self):
         text = ARAZZO.read_text(encoding="utf-8")
         lower = text.lower()
@@ -115,10 +129,7 @@ class TestArazzoAuthLint(unittest.TestCase):
 
     def test_validation_runs_the_lint_script_and_requires_zero_other_findings(self):
         validation = _flat(_section(self.skill, "## Validation", "## Run report"))
-        command = (
-            "uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/arazzo_lint.py"
-            " --arazzo <arazzo_spec> --openapi <openapi_spec>"
-        )
+        command = "uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/arazzo_lint.py [path] --run <run_id>"
         self.assertIn(command, validation)
         self.assertIn("Fallback validators apply only on exit 3 (vacuum absent)", _flat(self.skill))
         self.assertTrue((REPO / "test-api-workflows" / "scripts" / "arazzo_lint.py").is_file())
@@ -135,15 +146,17 @@ class TestArazzoAuthLint(unittest.TestCase):
             "`notes[]`",
             "rule (`code`)",
             "Only the first `other.listed` findings appear (the cap is `MAX_LISTED`, 20)",
-            "or add `--out FILE` to get all of them",
+            "all of them are in the run's `arazzo.lint.json`",
+            "run the script again with `--force`",
             "Never strip an approved auth header to get a clean lint",
             "success needs zero findings",
             "Exit 2 is never success",
             "starts with `vacuum exited`",
             "Step 2 and step 3 do not apply to exit 2",
             "Only on exit 3 (no vacuum), validate with",
-            "write it in the run's scratch or output directory, never beside the Arazzo document",
-            "run `vacuum lint --format json` with that ruleset yourself and pass its JSON report with `--report`",
+            "`runfiles.py seal [path] --run <run_id> arazzo.vacuum.json`",
+            "run `vacuum lint --format json` with that ruleset yourself",
+            "does not run vacuum",
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, validation)

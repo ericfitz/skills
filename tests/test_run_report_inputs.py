@@ -548,3 +548,25 @@ def test_an_input_that_is_not_a_regular_file_is_refused_without_blocking(tmp_pat
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, previous)
+
+
+def test_a_summaries_draft_that_is_a_fifo_is_refused_without_blocking(tmp_path):
+    import os
+    import signal
+
+    from runreport.summaries import schema_errors
+
+    fifo = tmp_path / "summaries.json"
+    os.mkfifo(fifo)
+
+    def _timeout(*_):
+        raise TimeoutError("read blocked on a FIFO")
+
+    previous = signal.signal(signal.SIGALRM, _timeout)
+    signal.alarm(5)
+    try:
+        errors = schema_errors(fifo)
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+    assert errors and "not a regular file" in errors[0]
