@@ -229,7 +229,7 @@ Skipped: 2 replace directives
 
 Repeat per ecosystem (Node's format additionally distinguishes override updates and security fixes — keep those sub-tables when the data has them). If no exclusions were found from any source, note `No exclusion rules found.`
 
-**Note on transitive/override updates:** a transitive security fix in Security Fixes is applied like any other spec (`name==X.Y.Z`, `name@X.Y.Z`, `module@vX.Y.Z`); each adapter's `apply` moves a transitive package through the lockfile. Node override entries and other version pins are surfaced in the display and Phase 10 manual plan; they are not auto-applied.
+**Note on transitive/override updates:** a transitive security fix in Security Fixes is applied like any other spec (`name==X.Y.Z`, `name@X.Y.Z`, `module@vX.Y.Z`); each adapter's `apply` moves a transitive package through the lockfile, within the range its dependents declare. Node's `apply` checks the installed tree afterwards and returns a fix that did not land (typically one outside the dependents' range) in `notApplied` instead of `applied`; see Phase 7. Node override entries and other version pins are surfaced in the display and Phase 10 manual plan; they are not auto-applied.
 
 ### Phase 6: Changelog Research (Needs-Plan majors)
 
@@ -253,12 +253,14 @@ Apply the auto-apply buckets (security fixes first, then safe updates) per ecosy
 
 **Apply all at once, then validate:**
 ```bash
-bump.py ecosystem <eco> apply --project <dir> <spec> <spec> ...   # -> {"applied":[...], "filesModified":[...]}  (paths repo-relative)
+bump.py ecosystem <eco> apply --project <dir> <spec> <spec> ...   # -> {"applied":[...], "filesModified":[...]}  (paths repo-relative; Node adds "notApplied")
 bump.py ecosystem <eco> validate --project <dir>                   # -> {"build":"pass"/"fail", "build_output":..., "test":..., "lint":...}
 ```
 `validate` returns per-step `pass`/`fail` plus truncated `_output` (Go/Node run build+test+lint; Python runs test+lint only — no build step). Python/uv runs only what the project declares: a step whose tool the project's `pyproject.toml` does not name (pytest, ruff) comes back `"skipped"` with `<step>_output` saying none is declared. `"skipped"` is neither a pass nor a failure: report it, never bisect on it. **Config override:** if `.bump-config.json` sets `ecosystems.<eco>.{build,test,lint}` commands, run those shell commands directly instead of `validate` (the CLI's `validate` uses only the adapter defaults).
 
 **If `apply` returns an `error` field:** nothing was durably applied (the tree may hold partial changes). Run `git checkout -- .` to reset, record every spec in the batch as problematic with the error tail, and fall through to the one-at-a-time re-apply below to isolate which spec (if any) can land — a spec whose solo `apply` also errors is recorded with its error and skipped. Never proceed to validate or commit on an `error` result. If the Go result carries `renamed` (`[{"required": old, "declared": new}]`), the failure is a module rename that `outdated` did not catch: record that package as Renamed (Needs Plan) with both paths instead of re-applying it alone.
+
+**If a Node result carries a non-empty `notApplied`** (`[{"spec", "installed", "reason"}]`): the command succeeded but the installed tree does not hold that spec's target (`below target`, `not installed`, or `installed versions unreadable`). The spec did not land: leave it out of the commit message and the "Successfully applied" count, and record it as Needs Plan with its installed versions and reason. A transitive security fix reported `below target` needs a manual override (`overrides` in `pnpm-workspace.yaml` or `package.json`) because its fixed version is outside what its dependents allow; put that in the Phase 10 plan. The specs in `applied` proceed as usual.
 
 **If neither build nor test is `fail`:** proceed to Phase 8 (Commit). (A lint-only failure does **not** trigger bisect — see below; a `skipped` step is not a failure.)
 

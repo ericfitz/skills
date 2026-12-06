@@ -82,6 +82,8 @@ def handle(verb, argv):
         # Return: {"applied": [spec, ...], "filesModified": [path, ...]}
         # On failure: {"applied": [], "filesModified": [], "error": "<failed command>: <output tail>"}
         # filesModified must list only files that actually changed (git-verified).
+        # Never echo argv as applied unverified: a spec whose target did not land goes in
+        # "notApplied": [{"spec", "installed", "reason"}] (Node does this from `ls --json`).
         ...
 
     if verb == "validate":

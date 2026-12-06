@@ -253,6 +253,101 @@ def satisfies(version: str, rng: str):
     return bounds[0] <= ver < bounds[1]
 
 
+_DEP_KEYS = ("dependencies", "devDependencies", "optionalDependencies")
+
+
+def installed_versions(json_text: str):
+    """name -> every version found in `pnpm ls -r --json` / `npm ls --all --json` output.
+
+    Both shapes nest packages under dependency maps keyed by name, each entry carrying its
+    `version`; pnpm wraps one such tree per importer in a list. None when the output is not
+    a JSON tree at all, which callers treat as 'cannot verify'.
+    """
+    try:
+        data = json.loads(json_text or "")
+    except ValueError:
+        return None
+    if not isinstance(data, (list, dict)):
+        return None
+    found = {}
+    stack = [data]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, list):
+            stack.extend(cur)
+            continue
+        if not isinstance(cur, dict):
+            continue
+        for key in _DEP_KEYS:
+            deps = cur.get(key)
+            if not isinstance(deps, dict):
+                continue
+            for name, child in deps.items():
+                if isinstance(child, dict):
+                    if isinstance(child.get("version"), str):
+                        found.setdefault(name, set()).add(child["version"])
+                    stack.append(child)
+    return found
+
+
+def _line(v: tuple) -> tuple:
+    """The caret-compatible release line a version belongs to: 7.x.x, 0.185.x or 0.0.3."""
+    major, minor, patch = v
+    return (major,) if major else (0, minor) if minor else (0, 0, patch)
+
+
+def reached(target: str, versions) -> bool:
+    """True when the target's release line is installed and no copy on it is below target.
+
+    Copies on other lines (cross-spawn 6.x beside 7.x) belong to other dependents and to
+    other advisory records, so they neither satisfy nor block this spec.
+    """
+    t = _version(target)
+    on_line = [v for v in map(_version, versions) if v and _line(v) == _line(t)]
+    return bool(on_line) and all(v >= t for v in on_line)
+
+
+def _verify(mgr: str, specs: list) -> tuple:
+    """Split specs into (applied, notApplied) by what the package manager now reports.
+
+    A spec without a semver version (a bare name) only asked for a within-range move and
+    has no target to check, so it stays applied.
+    """
+    targets = {}
+    for spec in specs:
+        name, version = split_spec(spec)
+        if _version(version):
+            targets[spec] = (name, version)
+    if not targets:
+        return list(specs), []
+    names = sorted({name for name, _ in targets.values()})
+    if mgr == "pnpm":
+        cmd = ["pnpm", "ls", "-r", "--json", "--depth", "99", *names]
+    else:
+        cmd = ["npm", "ls", "--all", "--json", *names]
+    # Exit status is not checked: npm ls exits non-zero on any extraneous or missing
+    # package while still printing the tree; unparseable output is the failure signal.
+    found = installed_versions(_run(cmd).stdout)
+    applied, not_applied = [], []
+    for spec in specs:
+        if spec not in targets:
+            applied.append(spec)
+            continue
+        name, version = targets[spec]
+        have = sorted((found or {}).get(name, ()))
+        if found is None:
+            reason = "installed versions unreadable"
+        elif not have:
+            reason = "not installed"
+        elif not reached(version, have):
+            reason = "below target"
+        else:
+            applied.append(spec)
+            continue
+        not_applied.append({"spec": spec, "installed": have, "reason": reason})
+    return applied, not_applied
+
+
 def _widen(rng: str, version: str) -> str:
     """Preserve the declared operator while moving it up: '^0.184.0' + '0.185.1' -> '^0.185.1'."""
     op = rng[0] if rng[:1] in ("^", "~") else ""
@@ -403,14 +498,29 @@ def handle(verb, argv):
                     return err
             else:
                 update_names.append(name)
-        if update_names:
-            err = _checked([mgr, "update", *update_names])
-            if err:
-                return err
+        # pnpm 10 leaves an undeclared (transitive) name where it is when the same `update`
+        # also names a declared one (#138), so pnpm gets one call per kind. npm moves both
+        # in one call.
+        if mgr == "pnpm":
+            groups = [[n for n in update_names if n in declared], [n for n in update_names if n not in declared]]
+        else:
+            groups = [update_names]
+        for names in groups:
+            if names:
+                err = _checked([mgr, "update", *names])
+                if err:
+                    return err
         err = _checked([mgr, "install"])
         if err:
             return err
-        return {"applied": list(argv), "filesModified": changed_files(sorted(modified), cwd=root)}
+        # The installed tree is the evidence: an exit status of 0 does not mean a spec moved,
+        # and a security fix reported as landed when it did not is the dangerous case.
+        applied, not_applied = _verify(mgr, list(argv))
+        return {
+            "applied": applied,
+            "notApplied": not_applied,
+            "filesModified": changed_files(sorted(modified), cwd=root),
+        }
     if verb == "validate":
         results = {}
         cmds = (

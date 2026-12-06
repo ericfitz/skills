@@ -1,0 +1,30 @@
+[
+  {
+    "name": "repro",
+    "version": "1.0.0",
+    "path": "/work/repro",
+    "private": false,
+    "dependencies": {
+      "ms": {
+        "from": "ms",
+        "version": "2.1.3",
+        "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz",
+        "path": "/work/repro/node_modules/.pnpm/ms@2.1.3/node_modules/ms"
+      },
+      "cross-env": {
+        "from": "cross-env",
+        "version": "10.1.0",
+        "resolved": "https://registry.npmjs.org/cross-env/-/cross-env-10.1.0.tgz",
+        "path": "/work/repro/node_modules/.pnpm/cross-env@10.1.0/node_modules/cross-env",
+        "dependencies": {
+          "cross-spawn": {
+            "from": "cross-spawn",
+            "version": "7.0.6",
+            "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz",
+            "path": "/work/repro/node_modules/.pnpm/cross-spawn@7.0.6/node_modules/cross-spawn"
+          }
+        }
+      }
+    }
+  }
+]

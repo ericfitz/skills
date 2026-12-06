@@ -1,0 +1,23 @@
+{
+  "version": "1.0.0",
+  "name": "repro",
+  "dependencies": {
+    "cross-env": {
+      "version": "10.1.0",
+      "resolved": "https://registry.npmjs.org/cross-env/-/cross-env-10.1.0.tgz",
+      "overridden": false,
+      "dependencies": {
+        "cross-spawn": {
+          "version": "7.1.2",
+          "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz",
+          "overridden": false
+        }
+      }
+    },
+    "ms": {
+      "version": "2.1.1",
+      "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.1.tgz",
+      "overridden": false
+    }
+  }
+}

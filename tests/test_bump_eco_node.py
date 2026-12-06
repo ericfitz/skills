@@ -17,6 +17,15 @@ def _write(path, obj):
     path.write_text(json.dumps(obj))
 
 
+def _ls_json(installed):
+    """`npm ls --json`-shaped output reporting each name at one installed version."""
+    return json.dumps({"name": "fixture", "dependencies": {n: {"version": v} for n, v in installed.items()}})
+
+
+# What the apply fixtures' package manager reports as installed after the commands ran.
+_REACHED = {"eslint": "10.8.0", "three": "0.185.1", "@types/three": "0.185.4", "undici": "7.29.0"}
+
+
 class TestNode(unittest.TestCase):
     def test_parse_pnpm_outdated(self):
         recs = {r.name: r for r in node.parse_outdated((FIX / "pnpm_outdated.json").read_text(), "pnpm")}
@@ -221,6 +230,8 @@ class TestApply(unittest.TestCase):
 
     def _record(self, args):
         self.calls.append(list(args))
+        if "ls" in args:
+            return mock.Mock(returncode=0, stdout=_ls_json(_REACHED), stderr="")
         return mock.Mock(returncode=0, stdout="", stderr="")
 
     def test_in_range_target_uses_update_only(self):
@@ -296,6 +307,8 @@ class TestApplyReportsFailure(unittest.TestCase):
         self.calls.append(args)
         if self.fail_on and self.fail_on in args:
             return mock.Mock(returncode=1, stdout="", stderr="ERESOLVE unable to resolve")
+        if "ls" in args:
+            return mock.Mock(returncode=0, stdout=_ls_json(_REACHED), stderr="")
         return mock.Mock(returncode=0, stdout="", stderr="")
 
     def test_update_failure_surfaces_error(self):
@@ -317,6 +330,142 @@ class TestApplyReportsFailure(unittest.TestCase):
         # eslint is declared in the root manifest, so its location joins the lockfile
         self.assertEqual(res["filesModified"], ["package-lock.json", "package.json"])
         self.assertNotIn("error", res)
+
+
+class TestInstalledVersions(unittest.TestCase):
+    """Reading `pnpm ls -r --json` / `npm ls --all --json` output, recorded from real runs (#138)."""
+
+    def test_pnpm10_after_a_mixed_update_still_holds_the_old_transitive(self):
+        found = node.installed_versions((FIX / "pnpm10_ls_transitive_stale.json").read_text())
+        self.assertEqual(found["cross-spawn"], {"7.0.6"})
+        self.assertEqual(found["ms"], {"2.1.3"})
+
+    def test_pnpm10_and_pnpm12_after_a_transitive_update(self):
+        for fixture in ("pnpm10_ls_transitive_moved.json", "pnpm12_ls_transitive_moved.json"):
+            with self.subTest(fixture=fixture):
+                found = node.installed_versions((FIX / fixture).read_text())
+                self.assertEqual(found["cross-spawn"], {"7.1.2"})
+                self.assertEqual(found["ms"], {"2.1.3"})
+
+    def test_npm_shape(self):
+        found = node.installed_versions((FIX / "npm_ls_transitive.json").read_text())
+        self.assertEqual(found["cross-spawn"], {"7.1.2"})
+        self.assertEqual(found["ms"], {"2.1.1"})
+
+    def test_dev_and_optional_dependencies_are_walked(self):
+        text = json.dumps(
+            [{"devDependencies": {"a": {"version": "1.0.0"}}, "optionalDependencies": {"b": {"version": "2.0.0"}}}]
+        )
+        self.assertEqual(node.installed_versions(text), {"a": {"1.0.0"}, "b": {"2.0.0"}})
+
+    def test_unreadable_output_is_none(self):
+        for text in ("", "not json", "42", '"x"'):
+            with self.subTest(text=text):
+                self.assertIsNone(node.installed_versions(text))
+
+
+class TestReached(unittest.TestCase):
+    def test_reached_when_every_copy_in_the_target_line_is_at_or_past_it(self):
+        self.assertTrue(node.reached("7.1.0", {"7.1.2"}))
+        self.assertTrue(node.reached("7.1.0", {"7.1.0"}))
+
+    def test_not_reached_when_a_copy_in_the_line_stays_below(self):
+        self.assertFalse(node.reached("7.1.0", {"7.0.6"}))
+        self.assertFalse(node.reached("7.1.0", {"7.1.2", "7.0.6"}))
+
+    def test_copies_on_other_major_lines_are_out_of_scope(self):
+        self.assertTrue(node.reached("7.1.0", {"6.0.5", "7.1.2"}))
+        self.assertFalse(node.reached("7.1.0", {"6.0.5"}))  # nothing on the target's line
+
+    def test_zero_major_lines_follow_caret_rules(self):
+        self.assertTrue(node.reached("0.185.1", {"0.184.0", "0.185.1"}))
+        self.assertFalse(node.reached("0.185.1", {"0.185.0"}))
+
+    def test_absent_package_is_not_reached(self):
+        self.assertFalse(node.reached("7.1.0", set()))
+
+
+class TestApplyTransitive(unittest.TestCase):
+    """A transitive spec must really move, and is never reported applied when it did not (#138)."""
+
+    def setUp(self):
+        self._tmp = TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        _write(self.root / "package.json", {"name": "app", "dependencies": {"ms": "^2.1.0", "cross-env": "10.1.0"}})
+        (self.root / "pnpm-lock.yaml").write_text("")
+        self.calls = []
+        self.ls_stdout = (FIX / "pnpm10_ls_transitive_moved.json").read_text()
+        self.enterContext(mock.patch("bumplib.ecosystems.node.proj.enter_root", return_value=self.root))
+        self.enterContext(mock.patch("bumplib.ecosystems.node._run", side_effect=self._record))
+        self.enterContext(
+            mock.patch("bumplib.ecosystems.node.changed_files", side_effect=lambda cands, cwd=None: list(cands))
+        )
+
+    def _record(self, args):
+        self.calls.append(list(args))
+        return mock.Mock(returncode=0, stdout=self.ls_stdout if "ls" in args else "", stderr="")
+
+    def test_pnpm_updates_transitive_names_in_their_own_call(self):
+        """pnpm 10 leaves a transitive name unmoved when one `update` also names a direct one."""
+        node.handle("apply", ["ms@2.1.3", "cross-spawn@7.1.0"])
+        self.assertIn(["pnpm", "update", "ms"], self.calls)
+        self.assertIn(["pnpm", "update", "cross-spawn"], self.calls)
+        self.assertNotIn(["pnpm", "update", "ms", "cross-spawn"], self.calls)
+        updates = [i for i, c in enumerate(self.calls) if c[:2] == ["pnpm", "update"]]
+        self.assertLess(max(updates), self.calls.index(["pnpm", "install"]))
+
+    def test_npm_keeps_one_update_call(self):
+        (self.root / "pnpm-lock.yaml").unlink()
+        (self.root / "package-lock.json").write_text("{}")
+        self.ls_stdout = (FIX / "npm_ls_transitive.json").read_text()
+        node.handle("apply", ["ms@2.1.1", "cross-spawn@7.1.0"])
+        self.assertIn(["npm", "update", "ms", "cross-spawn"], self.calls)
+
+    def test_readback_commands(self):
+        node.handle("apply", ["ms@2.1.3", "cross-spawn@7.1.0"])
+        self.assertEqual(self.calls[-1], ["pnpm", "ls", "-r", "--json", "--depth", "99", "cross-spawn", "ms"])
+        (self.root / "pnpm-lock.yaml").unlink()
+        (self.root / "package-lock.json").write_text("{}")
+        node.handle("apply", ["ms@2.1.3", "cross-spawn@7.1.0"])
+        self.assertEqual(self.calls[-1], ["npm", "ls", "--all", "--json", "cross-spawn", "ms"])
+
+    def test_moved_transitive_is_applied(self):
+        for fixture in ("pnpm10_ls_transitive_moved.json", "pnpm12_ls_transitive_moved.json"):
+            with self.subTest(fixture=fixture):
+                self.ls_stdout = (FIX / fixture).read_text()
+                res = node.handle("apply", ["ms@2.1.3", "cross-spawn@7.1.0"])
+                self.assertEqual(res["applied"], ["ms@2.1.3", "cross-spawn@7.1.0"])
+                self.assertEqual(res["notApplied"], [])
+
+    def test_unmoved_transitive_is_not_applied(self):
+        """The tmi-ux case: the lockfile kept cross-spawn 7.0.6, so the fix did not land."""
+        self.ls_stdout = (FIX / "pnpm10_ls_transitive_stale.json").read_text()
+        res = node.handle("apply", ["ms@2.1.3", "cross-spawn@7.1.0"])
+        self.assertEqual(res["applied"], ["ms@2.1.3"])
+        self.assertEqual(
+            res["notApplied"], [{"spec": "cross-spawn@7.1.0", "installed": ["7.0.6"], "reason": "below target"}]
+        )
+        self.assertNotIn("error", res)
+
+    def test_absent_package_is_not_applied(self):
+        res = node.handle("apply", ["left-pad@1.3.0"])
+        self.assertEqual(res["applied"], [])
+        self.assertEqual(res["notApplied"], [{"spec": "left-pad@1.3.0", "installed": [], "reason": "not installed"}])
+
+    def test_unreadable_listing_applies_nothing_versioned(self):
+        self.ls_stdout = "ERR_PNPM_SOMETHING"
+        res = node.handle("apply", ["cross-spawn@7.1.0", "ms"])
+        self.assertEqual(res["applied"], ["ms"])
+        self.assertEqual(
+            res["notApplied"],
+            [{"spec": "cross-spawn@7.1.0", "installed": [], "reason": "installed versions unreadable"}],
+        )
+
+    def test_bare_names_skip_the_readback(self):
+        res = node.handle("apply", ["ms", "cross-spawn"])
+        self.assertEqual(res["applied"], ["ms", "cross-spawn"])
+        self.assertFalse(any("ls" in c for c in self.calls))
 
 
 class TestPnpmMetadataCache(unittest.TestCase):
@@ -458,7 +607,10 @@ class TestNodeProjects(unittest.TestCase):
         (self.root / "package-lock.json").write_text("{}")
         with (
             mock.patch(
-                "bumplib.ecosystems.node._run", return_value=mock.Mock(returncode=0, stdout="", stderr="")
+                "bumplib.ecosystems.node._run",
+                side_effect=lambda args: mock.Mock(
+                    returncode=0, stdout=_ls_json(_REACHED) if "ls" in args else "", stderr=""
+                ),
             ) as run,
             mock.patch("bumplib.ecosystems.node.changed_files", return_value=[]),
         ):
