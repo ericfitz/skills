@@ -15,7 +15,7 @@ the repository's own files; nothing is built, started, or queried at runtime.
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/platform.schema.json`
 Envelope: `${CLAUDE_PLUGIN_ROOT}/references/contracts/discovery.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/platform.example.json`
-Validate the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py discovery <file.json>` (exit 0 = valid) before replying.
+Validate the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py discovery --run <run_id> platform.json` (exit 0 = sealed) before replying.
 Categories: `${CLAUDE_PLUGIN_ROOT}/references/categories.md`
 Sequence: `${CLAUDE_PLUGIN_ROOT}/references/running-discovery.md`
 
@@ -23,9 +23,10 @@ Sequence: `${CLAUDE_PLUGIN_ROOT}/references/running-discovery.md`
 
     /discover:platform [path] [--ref <branch>] [--run <id>]
 
-Standalone invocation: if you were not handed a `discover:topology` contract,
-invoke `discover:topology` first, handing it `--run <run_id>` (the run below) and the target, and use its output as `seeded_by`. Never run
-the inventory script by path.
+Standalone invocation: if you were not handed a `discover:topology` contract, invoke
+`discover:topology` first, handing it `--run <run_id>` (the run below) and the target, read
+its contract from the path `runfiles.py path [path] --run <run_id> topology.json` prints,
+and use its output as `seeded_by`. Never run the inventory script by path.
 
 Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
 and `scan_root` it prints; otherwise run
@@ -44,8 +45,9 @@ else this run writes, so two sessions on two branches never overwrite each
 other. Use `python3` in place of `uv run --script` if `uv` is unavailable. If
 the run already holds a scan (`runfiles.py path [path] --run <run_id> depscan.json`
 prints its path), read that scan rather than scanning again.
-Put any scratch file (scripts, drafts, intermediates) in `<run_dir>/work/platform/`, never
-in `<run_dir>` itself, which is for envelopes and shared inputs; other skills run
+Put any scratch file (scripts, drafts, intermediates) in the directory that
+`runfiles.py scratch [path] --run <run_id> --skill discover:platform` prints, never in
+`<run_dir>` itself, which is for envelopes and shared inputs; other skills run
 concurrently and would overwrite it.
 
 Read evidence files from the scan's `scan_root`, not from `<path>`: with
@@ -64,16 +66,20 @@ absolute or leaves the repo. In a repo under analysis such a link is treated
 as hostile: it would pull whatever it points at, a key file or `/etc`, into
 the evidence.
 
-Shared ids: when `<run_dir>/ids.json` exists, read it before writing any id and
-use the ids it lists for the components and services the topology names (rule:
-`categories.md`, "Ids"). Without it, build ids by the slug rule.
+Shared ids: when `runfiles.py path [path] --run <run_id> ids.json` prints a path, read that
+file before writing any id and use the ids it lists for the components and services the
+topology names (rule: `categories.md`, "Ids"). Without it, build ids by the slug rule.
 
 ## Output location
 
-Save the envelope as `<run_dir>/platform.json`, in the run dir, and reply with the run id, that path and the summary, never the
-envelope text. This skill always has a run dir. An envelope whose `status` is
-`"failed"` is saved the same way. A second run replaces the file. Never write into
-the target repo.
+Claim the draft with `runfiles.py draft [path] --run <run_id> platform.json`, which prints
+its path, and write the envelope there with `run_id` set to the run's id. Then run
+`validate.py discovery --run <run_id> platform.json`: it seals a valid draft as
+`platform.<run_id>.json` in the run dir and prints that path, and leaves an invalid one a
+draft. Reply with the run id, the sealed path and the summary, never the envelope text.
+This skill always has a run dir. An envelope whose `status` is `"failed"` is drafted and
+sealed the same way. A run holds one `platform.json`; a second run needs a new run. Never
+write into the target repo.
 
 ## Procedure
 
@@ -122,10 +128,11 @@ the target repo.
    Test: does the fact describe where the code is built and tested, not where
    it runs? A Dockerfile `FROM` of the shipped image, compose, k8s, IaC, and
    manifest floors describe the runtime and stay `run`.
-10. Save the envelope as Output location says and validate the saved file
-    (`validate.py discovery <run_dir>/platform.json`, exit 0 = valid); fix what it names and
-    save again until it passes. Then reply with the run id, the path and a short prose summary: figure count by `kind`,
-    which components carry no declared limit at all, and the category's `status`.
+10. Draft, validate and seal the envelope as Output location says (`validate.py discovery
+    --run <run_id> platform.json`, exit 0 = sealed); fix what it names in the draft and run
+    it again until it passes. Then reply with the run id, the sealed path and a short prose
+    summary: figure count by `kind`, which components carry no declared limit at all, and
+    the category's `status`.
 
 ## Rules
 

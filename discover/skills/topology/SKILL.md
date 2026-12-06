@@ -29,14 +29,19 @@ and use the same. `<run_dir>` below is that `directory`. Read `scan_root`: `path
 working-tree run, the snapshot of the branch for a `--ref` run.
 
 Standalone invocation: if you were not handed a `stack` contract, invoke
-`discover:stack` first, handing it `--run <run_id>` and the target, and use its output. Do not run the inventory script directly.
+`discover:stack` first, handing it `--run <run_id>` and the target, and read its contract
+from the path `runfiles.py path [path] --run <run_id> stack.json` prints. Do not run the
+inventory script directly.
 
 ## Output location
 
-Emit the contract as your reply, with the run id, and save it as `<run_dir>/topology.json`.
-Never write it into the target repo. A second run replaces the file.
-`discover:stack`, invoked with `--run <run_id>` and the target, saves its contract as `<run_dir>/stack.json`
-in the same run.
+Emit the contract as your reply, with the run id and the sealed path. Claim the draft with
+`runfiles.py draft [path] --run <run_id> topology.json`, which prints its path; write the
+contract there with `run_id` set to the run's id, then seal it with
+`runfiles.py seal [path] --run <run_id> topology.json`, which prints the sealed path.
+Never write it into the target repo. A run holds one `topology.json`; a second run needs
+a new run. `discover:stack`, invoked with `--run <run_id>` and the target, saves its
+contract as `stack.json` in the same run.
 
 ## Procedure
 

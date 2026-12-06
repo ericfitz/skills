@@ -17,7 +17,7 @@ socket, or boots a container; every entry comes from reading files.
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/service.schema.json`
 Envelope: `${CLAUDE_PLUGIN_ROOT}/references/contracts/discovery.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/service.example.json`
-Validate the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py discovery <file.json>` (exit 0 = valid) before replying.
+Validate the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py discovery --run <run_id> service.json` (exit 0 = sealed) before replying.
 Categories: `${CLAUDE_PLUGIN_ROOT}/references/categories.md`
 Resilience signatures: `${CLAUDE_PLUGIN_ROOT}/references/resilience-signatures.md`
 
@@ -25,10 +25,11 @@ Resilience signatures: `${CLAUDE_PLUGIN_ROOT}/references/resilience-signatures.m
 
     /discover:service [path] [--ref <branch>] [--run <id>]
 
-Standalone invocation: if you were not handed a `discover:topology` contract,
-invoke `discover:topology` first, handing it `--run <run_id>` (the run below) and the target, and use its output as `seeded_by`: the object
-`{"contract": "discover:topology", "contract_version": "<its version>"}`, or
-`null` if you bootstrapped your own seed.
+Standalone invocation: if you were not handed a `discover:topology` contract, invoke
+`discover:topology` first, handing it `--run <run_id>` (the run below) and the target, read
+its contract from the path `runfiles.py path [path] --run <run_id> topology.json` prints,
+and use its output as `seeded_by`: the object `{"contract": "discover:topology",
+"contract_version": "<its version>"}`, or `null` if you bootstrapped your own seed.
 
 Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
 and `scan_root` it prints; otherwise run
@@ -47,8 +48,9 @@ else this run writes, so two sessions on two branches never overwrite each
 other. Use `python3` in place of `uv run --script` if `uv` is unavailable. If
 the run already holds a scan (`runfiles.py path [path] --run <run_id> depscan.json`
 prints its path), read that scan rather than scanning again.
-Put any scratch file (scripts, drafts, intermediates) in `<run_dir>/work/service/`, never
-in `<run_dir>` itself, which is for envelopes and shared inputs; other skills run
+Put any scratch file (scripts, drafts, intermediates) in the directory that
+`runfiles.py scratch [path] --run <run_id> --skill discover:service` prints, never in
+`<run_dir>` itself, which is for envelopes and shared inputs; other skills run
 concurrently and would overwrite it.
 
 Read evidence files from the scan's `scan_root`, not from `<path>`: with
@@ -67,16 +69,20 @@ absolute or leaves the repo. In a repo under analysis such a link is treated
 as hostile: it would pull whatever it points at, a key file or `/etc`, into
 the evidence.
 
-Shared ids: when `<run_dir>/ids.json` exists, read it before writing any id and
-use the ids it lists for the components and services the topology names (rule:
-`categories.md`, "Ids"). Without it, build ids by the slug rule.
+Shared ids: when `runfiles.py path [path] --run <run_id> ids.json` prints a path, read that
+file before writing any id and use the ids it lists for the components and services the
+topology names (rule: `categories.md`, "Ids"). Without it, build ids by the slug rule.
 
 ## Output location
 
-Save the envelope as `<run_dir>/service.json`, in the run dir, and reply with the run id, that path and the summary, never the
-envelope text. This skill always has a run dir. An envelope whose `status` is
-`"failed"` is saved the same way. A second run replaces the file. Never write into
-the target repo.
+Claim the draft with `runfiles.py draft [path] --run <run_id> service.json`, which prints
+its path, and write the envelope there with `run_id` set to the run's id. Then run
+`validate.py discovery --run <run_id> service.json`: it seals a valid draft as
+`service.<run_id>.json` in the run dir and prints that path, and leaves an invalid one a
+draft. Reply with the run id, the sealed path and the summary, never the envelope text.
+This skill always has a run dir. An envelope whose `status` is `"failed"` is drafted and
+sealed the same way. A run holds one `service.json`; a second run needs a new run. Never
+write into the target repo.
 
 ## Procedure
 
@@ -149,9 +155,10 @@ the target repo.
 11. If the index's `coverage.skipped` is non-empty, record one assumption per
     skipped language naming it and what went unscanned.
 12. Set `lifecycle` to `run` on every dependency — these are needed while the service runs.
-13. Save the envelope as Output location says and validate the saved file
-    (`validate.py discovery <run_dir>/service.json`, exit 0 = valid); fix what it names and
-    save again until it passes. Then reply with the run id, the path and a short prose summary: service count by `details.kind`, and the category's `status`.
+13. Draft, validate and seal the envelope as Output location says (`validate.py discovery
+    --run <run_id> service.json`, exit 0 = sealed); fix what it names in the draft and run
+    it again until it passes. Then reply with the run id, the sealed path and a short prose
+    summary: service count by `details.kind`, and the category's `status`.
 
 ## Rules
 

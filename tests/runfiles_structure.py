@@ -148,9 +148,9 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
         ("--open", "value"),
     ],
     "discover/scripts/health.py": [("document", "generated"), ("--indent", "value")],
-    "discover/scripts/idmap.py": [("topology", "generated"), ("--write", "value")],
-    "discover/scripts/pkglifecycle.py": [("path", "target"), ("--syft-json", "generated"), ("--indent", "value")],
-    "discover/scripts/profile_inventory.py": [("path", "target-cwd"), ("--json", "value"), ("--indent", "value")],
+    "discover/scripts/idmap.py": [("--run", "run"), ("--force", "value")],
+    "discover/scripts/pkglifecycle.py": [("--run", "run"), ("--indent", "value")],
+    "discover/scripts/profile_inventory.py": [("path", "target"), ("--json", "value"), ("--indent", "value")],
     "discover/scripts/resilience_check.py": [
         ("contract", "generated"),
         ("synthesis", "generated"),
@@ -175,6 +175,7 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
     "discover/scripts/validate.py": [
         ("contract", "value"),
         ("file", "generated"),
+        ("--run", "run"),
         ("--personas", "generated"),
         ("--journeys", "generated"),
     ],
@@ -280,7 +281,6 @@ CODE: dict[str, int] = {
     "discover/scripts/docs_fanout.py": 2,
     "discover/scripts/exposure.py": 2,
     "discover/scripts/exposurelib/jsonio.py": 2,
-    "discover/scripts/idmap.py": 2,
     "discover/scripts/reportlib/output.py": 2,
     "environment/scripts/env_check.py": 1,
     "issues/scripts/refresh_gh_projects.py": 3,

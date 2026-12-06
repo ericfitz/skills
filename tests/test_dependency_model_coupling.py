@@ -363,7 +363,8 @@ class TestSharedIdList(unittest.TestCase):
     def test_synthesize_runs_idmap(self):
         text = body(skill_path("synthesize"))
         self.assertIn("idmap.py", text)
-        self.assertIn("--write", text[text.index("idmap.py") :])
+        self.assertIn("--run <run_id>", text[text.index("idmap.py") :])
+        self.assertNotIn("--write", text)
 
     def test_running_discovery_order(self):
         text = (PLUGIN / "references" / "running-discovery.md").read_text(encoding="utf-8")
@@ -474,10 +475,10 @@ class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
         text = collapse_ws(body(skill_path("synthesize")))
         for needle in (
             "(exit 0 = valid) before replying.",
-            "it saves `<run_dir>/topology.json` and invokes `discover:stack` with the same `--run <run_id>`,"
-            " which saves `<run_dir>/stack.json`",
+            "it seals `topology.json` in the run and invokes `discover:stack` with the same `--run <run_id>`,"
+            " which seals `stack.json`",
             "each with `--run <run_id>` and the target",
-            "Each saves its envelope as `<run_dir>/<category>.json` and replies with the run id, that path and a summary",
+            "Each seals its envelope as `<category>.json` in the run and replies with the run id, the sealed path and a summary",
             "never rewrite an envelope from a reply",
             "still saves its file",
             "name the missing file and invoke that skill again",
@@ -557,14 +558,15 @@ class TestDiscoverySkillsSaveTheirOwnEnvelope(unittest.TestCase):
                 self.assertLess(text.index("## Usage"), text.index("## Output location"))
                 self.assertLess(text.index("## Output location"), text.index("## Procedure"))
                 for needle in (
-                    f"Save the envelope as `<run_dir>/{category}.json`",
-                    "reply with the run id, that path and the summary, never the envelope text",
+                    f"Claim the draft with `runfiles.py draft [path] --run <run_id> {category}.json`",
+                    f"`validate.py discovery --run <run_id> {category}.json`: it seals a valid draft as",
+                    "Reply with the run id, the sealed path and the summary, never the envelope text",
                     "This skill always has a run dir",
-                    'An envelope whose `status` is `"failed"` is saved the same way',
+                    'An envelope whose `status` is `"failed"` is drafted and sealed the same way',
                     "Never write into the target repo",
-                    f"validate the saved file (`validate.py discovery <run_dir>/{category}.json`",
-                    "Then reply with the run id, the path and a short prose summary",
-                    "(exit 0 = valid) before replying.",
+                    f"(`validate.py discovery --run <run_id> {category}.json`, exit 0 = sealed)",
+                    "Then reply with the run id, the sealed path and a short prose summary",
+                    "(exit 0 = sealed) before replying.",
                     "Handed `--run <id>`, run `runfiles.py join [path] --run <id>`",
                     "otherwise run `runfiles.py open [path] [--ref <branch>]",
                 ):
@@ -584,7 +586,7 @@ class TestDiscoverySkillsSaveTheirOwnEnvelope(unittest.TestCase):
     def test_topology_hands_the_run_on_to_stack(self):
         text = collapse_ws(body(skill_path("topology")))
         self.assertIn("`discover:stack`, invoked with `--run <run_id>` and the target, saves its contract", text)
-        self.assertIn("`<run_dir>/stack.json`", text)
+        self.assertIn("saves its contract as `stack.json` in the same run", text)
 
 
 class TestFinalReviewWording(unittest.TestCase):

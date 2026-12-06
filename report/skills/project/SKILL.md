@@ -36,7 +36,8 @@ applied. A schema handed for an Arazzo file or an unrecognized input is not
 applied, and the report lists it under "Source notes". An unreadable schema is
 exit 2.
 
-Kinds are recognized by file name:
+Kinds are recognized by file name, without the run id a sealed file carries
+(`stack.<run_id>.json` is `stack.json`):
 
 | File name | Kind |
 |---|---|

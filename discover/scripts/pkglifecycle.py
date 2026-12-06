@@ -13,12 +13,15 @@ So classify declared roots from the manifest, then propagate to transitives
 over syft's dependency-of edges.
 
 Usage:
-    uv run --script pkglifecycle.py <repo> --syft-json <file>
-    python3 pkglifecycle.py <repo> --syft-json <file>   # fallback; no deps
+    uv run --script pkglifecycle.py --run RUN_ID [--indent N]
+    python3 pkglifecycle.py --run RUN_ID [--indent N]   # fallback; no deps
+
+Reads the run's sealed syft.json and classifies the manifests under the run's scan root (the working tree, or the
+snapshot of a --ref run, which depscan.py extracts). Prints the result to stdout; nothing is written.
 
 Exit codes:
     0  emitted
-    2  repo path or syft JSON unusable
+    2  the run, its syft.json or its scan root is unusable
 """
 
 import json
@@ -30,6 +33,7 @@ from pathlib import Path
 
 from repowalk import walk_repo
 
+import runfiles
 from jsonargs import JsonErrorParser
 
 BUILD, RUN = "build", "run"
@@ -214,27 +218,30 @@ def propagate(roots, artifacts, relationships):
     return out
 
 
+def _fail(message):
+    json.dump({"error": message}, sys.stderr)
+    sys.stderr.write("\n")
+    return 2
+
+
 def main(argv=None):
     parser = JsonErrorParser(
         prog="pkglifecycle.py", description="Derive build-vs-run lifecycle for syft-catalogued packages."
     )
-    parser.add_argument("path", help="repo root")
-    parser.add_argument("--syft-json", required=True, help="syft-json output file")
+    parser.add_argument("--run", required=True, help="run id from `runfiles.py open`")
     parser.add_argument("--indent", type=int, default=2)
     args = parser.parse_args(argv)
 
-    root = Path(args.path)
-    if not root.is_dir():
-        json.dump({"error": f"not a directory: {args.path}"}, sys.stderr)
-        sys.stderr.write("\n")
-        return 2
     try:
-        syft = json.loads(Path(args.syft_json).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        json.dump({"error": f"cannot read syft json: {exc}"}, sys.stderr)
-        sys.stderr.write("\n")
-        return 2
-
+        run = runfiles.load_run(args.run, script=__file__)
+        syft = runfiles.read_json(run, "syft.json")
+    except runfiles.RunFilesError as exc:
+        return _fail(str(exc))
+    root = run.scan_root
+    if not root.is_dir():
+        return _fail(
+            f"run {run.run_id}: scan root {root} does not exist; run depscan.py --run {run.run_id} to extract it"
+        )
     lifecycle = propagate(classify_roots(root), syft.get("artifacts") or [], syft.get("artifactRelationships") or [])
     indent = args.indent if args.indent > 0 else None
     print(

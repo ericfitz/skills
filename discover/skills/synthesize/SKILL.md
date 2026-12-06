@@ -37,17 +37,18 @@ Standalone invocation: if you were not handed the six discovery envelopes, run
 `depscan.py --run <run_id>` once first (unless `runfiles.py path [path] --run <run_id> depscan.json`
 already prints a scan; the tree to read is `scan_root`), then invoke `discover:topology`
 (which invokes `discover:stack`) with `--run <run_id>` and `scan_root` as the target — with
-`--ref` that is the snapshot, not the live tree: it saves `<run_dir>/topology.json` and
-invokes `discover:stack` with the same `--run <run_id>`, which saves `<run_dir>/stack.json`.
-Never write either file yourself. Then write the shared id list the six skills read:
+`--ref` that is the snapshot, not the live tree: it seals `topology.json` in the run and
+invokes `discover:stack` with the same `--run <run_id>`, which seals `stack.json`.
+Never write either file yourself. Then write the shared id list the six skills read
+(`ids.json` in the run; it prints the path):
 
-    uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/idmap.py <run_dir>/topology.json --write
+    uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/idmap.py --run <run_id>
 
 Then invoke the six discovery skills **by name** — `/discover:service`,
 `/discover:package`, `/discover:config`,
 `/discover:security`, `/discover:platform`,
-`/discover:network` — each with `--run <run_id>` and the target, in any order. Each saves its
-envelope as `<run_dir>/<category>.json` and replies with the run id, that path and a
+`/discover:network` — each with `--run <run_id>` and the target, in any order. Each seals its
+envelope as `<category>.json` in the run and replies with the run id, the sealed path and a
 summary: use the saved file as it is, and never rewrite an envelope from a
 reply. Never run the inventory script by path, and never reach into a discovery
 skill's internals.
@@ -63,8 +64,8 @@ as Usage says. Never write into the target repo. A second run replaces the file.
 
 1. Gather the six envelopes. For each discovery skill whose output you were
    not already handed, invoke it by name with `--run <run_id>` and the
-   target; it saves `<run_dir>/<category>.json` and replies with the run id and the
-   path. A skill that reports `status: "failed"` for its category
+   target; it seals `<category>.json` in the run and replies with the run id and the
+   sealed path. A skill that reports `status: "failed"` for its category
    still saves its file: use it as saved, do not skip it or retry the scan. If a
    skill has replied and its file is absent, name the missing file and invoke
    that skill again: never write an envelope from a reply. A joined run
@@ -72,10 +73,13 @@ as Usage says. Never write into the target repo. A second run replaces the file.
    the path each skill reports in this run, and treat a
    skill whose reply names no path, or a path that is absent, as missing.
 
-2. Run `depgraph.py` over the saved envelope files, passing the topology
-   contract so the system's own components become graph nodes:
+2. Run `depgraph.py` over the sealed envelope files, passing the topology
+   contract so the system's own components become graph nodes. The topology path is the
+   one `runfiles.py path [path] --run <run_id> topology.json` prints, and each envelope's
+   is the one the same command prints for `service.json`, `package.json`, `config.json`,
+   `security.json`, `platform.json` or `network.json`; never compose one:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depgraph.py ENVELOPE.json [ENVELOPE.json ...] --topology <run_dir>/topology.json
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depgraph.py ENVELOPE.json [ENVELOPE.json ...] --topology TOPOLOGY.json
 
    This returns `{"inventory": {...}, "components": [...], "graph": {...},
    "mermaid": {...}, "unresolved": [...]}`: the
@@ -117,7 +121,9 @@ as Usage says. Never write into the target repo. A second run replaces the file.
    An entry with kind `used_by` is fixed by rewriting
    `details.used_by[].component_id` in the saved service envelope, under the
    same rules as the other rewrites.
-   Re-run depgraph.py over the rewritten envelopes and take its output. An
+   Re-validate each rewritten envelope in place
+   (`validate.py discovery --run <run_id> <category>.json`), re-run depgraph.py over
+   the rewritten envelopes and take its output. An
    `unresolved` list that is still non-empty is fine once every remaining
    entry has its assumption; `unresolved` itself is not carried into the
    contract.

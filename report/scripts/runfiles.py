@@ -579,7 +579,7 @@ def sealed_path(run: Run, key: str) -> Path:
     return _directory_for(run, row) / _sealed_name(key, run.run_id)
 
 
-def _draft_path(run: Run, key: str) -> Path:
+def draft_path(run: Run, key: str) -> Path:
     row = _lookup(key)
     return _directory_for(run, row) / _draft_name(key, run.run_id)
 
@@ -592,7 +592,7 @@ def claim_draft(run: Run, key: str) -> Path:
     """Create the draft of ``key`` exclusively and return its path; a second claim in this run is refused."""
     row = _lookup(key)
     final = sealed_path(run, key)
-    draft = _draft_path(run, key)
+    draft = draft_path(run, key)
     if final.exists():
         raise RunFilesError(f"run {run.run_id}: {final.name} is already sealed; start a new run")
     _mkdirs(draft.parent)
@@ -606,7 +606,7 @@ def claim_draft(run: Run, key: str) -> Path:
     return draft
 
 
-def _check_document(run: Run, row: Row, path: Path, text: str) -> None:
+def check_document(run: Run, row: Row, path: Path, text: str) -> None:
     try:
         document = json.loads(text)
     except ValueError as exc:
@@ -634,11 +634,11 @@ def seal(run: Run, key: str, *, validated_by: str | None = None) -> Path:
         raise RunFilesError(
             f"{key} is sealed by {row.sealed_by}, not by seal; run {row.sealed_by} with --run {run.run_id}"
         )
-    draft, final = _draft_path(run, key), sealed_path(run, key)
+    draft, final = draft_path(run, key), sealed_path(run, key)
     if not draft.is_file():
         raise RunFilesError(f"run {run.run_id}: there is no draft {draft.name} to seal; claim it first with draft")
     if _is_json(row):
-        _check_document(run, row, draft, draft.read_text(encoding="utf-8"))
+        check_document(run, row, draft, draft.read_text(encoding="utf-8"))
     if row.kind == "rendering":
         os.replace(draft, final)
         return final
@@ -671,7 +671,7 @@ def read_json(run: Run, key: str) -> dict:
     row, path, text = _read_sealed(run, key)
     if not _is_json(row):
         raise RunFilesError(f"{key} is not a JSON file; use read_text")
-    _check_document(run, row, path, text)
+    check_document(run, row, path, text)
     return json.loads(text)
 
 
@@ -816,7 +816,7 @@ def join_run(
         if any(not sealed_path(candidate, key).exists() for key in need):
             continue
         holds_own = own is not None and own.kind != "rendering"
-        if holds_own and (sealed_path(candidate, own.key).exists() or _draft_path(candidate, own.key).exists()):
+        if holds_own and (sealed_path(candidate, own.key).exists() or draft_path(candidate, own.key).exists()):
             continue
         _record_plugin(candidate, script)
         return candidate
@@ -1092,41 +1092,27 @@ def _emit_run(run: Run) -> None:
 def _run_verb(args: argparse.Namespace) -> int:
     script = __file__
     if args.verb == "open":
-        _check_skill(args.skill)
         _emit_run(open_run(args.target, skill=args.skill, ref=args.ref, script=script))
         return 0
-    # Validate the id and the key before anything touches the filesystem; only join takes ``latest``.
     if args.verb == "join":
-        if args.run != "latest":
-            _check_run_id(args.run)
         _emit_run(join_run(args.target, args.run, ref=args.ref, need=args.need, lacks=args.lacks, script=script))
         return 0
-    _check_run_id(args.run)
-    if args.verb == "scratch":
-        _check_skill(args.skill)
-        target_arg, key = args.target, None
-    else:
-        if not 1 <= len(args.args) <= 2:
-            raise RunFilesError("expected [target] key after the verb")
-        key = args.args[-1]
-        _lookup(key)
-        target_arg = args.args[0] if len(args.args) == 2 else None
-    given = resolve_target(target_arg, Path.cwd())
+    given = resolve_target(args.target_arg, Path.cwd())
     run = load_run(args.run, script=script)
     if given != run.target:
         raise RunFilesError(f"run {run.run_id} belongs to target {run.target}, not {given}; start a new run for it")
     if args.verb == "scratch":
         print(scratch(run, args.skill.split(":", 1)[1]))
     elif args.verb == "draft":
-        print(claim_draft(run, key))
+        print(claim_draft(run, args.key))
     elif args.verb == "seal":
-        print(seal(run, key))
+        print(seal(run, args.key))
     elif args.verb == "publish":
-        published = publish(run, key)
+        published = publish(run, args.key)
         if published is not None:
             print(published)
     else:
-        path = sealed_path(run, key)
+        path = sealed_path(run, args.key)
         if not path.is_file():
             raise RunFilesError(
                 f"run {run.run_id}: {path.name} is not sealed in this run; produce it or start a new run"
@@ -1149,18 +1135,45 @@ def _precheck_run(argv: list[str]) -> None:
             _check_run_id(value)
 
 
+def parse_argv(argv: list[str]) -> argparse.Namespace:
+    """Parse and vet a command line exactly as ``main`` does, touching no filesystem; raises RunFilesError.
+
+    The result carries ``target_arg`` and ``key`` for the verbs that take them (None otherwise).
+    """
+    _precheck_run(argv)
+    args, extra = _build_parser().parse_known_args(argv)
+    args.target_arg = args.key = None
+    if args.verb in ("path", "draft", "seal", "publish"):
+        # Positionals around --run: argparse cannot split "target --run id key", so take them by hand.
+        args.args = [*args.args, *extra]
+        extra = [word for word in args.args if word.startswith("-")]
+    if extra:
+        raise RunFilesError(f"unrecognized arguments: {' '.join(extra)}")
+    if args.verb == "open":
+        _check_skill(args.skill)
+        return args
+    # Validate the id and the key before anything touches the filesystem; only join takes ``latest``.
+    if args.verb == "join":
+        if args.run != "latest":
+            _check_run_id(args.run)
+        return args
+    _check_run_id(args.run)
+    if args.verb == "scratch":
+        _check_skill(args.skill)
+        args.target_arg = args.target
+    else:
+        if not 1 <= len(args.args) <= 2:
+            raise RunFilesError("expected [target] key after the verb")
+        args.key = args.args[-1]
+        _lookup(args.key)
+        args.target_arg = args.args[0] if len(args.args) == 2 else None
+    return args
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         argv = sys.argv[1:] if argv is None else argv
-        _precheck_run(argv)
-        args, extra = _build_parser().parse_known_args(argv)
-        if args.verb in ("path", "draft", "seal", "publish"):
-            # Positionals around --run: argparse cannot split "target --run id key", so take them by hand.
-            args.args = [*args.args, *extra]
-            extra = [word for word in args.args if word.startswith("-")]
-        if extra:
-            raise RunFilesError(f"unrecognized arguments: {' '.join(extra)}")
-        return _run_verb(args)
+        return _run_verb(parse_argv(argv))
     except RunFilesError as exc:
         _emit({"error": str(exc)}, sys.stderr)
         return 2

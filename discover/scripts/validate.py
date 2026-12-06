@@ -1,7 +1,15 @@
 #!/usr/bin/env python3
 """Validate a JSON file against a dependency-model contract.
 
-Usage: validate.py <contract-name> <file.json> [--personas <file.json>] [--journeys <file.json>]
+Usage: validate.py <contract-name> --run <id> [<key>] [--personas <file.json>] [--journeys <file.json>]
+       validate.py <contract-name> <file.json> [--personas <file.json>] [--journeys <file.json>]
+
+  With --run the file is a run file named by its key (`<stem>.<ext>`, e.g. `service.json`; it defaults to
+  `<contract-name>.json` and is required for `discovery`, which has six). A draft that passes is sealed
+  (`validated_by` this script) and its path printed; one that fails stays a draft. A sealed file is
+  re-validated in place and never changed. A file whose content `run_id` is another run's, or absent, is a
+  usage error (exit 2) naming both ids. The second form, a path, is removed once every skill passes --run.
+
   <contract-name> is a schema basename under references/contracts/, e.g.
   `discovery` (any discovery skill's envelope) or `synthesis`. Relative $refs
   between the contracts are resolved.
@@ -30,6 +38,7 @@ import sys
 from pathlib import Path
 
 import contractrefs
+import runfiles
 from jsonargs import JsonErrorParser
 
 CONTRACTS = Path(__file__).resolve().parents[1] / "references" / "contracts"
@@ -192,8 +201,8 @@ def _emit(errors):
     return 1
 
 
-def _check(args):
-    """Return the error list for args, or raise _Usage."""
+def _check(args, instance):
+    """Return the error list for the parsed ``instance`` of args.contract, or raise _Usage."""
     contract = args.contract
     needs = {"personas": (False, False), "journeys": (None, False), "access-matrix": (True, True)}
     want_personas, want_journeys = needs.get(contract, (False, False))
@@ -204,7 +213,6 @@ def _check(args):
     if contract == "access-matrix" and (args.personas is None or args.journeys is None):
         raise _Usage("usage: the access-matrix contract requires --personas and --journeys")
 
-    instance = _read(args.file)
     errors = validate(instance, _schema(contract), base_dir=CONTRACTS)
     extra = {}
     if contract == "access-matrix":
@@ -239,10 +247,51 @@ def _check(args):
     return []
 
 
+def _envelope_keys():
+    return sorted(key for key, row in runfiles.TABLE.items() if row.schema == "discovery")
+
+
+def _run_key(args):
+    """The table row of the file --run validates; a key that is not this contract's is a usage error."""
+    key = args.file
+    if key is None:
+        if args.contract == "discovery":
+            raise _Usage(f"usage: the discovery contract needs a key; choose from: {', '.join(_envelope_keys())}")
+        key = f"{args.contract}.json"
+    row = runfiles.TABLE.get(key)
+    if row is None or row.schema != args.contract:
+        owner = sorted(k for k, r in runfiles.TABLE.items() if r.schema == args.contract)
+        raise _Usage(f"usage: {key!r} is not a {args.contract} file; choose from: {', '.join(owner) or 'none'}")
+    return key, row
+
+
+def _check_run(args):
+    """Validate the run file; return (errors, path to print on success or None)."""
+    key, row = _run_key(args)
+    run = runfiles.load_run(args.run, script=__file__)
+    sealed, draft = runfiles.sealed_path(run, key), runfiles.draft_path(run, key)
+    if sealed.exists():
+        return _check(args, runfiles.read_json(run, key)), None
+    if not draft.is_file():
+        raise _Usage(f"run {run.run_id}: neither {draft.name} nor {sealed.name} exists; claim the draft first")
+    if row.sealed_by != "validate.py":
+        raise _Usage(
+            f"{key} is sealed by `runfiles.py seal`, not by validate.py; seal it with --run {run.run_id}, "
+            "then validate it in place"
+        )
+    text = draft.read_text(encoding="utf-8")
+    runfiles.check_document(run, row, draft, text)
+    errors = _check(args, json.loads(text))
+    if errors:
+        return errors, None
+    return [], runfiles.seal(run, key, validated_by="validate.py")
+
+
 def main(argv):
     parser = JsonErrorParser(prog="validate.py", add_help=False)
     parser.add_argument("contract")
-    parser.add_argument("file")
+    parser.add_argument("file", nargs="?")
+    parser.add_argument("--run")
     parser.add_argument("--personas")
     parser.add_argument("--journeys")
     args = parser.parse_args(argv[1:])
@@ -251,9 +300,20 @@ def main(argv):
         names = sorted(p.name.removesuffix(".schema.json") for p in CONTRACTS.glob("*.schema.json"))
         return _fail(f"unknown contract {args.contract!r}; choose from: {', '.join(names)}")
     try:
-        errors = _check(args)
+        if args.run is not None:
+            errors, sealed = _check_run(args)
+            if sealed is not None:
+                print(sealed)
+        elif args.file is None:
+            raise _Usage("usage: validate.py <contract> <file.json>, or validate.py <contract> --run <id> [<key>]")
+        else:
+            errors = _check(args, _read(args.file))
     except _Usage as exc:
         return _fail(str(exc))
+    except runfiles.RunFilesError as exc:
+        return _fail(str(exc))
+    except OSError as exc:
+        return _fail(f"file system error: {exc}")
     return _emit(errors) if errors else 0
 
 

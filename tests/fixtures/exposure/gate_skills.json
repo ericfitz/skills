@@ -130,7 +130,7 @@
    "id": "pkglifecycle",
    "entry_point": "/discover:package",
    "evidence": [
-    "discover/scripts/pkglifecycle.py:217",
+    "discover/scripts/pkglifecycle.py:227",
     "README.md:88"
    ],
    "expect_resolved": true,

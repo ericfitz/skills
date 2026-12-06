@@ -1,6 +1,6 @@
 # tests/test_idmap_cli.py
 import json
-import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -10,27 +10,45 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(REPO / "discover" / "scripts"))
 
+import runfiles
+from runfiles_fixtures import install, new_run
 from stderr_json import last_error
 
 SCRIPT = REPO / "discover" / "scripts" / "idmap.py"
 TMI = REPO / "tests" / "fixtures" / "dependency_model" / "topology_tmi.json"
 
 
-def run(path, *flags, umask=None):
-    preexec = None if umask is None else (lambda: os.umask(umask))
-    return subprocess.run(
-        [sys.executable, str(SCRIPT), str(path), *flags], capture_output=True, text=True, preexec_fn=preexec
+class Result:
+    """A finished idmap run: the process, the run, and the ids document it wrote (None when it wrote nothing)."""
+
+    def __init__(self, process, run):
+        self.process, self.run = process, run
+        self.returncode, self.stderr = process.returncode, process.stderr
+        path = runfiles.sealed_path(run, "ids.json")
+        self.ids = json.loads(path.read_text()) if path.is_file() else None
+
+
+def run_idmap(run, *flags):
+    process = subprocess.run(
+        [sys.executable, str(SCRIPT), "--run", run.run_id, *flags], capture_output=True, text=True, check=False
     )
+    return Result(process, run)
 
 
 def run_doc(doc, *flags):
-    """Run on `doc` in a fresh temp dir; return (result, dir listing after)."""
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "topology.json"
-        path.write_text(doc if isinstance(doc, str) else json.dumps(doc))
-        result = run(path, *flags)
-        return result, sorted(p.name for p in Path(tmp).iterdir())
+    """Run idmap on a run whose sealed topology.json is ``doc`` (a string is planted raw, unparsed)."""
+    target = Path(tempfile.mkdtemp(prefix="idmap-target-"))
+    run = new_run(target)
+    if isinstance(doc, str):
+        runfiles.sealed_path(run, "topology.json").write_text(doc)
+    elif isinstance(doc, dict):
+        install(run, "topology.json", doc)
+    else:
+        runfiles.sealed_path(run, "topology.json").write_text(json.dumps(doc))
+    result = run_idmap(run, *flags)
+    return result, sorted(p.name for p in run.directory.iterdir() if p.name.startswith(("ids", "topology")))
 
 
 def topo(components=(), real=(), ext=()):
@@ -41,11 +59,15 @@ def topo(components=(), real=(), ext=()):
     }
 
 
+def doc_of(result):
+    assert result.returncode == 0, result.stderr
+    return result.ids
+
+
 class IdmapCliTest(unittest.TestCase):
     def test_tmi_topology(self):
-        result = run(TMI)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        doc = json.loads(result.stdout)
+        result, _ = run_doc(json.loads(TMI.read_text()))
+        doc = doc_of(result)
         self.assertIn(
             {"id": "service:nats", "name": "nats (JetStream)", "source": "real_dependencies"}, doc["services"]
         )
@@ -59,14 +81,12 @@ class IdmapCliTest(unittest.TestCase):
         for key in ("components", "services"):
             got = [e["id"] for e in doc[key]]
             self.assertEqual(got, sorted(got))
-        self.assertTrue(result.stdout.endswith("\n"))
+        self.assertEqual(doc["run_id"], result.run.run_id)
 
     def test_name_in_both_lists_appears_once_as_real_dependency(self):
         result, _ = run_doc(topo(real=["redis"], ext=["redis", "stripe"]))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        services = json.loads(result.stdout)["services"]
         self.assertEqual(
-            services,
+            doc_of(result)["services"],
             [
                 {"id": "service:redis", "name": "redis", "source": "real_dependencies"},
                 {"id": "service:stripe", "name": "stripe", "source": "external_third_parties"},
@@ -75,8 +95,7 @@ class IdmapCliTest(unittest.TestCase):
 
     def test_service_matching_a_component_is_skipped(self):
         result, _ = run_doc(topo(components=["tmi-server", "api"], real=["tmi-server", "redis"], ext=["api"]))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        doc = json.loads(result.stdout)
+        doc = doc_of(result)
         self.assertEqual([s["name"] for s in doc["services"]], ["redis"])
         self.assertEqual([k["name"] for k in doc["skipped"]], ["api", "tmi-server"])
         self.assertIn("component:api", doc["skipped"][0]["reason"])
@@ -84,23 +103,25 @@ class IdmapCliTest(unittest.TestCase):
 
     def test_collision_fallback(self):
         result, _ = run_doc(topo(real=["db (a)", "db (b)"]))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        ids = {s["name"]: s["id"] for s in json.loads(result.stdout)["services"]}
+        ids = {s["name"]: s["id"] for s in doc_of(result)["services"]}
         self.assertEqual(ids, {"db (a)": "service:db-a", "db (b)": "service:db-b"})
 
+    def only_topology(self, result, files):
+        self.assertEqual(files, [f"topology.{result.run.run_id}.json"])
+
     def test_unresolvable_collision_exits_2_and_writes_nothing(self):
-        result, files = run_doc(topo(real=["Redis", "redis"]), "--write")
+        result, files = run_doc(topo(real=["Redis", "redis"]))
         self.assertEqual(result.returncode, 2)
         last_error(result.stderr, only=True)
         self.assertIn("Redis", result.stderr)
         self.assertIn("redis", result.stderr)
-        self.assertEqual(files, ["topology.json"])
+        self.only_topology(result, files)
 
     def test_unsluggable_name_exits_2(self):
-        result, files = run_doc(topo(real=["()"]), "--write")
+        result, files = run_doc(topo(real=["()"]))
         self.assertEqual(result.returncode, 2)
         self.assertIn("()", json.loads(result.stderr)["error"])
-        self.assertEqual(files, ["topology.json"])
+        self.only_topology(result, files)
 
     def test_entry_without_name_exits_2(self):
         for doc in (
@@ -123,8 +144,11 @@ class IdmapCliTest(unittest.TestCase):
 
     def test_null_lists_are_empty(self):
         result, _ = run_doc({"components": None, "real_dependencies": None, "external_third_parties": None})
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {"components": [], "services": [], "skipped": []})
+        doc = doc_of(result)
+        self.assertEqual(
+            {k: doc[k] for k in ("components", "services", "skipped")},
+            {"components": [], "services": [], "skipped": []},
+        )
 
     def test_non_object_entry_says_so(self):
         result, _ = run_doc({"external_third_parties": ["redis"]})
@@ -132,16 +156,17 @@ class IdmapCliTest(unittest.TestCase):
         self.assertIn("is not an object", result.stderr)
 
     def test_invalid_json_exits_2(self):
-        result, files = run_doc("{not json", "--write")
+        result, files = run_doc("{not json")
         self.assertEqual(result.returncode, 2)
         last_error(result.stderr, only=True)
-        self.assertEqual(files, ["topology.json"])
+        self.only_topology(result, files)
 
-    def test_unreadable_file_exits_2(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            result = run(Path(tmp) / "missing.json")
+    def test_missing_topology_exits_2(self):
+        run = new_run(Path(tempfile.mkdtemp(prefix="idmap-target-")))
+        result = run_idmap(run)
         self.assertEqual(result.returncode, 2)
         last_error(result.stderr, only=True)
+        self.assertIn(run.run_id, result.stderr)
 
     def test_non_object_exits_2(self):
         result, _ = run_doc([1, 2])
@@ -150,34 +175,67 @@ class IdmapCliTest(unittest.TestCase):
 
     def test_missing_lists_are_empty(self):
         result, _ = run_doc({})
+        doc = doc_of(result)
+        self.assertEqual(
+            {k: doc[k] for k in ("components", "services", "skipped")},
+            {"components": [], "services": [], "skipped": []},
+        )
+
+    def test_a_run_value_that_is_not_an_id_exits_2(self):
+        for value in ("../x", "", "latest", "x\n"):
+            with self.subTest(value=value):
+                done = subprocess.run(
+                    [sys.executable, str(SCRIPT), "--run", value], capture_output=True, text=True, check=False
+                )
+                self.assertEqual(done.returncode, 2)
+                last_error(done.stderr, only=True)
+
+    def test_the_path_and_write_forms_are_gone(self):
+        for argv in (["topology.json"], ["--write"], ["topology.json", "--write"]):
+            with self.subTest(argv=argv):
+                done = subprocess.run([sys.executable, str(SCRIPT), *argv], capture_output=True, text=True, check=False)
+                self.assertEqual(done.returncode, 2)
+                last_error(done.stderr, only=True)
+
+    def test_idmap_reads_and_writes_in_the_run(self):
+        result, files = run_doc(topo(components=["api"], real=["redis"]))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {"components": [], "services": [], "skipped": []})
+        written = runfiles.sealed_path(result.run, "ids.json")
+        self.assertEqual(result.process.stdout.strip(), str(written))
+        self.assertEqual(files, [f"ids.{result.run.run_id}.json", f"topology.{result.run.run_id}.json"])
+        self.assertEqual(json.loads(written.read_text())["run_id"], result.run.run_id)
+        self.assertEqual(stat.S_IMODE(written.stat().st_mode), 0o600)
 
-    def test_written_mode_follows_umask(self):
-        """ids.json gets the mode any new file would: 0666 less the umask."""
-        for umask, mode in ((0o022, 0o644), (0o077, 0o600), (0o002, 0o664)):
-            with self.subTest(umask=oct(umask)), tempfile.TemporaryDirectory() as tmp:
-                path = Path(tmp) / "topology.json"
-                path.write_text(json.dumps(topo(components=["api"])))
-                result = run(path, "--write", umask=umask)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                written = Path(tmp) / "ids.json"
-                self.assertEqual(stat.S_IMODE(written.stat().st_mode), mode)
+    def test_a_second_run_needs_force_and_is_deterministic(self):
+        result, _ = run_doc(topo(components=["api"], real=["redis"]))
+        path = runfiles.sealed_path(result.run, "ids.json")
+        before = path.read_bytes()
+        again = run_idmap(result.run)
+        self.assertEqual(again.returncode, 2)
+        self.assertIn("--force", again.stderr)
+        self.assertEqual(path.read_bytes(), before)
+        forced = run_idmap(result.run, "--force")
+        self.assertEqual(forced.returncode, 0, forced.stderr)
+        self.assertEqual(path.read_bytes(), before)
 
-    def test_write_is_deterministic(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "topology.json"
-            path.write_text(TMI.read_text())
-            first = run(path, "--write")
-            self.assertEqual(first.returncode, 0, first.stderr)
-            out = Path(tmp) / "ids.json"
-            self.assertEqual(Path(first.stdout.strip()).resolve(), out.resolve())
-            before = out.read_bytes()
-            second = run(path, "--write")
-            self.assertEqual(second.stdout, first.stdout)
-            self.assertEqual(out.read_bytes(), before)
-            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["ids.json", "topology.json"])
-            self.assertEqual(json.loads(before), json.loads(run(path).stdout))
+    def test_ids_are_frozen_once_an_envelope_is_sealed(self):
+        result, _ = run_doc(topo(components=["api"]))
+        install(result.run, "service.json", {"categories": {}})
+        forced = run_idmap(result.run, "--force")
+        self.assertEqual(forced.returncode, 2)
+        self.assertIn("frozen", forced.stderr)
+        self.assertIn("service.json", forced.stderr)
+
+    def test_a_topology_of_another_run_is_rejected(self):
+        result, _ = run_doc(topo(components=["api"]))
+        other = new_run(result.run.target)
+        planted = runfiles.sealed_path(other, "topology.json")
+        shutil.copyfile(runfiles.sealed_path(result.run, "topology.json"), planted)
+        done = run_idmap(other)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn(other.run_id, done.stderr)
+        self.assertIn(result.run.run_id, done.stderr)
+        self.assertIsNone(done.ids)
 
 
 if __name__ == "__main__":

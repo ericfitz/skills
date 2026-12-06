@@ -15,7 +15,7 @@ the repository's own files; nothing is built, started, or queried at runtime.
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/security.schema.json`
 Envelope: `${CLAUDE_PLUGIN_ROOT}/references/contracts/discovery.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/security.example.json`
-Validate the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py discovery <file.json>` (exit 0 = valid) before replying.
+Validate the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py discovery --run <run_id> security.json` (exit 0 = sealed) before replying.
 Categories: `${CLAUDE_PLUGIN_ROOT}/references/categories.md`
 Sequence: `${CLAUDE_PLUGIN_ROOT}/references/running-discovery.md`
 
@@ -23,9 +23,10 @@ Sequence: `${CLAUDE_PLUGIN_ROOT}/references/running-discovery.md`
 
     /discover:security [path] [--ref <branch>] [--run <id>]
 
-Standalone invocation: if you were not handed a `discover:topology` contract,
-invoke `discover:topology` first, handing it `--run <run_id>` (the run below) and the target, and use its output as `seeded_by`. Never run
-the inventory script by path.
+Standalone invocation: if you were not handed a `discover:topology` contract, invoke
+`discover:topology` first, handing it `--run <run_id>` (the run below) and the target, read
+its contract from the path `runfiles.py path [path] --run <run_id> topology.json` prints,
+and use its output as `seeded_by`. Never run the inventory script by path.
 
 Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
 and `scan_root` it prints; otherwise run
@@ -44,8 +45,9 @@ else this run writes, so two sessions on two branches never overwrite each
 other. Use `python3` in place of `uv run --script` if `uv` is unavailable. If
 the run already holds a scan (`runfiles.py path [path] --run <run_id> depscan.json`
 prints its path), read that scan rather than scanning again.
-Put any scratch file (scripts, drafts, intermediates) in `<run_dir>/work/security/`, never
-in `<run_dir>` itself, which is for envelopes and shared inputs; other skills run
+Put any scratch file (scripts, drafts, intermediates) in the directory that
+`runfiles.py scratch [path] --run <run_id> --skill discover:security` prints, never in
+`<run_dir>` itself, which is for envelopes and shared inputs; other skills run
 concurrently and would overwrite it.
 
 Read evidence files from the scan's `scan_root`, not from `<path>`: with
@@ -64,16 +66,20 @@ absolute or leaves the repo. In a repo under analysis such a link is treated
 as hostile: it would pull whatever it points at, a key file or `/etc`, into
 the evidence.
 
-Shared ids: when `<run_dir>/ids.json` exists, read it before writing any id and
-use the ids it lists for the components and services the topology names (rule:
-`categories.md`, "Ids"). Without it, build ids by the slug rule.
+Shared ids: when `runfiles.py path [path] --run <run_id> ids.json` prints a path, read that
+file before writing any id and use the ids it lists for the components and services the
+topology names (rule: `categories.md`, "Ids"). Without it, build ids by the slug rule.
 
 ## Output location
 
-Save the envelope as `<run_dir>/security.json`, in the run dir, and reply with the run id, that path and the summary, never the
-envelope text. This skill always has a run dir. An envelope whose `status` is
-`"failed"` is saved the same way. A second run replaces the file. Never write into
-the target repo.
+Claim the draft with `runfiles.py draft [path] --run <run_id> security.json`, which prints
+its path, and write the envelope there with `run_id` set to the run's id. Then run
+`validate.py discovery --run <run_id> security.json`: it seals a valid draft as
+`security.<run_id>.json` in the run dir and prints that path, and leaves an invalid one a
+draft. Reply with the run id, the sealed path and the summary, never the envelope text.
+This skill always has a run dir. An envelope whose `status` is `"failed"` is drafted and
+sealed the same way. A run holds one `security.json`; a second run needs a new run. Never
+write into the target repo.
 
 ## Procedure
 
@@ -120,27 +126,20 @@ the target repo.
     a guarded or defaulted read); say so in `scope` and add an assumption when
     the reading code was not checked. Otherwise treat it as required and record
     nothing about it.
-12. Save the envelope as Output location says and validate the saved file
-    (`validate.py discovery <run_dir>/security.json`, exit 0 = valid); fix what it names and
-    save again until it passes. Then reply with the run id, the path and a short prose summary: credential count by
-    `kind`, how many declare a rotation mechanism, and the category's `status`.
-
-## The credential rule
-
-This skill records that a secret exists, what it is called, and where it is
-read. It does not record what it is.
-
-- **Never read a secret's value.** Not from a `.env` file, not from a
-  Kubernetes manifest's `data:` or `stringData:` block, not from a committed
-  config file, not from a fixture.
-- **Never open a file under `~/.keys/`.** Not to check its format, not to
-  confirm it exists.
-- The `security` sub-schema declares no field a value could be written into,
-  and a test enforces that. If you find yourself wanting one, the answer is an
-  assumption, not a new field.
-- A value that appears in the repository by accident is a finding about the
-  repository — record the key and its location, add an assumption saying a
-  literal-looking value is committed there, and do not reproduce it.
+12. Draft, validate and seal the envelope as Output location says (`validate.py discovery
+    --run <run_id> security.json`, exit 0 = sealed); fix what it names in the draft and run
+    it again until it passes. Then reply with the run id, the sealed path and a short prose
+    summary: credential count by `kind`, how many declare a rotation mechanism, and the
+    category's `status`. ## The credential rule This skill records that a secret exists,
+    what it is called, and where it is read. It does not record what it is. - **Never read a
+    secret's value.** Not from a `.env` file, not from a Kubernetes manifest's `data:` or
+    `stringData:` block, not from a committed config file, not from a fixture. - **Never
+    open a file under `~/.keys/`.** Not to check its format, not to confirm it exists. - The
+    `security` sub-schema declares no field a value could be written into, and a test
+    enforces that. If you find yourself wanting one, the answer is an assumption, not a new
+    field. - A value that appears in the repository by accident is a finding about the
+    repository — record the key and its location, add an assumption saying a literal-looking
+    value is committed there, and do not reproduce it.
 
 ## Rules
 

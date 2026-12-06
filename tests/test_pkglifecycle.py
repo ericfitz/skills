@@ -11,7 +11,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scrip
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import pkglifecycle
-from repobuilder import build_repo, git_init
+import runfiles
+from pipeline_fixtures import open_run, script
+from repobuilder import build_repo, git_commit_all, git_init
+from runfiles_fixtures import install, new_run
 
 PYPROJECT = """\
 [project]
@@ -388,25 +391,85 @@ class TestWalkUsesRepowalk(unittest.TestCase):
             self.assertEqual(pkglifecycle.unresolved_ecosystems(root), ["ruby"])
 
 
-class TestCli(unittest.TestCase):
-    def test_emits_lifecycle_and_unresolved(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = build_repo(tmp, {"pyproject.toml": PYPROJECT})
-            syft = Path(tmp) / "syft.json"
-            syft.write_text(
-                json.dumps(
-                    {
-                        "artifacts": [{"id": "a1", "name": "pytest"}, {"id": "a3", "name": "pyyaml"}],
-                        "artifactRelationships": [],
-                    }
-                ),
-                encoding="utf-8",
-            )
-            rc = pkglifecycle.main([str(root), "--syft-json", str(syft)])
-            self.assertEqual(rc, 0)
+SYFT = {
+    "artifacts": [{"id": "a1", "name": "pytest"}, {"id": "a3", "name": "pyyaml"}],
+    "artifactRelationships": [],
+}
 
-    def test_returns_2_when_syft_json_is_unreadable(self):
-        self.assertEqual(pkglifecycle.main(["/tmp", "--syft-json", "/no/such"]), 2)
+
+def lifecycle_cli(run_id, *args):
+    return script("discover", "pkglifecycle.py", "--run", run_id, *args, cwd=Path(tempfile.gettempdir()))
+
+
+class TestCli(unittest.TestCase):
+    def a_run(self, files, syft=SYFT):
+        tmp = Path(tempfile.mkdtemp(prefix="pkglifecycle-"))
+        root = build_repo(tmp / "repo", files)
+        run = new_run(root)
+        if syft is not None:
+            install(run, "syft.json", syft)
+        return run
+
+    def test_emits_lifecycle_and_unresolved(self):
+        run = self.a_run({"pyproject.toml": PYPROJECT, "Gemfile": ""})
+        done = lifecycle_cli(run.run_id)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        out = json.loads(done.stdout)
+        self.assertEqual(out["lifecycle"], {"a1": "build", "a3": "run"})
+        self.assertEqual(out["unresolved"], ["ruby"])
+
+    def test_the_path_and_syft_json_forms_are_gone(self):
+        run = self.a_run({"pyproject.toml": PYPROJECT})
+        for args in (("/tmp",), ("--syft-json", "x.json")):
+            with self.subTest(args=args):
+                done = lifecycle_cli(run.run_id, *args)
+                self.assertEqual(done.returncode, 2)
+                self.assertIn("error", json.loads(done.stderr))
+
+    def test_a_run_without_a_sealed_syft_json_exits_2(self):
+        run = self.a_run({"pyproject.toml": PYPROJECT}, syft=None)
+        done = lifecycle_cli(run.run_id)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("syft", json.loads(done.stderr)["error"])
+
+    def test_a_run_value_that_is_not_an_id_exits_2(self):
+        for value in ("../x", "", "latest"):
+            with self.subTest(value=value):
+                self.assertEqual(lifecycle_cli(value).returncode, 2)
+
+    def test_a_syft_json_of_a_tool_format_needs_no_run_id(self):
+        run = self.a_run({"pyproject.toml": PYPROJECT})
+        self.assertNotIn("run_id", json.loads(runfiles.sealed_path(run, "syft.json").read_text()))
+
+    def test_pkglifecycle_reads_the_runs_syft_and_scan_root(self):
+        tmp = Path(tempfile.mkdtemp(prefix="pkglifecycle-"))
+        root = git_init(build_repo(tmp / "repo", {"pyproject.toml": PYPROJECT}))
+        git_commit_all(root)
+        # the working tree now says pytest is a runtime dependency; the commit says it is a dev tool
+        (root / "pyproject.toml").write_text(PYPROJECT.replace('"requests"', '"requests", "pytest"'))
+        opened = open_run(root, tmp, "--ref", "HEAD")
+        scanned = script("discover", "depscan.py", "--run", opened["run_id"], cwd=tmp)
+        self.assertEqual(scanned.returncode, 0, scanned.stderr)
+        run = runfiles.load_run(opened["run_id"])
+        install(run, "syft.json", SYFT)
+        done = lifecycle_cli(run.run_id)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout)["lifecycle"]["a1"], "build")
+        # without --ref the same repo reads its working tree
+        live = new_run(root)
+        install(live, "syft.json", SYFT)
+        self.assertEqual(json.loads(lifecycle_cli(live.run_id).stdout)["lifecycle"]["a1"], "run")
+
+    def test_a_ref_run_whose_snapshot_is_missing_exits_2(self):
+        tmp = Path(tempfile.mkdtemp(prefix="pkglifecycle-"))
+        root = git_init(build_repo(tmp / "repo", {"pyproject.toml": PYPROJECT}))
+        git_commit_all(root)
+        opened = open_run(root, tmp, "--ref", "HEAD")
+        run = runfiles.load_run(opened["run_id"])
+        install(run, "syft.json", SYFT)
+        done = lifecycle_cli(run.run_id)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("depscan.py", json.loads(done.stderr)["error"])
 
 
 if __name__ == "__main__":

@@ -45,8 +45,9 @@ and `scan_root` it prints; otherwise run
 phase and of every discovery phase below.
 
 Invoke `discover:stack` for the target path, and ask it for its schema path. Hand it
-`--run <run_id>`: it saves its contract as `<run_dir>/stack.json`, which the Run report
-step hands on. Every other phase depends on knowing the ecosystem, and its contract
+`--run <run_id>`: it seals its contract as `stack.json` in the run; the path
+`runfiles.py path [path] --run <run_id> stack.json` prints is what the Run report step
+hands on. Every other phase depends on knowing the ecosystem, and its contract
 carries the repo inventory that all later phases use.
 
 If its `confidence` is `low`, say so before continuing — everything downstream inherits
@@ -95,8 +96,9 @@ file's path and a short summary (the journeys subagent saves two files), never t
 text: the contracts are too large to pass through a conversation. The reply also carries the
 schema path each discover skill reported, and the main session keeps it for the Run report
 step. Phase 5 reads the saved `personas.json` and `journeys.json`, and Phase 6 reads the
-saved `topology.json`, `conventions.json`, `critique.json` and `state.json`, from the run
-dir with the file tools, in the main session. If `personas.json` or `journeys.json` is
+saved `topology.json` (the path `runfiles.py path [path] --run <run_id> topology.json`
+prints), `conventions.json`, `critique.json` and `state.json`, from the run dir with the
+file tools, in the main session. If `personas.json` or `journeys.json` is
 absent, name the missing file and re-run the journeys discovery, with `--run <run_id>`,
 before going on: never rebuild a contract from a subagent's summary.
 
@@ -179,14 +181,14 @@ discovery.
 
 ## Phase 6 — Synthesis
 
-Before step 1, read `<run_dir>/topology.json`, `<run_dir>/conventions.json`,
-`<run_dir>/critique.json` and `<run_dir>/state.json` with the file tools, in the main
-session. If one of the four is absent, name the missing file and re-run that Phase 3
-discovery, with `--run <run_id>`, before going on: never rebuild a contract from a
-subagent's summary, and never start step 1 without all four. `standup_notes` is in the
-topology contract, `integration_separation` in the conventions contract, the state
-affordances in the state contract, and the verdicts the gap map uses in the critique
-contract.
+Before step 1, read `topology.json` (the path `runfiles.py path [path] --run <run_id>
+topology.json` prints), `<run_dir>/conventions.json`, `<run_dir>/critique.json` and
+`<run_dir>/state.json` with the file tools, in the main session. If one of the four is
+absent, name the missing file and re-run that Phase 3 discovery, with `--run <run_id>`,
+before going on: never rebuild a contract from a subagent's summary, and never start step
+1 without all four. `standup_notes` is in the topology contract, `integration_separation`
+in the conventions contract, the state affordances in the state contract, and the verdicts
+the gap map uses in the critique contract.
 
 Work through these nine steps in order, presenting each and checking before moving on.
 
@@ -261,10 +263,11 @@ Work through these nine steps in order, presenting each and checking before movi
    This exists so an inconsistency found in passing is not lost when the session ends.
 9. **Run report.** Optional. When `report:project` is an available skill, invoke it by name,
    handing it `--run <run_id>` and these files, each with its producer's schema path:
-   `<run_dir>/stack.json`, `<run_dir>/docs.json`, `<run_dir>/personas.json`,
-   `<run_dir>/journeys.json` and `<run_dir>/topology.json`, each with the schema path its
-   discover skill reported in Phases 1 to 3 (a file whose schema path was not reported is
-   handed without one); `<run_dir>/scenarios.json` with
+   `stack.json` and `topology.json` (the paths `runfiles.py path [path] --run <run_id>
+   stack.json` and `runfiles.py path [path] --run <run_id> topology.json` print),
+   `<run_dir>/docs.json`, `<run_dir>/personas.json` and `<run_dir>/journeys.json`, each
+   with the schema path its discover skill reported in Phases 1 to 3 (a file whose schema
+   path was not reported is handed without one); `<run_dir>/scenarios.json` with
    `${CLAUDE_PLUGIN_ROOT}/references/contracts/scenario.schema.json`; and the target
    repository's `docs/journeys.md` with the journeys schema path when held. If `stack.json`,
    `docs.json` or `topology.json` is absent, name the missing file and re-run its phase

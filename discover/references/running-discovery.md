@@ -15,17 +15,17 @@ after it.
    run id uses `runfiles.py join --run <id>` instead); `depscan.py --run` writes the
    scan there.
 2. **Invoke `discover:topology`** on the scan's `scan_root`, handing it
-   `--run <run_id>`: it saves its contract as `<run_dir>/topology.json`. It supplies
+   `--run <run_id>`: it seals its contract as `topology.json` in the run. It supplies
    `real_dependencies` and `external_third_parties` as starting evidence for the
    `service` category, and establishes the repo's deployment shape that several
    categories' evidence should be read against.
-3. **Run `idmap.py --write`** over `<run_dir>/topology.json`. It writes
-   `<run_dir>/ids.json`, the one list of component and service ids every skill
+3. **Run `idmap.py --run <run_id>`**. It reads the run's `topology.json` and writes
+   the run's `ids.json`, the one list of component and service ids every skill
    uses (`categories.md`, "Ids"). Without a topology contract there is no
    `ids.json`, and the skills fall back to the slug rule.
 4. **Run the six skills — in any order, or concurrently** — each handed `--run <run_id>`, reading the same
-   scan output and `ids.json` and saving its own envelope as
-   `<run_dir>/<category>.json` with exactly one category populated. No skill
+   scan output and `ids.json` and sealing its own envelope as
+   `<category>.json` in the run with exactly one category populated. No skill
    depends on another skill's output; only on the shared scan, the seed contract
    from step 2, and the id list from step 3.
 
@@ -35,8 +35,10 @@ after it.
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py open [<repo>] [--ref <branch>] --skill <plugin:skill>
 uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>   # fallback, no deps
-# then discover:topology on scan_root with --run <run_id>, saved to <run_dir>/topology.json, then:
-uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/idmap.py <run_dir>/topology.json --write
+# then discover:topology on scan_root with --run <run_id>, sealed as topology.json in the run, then:
+uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/idmap.py --run <run_id>
+# each of the six skills claims its draft and validates it into place:
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py discovery --run <run_id> <category>.json
 ```
 
 Use the `uv run --script` form when `uv` is available — it resolves the script's
@@ -48,8 +50,8 @@ between them.
 `open` prints the run as JSON: the `run_id`, the `directory` (the **run dir**),
 the `target`, the `ref` and the `scan_root`. `depscan.py --run <run_id>` saves the
 scan as `depscan.<run_id>.json` in the run dir and prints its path. Every file this
-run produces (the scan, `syft.json`, and each skill's envelope as `<category>.json`)
-goes in the same run dir. It sits under the system temp dir in a directory of its
+run produces (the scan, `syft.json`, and each skill's envelope as `<category>.json`,
+named `<stem>.<run_id>.<ext>` once sealed) goes in the same run dir. It sits under the system temp dir in a directory of its
 own per run, so two sessions analysing two branches of one repo on the same machine
 never overwrite each other's output. A run's scan is written once; `--force`
 replaces it. A script that takes the scan as a path is handed the path
@@ -57,8 +59,8 @@ replaces it. A script that takes the scan as a path is handed the path
 `depscan.py [path]` prints a working-tree scan on stdout and writes nothing.
 
 Skills run concurrently in that one run dir, so each writes its scratch files
-(helper scripts, drafts, intermediates) to its own `<run_dir>/work/<skill>/`
-and nothing else. `<run_dir>` itself holds the contracts and shared
+(helper scripts, drafts, intermediates) to its own directory, the one
+`runfiles.py scratch [path] --run <run_id> --skill <plugin:skill>` prints, and nothing else. `<run_dir>` itself holds the contracts and shared
 inputs, among them: `depscan.<run_id>.json`, `topology.json` and `ids.json` (steps 2 and 3),
 `stack.json` (on the `synthesize` path), the six envelopes `<category>.json`
 (each saved by its own skill), `synthesis.json` (saved by `synthesize`),

@@ -249,3 +249,27 @@ def test_no_doc_or_manifest_names_the_retired_skills():
         text = (REPO / path).read_text(encoding="utf-8")
         assert "project-report" not in text and "project-profile" not in text, path
     assert "`profile:report` is now `report:project`" in (REPO / "README.md").read_text(encoding="utf-8")
+
+
+def _section(text, heading):
+    start = text.index(heading)
+    end = text.find("\n## ", start + len(heading))
+    return text[start : end if end != -1 else len(text)]
+
+
+def test_the_rewritten_lines_fit_their_wrap_width():
+    """The run-file prose of #156 task 8 keeps its neighbors' wrap width (92): topology's Output location and the
+    last step of each of the six discovery skills (the #155 leftover)."""
+    problems = []
+    topology = (REPO / "discover/skills/topology/SKILL.md").read_text(encoding="utf-8")
+    for line in _section(topology, "## Output location").splitlines():
+        if len(line) > 92:
+            problems.append(f"topology Output location ({len(line)}): {line[:40]}")
+    for name in ("service", "package", "config", "security", "platform", "network"):
+        text = (REPO / "discover/skills" / name / "SKILL.md").read_text(encoding="utf-8")
+        step = re.search(r"\n\d+\. Draft, validate and seal the envelope.*?(?=\n\n## Rules)", text, re.S)
+        assert step, f"{name}: the last step is not the draft, validate and seal step"
+        for line in step.group(0).strip().splitlines():
+            if len(line) > 92:
+                problems.append(f"{name} last step ({len(line)}): {line[:40]}")
+    assert not problems, problems

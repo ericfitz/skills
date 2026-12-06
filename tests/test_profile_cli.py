@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scrip
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import profile_inventory
-from repobuilder import build_repo
+from repobuilder import build_repo, git_commit_all, git_init
 from stderr_json import last_error
 
 
@@ -78,6 +78,24 @@ class TestCli(unittest.TestCase):
             profile_inventory.main(["--no-such-flag"])
         self.assertEqual(exc.exception.code, 2)
         self.assertTrue(json.loads(err.getvalue())["error"].startswith("usage: "))
+
+
+def test_profile_inventory_defaults_to_the_top_level(tmp_path, monkeypatch):
+    root = git_init(
+        build_repo(tmp_path / "repo", {"go.mod": "module x\n", "main.go": "package main\n", "sub/readme.txt": "x\n"})
+    )
+    git_commit_all(root)
+    monkeypatch.chdir(root / "sub")
+    code, out, _ = run([])
+    assert code == 0
+    assert json.loads(out)["languages"][0]["name"] == "go"  # the top level, not the subdirectory
+
+
+def test_profile_inventory_without_git_defaults_to_the_current_directory(tmp_path, monkeypatch):
+    root = build_repo(tmp_path / "plain", {"go.mod": "module x\n", "main.go": "package main\n"})
+    monkeypatch.chdir(root)
+    code, out, _ = run([])
+    assert code == 0 and json.loads(out)["languages"][0]["name"] == "go"
 
 
 if __name__ == "__main__":

@@ -43,8 +43,11 @@ def test_itest_hands_its_scenarios_with_its_own_schema():
     assert "`<run_dir>/scenarios.json`" in step
     assert "scenario.schema.json" in step
     assert "docs/journeys.md" in step
-    for name in ("stack", "docs", "personas", "journeys", "topology"):
+    for name in ("docs", "personas", "journeys"):
         assert f"`<run_dir>/{name}.json`" in step
+    for name in ("stack", "topology"):  # run files: the path comes from the resolver, never composed
+        assert f"`runfiles.py path [path] --run <run_id> {name}.json`" in " ".join(step.split()), name
+        assert f"`<run_dir>/{name}.json`" not in step
     assert "these nine steps" in flat(HOOKS["integration-test-plan"])
 
 

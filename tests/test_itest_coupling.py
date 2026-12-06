@@ -108,9 +108,12 @@ class TestCrossPluginCoupling(unittest.TestCase):
         self.assertIn("Phase 6 reads", phase3)
         intro = text[text.index("## Phase 6") :].split("1. **Boundary selection.**", 1)[0]
         intro = " ".join(intro.split())
-        for name in ("topology", "conventions", "critique", "state"):
+        for name in ("conventions", "critique", "state"):
             with self.subTest(phase=6, name=name):
                 self.assertIn(f"`<run_dir>/{name}.json`", intro)
+        # topology.json is a run file: its path comes from the resolver, never composed
+        self.assertIn("`runfiles.py path [path] --run <run_id> topology.json`", intro)
+        self.assertNotIn("`<run_dir>/topology.json`", intro)
         self.assertIn("with the file tools", intro)
 
     def test_itest_discovery_skills_save_to_the_run(self):
@@ -133,7 +136,8 @@ class TestCrossPluginCoupling(unittest.TestCase):
         text = PLAN.read_text(encoding="utf-8")
         phase1 = " ".join(text[text.index("## Phase 1") : text.index("## Phase 2")].split())
         self.assertLess(phase1.index("runfiles.py open"), phase1.index("Invoke `discover:stack`"))
-        self.assertIn("Hand it `--run <run_id>`: it saves its contract as `<run_dir>/stack.json`", phase1)
+        self.assertIn("Hand it `--run <run_id>`: it seals its contract as `stack.json` in the run", phase1)
+        self.assertIn("`runfiles.py path [path] --run <run_id> stack.json`", phase1)
 
     def test_phase3_reply_carries_each_saved_files_path(self):
         text = PLAN.read_text(encoding="utf-8")

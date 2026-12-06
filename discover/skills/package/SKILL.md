@@ -15,7 +15,7 @@ installed, resolved over the network, or run.
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/package.schema.json`
 Envelope: `${CLAUDE_PLUGIN_ROOT}/references/contracts/discovery.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/package.example.json`
-Validate the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py discovery <file.json>` (exit 0 = valid) before replying.
+Validate the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py discovery --run <run_id> package.json` (exit 0 = sealed) before replying.
 Categories: `${CLAUDE_PLUGIN_ROOT}/references/categories.md`
 Sequence: `${CLAUDE_PLUGIN_ROOT}/references/running-discovery.md`
 
@@ -23,9 +23,10 @@ Sequence: `${CLAUDE_PLUGIN_ROOT}/references/running-discovery.md`
 
     /discover:package [path] [--ref <branch>] [--run <id>]
 
-Standalone invocation: if you were not handed a `discover:topology` contract,
-invoke `discover:topology` first, handing it `--run <run_id>` (the run below) and the target, and use its output as `seeded_by`. Never run
-the inventory script by path.
+Standalone invocation: if you were not handed a `discover:topology` contract, invoke
+`discover:topology` first, handing it `--run <run_id>` (the run below) and the target, read
+its contract from the path `runfiles.py path [path] --run <run_id> topology.json` prints,
+and use its output as `seeded_by`. Never run the inventory script by path.
 
 `syft` is required. If it is not on PATH, save the envelope with
 `status: "failed"` and an assumption saying so, as Output location says (run the shared
@@ -49,8 +50,9 @@ else this run writes, so two sessions on two branches never overwrite each
 other. Use `python3` in place of `uv run --script` if `uv` is unavailable. If
 the run already holds a scan (`runfiles.py path [path] --run <run_id> depscan.json`
 prints its path), read that scan rather than scanning again.
-Put any scratch file (scripts, drafts, intermediates) in `<run_dir>/work/package/`, never
-in `<run_dir>` itself, which is for envelopes and shared inputs; other skills run
+Put any scratch file (scripts, drafts, intermediates) in the directory that
+`runfiles.py scratch [path] --run <run_id> --skill discover:package` prints, never in
+`<run_dir>` itself, which is for envelopes and shared inputs; other skills run
 concurrently and would overwrite it.
 
 Read evidence files from the scan's `scan_root`, not from `<path>`: with
@@ -70,16 +72,20 @@ absolute or leaves the repo. In a repo under analysis such a link is treated
 as hostile: it would pull whatever it points at, a key file or `/etc`, into
 the evidence.
 
-Shared ids: when `<run_dir>/ids.json` exists, read it before writing any id and
-use the ids it lists for the components and services the topology names (rule:
-`categories.md`, "Ids"). Without it, build ids by the slug rule.
+Shared ids: when `runfiles.py path [path] --run <run_id> ids.json` prints a path, read that
+file before writing any id and use the ids it lists for the components and services the
+topology names (rule: `categories.md`, "Ids"). Without it, build ids by the slug rule.
 
 ## Output location
 
-Save the envelope as `<run_dir>/package.json`, in the run dir, and reply with the run id, that path and the summary, never the
-envelope text. This skill always has a run dir. An envelope whose `status` is
-`"failed"` is saved the same way. A second run replaces the file. Never write into
-the target repo.
+Claim the draft with `runfiles.py draft [path] --run <run_id> package.json`, which prints
+its path, and write the envelope there with `run_id` set to the run's id. Then run
+`validate.py discovery --run <run_id> package.json`: it seals a valid draft as
+`package.<run_id>.json` in the run dir and prints that path, and leaves an invalid one a
+draft. Reply with the run id, the sealed path and the summary, never the envelope text.
+This skill always has a run dir. An envelope whose `status` is `"failed"` is drafted and
+sealed the same way. A run holds one `package.json`; a second run needs a new run. Never
+write into the target repo.
 
 ## Procedure
 
@@ -88,10 +94,12 @@ the target repo.
    evidence comes from syft, and these two feed only the loading sites in
    step 5a.
 
-2. Run syft on `scan_root` with every entry of `syft_excludes[]` passed as
-   its own quoted `--exclude`, exactly as written:
+2. Claim the draft of syft's output with `runfiles.py draft [path] --run <run_id> syft.json`
+   (it prints the path, `<syft_draft>` below). Run syft on `scan_root` with every entry of
+   `syft_excludes[]` passed as its own quoted `--exclude`, exactly as written, then seal the
+   result with `runfiles.py seal [path] --run <run_id> syft.json`:
 
-       syft scan dir:<scan_root> -o syft-json --quiet --exclude '**/node_modules' --exclude './.claude/worktrees' ... > <run_dir>/syft.json
+       syft scan dir:<scan_root> -o syft-json --quiet --exclude '**/node_modules' --exclude './.claude/worktrees' ... > <syft_draft>
 
    `depscan.py` has already put each entry in the only form syft honours:
    `**/<name>` for the fixed exclusion names, so a nested `sub/.venv` is
@@ -108,10 +116,10 @@ the target repo.
    from git-ignored nested worktrees and compiled binaries, with no tracked
    file lost.
 
-3. Run `pkglifecycle.py` on the same `scan_root` and syft JSON to derive
-   `lifecycle`:
+3. Run `pkglifecycle.py` on the run, which reads its sealed `syft.json` and the same
+   `scan_root`, to derive `lifecycle`:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/pkglifecycle.py <scan_root> --syft-json <run_dir>/syft.json
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/pkglifecycle.py --run <run_id>
 
    It finds manifests through the same `repowalk.py` walk as `depscan.py`
    (`.gitignore` honored, same fixed exclusions), so it never classifies an
@@ -202,10 +210,11 @@ the target repo.
    the `component:` id (from `ids.json`) whose code holds the site, when one is
    plain; say so in an assumption when it is an inference. Build each id by the
    rule in `categories.md` ("Ids").
-8. Save the envelope as Output location says and validate the saved file
-   (`validate.py discovery <run_dir>/package.json`, exit 0 = valid); fix what it names and
-   save again until it passes. Then reply with the run id, the path and a short prose summary: package count by
-   ecosystem, how many are direct, how many are pinned, and the category's `status`.
+8. Draft, validate and seal the envelope as Output location says (`validate.py discovery
+   --run <run_id> package.json`, exit 0 = sealed); fix what it names in the draft and run it
+   again until it passes. Then reply with the run id, the sealed path and a short prose
+   summary: package count by ecosystem, how many are direct, how many are pinned, and the
+   category's `status`.
 
 ## Rules
 

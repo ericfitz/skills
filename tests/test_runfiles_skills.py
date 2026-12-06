@@ -197,19 +197,9 @@ def _argv(verb: str, args: str) -> list[str]:
 
 
 def _check_command(resolver, verb: str, args: str) -> None:
-    argv = _argv(verb, args)
-    parsed, extra = resolver._build_parser().parse_known_args(argv)  # as resolver.main does
-    if verb in ("path", "draft", "seal", "publish"):
-        parsed.args = [*parsed.args, *extra]
-        extra = [word for word in parsed.args if word.startswith("-")]
-    assert not extra, f"unrecognized arguments: {extra}"
+    parsed = resolver.parse_argv(_argv(verb, args))  # the same function main() runs
     if verb in TARGET_VERBS and verb != "scratch":
         assert len(parsed.args) == 2, f"{verb} needs [target] key: {args!r}"
-        resolver._lookup(parsed.args[-1])
-    if verb in ("open", "scratch"):
-        resolver._check_skill(parsed.skill)
-    if verb != "open" and parsed.run != "latest":
-        resolver._check_run_id(parsed.run)
     if verb in TARGET_VERBS:
         assert re.search(r"\[?<?path>?\]?", args) and "path" in args, f"{verb} names no target: {args!r}"
 

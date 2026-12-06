@@ -12,7 +12,7 @@ JSON_ERROR_CLIS = ("idmap.py", "depgraph.py", "health.py", "depscan.py", "pkglif
 
 # Arguments that satisfy each CLI's required ones, so an unknown flag is the
 # only usage error left to report.
-VALID_ARGS = {"pkglifecycle.py": (".", "--syft-json", "syft.json")}
+VALID_ARGS = {"pkglifecycle.py": ("--run", "20261206T141503Z-3fa9c1"), "idmap.py": ("--run", "20261206T141503Z-3fa9c1")}
 
 
 def run(script, *args):

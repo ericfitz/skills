@@ -3,31 +3,27 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Write the shared id list for a discover:topology contract.
+"""Write the shared id list for a run's discover:topology contract.
 
-Read-only apart from the optional ids.json: this reads the topology contract
-and derives `component:<slug>` and `service:<slug>` ids with the same function
-depgraph.py uses, so every script and skill agrees on them.
+Reads the run's sealed topology contract and derives `component:<slug>` and `service:<slug>` ids with the same
+function depgraph.py uses, so every script and skill agrees on them. The list is the run's `ids.json`.
 
 Usage:
-    uv run --script idmap.py TOPOLOGY.json [--write]
+    uv run --script idmap.py --run RUN_ID [--force]
 
-Without --write the document is printed. With --write it is written to
-ids.json beside TOPOLOGY.json (temp file + os.replace) and the absolute path
-is printed.
+Writes the run's ids file once and prints its path; a second write needs --force. Once an envelope or the
+synthesis is sealed, the ids it was derived from are frozen and even --force is refused.
 
 Exit codes:
-    0  the document was printed or written
-    2  nothing written: the topology is unreadable or not a JSON object, a
-       list entry lacks a string `name`, a name cannot be slugged, or two
-       names collide even after the fallback
+    0  the ids file was written
+    2  nothing written: the run or its topology is unusable, a list entry lacks a string `name`, a name cannot
+       be slugged, two names collide even after the fallback, or the ids file already exists or is frozen
 """
 
 import json
-import os
 import sys
-import tempfile
 
+import runfiles
 from depgraphlib.ids import assign_ids
 from jsonargs import JsonErrorParser
 
@@ -85,57 +81,26 @@ def build_document(topology):
     }
 
 
-def write_atomic(path, text):
-    directory = os.path.dirname(path)
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".ids-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        # mkstemp creates 0600; give ids.json the mode open() would (0666
-        # less the umask). Reading the umask means setting it, so restore it.
-        umask = os.umask(0)
-        os.umask(umask)
-        os.chmod(tmp, 0o666 & ~umask)
-        os.replace(tmp, path)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
-
-
 def main(argv=None):
     parser = JsonErrorParser(
-        prog="idmap.py", description="Write the shared component/service id list for a topology contract."
+        prog="idmap.py", description="Write the shared component/service id list for a run's topology contract."
     )
-    parser.add_argument("topology", metavar="TOPOLOGY.json", help="discover:topology contract")
-    parser.add_argument(
-        "--write", action="store_true", help="write ids.json beside the topology file and print its path"
-    )
+    parser.add_argument("--run", required=True, help="run id from `runfiles.py open`")
+    parser.add_argument("--force", action="store_true", help="replace the run's existing ids file")
     args = parser.parse_args(argv)
 
     try:
-        with open(args.topology, encoding="utf-8") as f:
-            topology = json.load(f)
-    except (OSError, ValueError) as exc:
-        return _fail(f"unreadable input: {args.topology}: {exc}")
-    if not isinstance(topology, dict):
-        return _fail(f"{args.topology}: top level must be a JSON object")
-
-    try:
+        run = runfiles.load_run(args.run, script=__file__)
+        topology = runfiles.read_json(run, "topology.json")
         document = build_document(topology)
+        print(runfiles.write_json(run, "ids.json", document, force=args.force))
+    except runfiles.RunFilesError as exc:
+        hint = " (pass --force to replace it)" if "already exists" in str(exc) else ""
+        return _fail(f"{exc}{hint}")
     except (ValueError, TypeError) as exc:
         return _fail(f"ids: {exc}")
-
-    text = json.dumps(document, indent=2, sort_keys=True) + "\n"
-    if not args.write:
-        sys.stdout.write(text)
-        return 0
-    out = os.path.join(os.path.dirname(os.path.abspath(args.topology)), "ids.json")
-    try:
-        write_atomic(out, text)
     except OSError as exc:
-        return _fail(f"cannot write {out}: {exc}")
-    print(out)
+        return _fail(f"file system error: {exc}")
     return 0
 
 
