@@ -741,3 +741,16 @@ def test_step_two_takes_the_synthesis_path_that_synthesize_reports():
     assert "<work_dir>/synthesis.json" not in raw()
     step3 = text().split("3. **Exposure.**", 1)[1].split("4. **Environment profile.**", 1)[0]
     assert "hand it the synthesis file so that it does not run `discover:synthesize` again" in step3
+
+
+def test_step_two_says_the_pair_is_checked_by_digest():
+    step2 = text().split("2. **Work dir and inputs.**", 1)[1].split("3. **Exposure.**", 1)[0]
+    for phrase in (
+        "The pair is checked by digest, not by location",
+        "`inputs.synthesis_sha256`",
+        "never edit the digest",
+    ):
+        assert phrase in step2, phrase
+    assert "`chaos-plan` refuses a pair whose synthesis file is not that file" in squash(
+        ARCHITECTURE.read_text(encoding="utf-8")
+    )

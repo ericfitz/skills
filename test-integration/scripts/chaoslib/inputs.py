@@ -7,7 +7,9 @@ short string, so a hostile document cannot blow up an error message.
 """
 
 import os
+import re
 from collections.abc import Callable
+from pathlib import Path
 
 from chaoslib.cli import ChaosError
 
@@ -240,6 +242,28 @@ def _dependency_name(r: _Reader, value: object, path: str) -> str:
     return name
 
 
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+
+
+def _synthesis_digest(r: _Reader, doc: dict) -> str:
+    recorded = doc.get("inputs")
+    path = "$.inputs.synthesis_sha256"
+    if recorded is None:
+        raise r.fail(
+            "$.inputs",
+            "missing: this file does not record which synthesis file it analyzed; re-run discover:resilience",
+        )
+    recorded = r.obj(recorded, "$.inputs")
+    value = recorded.get("synthesis_sha256")
+    if value is None:
+        raise r.fail(
+            path, "missing: this file does not record which synthesis file it analyzed; re-run discover:resilience"
+        )
+    if not isinstance(value, str) or not _SHA256_HEX.fullmatch(value):
+        raise r.fail(path, f"expected 64 lowercase hex characters, got {_show(value)}")
+    return value
+
+
 @_guarded("resilience")
 def read_resilience(doc: dict) -> dict:
     """Read a resilience contract file; an absent category is recorded 'not-run', never skipped."""
@@ -273,7 +297,14 @@ def read_resilience(doc: dict) -> dict:
                 "finding_ids": r.str_list(raw.get("finding_ids", []), f"{path}.finding_ids"),
             }
         )
-    return {**result, "categories": categories, "findings": findings, "assumptions": assumptions}
+    digest = _synthesis_digest(r, doc)
+    return {
+        **result,
+        "categories": categories,
+        "findings": findings,
+        "assumptions": assumptions,
+        "synthesis_sha256": digest,
+    }
 
 
 def _descriptor(r: _Reader, category: str, details: dict, path: str) -> list[dict]:
@@ -417,8 +448,17 @@ def _same_ref(a: dict | None, b: dict | None) -> bool:
     return a["commit"] == b["commit"]
 
 
-def require_same_analysis(resilience: dict, synthesis: dict, exposure: dict | None) -> None:
-    """The inputs must describe one analysis: same target path and same ref (or both the working tree)."""
+def require_same_analysis(
+    resilience: dict,
+    synthesis: dict,
+    exposure: dict | None,
+    *,
+    synthesis_sha256: str,
+    resilience_file: Path,
+    synthesis_file: Path,
+) -> None:
+    """The inputs must describe one analysis: same target and ref (or both the working tree), and the synthesis
+    file whose bytes resilience recorded."""
     others = [("synthesis", synthesis)]
     if exposure is not None:
         others.append(("exposure", exposure))
@@ -431,6 +471,12 @@ def require_same_analysis(resilience: dict, synthesis: dict, exposure: dict | No
             raise ChaosError(
                 f"inputs: ref differs: resilience {_ref_text(resilience['ref'])} vs {name} {_ref_text(other['ref'])}"
             )
+    if resilience["synthesis_sha256"] != synthesis_sha256:
+        raise ChaosError(
+            f"inputs: synthesis differs: {resilience_file} was built from a synthesis file whose SHA-256 is "
+            f"{resilience['synthesis_sha256']}, but {synthesis_file} has {synthesis_sha256}; pass the synthesis.json "
+            "that discover:resilience analyzed, or re-run discover:resilience on this one"
+        )
 
 
 def _ref_text(ref: dict | None) -> str:

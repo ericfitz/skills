@@ -26,7 +26,15 @@ import sys
 from pathlib import Path
 
 from chaoslib.check import check_plan
-from chaoslib.cli import ChaosError, JsonErrorParser, destination, read_json_object, run_guarded, write_text_exclusive
+from chaoslib.cli import (
+    ChaosError,
+    JsonErrorParser,
+    destination,
+    read_json_object,
+    read_json_object_with_sha256,
+    run_guarded,
+    write_text_exclusive,
+)
 from chaoslib.generate import build_plan
 from chaoslib.inputs import (
     STATUSES,
@@ -94,10 +102,18 @@ def _generate(args, parser: JsonErrorParser) -> int:
     if args.profile:
         inputs["profile"] = Path(args.profile).absolute()
     resilience = read_resilience(read_json_object(inputs["resilience"], "resilience"))
-    synthesis = read_synthesis(read_json_object(inputs["synthesis"], "synthesis"))
+    synthesis_doc, synthesis_sha256 = read_json_object_with_sha256(inputs["synthesis"], "synthesis")
+    synthesis = read_synthesis(synthesis_doc)
     exposure = read_exposure(read_json_object(inputs["exposure"], "exposure")) if "exposure" in inputs else None
     profile = read_profile(read_json_object(inputs["profile"], "profile")) if "profile" in inputs else None
-    require_same_analysis(resilience, synthesis, exposure)
+    require_same_analysis(
+        resilience,
+        synthesis,
+        exposure,
+        synthesis_sha256=synthesis_sha256,
+        resilience_file=inputs["resilience"],
+        synthesis_file=inputs["synthesis"],
+    )
     out = Path(args.out).absolute() if args.out else resilience_path.parent / DEFAULT_NAME
     out = destination(out, suffixes=(".json",), target=resilience["target"], inputs=list(inputs.values()))
     table = _table()

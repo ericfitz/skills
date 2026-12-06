@@ -50,11 +50,15 @@ collected), else the `--profile` value when given.
        mkdir -p <work_dir>
 
    Then the inputs: use the files given. A missing synthesis file is looked for as `synthesis.json` beside the
-   resilience file. When the synthesis file is still missing, invoke `discover:synthesize` by name (same path and
-   `--ref`) and ask it for its schema path: it saves its contract as `synthesis.json` in its own run dir and replies
-   with that path and a summary, so take the path it reports as the synthesis file and never rewrite the contract
-   from the reply. Then, when there is no resilience file, invoke `discover:resilience` by name, asking it for its
-   schema path, with `--synthesis <synthesis.json>` and take the `resilience.json` path it reports. The plan and
+   resilience file. The pair is checked by digest, not by location: `resilience.json` records the SHA-256 of the
+   synthesis file it analyzed (`inputs.synthesis_sha256`), and step 5's `generate` exits 2 when the synthesis file is
+   not that file, the one found beside the resilience file included, or when the resilience file records no digest. Then
+   use the synthesis file `discover:resilience` analyzed, or invoke `discover:resilience` again with `--synthesis
+   <synthesis.json>`; never edit the digest. When the synthesis file is still missing, invoke `discover:synthesize` by
+   name (same path and `--ref`) and ask it for its schema path: it saves its contract as `synthesis.json` in its own run
+   dir and replies with that path and a summary, so take the path it reports as the synthesis file and never rewrite the
+   contract from the reply. Then, when there is no resilience file, invoke `discover:resilience` by name, asking it for
+   its schema path, with `--synthesis <synthesis.json>` and take the `resilience.json` path it reports. The plan and
    report still go to `<work_dir>`.
 
 3. **Exposure.** `--exposure` is the exposure contract `exposure.json`, not `synthesis.exposure.json`. Use the file

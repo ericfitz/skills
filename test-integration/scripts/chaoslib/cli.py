@@ -2,6 +2,7 @@
 
 import argparse
 import errno
+import hashlib
 import json
 import math
 import os
@@ -41,6 +42,11 @@ def _finite_float(text: str) -> float:
 
 def read_json_object(path: Path, label: str) -> dict:
     """Parse a JSON file whose top level must be an object; ChaosError otherwise."""
+    return read_json_object_with_sha256(path, label)[0]
+
+
+def read_json_object_with_sha256(path: Path, label: str) -> tuple[dict, str]:
+    """read_json_object, plus the SHA-256 (lowercase hex) of the raw bytes that were parsed."""
     prefix = f"{label}: {path}: "
     try:
         regular = stat.S_ISREG(os.stat(path).st_mode)
@@ -49,8 +55,9 @@ def read_json_object(path: Path, label: str) -> dict:
     if not regular:  # a FIFO would block the open forever
         raise ChaosError(f"{prefix}not a regular file")
     try:
+        raw = Path(path).read_bytes()
         document = json.loads(
-            Path(path).read_text(encoding="utf-8"),
+            raw.decode("utf-8"),
             parse_constant=_reject_constant,
             parse_float=_finite_float,
         )
@@ -66,7 +73,7 @@ def read_json_object(path: Path, label: str) -> dict:
         raise ChaosError(f"{prefix}JSON cannot be parsed ({str(exc)[:80]})") from exc
     if not isinstance(document, dict):
         raise ChaosError(f"{prefix}top level must be a JSON object, got {type(document).__name__}")
-    return document
+    return document, hashlib.sha256(raw).hexdigest()
 
 
 def destination(out: Path, *, suffixes: tuple[str, ...], target: str, inputs: list[Path]) -> Path:

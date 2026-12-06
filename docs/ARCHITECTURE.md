@@ -191,7 +191,7 @@ why the arazzo skill can skip discovery entirely.
 
 `test-integration:chaos-plan` also spans plugins, as a consumer rather than an orchestrator: it reads the `resilience`, `synthesis` and
 (optionally) `exposure` contracts from `discover` as saved files, and invokes `discover:synthesize`, `discover:resilience` and
-`discover:exposure` by name when a contract is missing, taking the path of the file each one saves in its own run dir. It executes nothing.
+`discover:exposure` by name when a contract is missing, taking the path of the file each one saves in its own run dir. `resilience.json` records the SHA-256 of the synthesis file it analyzed (`inputs.synthesis_sha256`), and `chaos-plan` refuses a pair whose synthesis file is not that file. It executes nothing.
 
 `discover:stack` and `discover:topology` take a path only; under `synthesize --ref` they are handed the scan's `scan_root` snapshot and their contracts are saved to `<run_dir>/stack.json` and `<run_dir>/topology.json` (invoked directly, outside the dependency-model sequence, they stay in the reply, never in the target repo). `idmap.py` then reads `topology.json` and writes `<run_dir>/ids.json`, the one list of component and service ids the six discovery skills use, so a link in one skill resolves to an entry in another; without a topology contract there is no `ids.json` and the skills slug by the rule in `categories.md`.
 

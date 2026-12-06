@@ -1,5 +1,7 @@
 import copy
+import hashlib
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -35,13 +37,16 @@ def inputs(tmp_path: Path, *, target: str | None = None) -> dict[str, Path]:
     """The published examples copied into tmp_path (optionally retargeted), plus a profile file."""
     paths = {}
     for key, name in (
-        ("resilience", "resilience.example.json"),
         ("synthesis", "synthesis.example.json"),
+        ("resilience", "resilience.example.json"),
         ("exposure", "exposure.example.json"),
     ):
         doc = json.loads((EXAMPLES / name).read_text(encoding="utf-8"))
         if target is not None:
             doc["target"] = target
+        if key == "resilience":
+            digest = hashlib.sha256(paths["synthesis"].read_bytes()).hexdigest()
+            doc["inputs"]["synthesis_sha256"] = digest
         paths[key] = tmp_path / f"{key}.json"
         paths[key].write_text(json.dumps(doc), encoding="utf-8")
     paths["profile"] = tmp_path / "profile.json"
@@ -579,3 +584,38 @@ def test_the_generators_own_check_failure_is_an_internal_error_that_writes_nothi
         == 0
     )
     assert out.exists()
+
+
+def test_a_synthesis_other_than_the_one_resilience_analyzed_is_refused(tmp_path):
+    """#154: same target, both working-tree, but not the file resilience read."""
+    paths = inputs(tmp_path)
+    doc = json.loads(paths["synthesis"].read_text(encoding="utf-8"))
+    doc["inventory"]["categories"]["service"]["dependencies"].pop()
+    paths["synthesis"].write_text(json.dumps(doc), encoding="utf-8")
+    message = assert_json_error(generate(paths, outdir(tmp_path) / "plan.json"))
+    assert "synthesis differs" in message
+    assert str(paths["resilience"]) in message and str(paths["synthesis"]) in message
+    assert list(outdir(tmp_path).iterdir()) == []
+
+
+def test_a_resilience_file_without_the_synthesis_digest_is_refused(tmp_path):
+    paths = inputs(tmp_path)
+    doc = json.loads(paths["resilience"].read_text(encoding="utf-8"))
+    del doc["inputs"]["synthesis_sha256"]
+    paths["resilience"].write_text(json.dumps(doc), encoding="utf-8")
+    message = assert_json_error(generate(paths, outdir(tmp_path) / "plan.json"))
+    assert "$.inputs.synthesis_sha256" in message and "re-run discover:resilience" in message
+    assert list(outdir(tmp_path).iterdir()) == []
+
+
+def test_a_byte_identical_copy_of_the_synthesis_is_accepted_and_a_reserialized_one_is_not(tmp_path):
+    paths = inputs(tmp_path)
+    copies = tmp_path / "elsewhere"
+    copies.mkdir()
+    copied = copies / "synthesis.json"
+    shutil.copyfile(paths["synthesis"], copied)
+    proc = generate(dict(paths, synthesis=copied), outdir(tmp_path) / "plan.json")
+    assert proc.returncode == 0, proc.stderr[-300:]
+    doc = json.loads(copied.read_text(encoding="utf-8"))
+    copied.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    assert_json_error(generate(dict(paths, synthesis=copied), outdir(tmp_path) / "plan2.json"))

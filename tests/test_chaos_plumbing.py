@@ -1,6 +1,7 @@
 # tests/test_chaos_plumbing.py
 import copy
 import errno
+import hashlib
 import json
 import os
 import re
@@ -23,6 +24,7 @@ from chaoslib.cli import (
     JsonErrorParser,
     destination,
     read_json_object,
+    read_json_object_with_sha256,
     run_guarded,
     write_text_exclusive,
 )
@@ -561,3 +563,10 @@ def test_destination_names_a_nul_in_a_path(tmp_path, which):
 def test_chaoslib_modules_use_absolute_imports():
     for path in sorted((REPO / "test-integration" / "scripts" / "chaoslib").glob("*.py")):
         assert not re.search(r"^from \.", path.read_text(encoding="utf-8"), re.MULTILINE), path.name
+
+
+def test_read_json_object_with_sha256_hashes_the_bytes_it_parsed(tmp_path):
+    path = tmp_path / "in.json"
+    raw = b'{"a": 1}\r\n'
+    path.write_bytes(raw)
+    assert read_json_object_with_sha256(path, "synthesis") == ({"a": 1}, hashlib.sha256(raw).hexdigest())
