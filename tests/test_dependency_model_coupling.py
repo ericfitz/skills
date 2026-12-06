@@ -500,13 +500,12 @@ class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
         text = collapse_ws(body(skill_path("synthesize")))
         section = text[text.index("## Output location") : text.index("## Procedure")]
         for needle in (
-            "prints the same run dir while the ref has not moved",
-            "in a `--ref` run the re-run is safe: it reuses the snapshot already there",
-            "use the envelopes' directory as the run dir",
+            "it is the directory the envelopes are in (its name is the run id)",
+            "Never write into the target repo",
         ):
             with self.subTest(needle=needle):
                 assert_phrase_in(self, needle, section)
-        assert_phrase_not_in(self, "which prints the same run dir.", section)
+        assert_phrase_not_in(self, "depscan.py` with `--write`", section)
 
     def test_synthesize_says_how_to_write_the_file(self):
         text = body(skill_path("synthesize"))
@@ -567,7 +566,7 @@ class TestDiscoverySkillsSaveTheirOwnEnvelope(unittest.TestCase):
                     f"validate the saved file (`validate.py discovery <run_dir>/{category}.json`",
                     "Then reply with the path and a short prose summary",
                     "(exit 0 = valid) before replying.",
-                    "If you were not handed a run dir, run the shared scan once",
+                    "If you were not handed a run dir, run `runfiles.py open [path] [--ref <branch>]",
                 ):
                     self.assertIn(needle, text)
                 for stale in (

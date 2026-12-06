@@ -172,7 +172,7 @@ def test_skill_reads_the_synthesis_that_synthesize_saved():
         "use the reported file's directory as the run dir",
         "copy a file with `cp` (unless it is already that file)",
         "write a contract handed as text with the file-writing tool as exact JSON",
-        "exits 2 when `<run_dir>/depscan.json` is missing or its `ref` is not the contract's",
+        "exits 2 when the run's scan (`depscan.<run_id>.json`) is missing or its `ref` is not the contract's",
         "re-run `discover:synthesize` on the current ref",
     ):
         assert phrase in step2, phrase

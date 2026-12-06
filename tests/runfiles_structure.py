@@ -113,10 +113,10 @@ def scan_prose() -> dict[str, dict[str, int]]:
 ARGUMENTS: dict[str, list[tuple[str, str]]] = {
     "discover/scripts/depgraph.py": [("envelopes", "generated"), ("--topology", "generated"), ("--indent", "value")],
     "discover/scripts/depscan.py": [
-        ("path", "target-cwd"),
+        ("path", "target"),
         ("--json", "value"),
-        ("--ref", "value"),
-        ("--write", "value"),
+        ("--run", "run"),
+        ("--force", "value"),
         ("--indent", "value"),
     ],
     "discover/scripts/docs_fanout.py": [
@@ -277,7 +277,6 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
 
 CODE: dict[str, int] = {
     "dependencies/scripts/bumplib/ecosystems/python.py": 2,
-    "discover/scripts/depscanlib/run.py": 3,
     "discover/scripts/docs_fanout.py": 2,
     "discover/scripts/exposure.py": 2,
     "discover/scripts/exposurelib/jsonio.py": 2,

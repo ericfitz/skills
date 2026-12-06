@@ -580,7 +580,7 @@ class TestCli(unittest.TestCase):
         scan["scan_root"] = str(self.tmp / "gone")
         proc = self.run_cli(None, scan)
         self.assertEqual(proc.returncode, 2, proc.stdout)
-        self.assertIn("depscan.py --write", json.loads(proc.stderr)["error"])
+        self.assertIn("depscan.py --run", json.loads(proc.stderr)["error"])
 
     def test_unreadable_contract_exits_2(self):
         proc = self.run_cli(raw="{not json")

@@ -27,16 +27,19 @@ invoke `discover:topology` first and use its output as `seeded_by`. Never run
 the inventory script by path.
 
 If you were not handed a run dir, run
-the shared scan once (see `references/running-discovery.md`); pass `--ref`
-only when asked to analyse a branch other than the working tree:
+`runfiles.py open [path] [--ref <branch>] --skill discover:config` and then
+`depscan.py --run <run_id>`; the run dir is the `directory` that `open` printed
+and the tree to read is its `scan_root`. Pass `--ref` only when asked to
+analyse a branch other than the working tree:
 
-    uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py <path> [--ref <branch>] --write
+    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py open [<path>] [--ref <branch>] --skill discover:config
+    uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>
 
-It prints the run dir, a per-repo, per-commit directory that holds
-`depscan.json` and everything else this run writes, so two sessions on two
+`depscan.py` prints the path of the scan, `depscan.<run_id>.json` in the run
+dir, which also holds everything else this run writes, so two sessions on two
 branches never overwrite each other. Use `python3` in place of
 `uv run --script` if `uv` is unavailable. If another discovery skill already
-produced a run dir for the same target and ref, read `<run_dir>/depscan.json`
+produced a run dir for the same target and ref, read the scan in it
 rather than scanning again.
 Put any scratch file (scripts, drafts, intermediates) in `<run_dir>/work/config/`, never
 in `<run_dir>` itself, which is for envelopes and shared inputs; other skills run
@@ -48,7 +51,7 @@ scan's `target` and `ref` into the envelope unchanged.
 Set the envelope's `scan` to the index's `scan_version` and its
 `coverage.confidence`, both copied unchanged:
 `{"scan_version": ..., "confidence": ...}`. Read them from
-`<run_dir>/depscan.json`, never from the example, and never raise or lower the
+the run's scan, `depscan.<run_id>.json`, never from the example, and never raise or lower the
 confidence yourself.
 
 Follow a symlink only if it is relative and stays inside the repo. The scan

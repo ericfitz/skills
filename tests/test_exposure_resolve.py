@@ -22,6 +22,7 @@ from exposure_fixture import (
     line_of,
     write_scan,
 )
+import runfiles
 from stderr_json import last_error
 
 SCRIPT = Path(__file__).resolve().parents[1] / "discover" / "scripts" / "exposure.py"
@@ -509,7 +510,7 @@ def test_synthesis_for_another_ref_than_the_scan_is_refused(
     error = json.loads(capsys.readouterr().err)["error"]
     assert all(name in error for name in names), error
     assert "re-run discover:synthesize on the current ref" in error
-    assert sorted(p.name for p in run_dir.iterdir()) == ["depscan.json"]
+    assert not (run_dir / "exposure.resolution.json").exists()
 
 
 def test_same_commit_under_another_ref_name_is_accepted(repo, inputs, tmp_path):
@@ -518,22 +519,49 @@ def test_same_commit_under_another_ref_name_is_accepted(repo, inputs, tmp_path):
     assert cli(args_for(repo, inputs, run_dir)) == 0
 
 
-def test_run_dir_without_a_scan_is_refused(repo, inputs, tmp_path, capsys):
+def test_exposure_finds_the_scan_through_the_resolver(repo, inputs, run_dir):
+    assert next(run_dir.glob("depscan.*.json")).is_file()
+    assert cli(args_for(repo, inputs, run_dir)) == 0
+
+
+def test_a_directory_that_is_not_a_run_is_refused_with_the_remedy(repo, inputs, tmp_path, capsys):
     missing, empty = tmp_path / "missing", tmp_path / "empty"
     empty.mkdir()
-    for run_dir in (missing, empty):
-        assert cli(args_for(repo, inputs, run_dir)) == 2
+    for not_a_run in (missing, empty):
+        assert cli(args_for(repo, inputs, not_a_run)) == 2
         error = json.loads(capsys.readouterr().err)["error"]
-        assert str(run_dir) in error and "depscan.json" in error, error
+        assert str(not_a_run) in error and "runfiles.py open" in error, error
     assert not missing.exists()
     assert list(empty.iterdir()) == []
+
+
+def test_a_run_without_a_scan_is_refused(repo, inputs, tmp_path, capsys):
+    run = runfiles.open_run(tmp_path, skill="discover:synthesize")
+    assert cli(args_for(repo, inputs, run.directory)) == 2
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert "depscan" in error and run.run_id in error, error
+
+
+def test_a_scan_of_another_run_under_this_runs_name_is_refused(repo, inputs, tmp_path, capsys):
+    mine, theirs = write_scan(tmp_path / "mine"), write_scan(tmp_path / "theirs")
+    (mine / next(mine.glob("depscan.*.json")).name).write_bytes(next(theirs.glob("depscan.*.json")).read_bytes())
+    assert cli(args_for(repo, inputs, mine)) == 2
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert mine.name in error and theirs.name in error, error
 
 
 @pytest.mark.parametrize("text", ["{", "[]", "{}", '{"ref": "main"}', '{"ref": {"name": "main"}}'])
 def test_unusable_scan_is_refused_and_never_read_as_the_working_tree(text, repo, inputs, tmp_path, capsys):
     run_dir = write_scan(tmp_path / "run")
-    (run_dir / "depscan.json").write_text(text, encoding="utf-8")
+    scan = next(run_dir.glob("depscan.*.json"))
+    try:
+        document = json.loads(text)
+    except ValueError:
+        scan.write_text(text, encoding="utf-8")
+    else:
+        stamped = {**document, "run_id": run_dir.name} if isinstance(document, dict) else document
+        scan.write_text(json.dumps(stamped), encoding="utf-8")
     assert cli(args_for(repo, inputs, run_dir)) == 2
     error = json.loads(capsys.readouterr().err)["error"]
-    assert str(run_dir / "depscan.json") in error, error
+    assert scan.name in error, error
     assert not (run_dir / "exposure.resolution.json").exists()

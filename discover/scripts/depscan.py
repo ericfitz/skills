@@ -9,60 +9,75 @@ Read-only: this walks and reads files. It resolves no names, opens no
 sockets, boots no containers, and runs no build.
 
 Usage:
-    uv run --script depscan.py [PATH] [--ref REF] [--write] [--indent N]
-    python3 depscan.py [PATH] [--ref REF] [--write] [--indent N]   # fallback; no deps
+    uv run --script depscan.py --run RUN_ID [--force] [--indent N]
+    uv run --script depscan.py [PATH] [--indent N]
+    python3 depscan.py ...   # fallback; no deps
 
---ref scans a `git archive` snapshot of REF instead of the working tree.
---write saves the index as depscan.json in the per-run output dir (keyed on
-PATH and the commit) and prints that dir instead of the index.
+--run scans the target (and, for a --ref run, the snapshot of the commit) that
+`runfiles.py open` recorded for RUN_ID, writes the index as the run's depscan
+file and prints that file's path. A run's scan is written once; --force
+replaces it. A path is refused with --run: the run names its target and ref.
+Without --run the index of the working tree goes to stdout, indented by --indent (PATH
+defaults to the git top level of the current directory) and nothing is written.
 
 Exit codes:
     0  index emitted (possibly partial; see coverage.confidence)
-    2  PATH is not a usable directory, or REF is not a commit in it
+    2  PATH is not a usable directory, or the run cannot be used
 """
 
 import json
 import sys
 from pathlib import Path
 
+import runfiles
 from depscanlib.report import build_scan
 from depscanlib.run import RefError, prepare
 from jsonargs import JsonErrorParser
 
 
+def _fail(message):
+    json.dump({"error": message}, sys.stderr)
+    sys.stderr.write("\n")
+    return 2
+
+
 def main(argv=None):
     parser = JsonErrorParser(prog="depscan.py", description="Emit a deterministic JSON dependency-evidence index.")
-    parser.add_argument("path", nargs="?", default=".", help="repo root to scan (default: current directory)")
+    parser.add_argument(
+        "path", nargs="?", default=None, help="repo to scan (default: the git top level; not with --run)"
+    )
     parser.add_argument("--json", action="store_true", help="emit JSON (default; accepted for explicitness)")
-    parser.add_argument("--ref", help="scan a snapshot of this git ref")
-    parser.add_argument("--write", action="store_true", help="save depscan.json in the run dir; print the dir")
+    parser.add_argument("--run", help="run id from `runfiles.py open`: scan its target and write its scan file")
+    parser.add_argument("--force", action="store_true", help="replace the run's existing scan")
     parser.add_argument("--indent", type=int, default=2, help="JSON indent; 0 for compact output")
     args = parser.parse_args(argv)
 
-    root = Path(args.path)
-    if not root.is_dir():
-        json.dump({"error": f"not a directory: {args.path}"}, sys.stderr)
-        sys.stderr.write("\n")
-        return 2
-
     try:
-        run = prepare(root, args.ref)
-    except RefError as exc:
-        json.dump({"error": str(exc)}, sys.stderr)
-        sys.stderr.write("\n")
-        return 2
+        if args.run is not None:
+            if args.path is not None:
+                return _fail("a path is not accepted with --run: the run names its target and ref")
+            run = runfiles.load_run(args.run, script=__file__)
+            prepared = prepare(run)
+            scan = build_scan(
+                prepared.scan_root,
+                target=run.target,
+                ref=run.ref,
+                run_dir=run.directory,
+                refused=prepared.refused,
+                run_id=run.run_id,
+            )
+            print(runfiles.write_json(run, "depscan.json", scan, force=args.force))
+            return 0
+        if args.force:
+            return _fail("--force replaces a run's scan and needs --run")
+        root = runfiles.resolve_target(args.path, Path("."))
+    except (runfiles.RunFilesError, RefError) as exc:
+        return _fail(str(exc))
+    except OSError as exc:
+        return _fail(f"file system error: {exc}")
 
     indent = args.indent if args.indent > 0 else None
-    text = json.dumps(
-        build_scan(run.scan_root, target=root, ref=run.ref, run_dir=run.run_dir, refused=run.refused),
-        indent=indent,
-        sort_keys=True,
-    )
-    if args.write:
-        (run.run_dir / "depscan.json").write_text(text + "\n", encoding="utf-8")
-        print(run.run_dir)
-    else:
-        print(text)
+    print(json.dumps(build_scan(root, target=root), indent=indent, sort_keys=True))
     return 0
 
 

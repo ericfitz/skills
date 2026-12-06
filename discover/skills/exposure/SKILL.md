@@ -53,9 +53,12 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
 
 2. Obtain the `synthesis` contract. Find the run dir, the directory
    the six discovery envelopes and the `synthesis` contract are saved in; this
-   prints it and writes nothing into the repo:
+   is the `directory` that `runfiles.py open` printed. When not handed a run dir, run
+   `runfiles.py open [path] [--ref <ref>] --skill discover:exposure` and then
+   `depscan.py --run <run_id>`; the tree to read is its `scan_root`. Neither writes into the repo:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py <path> [--ref <ref>] --write
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py open [<path>] [--ref <ref>] --skill discover:exposure
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>
 
    Handed no contract, invoke `discover:synthesize` by name with the same
    `--ref`. It saves its contract as `<run_dir>/synthesis.json` and replies
@@ -66,7 +69,7 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
    Handed a contract instead, `mkdir -p <run_dir>` and put it at
    `<run_dir>/synthesis.json`: copy a file with `cp` (unless it is already
    that file), or write a contract handed as text with the file-writing tool
-   as exact JSON. Step 4 exits 2 when `<run_dir>/depscan.json` is missing or its
+   as exact JSON. Step 4 exits 2 when the run's scan (`depscan.<run_id>.json`) is missing or its
    `ref` is not the contract's (both the working tree, or the same commit), so a
    contract handed for another ref is refused: re-run `discover:synthesize` on
    the current ref.

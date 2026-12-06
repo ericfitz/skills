@@ -3,7 +3,6 @@
 import hashlib
 import json
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -68,7 +67,7 @@ class TestSkillProse(unittest.TestCase):
     def test_report_command_passes_the_checker_inputs(self):
         text = re.sub(r"\s+", " ", SKILL.read_text(encoding="utf-8"))
         self.assertIn(
-            "resilience_report.py <resilience.json> --synthesis <synthesis> --depscan <run_dir>/depscan.json",
+            "resilience_report.py <resilience.json> --synthesis <synthesis> --depscan <scan>",
             text,
         )
 
@@ -187,11 +186,12 @@ class TestPipeline(unittest.TestCase):
                     [sys.executable, str(scripts / name), *map(str, args)], capture_output=True, text=True
                 )
 
-            scan = run("depscan.py", root, "--write")
+            opened = run("runfiles.py", "open", root, "--skill", "discover:resilience")
+            self.assertEqual(opened.returncode, 0, opened.stderr)
+            scan = run("depscan.py", "--run", json.loads(opened.stdout)["run_id"])
             self.assertEqual(scan.returncode, 0, scan.stderr)
-            run_dir = Path(scan.stdout.strip().splitlines()[-1])
-            self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
-            depscan = run_dir / "depscan.json"
+            depscan = Path(scan.stdout.strip().splitlines()[-1])
+            self.assertTrue(depscan.is_file())
             worklist = run("resilience_evidence.py", synthesis, depscan)
             self.assertEqual(worklist.returncode, 0, worklist.stderr)
             (tmp / "worklist.json").write_text(worklist.stdout, encoding="utf-8")

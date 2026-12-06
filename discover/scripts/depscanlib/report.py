@@ -43,12 +43,12 @@ def build_coverage(paths, skipped):
     return {"files_scanned": len(paths), "skipped": skipped, "confidence": confidence}
 
 
-def build_scan(root, target=None, ref=None, run_dir=None, refused=()):
+def build_scan(root, target=None, ref=None, run_dir=None, refused=(), run_id=None):
     """Walk root and return the complete evidence index.
 
     root is what is scanned; target is the repo it stands for (they differ
     for a --ref snapshot, whose evidence paths are still repo-relative).
-    refused is the unsafe links a snapshot declined to extract.
+    refused is the unsafe links a snapshot declined to extract; run_id, when given, names the run the scan belongs to.
     """
     root = Path(root)
     paths, method, unsafe = walk_repo_and_links(root)
@@ -64,7 +64,7 @@ def build_scan(root, target=None, ref=None, run_dir=None, refused=()):
     for records in findings.values():
         tag_paths(root, records)
 
-    return {
+    scan = {
         "scan_version": VERSION,
         "target": str(Path(target or root).resolve()),
         "scan_root": str(root.resolve()),
@@ -83,3 +83,6 @@ def build_scan(root, target=None, ref=None, run_dir=None, refused=()):
             "alarm_formats": sorted([*ALARM_FORMATS, *HEALTH_CHECK_FORMATS]),
         },
     }
+    if run_id is not None:
+        scan["run_id"] = run_id
+    return scan

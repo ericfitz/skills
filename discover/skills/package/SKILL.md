@@ -32,16 +32,19 @@ scan first if you have no run dir), reply with its path, and stop — do not sub
 hand-rolled lockfile parse.
 
 If you were not handed a run dir, run
-the shared scan once (see `references/running-discovery.md`); pass `--ref`
-only when asked to analyse a branch other than the working tree:
+`runfiles.py open [path] [--ref <branch>] --skill discover:package` and then
+`depscan.py --run <run_id>`; the run dir is the `directory` that `open` printed
+and the tree to read is its `scan_root`. Pass `--ref` only when asked to
+analyse a branch other than the working tree:
 
-    uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py <path> [--ref <branch>] --write
+    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py open [<path>] [--ref <branch>] --skill discover:package
+    uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>
 
-It prints the run dir, a per-repo, per-commit directory that holds
-`depscan.json` and everything else this run writes, so two sessions on two
+`depscan.py` prints the path of the scan, `depscan.<run_id>.json` in the run
+dir, which also holds everything else this run writes, so two sessions on two
 branches never overwrite each other. Use `python3` in place of
 `uv run --script` if `uv` is unavailable. If another discovery skill already
-produced a run dir for the same target and ref, read `<run_dir>/depscan.json`
+produced a run dir for the same target and ref, read the scan in it
 rather than scanning again.
 Put any scratch file (scripts, drafts, intermediates) in `<run_dir>/work/package/`, never
 in `<run_dir>` itself, which is for envelopes and shared inputs; other skills run
@@ -52,7 +55,7 @@ Read evidence files from the scan's `scan_root`, not from `<path>`: with
 scan's `target` and `ref` into the envelope unchanged. The envelope
 carries `ref` (the scan's `ref` object, or null for the working tree) and a
 `scan` set to the index's `scan_version` and `coverage.confidence`, both copied
-unchanged from `<run_dir>/depscan.json`, never from the example:
+unchanged from the run's scan, `depscan.<run_id>.json`, never from the example:
 `{"scan_version": ..., "confidence": ...}`. This skill reads the shared scan's
 loading sites; the inventory itself still comes from syft. Never raise or lower
 the confidence yourself.
@@ -78,7 +81,7 @@ the target repo.
 
 ## Procedure
 
-1. Read `scan_root` and `syft_excludes[]` from `<run_dir>/depscan.json`, and
+1. Read `scan_root` and `syft_excludes[]` from the run's scan, `depscan.<run_id>.json`, and
    also `findings.dynamic_loads` and `coverage.skipped`; `package`'s inventory
    evidence comes from syft, and these two feed only the loading sites in
    step 5a.

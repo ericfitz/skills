@@ -1,6 +1,7 @@
 # tests/test_exposure_link.py
 import copy
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -589,15 +590,15 @@ def test_resolve_with_a_relative_run_dir_then_link_works(repo, tmp_path, monkeyp
     journeys.write_text(json.dumps(fixture_journeys()), encoding="utf-8")
     work = tmp_path / "work"
     work.mkdir()
-    write_scan(work / "relrun")
+    relrun = os.path.relpath(write_scan(work / "relrun"), work)
     monkeypatch.chdir(work)
-    args = ["resolve", "--root", str(repo), "--synthesis", str(synthesis), "--run-dir", "relrun",
+    args = ["resolve", "--root", str(repo), "--synthesis", str(synthesis), "--run-dir", relrun,
             "--journeys", str(journeys)]  # fmt: skip
     assert cli(args) == 0
-    doc = load(work / "relrun" / "exposure.resolution.json")
+    doc = load(Path(relrun) / "exposure.resolution.json")
     assert Path(doc["graph"]).is_absolute() and Path(doc["calls_graph"]).is_absolute()
-    assert cli(["link", "relrun/exposure.resolution.json"]) == 0
-    assert (work / "relrun" / "exposure.json").is_file()
+    assert cli(["link", f"{relrun}/exposure.resolution.json"]) == 0
+    assert (Path(relrun) / "exposure.json").is_file()
 
 
 def test_resolution_records_the_scan_root(res_path, repo):

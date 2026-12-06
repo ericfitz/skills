@@ -74,7 +74,7 @@
    "id": "depscan",
    "entry_point": "/discover:service",
    "evidence": [
-    "discover/scripts/depscan.py:33",
+    "discover/scripts/depscan.py:44",
     "README.md:88"
    ],
    "expect_resolved": true,
@@ -263,10 +263,10 @@
    "id": "service:git-rev-parse",
    "sites": [
     {
-     "site": "discover/scripts/depscanlib/run.py:37",
+     "site": "discover/scripts/depscanlib/run.py:80",
      "expect_node": {
       "file": "discover/scripts/depscanlib/run.py",
-      "name": "_resolve_commit"
+      "name": "_extract"
      },
      "expect_text": "subprocess."
     }

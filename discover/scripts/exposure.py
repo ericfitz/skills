@@ -12,8 +12,9 @@ Usage:
 resolve builds the code graph into RUN_DIR/graphify-out, writes RUN_DIR/graph.calls.json, resolves each journey
 entry point and each dependency site to a graph node, and writes RUN_DIR/exposure.resolution.json (path printed).
 The resolution file may hold LLM edits, so an existing one is never replaced without --force. Overlapping runs in
-one run dir are not supported; the atomic write keeps the file whole. It exits 2 unless RUN_DIR/depscan.json
-exists and is for the synthesis's ref (both the working tree, or the same commit). A refused run writes nothing.
+one run dir are not supported; the atomic write keeps the file whole. It exits 2 unless RUN_DIR is a run's
+directory holding its depscan file, which is for the synthesis's ref (both the working tree, or the same commit).
+A refused run writes nothing.
 
 link RESOLUTION.json [--out EXPOSURE.json] re-validates the resolution file in full (it may hold LLM edits), queries
 paths, and writes EXPOSURE.json (default: exposure.json beside the resolution file; path printed). It is deterministic
@@ -31,12 +32,14 @@ Exit codes: 0 done; 2 any failure, reported as one {"error": ...} JSON object on
 """
 
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
 
 from pathguard import inside, same_file
 
+import runfiles
 from exposurelib.codegraph import (
     CALL_RELATIONS,
     GraphBuildError,
@@ -141,14 +144,18 @@ def _ref_text(ref: dict | None) -> str:
 
 def _require_scan_ref(run_dir: Path, synthesis: dict, synthesis_path: Path) -> None:
     """Refuse a synthesis that is not for the ref of the scan in `run_dir` (both the working tree, or one commit)."""
-    scan_path = run_dir / "depscan.json"
-    if not scan_path.is_file():
+    try:
+        run = runfiles.load_run(run_dir.name, script=__file__)
+        if os.path.realpath(run.directory) != os.path.realpath(run_dir):
+            raise runfiles.RunFilesError(f"{run_dir} is not the directory of run {run.run_id} ({run.directory})")
+        scan_path = runfiles.sealed_path(run, "depscan.json")
+        scan = runfiles.read_json(run, "depscan.json")
+    except runfiles.RunFilesError as exc:
         raise ExposureError(
-            f"--run-dir {run_dir} holds no depscan.json; pass the run dir that depscan.py --write printed "
-            "for this path and ref"
-        )
-    scan = read_json(scan_path)
-    if not isinstance(scan, dict) or "ref" not in scan:
+            f"--run-dir {run_dir} is not a run holding the scan: {exc}; pass the run directory that "
+            "`runfiles.py open` printed, after `depscan.py --run <run_id>`"
+        ) from exc
+    if "ref" not in scan:
         raise ExposureError(f"{scan_path}: expected a depscan.py index with a 'ref' key")
     scan_ref = scan["ref"]
     if scan_ref is not None and not (

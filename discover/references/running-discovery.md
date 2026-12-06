@@ -9,9 +9,10 @@ after it.
 
 ## The sequence
 
-1. **Run `depscan.py` once** against the target repository. Every one of the
-   six skills reads this same output; the scan is not re-run per skill. It
-   creates the run dir and prints it.
+1. **Create the run, then run `depscan.py` once** against it. Every one of the
+   six skills reads this same output; the scan is not re-run per skill.
+   `runfiles.py open` creates the run dir and prints it; `depscan.py --run` writes
+   the scan there.
 2. **Invoke `discover:topology`** on the scan's `scan_root`, handing it the run
    dir: it saves its contract as `<run_dir>/topology.json`. It supplies
    `real_dependencies` and `external_third_parties` as starting evidence for the
@@ -30,8 +31,9 @@ after it.
 ## Commands
 
 ```bash
-uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py <repo> [--ref <branch>] --write
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py <repo> [--ref <branch>] --write   # fallback, no deps
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py open [<repo>] [--ref <branch>] --skill <plugin:skill>
+uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>   # fallback, no deps
 # then discover:topology on scan_root, saved to <run_dir>/topology.json, then:
 uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/idmap.py <run_dir>/topology.json --write
 ```
@@ -42,22 +44,26 @@ with only the standard library, for environments where `uv` isn't installed;
 `depscan.py` is written to support both invocation paths without a code change
 between them.
 
-`--write` saves the scan as `depscan.json` in the **run dir** and prints that
-dir. Every file this run produces (the scan, `syft.json`, and each skill's
-envelope as `<category>.json`) goes in the same run dir. It sits under the
-system temp dir and is named from a hash of the repo path and the commit (or
-"working tree"), so two sessions analysing two branches of one repo on the
-same machine never overwrite each other's output.
+`open` prints the run as JSON: the `run_id`, the `directory` (the **run dir**),
+the `target`, the `ref` and the `scan_root`. `depscan.py --run <run_id>` saves the
+scan as `depscan.<run_id>.json` in the run dir and prints its path. Every file this
+run produces (the scan, `syft.json`, and each skill's envelope as `<category>.json`)
+goes in the same run dir. It sits under the system temp dir in a directory of its
+own per run, so two sessions analysing two branches of one repo on the same machine
+never overwrite each other's output. A run's scan is written once; `--force`
+replaces it. A script that takes the scan as a path is handed the path
+`runfiles.py path --run <run_id> depscan.json` prints. Without `--run`,
+`depscan.py [path]` prints a working-tree scan on stdout and writes nothing.
 
 Skills run concurrently in that one run dir, so each writes its scratch files
 (helper scripts, drafts, intermediates) to its own `<run_dir>/work/<skill>/`
 and nothing else. `<run_dir>` itself holds the contracts and shared
-inputs, among them: `depscan.json`, `topology.json` and `ids.json` (steps 2 and 3),
+inputs, among them: `depscan.<run_id>.json`, `topology.json` and `ids.json` (steps 2 and 3),
 `stack.json` (on the `synthesize` path), the six envelopes `<category>.json`
 (each saved by its own skill), `synthesis.json` (saved by `synthesize`),
 `exposure.json` and `resilience.json` (saved by `discover:exposure` and
 `discover:resilience` when they run), `syft.json` (written by `package`,
-read-only for everyone else), `snapshot/` and `refused.json` (a `--ref` run),
+read-only for everyone else),
 `journeys.json` (saved by `discover:journeys`), the files `discover:exposure`
 writes (`exposure.resolution.json`, `graph.calls.json`, `graphify-out/`,
 `exposure.review.json`, `exposure.html`, `synthesis.exposure.json`),
@@ -115,7 +121,7 @@ Look by hand (`rg` the snapshot) for these; do not assume absence:
 Only relative symlinks that stay inside the repo are followed. An absolute
 link, or a relative one that resolves outside the repo, is treated as
 hostile: `depscan.py` lists it in `unsafe_links[]` and never reads through
-it, a `--ref` snapshot refuses to extract it, and every skill is told not to
+it, a `--ref` snapshot refuses to extract it (and the scan lists it), and every skill is told not to
 open it. syft already follows neither kind (verified with syft 1.52.0).
 
 ## Choosing what to scan: working tree or `--ref`
@@ -125,10 +131,10 @@ Git-ignored paths are listed in the scan's `ignored[]` and passed on to syft as
 excludes, so nested worktrees of other branches, build output, and provider
 caches do not reach the package inventory.
 
-With `--ref <branch>`, `depscan.py` extracts a `git archive` snapshot of that
-commit into `<run_dir>/snapshot` and scans that instead: only the files
-committed on that branch, whatever is checked out. It writes nothing to the
-repo. Every skill then reads evidence from the scan's `scan_root` (the
+With `runfiles.py open --ref <branch>`, `depscan.py --run` extracts a `git archive`
+snapshot of that commit (once per commit: every run of the commit shares it, and it
+is read-only) and scans that instead: only the files committed on that branch,
+whatever is checked out. It writes nothing to the repo. Every skill then reads evidence from the scan's `scan_root` (the
 snapshot) rather than the repo path; evidence paths stay repo-relative, so
 `file:line` citations hold against that branch. The scan's `ref` (`name` and
 resolved `commit`) is copied into every envelope, and `depgraph.py` refuses to
@@ -137,7 +143,7 @@ would describe a system that exists on neither.
 
 ## The six skills
 
-Each names its own category and consumes the scan output at `<run_dir>/depscan.json` plus its own contract and reference documents. Run
+Each names its own category and consumes the scan output at `depscan.<run_id>.json` in the run dir plus its own contract and reference documents. Run
 any or all of the following, in any order:
 
 - `/discover:package`

@@ -251,7 +251,6 @@ class TestRunningDiscovery(unittest.TestCase):
             "`resilience.json`",
             "`stack.json`",
             "`exposure.resolution.json`",
-            "`refused.json`",
             "`exposure.review.json`",
             "`exposure.html`",
             "`resilience.html`",

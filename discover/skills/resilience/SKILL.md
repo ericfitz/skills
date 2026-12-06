@@ -45,14 +45,16 @@ exposed).
    never rewrite it from the reply. Never invoke the discovery skills yourself
    and never run another plugin's scripts by path. Validate it with `validate.py synthesis`.
 
-2. Scripted scan: `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py <path> [--ref <ref>] --write`; it prints the run
-   dir. A saved index without `findings.alarm_defs` predates this skill: run
+2. Scripted scan: when not handed a run dir, run `runfiles.py open [path] [--ref <ref>] --skill discover:resilience`
+   and then `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>`; the run dir is the
+   `directory` that `open` printed and the tree to read is its `scan_root`. `<scan>` below is the path
+   `runfiles.py path --run <run_id> depscan.json` prints. A saved index without `findings.alarm_defs` predates this skill: run
    the scan again, never read the gap as "none".
 
 3. Build the worklist; the script prints to stdout only, so redirect it:
 
        mkdir -p <run_dir>/work/resilience
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_evidence.py <synthesis> <run_dir>/depscan.json [--exposure <file>] > <run_dir>/work/resilience/worklist.json
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_evidence.py <synthesis> <scan> [--exposure <file>] > <run_dir>/work/resilience/worklist.json
 
    Check the exit code; on a failure the file can be empty or partial, so fix
    the cause and re-run before judging `worklist.json`.
@@ -112,7 +114,7 @@ exposed).
    `inputs.synthesis_sha256` is the SHA-256 of the `<synthesis>` file's bytes: pass that same file to the checker,
    and never edit the value or the file. Write
    `<run_dir>/resilience.json`, and run
-   `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_check.py <resilience.json> <synthesis> <run_dir>/depscan.json [--exposure <file>]`.
+   `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_check.py <resilience.json> <synthesis> <scan> [--exposure <file>]`.
    Fix the document until it exits 0. Never change a status only to satisfy
    the checker without re-reading the evidence. Exit 2 is not a contract
    error: an input is unreadable or malformed, the synthesis and scan index are
@@ -121,7 +123,7 @@ exposed).
    `scan_root`, re-run steps 2 and 3, then check again. When the document cannot pass without changing a
    status against the evidence, stop and report the checker's lines.
 
-9. `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_report.py <resilience.json> --synthesis <synthesis> --depscan <run_dir>/depscan.json [--exposure <file>] --out <path>`.
+9. `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_report.py <resilience.json> --synthesis <synthesis> --depscan <scan> [--exposure <file>] --out <path>`.
    The page then states that the contract passed the checker. Default path: a
    working-tree run writes `docs/resilience.html` in the target when `docs/`
    exists, otherwise `<run_dir>/resilience.html`; a `--ref` run always writes

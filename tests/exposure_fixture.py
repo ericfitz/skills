@@ -9,6 +9,8 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
+import runfiles
+
 RECORDED_GRAPH = Path(__file__).resolve().parent / "fixtures" / "exposure" / "fixture_graph.json"
 RECORDED_WIDE_GRAPH = Path(__file__).resolve().parent / "fixtures" / "exposure" / "wide_graph.json"
 
@@ -271,11 +273,15 @@ func main() {
 }
 
 
-def write_scan(run_dir: Path, ref: dict | None = None) -> Path:
-    """Create `run_dir` holding the `depscan.json` index `exposure.py resolve` requires; return `run_dir`."""
-    run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "depscan.json").write_text(json.dumps({"ref": ref}), encoding="utf-8")
-    return run_dir
+def write_scan(base: Path, ref: dict | None = None) -> Path:
+    """Open a run for the directory `base` (created) holding the scan `exposure.py resolve` requires; return its dir.
+
+    `ref` is the ref recorded in the scan's content, which is what resolve compares (the run itself has none).
+    """
+    base.mkdir(parents=True, exist_ok=True)
+    run = runfiles.open_run(base, skill="discover:synthesize")
+    runfiles.write_json(run, "depscan.json", {"ref": ref})
+    return run.directory
 
 
 def line_of(rel: str, needle: str, files: dict[str, str] | None = None) -> int:
@@ -443,7 +449,6 @@ def fixture_journeys() -> dict:
 
 def fixture_journeys_md() -> str:
     """docs/journeys.md text: prose, an earlier json block that must be ignored, then the confirmed json block."""
-    import json
 
     earlier = '```json\n{"candidates": "not the confirmed set"}\n```'
     return (
@@ -592,7 +597,6 @@ def bfs_runner(source_id: str, target_id: str, graph: Path, run=None):
 
     Follows links forward and also follows `contains` links backward.
     """
-    import json
 
     from exposurelib.pathquery import PathResult
 

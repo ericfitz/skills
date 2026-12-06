@@ -18,7 +18,7 @@ Exit codes:
     0  valid
     1  invalid; one "<finding id or $>: <rule>: <detail>" per line on stdout
     2  an input is unreadable, the worklist cannot be built, or scan_root no
-       longer exists (re-run depscan.py --write); {"error": ...} on stderr
+       longer exists (start a new run: depscan.py --run); {"error": ...} on stderr
 """
 
 import json

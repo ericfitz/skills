@@ -27,8 +27,9 @@ When the invoking skill asks for this contract's schema, also reply with the abs
     /discover:synthesize [path] [--ref <branch>]
 
 Standalone invocation: if you were not handed the six discovery envelopes,
-run `depscan.py` once first (it prints the run dir; the scan gives
-`scan_root`), then invoke `discover:topology` (which invokes `discover:stack`)
+run `runfiles.py open [path] [--ref <branch>] --skill discover:synthesize` and then
+`depscan.py --run <run_id>` once first (the run dir is the `directory` that `open` printed; the
+tree to read is its `scan_root`), then invoke `discover:topology` (which invokes `discover:stack`)
 on `scan_root` — with `--ref` that is the snapshot, not the live tree —
 handing it the run dir: it saves `<run_dir>/topology.json` and hands the run dir
 on to `discover:stack`, which saves `<run_dir>/stack.json`. Never write either
@@ -50,13 +51,8 @@ skill's internals.
 Save the contract as `<run_dir>/synthesis.json`, in the run dir the shared scan
 printed (the directory the six envelopes are saved in), and reply with that path
 and the summary, never the contract text. This skill always has a run dir: if
-you were handed the envelopes without it, run `depscan.py` with `--write` again
-on the same path and `--ref`. It prints the same run dir while the ref has not
-moved (the run dir is keyed on the commit), and in a `--ref` run the re-run is
-safe: it reuses the snapshot already there. If it prints another directory than
-the one the envelopes are in, the ref moved between the two scans: use the
-envelopes' directory as the run dir. A second run replaces the file. Never
-write into the target repo.
+you were handed the envelopes without it, it is the directory the envelopes are in
+(its name is the run id). Never write into the target repo. A second run replaces the file.
 
 ## Procedure
 
@@ -93,7 +89,7 @@ write into the target repo.
    `ref`, they came from different repos or branches: re-run discovery for
    one of them instead of merging. If it exits 2 with `invalid scan
    provenance`, the named envelope's `scan` is malformed: correct it in the
-   saved envelope from `<run_dir>/depscan.json` (`scan_version`,
+   saved envelope from the run's scan (`depscan.<run_id>.json`) (`scan_version`,
    `coverage.confidence`) and re-run. Take `inventory`, `components` and `graph` unchanged into the contract.
    `mermaid` is a working-document extra the dependency-report skill consumes — it is
    deliberately not in the contract, so do not carry it forward.

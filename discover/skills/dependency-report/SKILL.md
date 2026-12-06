@@ -149,12 +149,12 @@ path.
      are saved in. Never write into the repo: the checked-out branch is
      not the one the document describes, and another agent may be
      working in that tree. If you were handed the contract and
-     do not know the run dir, recover it without writing to the repo:
+     do not know the run dir, it is the directory the contract was saved in;
+     handed only the contract's text, open one without writing to the repo:
 
-         uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py <path> --ref <ref.commit> --write
+         python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py open [<path>] --ref <ref.commit> --skill discover:dependency-report
 
-     prints it; the run dir is keyed on repo and commit, so this is the same
-     directory.
+     prints it as the `directory`.
 
 5. Publish the document as an Artifact only when asked to; do not publish
    one by default.

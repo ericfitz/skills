@@ -1,51 +1,34 @@
-"""Per-run output directories and --ref snapshots.
+"""The tree a run's scan reads: the target itself, or the shared snapshot of the run's commit.
 
-A run dir is keyed on the repo and the commit (or the working tree), so two
-sessions scanning two branches of one repo never overwrite each other's
-output, and one commit always maps to the same dir.
-
-A --ref snapshot is `git archive` of that commit: only files committed there,
-so git-ignored trees, other branches' nested worktrees, build output, and
-uncommitted edits cannot leak into the scan. `git archive` writes nothing to
-the repo, which `git worktree add` would.
+A ``--ref`` run scans ``git archive`` of its commit: only files committed there, so git-ignored trees, other
+branches' nested worktrees, build output and uncommitted edits cannot leak into the scan. ``git archive`` writes
+nothing to the repository, which ``git worktree add`` would. The snapshot lives at ``snapshots/<commit>`` under the
+run root (the resolver names it), so every run of one commit shares one extraction.
 """
 
-import hashlib
+import errno
 import json
+import os
+import secrets
 import shutil
+import stat
 import subprocess
 import tarfile
-import tempfile
-from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
+
+import runfiles
+
+REFUSED_NAME = "refused.json"  # inside the snapshot's .git directory, which the scan never walks
 
 
 class RefError(Exception):
-    """The ref cannot be resolved to a commit in the target repo."""
+    """The snapshot cannot be made or used."""
 
 
-@dataclass
-class Run:
-    run_dir: Path
+class Prepared(NamedTuple):
     scan_root: Path
-    ref: dict | None
-    refused: list[str] = field(default_factory=list)
-
-
-def _resolve_commit(root, ref):
-    try:
-        proc = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise RefError(f"cannot run git: {exc}") from exc
-    if proc.returncode != 0:
-        raise RefError(f"not a commit in {root}: {ref}")
-    return proc.stdout.strip()
+    refused: tuple  # members of the commit's archive left out as unsafe links
 
 
 def _inside_only(refused):
@@ -66,42 +49,76 @@ def _inside_only(refused):
     return keep
 
 
-def _extract(root, commit, dest):
-    """Extract `git archive <commit>` into dest atomically (temp dir, rename).
+def _read_only(tree):
+    for here, _names, files in os.walk(tree):
+        for name in files:
+            path = os.path.join(here, name)
+            if not os.path.islink(path):
+                os.chmod(path, stat.S_IMODE(os.lstat(path).st_mode) & ~0o222)
+    for here, _names, _files in os.walk(tree, topdown=False):
+        os.chmod(here, stat.S_IMODE(os.lstat(here).st_mode) & ~0o222)
 
-    Returns the members refused as unsafe links.
+
+def _read_refused(snapshot):
+    try:
+        return tuple(json.loads((snapshot / ".git" / REFUSED_NAME).read_text(encoding="utf-8")))
+    except (OSError, ValueError) as exc:
+        raise RefError(
+            f"snapshot {snapshot} has no usable {REFUSED_NAME} ({exc}); remove {snapshot} and re-run"
+        ) from exc
+
+
+def _extract(target, commit, destination):
+    """Extract ``git archive <commit>`` into ``destination`` atomically (staging directory, then rename).
+
+    The staging name is 40 random hex digits, the shape of a commit directory, so retention removes one a crashed
+    run left behind once it is old. Returns the refused members; a lost race returns the winner's record.
     """
     refused = []
-    staging = Path(tempfile.mkdtemp(dir=dest.parent, prefix="snapshot-"))
-    proc = subprocess.Popen(["git", "-C", str(root), "archive", commit], stdout=subprocess.PIPE)
+    staging = destination.parent / secrets.token_hex(20)
+    os.mkdir(staging, 0o700)
+    process = subprocess.Popen(["git", "-C", str(target), "archive", commit], stdout=subprocess.PIPE)
     try:
-        with tarfile.open(fileobj=proc.stdout, mode="r|") as tar:
+        with tarfile.open(fileobj=process.stdout, mode="r|") as tar:
             tar.extractall(staging, filter=_inside_only(refused))
-        if proc.wait(timeout=300) != 0:
-            raise RefError(f"git archive failed for {commit}")
-        # Recorded before the rename: a snapshot dir must never exist without it.
-        (dest.parent / "refused.json").write_text(json.dumps(sorted(refused)))
-        staging.rename(dest)
+        if process.wait(timeout=300) != 0:
+            raise RefError(f"git archive failed for {commit} in {target}")
+        # Recorded before the rename: a snapshot directory must never exist without it.
+        (staging / ".git").mkdir(exist_ok=True)
+        (staging / ".git" / REFUSED_NAME).write_text(json.dumps(sorted(refused)), encoding="utf-8")
+        _read_only(staging)
+        try:
+            os.rename(staging, destination)
+        except OSError as exc:
+            if exc.errno in (errno.ENOTEMPTY, errno.EEXIST) and destination.is_dir():
+                _discard(staging)
+                return list(_read_refused(destination))  # another run of this commit won the race
+            raise
+        os.utime(destination)  # extraction restores old mtimes; the retention floor must see a fresh snapshot
         return sorted(refused)
     except BaseException:
-        proc.kill()
-        proc.wait()
-        shutil.rmtree(staging, ignore_errors=True)
+        process.kill()
+        process.wait()
+        _discard(staging)
         raise
 
 
-def prepare(root, ref, tmp_base=None):
-    """Return the Run for scanning root at ref (None = the working tree)."""
-    root = Path(root).resolve()
-    commit = _resolve_commit(root, ref) if ref else None
-    key = hashlib.sha256(f"{root}\0{commit or 'worktree'}".encode()).hexdigest()[:12]
-    run_dir = Path(tmp_base or tempfile.gettempdir()).resolve() / f"dependency-model-{key}"
-    run_dir.mkdir(parents=True, exist_ok=True)
-    if commit is None:
-        return Run(run_dir, root, None)
-    snapshot = run_dir / "snapshot"
+def _discard(path):
+    for here, names, _files in os.walk(path):
+        os.chmod(here, 0o700)
+        for name in names:
+            if not os.path.islink(os.path.join(here, name)):
+                os.chmod(os.path.join(here, name), 0o700)
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def prepare(run):
+    """What to scan for ``run``: its target, or its commit's snapshot (extracted here when no run has yet)."""
+    if run.ref is None:
+        return Prepared(run.target, ())
+    snapshot = runfiles.snapshot_dir(run)
     if snapshot.is_dir():
-        refused = json.loads((run_dir / "refused.json").read_text())
-    else:
-        refused = _extract(root, commit, snapshot)
-    return Run(run_dir, snapshot, {"name": ref, "commit": commit}, refused)
+        return Prepared(snapshot, _read_refused(snapshot))
+    snapshot.parent.mkdir(mode=0o700, exist_ok=True)
+    refused = _extract(run.target, run.ref["commit"], snapshot)
+    return Prepared(snapshot, tuple(refused))

@@ -362,6 +362,7 @@ def check_documents(
     scan_root = Path(worklist["scan_root"])
     if not scan_root.is_dir():
         raise ScanRootMissing(
-            f"scan_root {str(scan_root)!r} no longer exists; re-run depscan.py --write to rebuild the index"
+            f"scan_root {str(scan_root)!r} no longer exists; start a new run (runfiles.py open) "
+            "and run depscan.py --run <run_id> to rebuild the index"
         )
     return check_contract(contract, worklist, scan, scan_root, modes)
