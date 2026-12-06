@@ -671,10 +671,6 @@ class TestApplyReportsFailure(_LockRepo):
         self.assertIn("error", res)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestReleaseKey(unittest.TestCase):
     def test_ordering(self):
         k = py.release_key
@@ -806,3 +802,14 @@ class TestPipApplyReadsBack(_Repo):
     def test_the_readback_command(self):
         self._apply(self._listing("requests", "2.32.4"))
         self.assertEqual(self.calls[-1], ["pip", "list", "--format", "json"])
+
+    def test_an_installed_version_without_a_release_is_unreadable(self):
+        res = self._apply(self._listing("requests", "weird"))
+        self.assertEqual(
+            res["notApplied"],
+            [{"spec": "requests==2.32.4", "installed": ["weird"], "reason": "installed versions unreadable"}],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

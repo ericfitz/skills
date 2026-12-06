@@ -124,7 +124,7 @@ def _verify(specs: list, after, before=None) -> tuple:
         elif not have:
             reason = "not installed"
         elif not any(k is not None and k >= target for k in keys):
-            reason = "below target"
+            reason = "installed versions unreadable" if None in keys else "below target"
         elif before is not None and (before or {}).get(name, set()) == set(have):
             continue
         else:
@@ -439,7 +439,6 @@ def handle(verb, argv):
             if r.returncode != 0:
                 return {
                     "applied": [],
-                    "notApplied": [],
                     "filesModified": [],
                     "error": f"{' '.join(cmd)}: " + (r.stdout + r.stderr)[-4000:],
                 }
