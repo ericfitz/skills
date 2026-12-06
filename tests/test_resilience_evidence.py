@@ -2,7 +2,6 @@
 import copy
 import hashlib
 import json
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,6 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scrip
 import resilience_fixtures as fixtures
 from depscanlib.report import build_scan
 from repobuilder import build_repo
+from resilience_run import world
+from runfiles_fixtures import install
 from resiliencelib.evidence import (
     SWEEP_FILES_PER_DEPENDENCY,
     PLATFORM_KINDS,
@@ -26,7 +27,6 @@ from resiliencelib.evidence import (
 from resiliencelib.modes import load_modes
 
 REPO = Path(__file__).resolve().parents[1]
-SCRIPT = REPO / "discover" / "scripts" / "resilience_evidence.py"
 MODES = load_modes()
 
 EIGHT = {
@@ -76,7 +76,7 @@ class TestWorklist(unittest.TestCase):
         self.assertEqual({i["id"] for i in w["items"]}, EIGHT)
         self.assertEqual(w["sweep_limits"], {"per_dependency": 20, "total": 200})
         self.assertEqual(w["target"], self.synth["target"])
-        self.assertEqual(w["scan_root"], self.scan["scan_root"])
+        self.assertNotIn("scan_root", w)
         self.assertIsNone(w["ref"])
 
     def test_packages_and_build_dependencies_are_counted_not_listed(self):
@@ -294,19 +294,22 @@ class TestStaleAndMismatch(unittest.TestCase):
 
 
 class TestCli(unittest.TestCase):
+    """The script reads the run's sealed files and writes the worklist into the run's scratch (#156)."""
+
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name).resolve()
-        self.root, self.synth, self.scan = _world(self.tmp / "repo")
+        self.w = world(self.tmp)
+        self.synth = json.loads(self.w.sealed("synthesis.json").read_text(encoding="utf-8"))
+        self.scan = json.loads(self.w.sealed("depscan.json").read_text(encoding="utf-8"))
 
-    def run_cli(self, synth=None, scan=None, *extra, synth_path=None):
-        sp = synth_path or self.tmp / "synthesis.json"
-        dp = self.tmp / "depscan.json"
-        if synth_path is None:
-            sp.write_text(json.dumps(synth or self.synth))
-        dp.write_text(json.dumps(scan or self.scan))
-        return subprocess.run([sys.executable, str(SCRIPT), str(sp), str(dp), *extra], capture_output=True, text=True)
+    def run_cli(self, synth=None, scan=None, *extra):
+        if synth is not None:
+            self.w.replace("synthesis.json", synth)
+        if scan is not None:
+            self.w.replace("depscan.json", scan)
+        return self.w.evidence(*extra)
 
     def assert_error(self, proc, *fragments):
         self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
@@ -315,69 +318,42 @@ class TestCli(unittest.TestCase):
         for fragment in fragments:
             self.assertIn(fragment, message)
 
-    def test_cli_emits_the_worklist(self):
-        proc = self.run_cli()
+    def written(self, proc):
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        out = json.loads(proc.stdout)
-        self.assertEqual({i["id"] for i in out["items"]}, EIGHT)
-        self.assertEqual(proc.stdout, self.run_cli().stdout)
+        return Path(proc.stdout.strip()).read_text(encoding="utf-8")
+
+    def test_cli_emits_the_worklist(self):
+        text = self.written(self.run_cli())
+        self.assertEqual({i["id"] for i in json.loads(text)["items"]}, EIGHT)
+        self.assertEqual(text, self.written(self.run_cli()))
 
     def test_cli_records_the_sha256_of_the_synthesis_file_bytes(self):
-        sp = self.tmp / "synthesis-crlf.json"
-        sp.write_bytes(json.dumps(self.synth, indent=3).encode() + b"\r\n")
-        first = self.run_cli(synth_path=sp)
-        self.assertEqual(first.returncode, 0, first.stderr)
-        self.assertEqual(
-            json.loads(first.stdout)["inputs"]["synthesis_sha256"], hashlib.sha256(sp.read_bytes()).hexdigest()
-        )
-        self.assertEqual(first.stdout, self.run_cli(synth_path=sp).stdout)
+        path = self.w.sealed("synthesis.json")
+        path.chmod(0o600)
+        path.write_bytes(json.dumps({**self.synth, "run_id": self.w.run_id}, indent=3).encode() + b"\r\n")
+        first = self.written(self.run_cli())
+        self.assertEqual(json.loads(first)["inputs"]["synthesis_sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertEqual(first, self.written(self.run_cli()))
 
     def test_stale_index_exits_2(self):
         scan = copy.deepcopy(self.scan)
         del scan["findings"]["alarm_defs"]
         self.assert_error(self.run_cli(scan=scan), "predates", "depscan.py")
 
-    def test_target_mismatch_exits_2(self):
-        synth = copy.deepcopy(self.synth)
-        synth["target"] = "/somewhere/else"
-        self.assert_error(self.run_cli(synth), "target")
-
-    def test_ref_mismatch_exits_2(self):
-        synth = copy.deepcopy(self.synth)
-        synth["ref"] = {"name": "main", "commit": "abc"}
-        self.assert_error(self.run_cli(synth), "ref")
-
-    def test_exposure_for_another_target_exits_2(self):
-        exposure = copy.deepcopy(self.synth)
-        exposure["target"] = "/somewhere/else"
-        path = self.tmp / "exposure.json"
-        path.write_text(json.dumps(exposure))
-        self.assert_error(self.run_cli(None, None, "--exposure", str(path)), "exposure", "target")
-
-    def test_unreadable_input_exits_2(self):
-        self.assert_error(self.run_cli(synth_path=self.tmp / "missing.json"), "unreadable")
+    def test_a_missing_input_exits_2_naming_the_file_and_the_run(self):
+        self.w.sealed("synthesis.json").unlink()
+        self.assert_error(self.run_cli(), "synthesis." + self.w.run_id, self.w.run_id)
 
     def test_non_utf8_input_exits_2(self):
-        bad = self.tmp / "bad.bin"
-        bad.write_bytes(b"\xff\xfe\x00")
-        exposure = self.tmp / "exposure.json"
-        exposure.write_text(json.dumps(self.synth))
-        for label in ("synthesis", "scan", "exposure"):
-            with self.subTest(label):
-                sp, dp, extra = self.tmp / "s.json", self.tmp / "d.json", []
-                sp.write_text(json.dumps(self.synth))
-                dp.write_text(json.dumps(self.scan))
-                if label == "synthesis":
-                    sp = bad
-                elif label == "scan":
-                    dp = bad
-                else:
-                    extra = ["--exposure", str(bad)]
-                proc = subprocess.run(
-                    [sys.executable, str(SCRIPT), str(sp), str(dp), *extra], capture_output=True, text=True
-                )
-                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
-                self.assertIn(f"unreadable {label} document", json.loads(proc.stderr)["error"])
+        install(self.w.run, "synthesis.exposure.json", self.synth)
+        for key in ("synthesis.json", "depscan.json", "synthesis.exposure.json"):
+            with self.subTest(key):
+                path = self.w.sealed(key)
+                original = path.read_bytes()
+                path.chmod(0o600)
+                path.write_bytes(b"\xff\xfe\x00")
+                self.assert_error(self.run_cli(), key.removesuffix(".json"), "unreadable")
+                path.write_bytes(original)
 
     def test_malformed_synthesis_exits_2(self):
         self.assert_error(self.run_cli({"target": self.synth["target"]}), "synthesis")
@@ -417,11 +393,16 @@ class TestCli(unittest.TestCase):
     def test_exposure_health_entry_without_service_id_exits_2_with_a_named_error(self):
         exposure = copy.deepcopy(self.synth)
         del exposure["health"][0]["service_id"]
-        path = self.tmp / "exposure.json"
-        path.write_text(json.dumps(exposure))
-        proc = self.run_cli(None, None, "--exposure", str(path))
+        install(self.w.run, "synthesis.exposure.json", exposure)
+        proc = self.run_cli()
         self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
         self.assertEqual(json.loads(proc.stderr)["error"], "exposure health[0]: missing 'service_id'")
+
+    def test_an_exposure_that_is_not_an_enriched_copy_of_the_synthesis_exits_2(self):
+        exposure = copy.deepcopy(self.synth)
+        exposure["health"][0]["conditions"][0]["evidence"] = ["app/changed_after_enrich.py:1"]
+        install(self.w.run, "synthesis.exposure.json", exposure)
+        self.assert_error(self.run_cli(), "stale")
 
 
 class TestUnrecognizedEnums(unittest.TestCase):
@@ -507,10 +488,8 @@ class TestUnrecognizedEnums(unittest.TestCase):
 
     def test_cli_exits_2_on_an_unrecognized_lifecycle(self):
         _service(self.synth)["lifecycle"] = "runtime"
-        sp, dp = Path(self._tmp.name) / "s.json", Path(self._tmp.name) / "d.json"
-        sp.write_text(json.dumps(self.synth))
-        dp.write_text(json.dumps(self.scan))
-        proc = subprocess.run([sys.executable, str(SCRIPT), str(sp), str(dp)], capture_output=True, text=True)
+        w = world(Path(self._tmp.name) / "cli", synthesis=self.synth, scan=self.scan)
+        proc = w.evidence()
         self.assertEqual(proc.returncode, 2)
         self.assertIn("lifecycle", json.loads(proc.stderr)["error"])
 

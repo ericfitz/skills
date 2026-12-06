@@ -14,7 +14,7 @@ after it.
    `runfiles.py open` creates the run and prints it (a caller that already has a
    run id uses `runfiles.py join --run <id>` instead); `depscan.py --run` writes the
    scan there.
-2. **Invoke `discover:topology`** on the scan's `scan_root`, handing it
+2. **Invoke `discover:topology`** on the run's `scan_root`, handing it
    `--run <run_id>`: it seals its contract as `topology.json` in the run. It supplies
    `real_dependencies` and `external_third_parties` as starting evidence for the
    `service` category, and establishes the repo's deployment shape that several
@@ -54,8 +54,8 @@ between them.
 `<stem>.<run_id>.<ext>` once sealed) goes in the same run dir. It sits under the system
 temp dir in a directory of its own per run, so two sessions analysing two branches of one
 repo on the same machine never overwrite each other's output. A run's scan is written
-once; `--force` replaces it. A script that takes the scan as a path is handed the path
-`runfiles.py path [path] --run <run_id> depscan.json` prints. Without `--run`, `depscan.py
+once; `--force` replaces it. The scan holds no path of its own (no `run_dir`, no `scan_root`): the scan root is the manifest's, which
+`open` and `join` print. Without `--run`, `depscan.py
 [path]` prints a working-tree scan on stdout and writes nothing.
 
 Skills run concurrently in that one run dir, so each writes its scratch files (helper
@@ -64,14 +64,14 @@ scripts, drafts, intermediates) to its own directory, the one `runfiles.py scrat
 the contracts and shared inputs, among them: `depscan.<run_id>.json`, `topology.json` and
 `ids.json` (steps 2 and 3), `stack.json` (on the `synthesize` path), the six envelopes
 `<category>.json` (each saved by its own skill), `synthesis.json` (sealed by `synthesize`),
-`exposure.json` and `resilience.json` (saved by `discover:exposure` and
-`discover:resilience` when they run), `syft.json` (written by `package`, read-only for
+`exposure.json` and `resilience.json` (sealed by `discover:exposure` and, through
+`resilience_check.py`, by `discover:resilience` when they run), `syft.json` (written by `package`, read-only for
 everyone else), `journeys.json` (saved by `discover:journeys`), the files
 `discover:exposure` writes (`exposure.resolution.json`, `graph.calls.json`,
 `graphify-out/`, `exposure.review.json`, `exposure.html`, `synthesis.exposure.json`; `exposure.py`
 and `exposure_report.py` take only `--run` and read and write all of them through the run),
 `dependencies.md` (sealed by `dependency-report`, which publishes it to `docs/dependencies.md` unless the run is a `--ref` run), `resilience.html`
-(`discover:resilience`, on a `--ref` run or when the target has no `docs/`) and, when
+(`discover:resilience`, always in the run, never in the target) and, when
 `test-integration:chaos-plan` uses the run dir as its work dir, `chaos-plan.json`,
 `chaos-plan.html` and `profile.json`.
 
@@ -137,7 +137,7 @@ caches do not reach the package inventory.
 With `runfiles.py open --ref <branch> --skill <plugin:skill>`, `depscan.py --run` extracts a `git archive`
 snapshot of that commit (once per commit: every run of the commit shares it, and it
 is read-only) and scans that instead: only the files committed on that branch,
-whatever is checked out. It writes nothing to the repo. Every skill then reads evidence from the scan's `scan_root` (the
+whatever is checked out. It writes nothing to the repo. Every skill then reads evidence from the run's `scan_root` (the
 snapshot) rather than the repo path; evidence paths stay repo-relative, so
 `file:line` citations hold against that branch. The scan's `ref` (`name` and
 resolved `commit`) is copied into every envelope, and `depgraph.py` merges only the

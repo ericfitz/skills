@@ -63,7 +63,6 @@ def main(argv=None):
                 prepared.scan_root,
                 target=run.target,
                 ref=run.ref,
-                run_dir=run.directory,
                 refused=prepared.refused,
                 run_id=run.run_id,
             )

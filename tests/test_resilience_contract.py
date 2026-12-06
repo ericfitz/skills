@@ -2,7 +2,6 @@
 import copy
 import hashlib
 import json
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,7 +19,6 @@ from schema_check import validate
 REPO = Path(__file__).resolve().parents[1]
 CONTRACTS = REPO / "discover" / "references" / "contracts"
 EXAMPLE = CONTRACTS / "examples" / "resilience.example.json"
-VALIDATE = REPO / "discover" / "scripts" / "validate.py"
 
 SCHEMA = json.loads((CONTRACTS / "resilience.schema.json").read_text(encoding="utf-8"))
 FINDING = SCHEMA["properties"]["findings"]["items"]["properties"]
@@ -49,10 +47,6 @@ class TestResilienceSchema(unittest.TestCase):
 
     def test_schema_and_example_validate(self):
         self.assertEqual(_errors(_example()), [])
-        proc = subprocess.run(
-            [sys.executable, str(VALIDATE), "resilience", str(EXAMPLE)], capture_output=True, text=True
-        )
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     def test_enums_are_pinned(self):
         self.assertEqual(FINDING["status"]["enum"], ["covered", "partial", "gap", "not_assessable"])

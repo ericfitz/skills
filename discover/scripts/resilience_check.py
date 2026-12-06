@@ -3,36 +3,39 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Validate a resilience contract: schema, status floor, completeness and citations.
+"""Validate the run's resilience contract: schema, status floor, completeness and citations, then seal it.
 
-Read-only. Rebuilds the worklist from the synthesis document and the
-depscan.py index, then checks the contract against it and against the files
-under the index's scan_root (lines are counted; content is never printed).
-The rules are in resiliencelib/check.py.
+Read-only toward the target. Rebuilds the worklist from the run's synthesis and depscan files, then checks the
+contract against it and against the files under the run's scan root (lines are counted; content is never
+printed). The rules are in resiliencelib/check.py.
 
 Usage:
-    uv run --script resilience_check.py RESILIENCE.json SYNTHESIS.json DEPSCAN.json [--exposure FILE]
-    python3 resilience_check.py RESILIENCE.json SYNTHESIS.json DEPSCAN.json [--exposure FILE]   # fallback
+    uv run --script resilience_check.py --run RUN_ID
+    python3 resilience_check.py --run RUN_ID   # fallback
+
+A draft resilience.json (claimed with `runfiles.py draft`) that passes is sealed (validated by this script) and
+its path printed; one that fails stays a draft. A sealed contract is re-checked in place and never changed. The
+inputs are the run's sealed synthesis.json and depscan.json, and synthesis.exposure.json when sealed; a file of
+another run is refused.
 
 Exit codes:
-    0  valid
+    0  valid (sealed, path printed; nothing printed for a re-check)
     1  invalid; one "<finding id or $>: <rule>: <detail>" per line on stdout
-    2  an input is unreadable, the worklist cannot be built, or scan_root no
-       longer exists (start a new run: depscan.py --run); {"error": ...} on stderr
+    2  an input is unreadable or another run's, the worklist cannot be built, the run has no contract to check, or
+       the scan root no longer exists (start a new run); {"error": ...} on stderr
 """
 
 import json
 import sys
 
+import runfiles
 from jsonargs import JsonErrorParser
 from resiliencelib.check import ScanRootMissing, check_documents
-from resiliencelib.evidence import EvidenceError, read_json_with_sha256
+from resiliencelib.evidence import EvidenceError, load_run_inputs
 from resiliencelib.modes import load_modes
 
-
-def _load(path):
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+KEY = "resilience.json"
+VALIDATOR = "resilience_check.py"
 
 
 def _fail(message):
@@ -41,38 +44,51 @@ def _fail(message):
     return 2
 
 
+def _contract(run):
+    """(document, sealed): the run's sealed contract, else its draft; the resolver checks the run id of either."""
+    sealed, draft = runfiles.sealed_path(run, KEY), runfiles.draft_path(run, KEY)
+    if sealed.exists():
+        return runfiles.read_json(run, KEY), True
+    if not draft.is_file():
+        raise runfiles.RunFilesError(
+            f"run {run.run_id}: there is no {KEY} to check; claim the draft with "
+            f"`runfiles.py draft [path] --run {run.run_id} {KEY}` and write the contract into it"
+        )
+    try:
+        text = draft.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise runfiles.RunFilesError(
+            f"run {run.run_id}: {draft.name} is unreadable ({exc}); fix it or start a new run"
+        ) from exc
+    runfiles.check_document(run, runfiles.TABLE[KEY], draft, text)
+    return json.loads(text), False
+
+
 def main(argv=None):
     parser = JsonErrorParser(prog="resilience_check.py", description="Validate a resilience contract.")
-    parser.add_argument("contract", metavar="RESILIENCE.json", help="resilience contract document")
-    parser.add_argument("synthesis", metavar="SYNTHESIS.json", help="synthesis contract document")
-    parser.add_argument("depscan", metavar="DEPSCAN.json", help="depscan.py evidence index")
-    parser.add_argument("--exposure", metavar="FILE", help="exposure synthesis whose required_for[] names journeys")
+    parser.add_argument("--run", required=True, help="run id from `runfiles.py open`")
     args = parser.parse_args(argv)
 
-    paths = {"contract": args.contract, "synthesis": args.synthesis, "scan": args.depscan}
-    if args.exposure:
-        paths["exposure"] = args.exposure
-    docs, digest = {}, None
-    for label, path in paths.items():
-        try:
-            if label == "synthesis":
-                docs[label], digest = read_json_with_sha256(path)
-            else:
-                docs[label] = _load(path)
-        except (OSError, ValueError) as exc:  # ValueError covers JSONDecodeError and UnicodeDecodeError
-            return _fail(f"unreadable {label} document: {path}: {exc}")
     try:
+        run = runfiles.load_run(args.run, script=__file__)
+        contract, sealed = _contract(run)
+        synthesis, scan, exposure, digest = load_run_inputs(run)
         errors = check_documents(
-            docs["contract"],
-            docs["synthesis"],
-            docs["scan"],
+            contract,
+            synthesis,
+            scan,
             load_modes(),
-            docs.get("exposure"),
+            exposure,
+            scan_root=run.scan_root,
             synthesis_sha256=digest,
         )
-    except (ScanRootMissing, EvidenceError) as exc:
+        if not errors and not sealed:
+            print(runfiles.seal(run, KEY, validated_by=VALIDATOR))
+    except (runfiles.RunFilesError, ScanRootMissing, EvidenceError) as exc:
         return _fail(str(exc))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+    except OSError as exc:
+        return _fail(f"file system error: {exc}")
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
         return _fail(f"malformed input (contract, synthesis or depscan index): {exc!r}")
     for error in errors:
         print(" ".join(error.split()))

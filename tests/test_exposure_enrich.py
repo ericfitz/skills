@@ -330,16 +330,17 @@ def test_resilience_reader_accepts_the_enriched_copy(tmp_path, paths):
 def test_resilience_cli_accepts_the_enriched_copy(tmp_path, paths):
     from depscanlib.report import build_scan
 
-    exposure, synthesis = paths
+    exposure, _ = paths
     root, _ = reader_inputs(tmp_path, paths)
     assert cli(enrich_args(exposure)) == 0
-    scan = tmp_path / "depscan.json"
-    scan.write_text(json.dumps(build_scan(root)), encoding="utf-8")
+    scan = runfiles.sealed_path(runfiles.load_run(exposure.parent.name), "depscan.json")
+    scan.chmod(0o600)  # the stub scan make_run sealed has no findings: put the scan of the fixture files in its place
+    scan.write_text(json.dumps({**build_scan(root), "run_id": exposure.parent.name}), encoding="utf-8")
     script = REPO / "discover" / "scripts" / "resilience_evidence.py"
-    cmd = [sys.executable, str(script), str(synthesis), str(scan), "--exposure", str(enriched_of(synthesis))]
+    cmd = [sys.executable, str(script), "--run", exposure.parent.name]
     proc = subprocess.run(cmd, capture_output=True, text=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
     assert proc.returncode == 0, proc.stderr
-    items = {i["dependency_id"]: i["journeys"] for i in json.loads(proc.stdout)["items"]}
+    items = {i["dependency_id"]: i["journeys"] for i in load(proc.stdout.strip())["items"]}
     assert items["service:postgres"] == ["journey:J1", "journey:J2", "journey:J4", "journey:J5"]
 
 

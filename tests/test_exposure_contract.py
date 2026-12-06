@@ -1,7 +1,6 @@
 # tests/test_exposure_contract.py
 import copy
 import json
-import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -14,7 +13,6 @@ from schema_check import validate
 REPO = Path(__file__).resolve().parents[1]
 CONTRACTS = REPO / "discover" / "references" / "contracts"
 EXAMPLE = CONTRACTS / "examples" / "exposure.example.json"
-VALIDATE = REPO / "discover" / "scripts" / "validate.py"
 
 SCHEMA = json.loads((CONTRACTS / "exposure.schema.json").read_text(encoding="utf-8"))
 LINK = SCHEMA["properties"]["links"]["items"]["properties"]
@@ -92,7 +90,3 @@ class TestExposureSchema(unittest.TestCase):
             del doc[key]
             self.assertNotEqual(_errors(doc), [], key)
         self.assertNotIn("ref", SCHEMA["required"])
-
-    def test_validate_cli_accepts_the_example(self):
-        proc = subprocess.run([sys.executable, str(VALIDATE), "exposure", str(EXAMPLE)], capture_output=True, text=True)
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

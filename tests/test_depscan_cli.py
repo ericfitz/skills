@@ -50,8 +50,6 @@ class TestBuildScan(unittest.TestCase):
                     "ignored",
                     "listing_method",
                     "ref",
-                    "run_dir",
-                    "scan_root",
                     "scan_version",
                     "syft_excludes",
                     "target",

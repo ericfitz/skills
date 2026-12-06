@@ -3,15 +3,16 @@
 Pure function of the synthesis document, the depscan.py index and the mode
 table: one item per run dependency and applicable failure mode, with the scan
 records that correlate to it (decision B2) and the facts the skill needs to
-choose a status. Nothing here reads the target or judges handling.
+choose a status. Nothing here reads the target or judges handling. The inputs
+belong together because they are files of one run: `load_run_inputs` reads them
+through the resolver, which refuses a file of another run.
 """
 
 import copy
 import hashlib
-import json
 import re
-from pathlib import Path
 
+import runfiles
 from depgraphlib.ids import slug
 from depscanlib.source import OTHER_LANGUAGES, SOURCE_LANGUAGES
 from resiliencelib.modes import CATEGORIES, PLATFORM_KINDS, applicable_modes
@@ -128,7 +129,7 @@ def _check_inputs(synthesis: dict, scan: dict, exposure: dict | None) -> None:
     _check_health(synthesis["health"], "synthesis")
     try:
         findings, coverage = scan["findings"], scan["coverage"]
-        scan["target"], scan["scan_version"], scan["scan_root"]
+        scan["target"], scan["scan_version"]
         coverage["skipped"], coverage["confidence"]
     except (KeyError, TypeError) as exc:
         raise EvidenceError(f"not a depscan.py document: missing {exc}") from exc
@@ -138,17 +139,7 @@ def _check_inputs(synthesis: dict, scan: dict, exposure: dict | None) -> None:
         missing.append("coverage.alarm_formats")
     if missing:
         raise EvidenceError(STALE.format(what=", ".join(missing)))
-    if synthesis["target"] != scan["target"]:
-        raise EvidenceError(f"target mismatch: synthesis is for {synthesis['target']!r}, scan for {scan['target']!r}")
-    if synthesis.get("ref") != scan.get("ref"):
-        raise EvidenceError(f"ref mismatch: synthesis has {synthesis.get('ref')!r}, scan has {scan.get('ref')!r}")
     if exposure is not None:
-        if exposure.get("target") != synthesis["target"]:
-            raise EvidenceError(f"exposure is for target {exposure.get('target')!r}, not {synthesis['target']!r}")
-        if exposure.get("ref") != synthesis.get("ref"):
-            raise EvidenceError(
-                f"exposure ref {exposure.get('ref')!r} differs from synthesis ref {synthesis.get('ref')!r}"
-            )
         _check_health(exposure.get("health"), "exposure")
         if _without_journeys(exposure) != _without_journeys(synthesis):
             raise EvidenceError(
@@ -247,13 +238,21 @@ def _item(dep, category, mode, anchors, sites, correlated, journeys) -> dict:
     }
 
 
-def read_json_with_sha256(path) -> tuple[object, str]:
-    """Read path once; return its parsed JSON and the SHA-256 (lowercase hex) of its raw bytes.
+def load_run_inputs(run) -> tuple[dict, dict, dict | None, str]:
+    """The run's synthesis, scan and (when sealed) enriched synthesis, and the SHA-256 of the synthesis file.
 
-    Raises OSError if unreadable, ValueError (JSONDecodeError, UnicodeDecodeError) if not UTF-8 JSON.
+    Each file is read through the resolver, so one that carries another run's id (or none) raises
+    `runfiles.RunFilesError` naming both ids. The enriched `synthesis.exposure.json` is the worklist's `exposure`
+    input when the run has sealed it. The digest is of `synthesis.json`'s bytes, which is what the chaos plan
+    compares (#154).
     """
-    data = Path(path).read_bytes()
-    return json.loads(data.decode("utf-8")), hashlib.sha256(data).hexdigest()
+    synthesis = runfiles.read_json(run, "synthesis.json")
+    scan = runfiles.read_json(run, "depscan.json")
+    exposure = None
+    if runfiles.sealed_path(run, "synthesis.exposure.json").exists():
+        exposure = runfiles.read_json(run, "synthesis.exposure.json")
+    digest = hashlib.sha256(runfiles.sealed_path(run, "synthesis.json").read_bytes()).hexdigest()
+    return synthesis, scan, exposure, digest
 
 
 def build_worklist(
@@ -315,7 +314,6 @@ def build_worklist(
     return {
         "target": synthesis["target"],
         "ref": scan.get("ref"),
-        "scan_root": scan["scan_root"],
         "inputs": inputs,
         "coverage": coverage,
         "sweep_limits": {"per_dependency": SWEEP_FILES_PER_DEPENDENCY, "total": SWEEP_FILES_TOTAL},

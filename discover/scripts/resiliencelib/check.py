@@ -342,7 +342,7 @@ def check_contract(contract: dict, worklist: dict, scan: dict, scan_root: Path, 
 
 
 class ScanRootMissing(ValueError):
-    """The scan index names a scan_root that no longer exists."""
+    """The run's scan root no longer exists."""
 
 
 def check_documents(
@@ -352,17 +352,19 @@ def check_documents(
     modes: list[dict],
     exposure: dict | None = None,
     *,
+    scan_root: Path,
     synthesis_sha256: str | None = None,
 ) -> list[str]:
-    """Rebuild the worklist and run check_contract.
+    """Rebuild the worklist and run check_contract against the files under ``scan_root``.
 
-    Raises EvidenceError (stale or mismatched input) or ScanRootMissing.
+    ``scan_root`` is the run's (the manifest's), never a field of the scan. Raises EvidenceError (stale or
+    malformed input) or ScanRootMissing.
     """
     worklist = build_worklist(synthesis, scan, modes, exposure, synthesis_sha256=synthesis_sha256)
-    scan_root = Path(worklist["scan_root"])
+    scan_root = Path(scan_root)
     if not scan_root.is_dir():
         raise ScanRootMissing(
-            f"scan_root {str(scan_root)!r} no longer exists; start a new run (runfiles.py open) "
+            f"scan root {str(scan_root)!r} no longer exists; start a new run (runfiles.py open) "
             "and run depscan.py --run <run_id> to rebuild the index"
         )
     return check_contract(contract, worklist, scan, scan_root, modes)

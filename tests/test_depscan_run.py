@@ -184,7 +184,8 @@ def test_a_ref_run_scans_the_commits_snapshot(repo, tmp_path):
     scan = scan_of(run)
     commit = scan["ref"]["commit"]
     snapshot = runfiles.default_root() / "snapshots" / commit
-    assert scan["scan_root"] == str(snapshot) == run["scan_root"]
+    assert run["scan_root"] == str(snapshot)  # the scan root is the run's (the manifest's), not a field of the scan
+    assert "scan_root" not in scan and "run_dir" not in scan
     assert scan["coverage"]["files_scanned"] == 2  # .gitignore and requirements.txt; the dirty files are not there
     assert not os.access(snapshot, os.W_OK)
     assert not os.access(snapshot / "requirements.txt", os.W_OK)
@@ -329,7 +330,7 @@ class TestScanOfSnapshot(unittest.TestCase):
             prepared = scanrun.prepare(run)
             scan = build_scan(prepared.scan_root, target=root, ref=run.ref, run_id=run.run_id)
             self.assertEqual(scan["target"], str(root.resolve()))
-            self.assertEqual(scan["scan_root"], str(prepared.scan_root))
+            self.assertNotIn("scan_root", scan)
             self.assertEqual(scan["ref"], run.ref)
             self.assertEqual(scan["run_id"], run.run_id)
             self.assertEqual(scan["coverage"]["files_scanned"], 2)

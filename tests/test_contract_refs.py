@@ -432,127 +432,6 @@ def usage_error(result):
     return last_error(result.stderr, only=True)["error"]
 
 
-def test_cli_examples_valid():
-    for args in (
-        ("personas", ex("personas")),
-        ("journeys", ex("journeys"), "--personas", ex("personas")),
-        ("access-matrix", ex("access-matrix"), "--personas", ex("personas"), "--journeys", ex("journeys")),
-    ):
-        r = run(*args)
-        assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
-
-
-def test_cli_journeys_without_personas_flag():
-    r = run("journeys", ex("journeys"))
-    assert r.returncode == 1
-    assert any("pass --personas" in e for e in errors(r))
-
-
-def test_cli_journeys_unknown_persona(tmp_path, J):
-    J["candidates"][0]["persona_id"] = "P9"
-    r = run("journeys", write(tmp_path, "j.json", J), "--personas", ex("personas"))
-    assert r.returncode == 1
-    assert any("'P9'" in e for e in errors(r))
-
-
-def test_cli_journeys_legacy_valid(tmp_path, J):
-    for c in J["candidates"]:
-        for k in ("persona_id", "status", "trim_reason"):
-            c.pop(k)
-    del J["clusters"]
-    assert run("journeys", write(tmp_path, "j.json", J)).returncode == 0
-
-
-def test_cli_matrix_unknown_journey(tmp_path, M):
-    M["cells"][0]["journey_id"] = "J9"
-    r = run("access-matrix", write(tmp_path, "m.json", M), "--personas", ex("personas"), "--journeys", ex("journeys"))
-    assert r.returncode == 1
-    assert any("'J9'" in e for e in errors(r))
-
-
-def test_cli_matrix_requires_both_flags():
-    assert "usage" in usage_error(run("access-matrix", ex("access-matrix"), "--personas", ex("personas")))
-    assert "usage" in usage_error(run("access-matrix", ex("access-matrix"), "--journeys", ex("journeys")))
-
-
-def test_cli_flag_misuse(tmp_path):
-    x = write(tmp_path, "x.json", {})
-    usage_error(run("personas", ex("personas"), "--personas", x))
-    usage_error(run("personas", ex("personas"), "--journeys", x))
-    usage_error(run("synthesis", ex("synthesis"), "--personas", x))
-    usage_error(run("journeys", ex("journeys"), "--journeys", x))
-
-
-def test_cli_personas_flag_with_embedded(tmp_path, J, P):
-    J["personas"] = P
-    usage_error(run("journeys", write(tmp_path, "j.json", J), "--personas", ex("personas")))
-
-
-def test_cli_embedded_personas(tmp_path, J, P):
-    J["personas"] = P
-    assert run("journeys", write(tmp_path, "j.json", J)).returncode == 0
-    P["personas"][0]["kind"] = "robot"
-    r = run("journeys", write(tmp_path, "j2.json", J))
-    assert r.returncode == 1
-    assert any(e.startswith("$.personas") and "robot" in e for e in errors(r))
-
-
-def test_cli_missing_supplied_file(tmp_path):
-    msg = usage_error(run("journeys", ex("journeys"), "--personas", tmp_path / "nope.json"))
-    assert "cannot read" in msg
-
-
-def test_cli_invalid_supplied_file(tmp_path, J):
-    del J["candidates"]
-    r = run(
-        "access-matrix", ex("access-matrix"), "--personas", ex("personas"), "--journeys", write(tmp_path, "j.json", J)
-    )
-    assert r.returncode == 1
-    errs = errors(r)
-    assert errs and all(e.startswith("--journeys: ") for e in errs)
-
-
-def test_cli_invalid_personas_file_prefixed(tmp_path, P):
-    P["personas"][0]["kind"] = "robot"
-    r = run(
-        "access-matrix", ex("access-matrix"), "--personas", write(tmp_path, "p.json", P), "--journeys", ex("journeys")
-    )
-    assert r.returncode == 1
-    assert all(e.startswith("--personas: ") for e in errors(r))
-
-
-def test_cli_personas_reference_rules(tmp_path, P):
-    P["assumptions"][0]["persona_ids"] = ["P9"]
-    r = run("personas", write(tmp_path, "p.json", P))
-    assert r.returncode == 1
-    assert any("'P9'" in e for e in errors(r))
-
-
-def test_cli_empty_flag_values_are_not_ignored(tmp_path):
-    assert "usage" in usage_error(run("personas", ex("personas"), "--personas", ""))
-    assert "usage" in usage_error(run("journeys", ex("journeys"), "--journeys", ""))
-    assert "cannot read" in usage_error(run("journeys", ex("journeys"), "--personas", ""))
-    assert "cannot read" in usage_error(
-        run("access-matrix", ex("access-matrix"), "--personas", "", "--journeys", ex("journeys"))
-    )
-
-
-@pytest.mark.parametrize("contract", ["journeys", "access-matrix"])
-def test_cli_personas_file_runs_persona_rules(tmp_path, P, contract):
-    P["personas"][0]["evidence"] = []
-    P["assumptions"] = []
-    P["personas"].append(dict(P["personas"][0]))
-    f = write(tmp_path, "p.json", P)
-    if contract == "journeys":
-        r = run("journeys", ex("journeys"), "--personas", f)
-    else:
-        r = run("access-matrix", ex("access-matrix"), "--personas", f, "--journeys", ex("journeys"))
-    assert r.returncode == 1
-    errs = errors(r)
-    assert errs and all(e.startswith("--personas: ") for e in errs)
-    assert any("evidence" in e for e in errs) and any("duplicate" in e.lower() for e in errs)
-
-
 # CLI, --run: the companions come from the run
 
 
@@ -580,6 +459,94 @@ def sealed_run(tmp_path, *stems):
     for stem in stems:
         install(run_, f"{stem}.json", ex(stem))
     return run_
+
+
+def test_examples_validate_in_a_run(tmp_path):
+    run_ = sealed_run(tmp_path, "personas")
+    for stem in ("journeys", "access-matrix"):
+        if stem == "access-matrix":
+            install(run_, "journeys.json", ex("journeys"))
+        draft(run_, f"{stem}.json", load(stem))
+        r = run_validate(run_, stem)
+        assert (r.returncode, r.stderr) == (0, ""), stem
+    other = sealed_run(tmp_path)
+    draft(other, "personas.json", load("personas"))
+    r = run_validate(other, "personas")
+    assert r.returncode == 0, r.stderr
+
+
+def test_journeys_legacy_shape_is_valid_in_a_run(tmp_path, J):
+    for c in J["candidates"]:
+        for k in ("persona_id", "status", "trim_reason"):
+            c.pop(k)
+    del J["clusters"]
+    run_ = sealed_run(tmp_path)
+    draft(run_, "journeys.json", J)
+    assert run_validate(run_, "journeys").returncode == 0
+
+
+def test_matrix_with_an_unknown_journey_is_invalid(tmp_path, M):
+    run_ = sealed_run(tmp_path, "personas", "journeys")
+    M["cells"][0]["journey_id"] = "J9"
+    draft(run_, "access-matrix.json", M)
+    r = run_validate(run_, "access-matrix")
+    assert r.returncode == 1
+    assert any("'J9'" in e for e in errors(r))
+
+
+def test_embedded_personas_are_validated_in_a_run(tmp_path, J, P):
+    run_ = sealed_run(tmp_path)
+    draft(run_, "journeys.json", {**J, "personas": P})
+    assert run_validate(run_, "journeys").returncode == 0
+    bad = sealed_run(tmp_path)
+    P["personas"][0]["kind"] = "robot"
+    draft(bad, "journeys.json", {**J, "personas": P})
+    r = run_validate(bad, "journeys")
+    assert r.returncode == 1
+    assert any(e.startswith("$.personas") and "robot" in e for e in errors(r))
+
+
+def test_an_invalid_sealed_companion_is_prefixed_with_its_key(tmp_path, J, M):
+    del J["candidates"]
+    run_ = sealed_run(tmp_path, "personas")
+    install(run_, "journeys.json", J)
+    draft(run_, "access-matrix.json", M)
+    r = run_validate(run_, "access-matrix")
+    assert r.returncode == 1
+    errs = errors(r)
+    assert errs and all(e.startswith("journeys.json: ") for e in errs)
+    bad_personas = sealed_run(tmp_path, "journeys")
+    broken = load("personas")
+    broken["personas"][0]["kind"] = "robot"
+    install(bad_personas, "personas.json", broken)
+    draft(bad_personas, "access-matrix.json", M)
+    r = run_validate(bad_personas, "access-matrix")
+    assert r.returncode == 1
+    assert all(e.startswith("personas.json: ") for e in errors(r))
+
+
+def test_persona_reference_rules_run_on_a_run_file(tmp_path, P):
+    run_ = sealed_run(tmp_path)
+    P["assumptions"][0]["persona_ids"] = ["P9"]
+    draft(run_, "personas.json", P)
+    r = run_validate(run_, "personas")
+    assert r.returncode == 1
+    assert any("'P9'" in e for e in errors(r))
+
+
+@pytest.mark.parametrize("contract", ["journeys", "access-matrix"])
+def test_a_sealed_personas_runs_the_persona_rules(tmp_path, P, contract):
+    P["personas"][0]["evidence"] = []
+    P["assumptions"] = []
+    P["personas"].append(dict(P["personas"][0]))
+    run_ = sealed_run(tmp_path, *(["journeys"] if contract == "access-matrix" else []))
+    install(run_, "personas.json", P)
+    draft(run_, f"{contract}.json", load(contract))
+    r = run_validate(run_, contract)
+    assert r.returncode == 1
+    errs = errors(r)
+    assert errs and all(e.startswith("personas.json: ") for e in errs)
+    assert any("evidence" in e for e in errs) and any("duplicate" in e.lower() for e in errs)
 
 
 def test_access_matrix_reads_its_companions_from_the_run(tmp_path, M):
@@ -689,10 +656,11 @@ def test_embedded_personas_equal_to_the_sealed_ones_pass(tmp_path, J, P):
 
 @pytest.mark.parametrize("flag", ["--personas", "--journeys"])
 @pytest.mark.parametrize("contract", ["journeys", "access-matrix"])
-def test_the_companion_flags_belong_to_the_path_form(tmp_path, contract, flag):
+def test_the_companion_flags_are_gone(tmp_path, contract, flag):
     run_ = sealed_run(tmp_path, "personas", "journeys")
-    message = usage_error(run_validate(run_, contract, flag, ex("personas")))
-    assert "path form" in message and flag in message
+    done = run_validate(run_, contract, flag, ex("personas"))
+    message = usage_error(done)
+    assert flag in message
 
 
 def test_personas_difference_names_top_level_keys_and_order_only_changes():

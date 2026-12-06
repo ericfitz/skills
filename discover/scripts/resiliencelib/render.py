@@ -286,11 +286,13 @@ def _coverage(data: dict) -> str:
     )
 
 
+def _run_note(data: dict) -> str:
+    run_id = data.get("run_id")
+    return f" · Run <code>{e(run_id)}</code>" if isinstance(run_id, str) else ""
+
+
 def _contract(artifact: Artifact) -> str:
-    return (
-        f"<p>File: <code>{e(artifact.name)}</code> · SHA-256 <code>{e(artifact.sha256)}</code></p>"
-        f"<pre>{e(artifact.text)}</pre>"
-    )
+    return f"<p>File: <code>{e(artifact.name)}</code>{_run_note(artifact.data)}</p><pre>{e(artifact.text)}</pre>"
 
 
 def render_resilience(artifact: Artifact, modes: list[dict], title: str | None = None, *, checked: bool = False) -> str:
@@ -315,6 +317,7 @@ def render_resilience(artifact: Artifact, modes: list[dict], title: str | None =
             CHECKED_LINE if checked else UNCHECKED_LINE,
         ],
         sections=sections,
-        footer=f"Generated offline from {artifact.name} (SHA-256 {artifact.sha256}).",
+        footer=f"Generated offline from {artifact.name}"
+        + (f" (run {data['run_id']})." if isinstance(data.get("run_id"), str) else "."),
         style=STYLE + RESILIENCE_STYLE,
     )

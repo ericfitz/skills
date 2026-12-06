@@ -43,7 +43,7 @@ def build_coverage(paths, skipped):
     return {"files_scanned": len(paths), "skipped": skipped, "confidence": confidence}
 
 
-def build_scan(root, target=None, ref=None, run_dir=None, refused=(), run_id=None):
+def build_scan(root, target=None, ref=None, refused=(), run_id=None):
     """Walk root and return the complete evidence index.
 
     root is what is scanned; target is the repo it stands for (they differ
@@ -67,9 +67,7 @@ def build_scan(root, target=None, ref=None, run_dir=None, refused=(), run_id=Non
     scan = {
         "scan_version": VERSION,
         "target": str(Path(target or root).resolve()),
-        "scan_root": str(root.resolve()),
         "ref": ref,
-        "run_dir": str(run_dir) if run_dir else None,
         "listing_method": method,
         "exclusions": sorted(EXCLUDE_DIRS),
         "ignored": ignored,

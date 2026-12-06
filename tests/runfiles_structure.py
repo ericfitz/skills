@@ -138,34 +138,10 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
     "discover/scripts/idmap.py": [("--run", "run"), ("--force", "value")],
     "discover/scripts/pkglifecycle.py": [("--run", "run"), ("--indent", "value")],
     "discover/scripts/profile_inventory.py": [("path", "target"), ("--json", "value"), ("--indent", "value")],
-    "discover/scripts/resilience_check.py": [
-        ("contract", "generated"),
-        ("synthesis", "generated"),
-        ("depscan", "generated"),
-        ("--exposure", "generated"),
-    ],
-    "discover/scripts/resilience_evidence.py": [
-        ("synthesis", "generated"),
-        ("depscan", "generated"),
-        ("--exposure", "generated"),
-        ("--indent", "value"),
-    ],
-    "discover/scripts/resilience_report.py": [
-        ("contract", "generated"),
-        ("--synthesis", "generated"),
-        ("--depscan", "generated"),
-        ("--exposure", "generated"),
-        ("--out", "generated"),
-        ("--title", "value"),
-        ("--open", "value"),
-    ],
-    "discover/scripts/validate.py": [
-        ("contract", "value"),
-        ("file", "generated"),
-        ("--run", "run"),
-        ("--personas", "generated"),
-        ("--journeys", "generated"),
-    ],
+    "discover/scripts/resilience_check.py": [("--run", "run")],
+    "discover/scripts/resilience_evidence.py": [("--run", "run"), ("--indent", "value")],
+    "discover/scripts/resilience_report.py": [("--run", "run"), ("--title", "value"), ("--open", "value")],
+    "discover/scripts/validate.py": [("contract", "value"), ("key", "value"), ("--run", "run")],
     "environment/scripts/env_check.py": [
         ("--plugin", "value"),
         ("--root", "target"),
@@ -265,7 +241,6 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
 
 CODE: dict[str, int] = {
     "dependencies/scripts/bumplib/ecosystems/python.py": 2,
-    "discover/scripts/reportlib/output.py": 2,
     "environment/scripts/env_check.py": 1,
     "issues/scripts/refresh_gh_projects.py": 3,
     "localization/scripts/check-i18n.py": 3,
@@ -281,7 +256,6 @@ CODE: dict[str, int] = {
 
 PROSE: dict[str, dict[str, int]] = {
     "dependencies/skills/bump/SKILL.md": {"--out": 1},
-    "discover/skills/resilience/SKILL.md": {"--out": 5},
     "localization/skills/backfill/SKILL.md": {"current directory": 1},
     "report/skills/profile/SKILL.md": {"--out": 3},
     "report/skills/project/SKILL.md": {"--out": 4, "beside the": 2},

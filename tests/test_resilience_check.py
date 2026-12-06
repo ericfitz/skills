@@ -2,7 +2,7 @@
 import copy
 import json
 import os
-import subprocess
+import shutil
 import sys
 import tempfile
 import unittest
@@ -14,14 +14,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
 import resilience_fixtures as fixtures
+import runfiles
 from depscanlib.report import build_scan
+from resilience_run import world as run_world
 from resiliencelib.check import ScanRootMissing, check_contract, check_documents, resolve_citation
 from resiliencelib.evidence import _split as evidence_split
 from resiliencelib.evidence import build_worklist
 from resiliencelib.modes import load_modes
 
 REPO = Path(__file__).resolve().parents[1]
-SCRIPT = REPO / "discover" / "scripts" / "resilience_check.py"
 MODES = load_modes()
 PG = "service:postgres-primary"
 NET = "network:postgres-5432"
@@ -504,49 +505,42 @@ class TestLineNumbers(Base):
         self.assertEqual(evidence_split("a/b.go:47"), ("a/b.go", 47))
 
     def test_cli_exits_1_naming_the_finding(self):
-        tmp = Path(self._tmp.name)
         self.w.finding(f"{PG}/unavailable")["handling"][2]["evidence"] = self.BAD["5000 digits"]
-        paths = {
-            "c.json": self.w.contract,
-            "s.json": fixtures.synthesis(self.w.root),
-            "d.json": self.w.scan,
-        }
-        for name, doc in paths.items():
-            (tmp / name).write_text(json.dumps(doc))
-        proc = subprocess.run(
-            [sys.executable, str(SCRIPT), *(str(tmp / n) for n in paths)], capture_output=True, text=True
-        )
+        run = run_world(Path(self._tmp.name) / "cli")
+        run.claim(self.w.contract)
+        proc = run.check()
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertIn(f"{PG}/unavailable: citation:", proc.stdout)
 
 
 class TestCli(unittest.TestCase):
+    """The script checks the run's draft or sealed contract against the run's own inputs (#156)."""
+
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name).resolve()
-        self.root = fixtures.build_fixture(self.tmp / "repo")
-        self.synth = fixtures.synthesis(self.root)
-        self.scan = build_scan(self.root)
-        (self.tmp / "synthesis.json").write_text(json.dumps(self.synth))
-        self.contract = fixtures.contract(self.root, self.tmp / "synthesis.json")
+        self.run = run_world(self.tmp)
+        self.contract = self.run.contract()
+        self.scan = json.loads(self.run.sealed("depscan.json").read_text(encoding="utf-8"))
 
-    def run_cli(self, contract=None, scan=None, *extra, raw=None):
-        paths = {
-            "contract.json": raw if raw is not None else json.dumps(contract or self.contract),
-            "synthesis.json": json.dumps(self.synth),
-            "depscan.json": json.dumps(scan or self.scan),
-        }
-        for name, text in paths.items():
-            (self.tmp / name).write_text(text)
-        args = [str(self.tmp / n) for n in paths]
-        return subprocess.run([sys.executable, str(SCRIPT), *args, *extra], capture_output=True, text=True)
+    def run_cli(self, contract=None, scan=None, raw=None):
+        if scan is not None:
+            self.run.replace("depscan.json", scan)
+        draft = self.run.draft("resilience.json")
+        draft.unlink(missing_ok=True)
+        if raw is not None:
+            runfiles.claim_draft(self.run.run, "resilience.json").write_bytes(raw)
+        else:
+            self.run.claim(contract or self.contract)
+        return self.run.check()
 
-    def test_valid_exits_0(self):
+    def test_valid_exits_0_and_seals(self):
         proc = self.run_cli()
-        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
+        self.assertEqual((proc.returncode, proc.stderr), (0, ""), proc.stdout)
+        self.assertEqual(proc.stdout.strip(), str(self.run.sealed("resilience.json")))
 
-    def test_invalid_exits_1_with_one_error_per_line(self):
+    def test_invalid_exits_1_with_one_error_per_line_and_stays_a_draft(self):
         self.contract["findings"].pop(0)
         self.contract["findings"][0]["handling"] = []
         proc = self.run_cli()
@@ -555,6 +549,8 @@ class TestCli(unittest.TestCase):
         self.assertGreaterEqual(len(lines), 2)
         for line in lines:
             self.assertRegex(line, r"^\S+: [a-z-]+: ")
+        self.assertTrue(self.run.draft("resilience.json").is_file())
+        self.assertFalse(self.run.sealed("resilience.json").exists())
 
     def test_a_digest_that_is_not_the_synthesis_files_exits_1_naming_the_field(self):
         own = self.contract["inputs"]["synthesis_sha256"]
@@ -576,24 +572,20 @@ class TestCli(unittest.TestCase):
         self.assertIn("$: schema:", proc.stdout)
 
     def test_missing_scan_root_exits_2(self):
-        scan = copy.deepcopy(self.scan)
-        scan["scan_root"] = str(self.tmp / "gone")
-        proc = self.run_cli(None, scan)
+        shutil.rmtree(self.run.root)
+        proc = self.run_cli()
         self.assertEqual(proc.returncode, 2, proc.stdout)
         self.assertIn("depscan.py --run", json.loads(proc.stderr)["error"])
 
     def test_unreadable_contract_exits_2(self):
-        proc = self.run_cli(raw="{not json")
+        proc = self.run_cli(raw=b"{not json")
         self.assertEqual(proc.returncode, 2)
-        self.assertIn("contract", json.loads(proc.stderr)["error"])
+        self.assertIn("not valid JSON", json.loads(proc.stderr)["error"])
 
     def test_non_utf8_contract_exits_2(self):
-        self.run_cli()
-        (self.tmp / "contract.json").write_bytes(b"\xff\xfe")
-        args = [str(self.tmp / n) for n in ("contract.json", "synthesis.json", "depscan.json")]
-        proc = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True)
+        proc = self.run_cli(raw=b"\xff\xfe")
         self.assertEqual(proc.returncode, 2)
-        self.assertIn("contract", json.loads(proc.stderr)["error"])
+        self.assertIn("unreadable", json.loads(proc.stderr)["error"])
 
     def test_failed_worklist_build_exits_2(self):
         scan = copy.deepcopy(self.scan)
@@ -602,10 +594,10 @@ class TestCli(unittest.TestCase):
         self.assertEqual(proc.returncode, 2)
         self.assertIn("re-run depscan.py", json.loads(proc.stderr)["error"])
 
-    def test_non_object_contract_exits_1_not_a_traceback(self):
-        proc = self.run_cli(raw="[]")
-        self.assertEqual(proc.returncode, 1, proc.stderr)
-        self.assertIn("schema", proc.stdout)
+    def test_a_contract_that_is_not_an_object_exits_2_not_a_traceback(self):
+        proc = self.run_cli(raw=b"[]")
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("not a JSON object", json.loads(proc.stderr)["error"])
         self.assertNotIn("Traceback", proc.stderr)
 
 
@@ -674,15 +666,14 @@ class TestCheckDocuments(Base):
     def test_matches_the_worklist_and_contract_chain(self):
         synth = fixtures.synthesis(self.w.root)
         self.assertEqual(
-            check_documents(self.w.contract, synth, self.w.scan, MODES),
+            check_documents(self.w.contract, synth, self.w.scan, MODES, scan_root=self.w.root),
             self.w.check(),
         )
 
     def test_missing_scan_root_raises(self):
         synth = fixtures.synthesis(self.w.root)
-        scan = {**self.w.scan, "scan_root": str(self.w.root / "gone")}
         with self.assertRaises(ScanRootMissing):
-            check_documents(self.w.contract, synth, scan, MODES)
+            check_documents(self.w.contract, synth, self.w.scan, MODES, scan_root=self.w.root / "gone")
 
 
 if __name__ == "__main__":

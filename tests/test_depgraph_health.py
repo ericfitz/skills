@@ -1,9 +1,7 @@
 # tests/test_depgraph_health.py
 import json
 import random
-import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -17,6 +15,7 @@ from depgraph_fixtures import build_run, graph_path, plant_graph, run_depgraph, 
 from depgraphlib.graph import link_graph
 from depgraphlib.health import InvalidLoadingSiteError, derive_health
 from depgraphlib.merge import merge_envelopes
+from validate import validate as validate_instance
 
 EXAMPLES = REPO / "discover" / "references" / "contracts" / "examples"
 
@@ -394,13 +393,8 @@ class TestCli(unittest.TestCase):
         self.assertEqual(first_bytes, health_file.read_bytes())
         synthesis["health"] = first[1]["health"]
         self.assertTrue(synthesis["health"])
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "out.json"
-            out.write_text(json.dumps(synthesis))
-            check = subprocess.run(
-                [sys.executable, str(SCRIPTS / "validate.py"), "synthesis", str(out)], capture_output=True, text=True
-            )
-        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        schema = json.loads((EXAMPLES.parent / "synthesis.schema.json").read_text(encoding="utf-8"))
+        self.assertEqual(validate_instance(synthesis, schema, base_dir=EXAMPLES.parent), [])
 
     def test_non_depgraph_input_exits_2(self):
         run = build_run()

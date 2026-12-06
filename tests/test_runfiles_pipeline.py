@@ -309,3 +309,57 @@ def test_a_synthesis_of_another_run_stops_the_chain_at_exposure(tmp_path):
     message = json.loads(done.stderr)["error"]
     assert mine["run_id"] in message and theirs["run_id"] in message
     assert not (Path(mine["directory"]) / f"exposure.resolution.{mine['run_id']}.json").exists()
+
+
+def _resilience_inputs(repo, cwd, run):
+    """A synthesized run: resilience reads its synthesis and scan, nothing else."""
+    return _synthesize(repo, cwd, run)
+
+
+def _worklist(repo, cwd, run_id):
+    done = script("discover", "resilience_evidence.py", "--run", run_id, cwd=cwd)
+    assert done.returncode == 0, done.stderr
+    return done, json.loads(Path(done.stdout.strip()).read_text(encoding="utf-8"))
+
+
+def test_stage_resilience(tmp_path):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    before = listing(repo)
+    run = open_run(repo, cwd, skill="discover:resilience")
+    run_id = run["run_id"]
+    directory = _resilience_inputs(repo, cwd, run)
+    done, worklist = _worklist(repo, cwd, run_id)
+    assert done.stdout.strip() == f"{directory}/work/resilience/worklist.json"
+    assert "scan_root" not in worklist
+    recorded = {**example("resilience"), "target": worklist["target"], "ref": worklist["ref"]}
+    recorded["inputs"] = worklist["inputs"]
+    draft_as(repo, cwd, run_id, "resilience.json", recorded)
+    check = script("discover", "resilience_check.py", "--run", run_id, cwd=cwd)
+    assert check.returncode == 0, check.stdout + check.stderr
+    assert check.stdout.strip() == f"{directory}/resilience.{run_id}.json"
+    report = script("discover", "resilience_report.py", "--run", run_id, cwd=cwd)
+    assert report.returncode == 0, report.stderr
+    page = directory / f"resilience.{run_id}.html"
+    assert report.stdout.splitlines()[0] == f"Report saved: {page}"
+    assert run_id in page.read_text(encoding="utf-8")
+    names = sorted(p.name for p in directory.iterdir())
+    assert f"resilience.{run_id}.json" in names
+    assert not [n for n in names if ".draft." in n or n.endswith(".tmp")]
+    assert listing(cwd) == []
+    assert listing(repo) == before  # nothing in the target, docs/ included
+
+
+def test_a_synthesis_of_another_run_stops_the_chain_at_resilience(tmp_path):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    mine = open_run(repo, cwd, skill="discover:resilience")
+    theirs = open_run(repo, cwd, skill="discover:resilience")
+    _resilience_inputs(repo, cwd, theirs)
+    _resilience_inputs(repo, cwd, mine)
+    planted = Path(mine["directory"]) / f"synthesis.{mine['run_id']}.json"
+    planted.chmod(0o600)
+    shutil.copyfile(Path(theirs["directory"]) / f"synthesis.{theirs['run_id']}.json", planted)
+    done = script("discover", "resilience_evidence.py", "--run", mine["run_id"], cwd=cwd)
+    assert done.returncode == 2, done.stderr
+    message = json.loads(done.stderr)["error"]
+    assert mine["run_id"] in message and theirs["run_id"] in message
+    assert not (Path(mine["directory"]) / "work" / "resilience" / "worklist.json").exists()

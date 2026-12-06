@@ -20,8 +20,18 @@ from validate import validate as validate_instance
 EXAMPLES = REPO / "discover" / "references" / "contracts" / "examples"
 
 
-def run(contract, path):
-    return subprocess.run([sys.executable, str(SCRIPT), contract, str(path)], capture_output=True, text=True)
+def run(contract, document):
+    """Validate ``document`` (a dict, or the path of a JSON file) as a draft of ``contract`` in a fresh run."""
+    if not isinstance(document, dict):
+        document = json.loads(Path(document).read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "target"
+        target.mkdir()
+        run_ = new_run(target)
+        categories = document.get("categories")
+        key = f"{next(iter(categories))}.json" if contract == "discovery" and categories else f"{contract}.json"
+        draft_of(run_, key, {**document, "run_id": run_.run_id})
+        return vrun(contract, "--run", run_.run_id, *([key] if contract == "discovery" else []))
 
 
 def errors(result):
@@ -40,20 +50,14 @@ class ValidateCliTest(unittest.TestCase):
         doc = json.loads((EXAMPLES / "service.example.json").read_text())
         # error must come from inside the $ref'd service schema
         doc["categories"]["service"]["dependencies"][0].pop("name")
-        with tempfile.TemporaryDirectory() as tmp:
-            bad = Path(tmp) / "bad.json"
-            bad.write_text(json.dumps(doc))
-            result = run("discovery", bad)
+        result = run("discovery", doc)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertTrue(any("name" in e for e in errors(result)))
 
     def test_stray_key_in_closed_object_fails(self):
         doc = json.loads((EXAMPLES / "synthesis.example.json").read_text())
         doc["graph"]["mermaid"] = "graph TD"
-        with tempfile.TemporaryDirectory() as tmp:
-            bad = Path(tmp) / "bad.json"
-            bad.write_text(json.dumps(doc))
-            result = run("synthesis", bad)
+        result = run("synthesis", doc)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertTrue(any("unexpected property 'mermaid'" in e for e in errors(result)))
 
@@ -63,10 +67,7 @@ class ValidateCliTest(unittest.TestCase):
         return doc
 
     def run_doc(self, doc):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "doc.json"
-            path.write_text(json.dumps(doc))
-            return run("discovery", path)
+        return run("discovery", doc)
 
     def test_min_items_rejects_empty_evidence(self):
         result = self.run_doc(self.service_doc_with([{"component_id": "component:api", "evidence": []}]))
@@ -94,27 +95,27 @@ class ValidateCliTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_unknown_contract(self):
-        result = run("nope", EXAMPLES / "service.example.json")
+        result = vrun("nope", "--run", runfiles.EXAMPLE_RUN_ID)
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, "")
         self.assertIn("unknown contract 'nope'", json.loads(result.stderr)["error"])
 
-    def test_unreadable_file_is_a_json_error(self):
+    def test_a_draft_that_is_not_json_is_a_json_error(self):
         with tempfile.TemporaryDirectory() as tmp:
-            missing = run("discovery", Path(tmp) / "missing.json")
-            broken = Path(tmp) / "broken.json"
-            broken.write_text("{not json")
-            invalid = run("discovery", broken)
-        for result in (missing, invalid):
-            self.assertEqual(result.returncode, 2)
-            self.assertEqual(result.stdout, "")
-            self.assertIn("cannot read", json.loads(result.stderr)["error"])
-
-    def test_wrong_argument_count_is_a_json_error(self):
-        result = subprocess.run([sys.executable, str(SCRIPT), "discovery"], capture_output=True, text=True)
+            target = Path(tmp) / "target"
+            target.mkdir()
+            run_ = new_run(target)
+            runfiles.claim_draft(run_, "service.json").write_text("{not json", encoding="utf-8")
+            result = vrun("discovery", "--run", run_.run_id, "service.json")
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, "")
-        self.assertIn("usage", json.loads(result.stderr)["error"])
+        self.assertIn("not valid JSON", json.loads(result.stderr)["error"])
+
+    def test_a_missing_run_is_a_json_error(self):
+        result = vrun("discovery")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("--run", json.loads(result.stderr)["error"])
 
 
 # ---- --run: the draft is validated and sealed; a sealed file is re-validated in place (#156) ----
@@ -297,19 +298,6 @@ def test_every_envelope_example_seals_under_its_own_key(tmp_path):
     for stem in ENVELOPE_KEYS:
         draft_of(run, f"{stem}.json", stamped(stem, run))
         assert vrun("discovery", "--run", run.run_id, f"{stem}.json").returncode == 0, stem
-
-
-def test_the_old_form_still_validates_a_file(tmp_path):
-    ok = vrun("discovery", EXAMPLES / "service.example.json")
-    assert ok.returncode == 0, ok.stderr
-    bad = tmp_path / "bad.json"
-    bad.write_text("{}")
-    assert vrun("discovery", bad).returncode == 1
-
-
-def test_the_old_flags_still_pass_with_a_file(tmp_path):
-    done = vrun("service", EXAMPLES / "service.example.json", "--personas", EXAMPLES / "personas.example.json")
-    assert done.returncode == 2 and "not accepted" in json.loads(done.stderr)["error"]
 
 
 if __name__ == "__main__":

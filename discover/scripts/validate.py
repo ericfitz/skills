@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Validate a JSON file against a dependency-model contract.
+"""Validate a run's JSON file against a dependency-model contract.
 
 Usage: validate.py <contract-name> --run <id> [<key>]
-       validate.py <contract-name> <file.json> [--personas <file.json>] [--journeys <file.json>]
 
-  With --run the file is a run file named by its key (`<stem>.<ext>`, e.g. `service.json`; it defaults to
+  The file is a run file named by its key (`<stem>.<ext>`, e.g. `service.json`; it defaults to
   `<contract-name>.json` and is required for `discovery`, which has six). A draft that passes is sealed
   (`validated_by` this script) and its path printed; one that fails stays a draft. A sealed file is
   re-validated in place and never changed. A discovery envelope whose `categories` are not exactly
   the key's stem (a package envelope claimed as `service.json`) is a usage error naming both. A file
-  whose content `run_id` is another run's, or absent, is a usage error (exit 2) naming both ids. The
-  second form, a path, is removed once every skill passes --run.
+  whose content `run_id` is another run's, or absent, is a usage error (exit 2) naming both ids. There is
+  no form that takes a path: a document outside a run is validated by calling `validate()` below.
 
   <contract-name> is a schema basename under references/contracts/, e.g.
   `discovery` (any discovery skill's envelope) or `synthesis`. Relative $refs
@@ -18,25 +17,19 @@ Usage: validate.py <contract-name> --run <id> [<key>]
 
   After the schema passes, the id-reference rules in contractrefs.py run for
   three contracts:
-    personas       persona rules; neither flag is accepted.
+    personas       persona rules.
     journeys       embedded `personas` against the personas schema, then the
-                   journey rules. With --run the run's sealed personas.json is
-                   read when the document does not embed personas; in the path
-                   form --personas is optional (a usage error when the document
-                   also embeds personas); --journeys is not accepted. A
-                   persona_id with no personas in scope is an error.
-    access-matrix  With --run the run's sealed personas.json and journeys.json
-                   are both required (a usage error naming the missing key). In
-                   the path form --personas and --journeys are both required.
-                   Each is schema-validated first (errors prefixed
-                   `personas.json: ` / `journeys.json: ` with --run, else
-                   `--personas: ` / `--journeys: `), then the matrix rules run.
-  Any other contract accepts neither flag, and --run accepts neither for any
-  contract: --personas and --journeys belong to the path form only.
+                   journey rules. The run's sealed personas.json is read when
+                   the document does not embed personas. A persona_id with no
+                   personas in scope is an error.
+    access-matrix  The run's sealed personas.json and journeys.json are both
+                   required (a usage error naming the missing key). Each is
+                   schema-validated first (errors prefixed `personas.json: ` /
+                   `journeys.json: `), then the matrix rules run.
 
   Exit 0 valid; 1 invalid, with one {"errors": ["<path>: <message>", ...]}
   object on stderr; 2 usage or read error, with one {"error": ...} object on
-  stderr. Stdout stays empty except that --run prints the path of the file it
+  stderr. Stdout stays empty except that a seal prints the path of the file it
   just sealed (a re-validation in place prints nothing).
 
 Stdlib only. The functions are also imported by tests/schema_check.py.
@@ -175,18 +168,6 @@ def _fail(message):
     return 2
 
 
-def _load(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
-
-
-def _read(path):
-    """Parse a JSON file, or raise _Usage with the standard read message."""
-    try:
-        return _load(path)
-    except (OSError, ValueError) as exc:
-        raise _Usage(f"cannot read {path}: {exc}") from exc
-
-
 class _Usage(Exception):
     pass
 
@@ -230,49 +211,33 @@ def _personas_difference(embedded, sealed):
     return "; ".join(parts) or "the documents differ"
 
 
-def _check(args, instance, companions=None):
-    """Return the error list for the parsed ``instance`` of args.contract, or raise _Usage.
+def _check(contract, instance, companions):
+    """Return the error list for the parsed ``instance`` of ``contract``.
 
-    ``companions`` is the run form's ``{"personas": doc | None, "journeys": doc | None}`` read from the run;
-    None is the path form, whose companions come from --personas and --journeys.
+    ``companions`` is ``{"personas": doc | None, "journeys": doc | None}`` as read from the run.
     """
-    contract = args.contract
-    in_run = companions is not None
-    needs = {"personas": (False, False), "journeys": (None, False), "access-matrix": (True, True)}
-    want_personas, want_journeys = needs.get(contract, (False, False))
-    if want_personas is False and args.personas is not None:
-        raise _Usage(f"usage: --personas is not accepted for the {contract} contract")
-    if want_journeys is False and args.journeys is not None:
-        raise _Usage(f"usage: --journeys is not accepted for the {contract} contract")
-    if contract == "access-matrix" and not in_run and (args.personas is None or args.journeys is None):
-        raise _Usage("usage: the access-matrix contract requires --personas and --journeys")
 
     def label(name):
-        return f"{name}.json: " if in_run else f"--{name}: "
+        return f"{name}.json: "
 
     errors = validate(instance, _schema(contract), base_dir=CONTRACTS)
     extra = {}
     if contract == "access-matrix":
         for name in ("personas", "journeys"):
-            doc = companions[name] if in_run else _read(getattr(args, name))
-            extra[name] = doc
-            errors += _prefixed(validate(doc, _schema(name), base_dir=CONTRACTS), label(name))
+            extra[name] = companions[name]
+            errors += _prefixed(validate(companions[name], _schema(name), base_dir=CONTRACTS), label(name))
     if contract == "journeys":
         embedded = isinstance(instance, dict) and "personas" in instance
-        if args.personas is not None and embedded:
-            raise _Usage("usage: --personas cannot be combined with a journeys file that embeds personas")
         # An embedded personas block is self-contained, but a run has one source of truth: when the run holds a
         # sealed personas.json the embedded block must be that document.
-        if embedded and in_run and companions["personas"] is not None and isinstance(instance["personas"], dict):
+        if embedded and companions["personas"] is not None and isinstance(instance["personas"], dict):
             difference = _personas_difference(instance["personas"], companions["personas"])
             if difference:
                 raise _Usage(
                     f"the embedded personas differ from the run's sealed personas.json ({difference}); "
                     "embed that document unchanged or drop the embedded block"
                 )
-        supplied_doc = None if embedded else (companions["personas"] if in_run else None)
-        if args.personas is not None:
-            supplied_doc = _read(args.personas)
+        supplied_doc = None if embedded else companions["personas"]
         if supplied_doc is not None:
             extra["personas"] = supplied_doc
             errors += _prefixed(validate(supplied_doc, _schema("personas"), base_dir=CONTRACTS), label("personas"))
@@ -291,8 +256,9 @@ def _check(args, instance, companions=None):
         found = supplied + contractrefs.journey_errors(instance, personas)
         in_scope = personas is not None or "personas" in instance
         if not in_scope and any(isinstance(c, dict) and "persona_id" in c for c in instance["candidates"]):
-            fix = "seal personas.json in the run" if in_run else "pass --personas"
-            found.append(f"$.candidates: persona_id present but no personas contract in scope; {fix}")
+            found.append(
+                "$.candidates: persona_id present but no personas contract in scope; seal personas.json in the run"
+            )
         return found
     if contract == "access-matrix":
         return supplied + contractrefs.matrix_errors(instance, extra["personas"], extra["journeys"])
@@ -305,7 +271,7 @@ def _envelope_keys():
 
 def _run_key(args):
     """The table row of the file --run validates; a key that is not this contract's is a usage error."""
-    key = args.file
+    key = args.key
     if key is None:
         if args.contract == "discovery":
             raise _Usage(f"usage: the discovery contract needs a key; choose from: {', '.join(_envelope_keys())}")
@@ -347,9 +313,6 @@ def _companions(run, contract):
 def _check_run(args):
     """Validate the run file; return (errors, path to print on success or None)."""
     key, row = _run_key(args)
-    for flag in ("personas", "journeys"):
-        if getattr(args, flag) is not None:
-            raise _Usage(f"usage: --{flag} is for the path form; --run reads {flag}.json from the run")
     run = runfiles.load_run(args.run, script=__file__)
     companions = _companions(run, args.contract)
     sealed, draft = runfiles.sealed_path(run, key), runfiles.draft_path(run, key)
@@ -357,7 +320,7 @@ def _check_run(args):
         instance = runfiles.read_json(run, key)
         if args.contract == "discovery":
             _tied(key, instance)
-        return _check(args, instance, companions), None
+        return _check(args.contract, instance, companions), None
     if not draft.is_file():
         raise _Usage(f"run {run.run_id}: neither {draft.name} nor {sealed.name} exists; claim the draft first")
     if row.sealed_by != "validate.py":
@@ -370,7 +333,7 @@ def _check_run(args):
     instance = json.loads(text)
     if args.contract == "discovery":
         _tied(key, instance)
-    errors = _check(args, instance, companions)
+    errors = _check(args.contract, instance, companions)
     if errors:
         return errors, None
     return [], runfiles.seal(run, key, validated_by="validate.py")
@@ -379,24 +342,17 @@ def _check_run(args):
 def main(argv):
     parser = JsonErrorParser(prog="validate.py", add_help=False)
     parser.add_argument("contract")
-    parser.add_argument("file", nargs="?")
-    parser.add_argument("--run")
-    parser.add_argument("--personas")
-    parser.add_argument("--journeys")
+    parser.add_argument("key", nargs="?")
+    parser.add_argument("--run", required=True)
     args = parser.parse_args(argv[1:])
     schema_path = CONTRACTS / f"{args.contract}.schema.json"
     if not schema_path.is_file():
         names = sorted(p.name.removesuffix(".schema.json") for p in CONTRACTS.glob("*.schema.json"))
         return _fail(f"unknown contract {args.contract!r}; choose from: {', '.join(names)}")
     try:
-        if args.run is not None:
-            errors, sealed = _check_run(args)
-            if sealed is not None:
-                print(sealed)
-        elif args.file is None:
-            raise _Usage("usage: validate.py <contract> <file.json>, or validate.py <contract> --run <id> [<key>]")
-        else:
-            errors = _check(args, _read(args.file))
+        errors, sealed = _check_run(args)
+        if sealed is not None:
+            print(sealed)
     except _Usage as exc:
         return _fail(str(exc))
     except runfiles.RunFilesError as exc:

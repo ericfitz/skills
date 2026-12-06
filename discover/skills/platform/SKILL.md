@@ -50,7 +50,7 @@ Put any scratch file (scripts, drafts, intermediates) in the directory that
 `<run_dir>` itself, which is for envelopes and shared inputs; other skills run
 concurrently and would overwrite it.
 
-Read evidence files from the scan's `scan_root`, not from `<path>`: with
+Read evidence files from the `scan_root` that `open` or `join` printed, not from `<path>`: with
 `--ref` they differ, and `scan_root` is the snapshot of that branch. Copy the
 scan's `target` and `ref` into the envelope unchanged.
 Set the envelope's `scan` to the index's `scan_version` and its

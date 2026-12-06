@@ -55,7 +55,7 @@ Put any scratch file (scripts, drafts, intermediates) in the directory that
 `<run_dir>` itself, which is for envelopes and shared inputs; other skills run
 concurrently and would overwrite it.
 
-Read evidence files from the scan's `scan_root`, not from `<path>`: with
+Read evidence files from the `scan_root` that `open` or `join` printed, not from `<path>`: with
 `--ref` they differ, and `scan_root` is the snapshot of that branch. Copy the
 scan's `target` and `ref` into the envelope unchanged. The envelope
 carries `ref` (the scan's `ref` object, or null for the working tree) and a
@@ -89,7 +89,7 @@ write into the target repo.
 
 ## Procedure
 
-1. Read `scan_root` and `syft_excludes[]` from the run's scan, `depscan.<run_id>.json`, and
+1. Read `syft_excludes[]` from the run's scan, `depscan.<run_id>.json`, and
    also `findings.dynamic_loads` and `coverage.skipped`; `package`'s inventory
    evidence comes from syft, and these two feed only the loading sites in
    step 5a.

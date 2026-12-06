@@ -735,7 +735,7 @@ def test_step_two_takes_the_synthesis_path_that_synthesize_reports():
         "when none was given, invoke `discover:synthesize` by name",
         "it seals its contract as `synthesis.json` in the run and replies with the run id, that path and a summary",
         "take the path it reports as the synthesis file and never rewrite the contract from the reply",
-        "with `--run <run_id>`, the target and `--synthesis <synthesis.json>` and take the `resilience.json` path it reports",
+        "with `--run <run_id>` and the target, and take the `resilience.json` path it reports",
     ):
         assert phrase in step2, phrase
     assert "file-writing tool" not in step2

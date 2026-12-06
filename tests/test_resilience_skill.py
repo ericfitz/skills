@@ -3,7 +3,6 @@
 import hashlib
 import json
 import re
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
 import resilience_fixtures as fixtures
+from resilience_run import world
 from depscanlib.report import build_scan
 from reportlib.inputs import Artifact
 from resiliencelib.check import check_contract
@@ -64,17 +64,26 @@ class TestSkillProse(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
 
-    def test_report_command_passes_the_checker_inputs(self):
+    def test_the_three_commands_take_only_the_run(self):
         text = re.sub(r"\s+", " ", SKILL.read_text(encoding="utf-8"))
-        self.assertIn(
-            "resilience_report.py <resilience.json> --synthesis <synthesis> --depscan <scan>",
-            text,
-        )
+        for command in ("resilience_evidence.py", "resilience_check.py", "resilience_report.py"):
+            with self.subTest(command=command):
+                self.assertRegex(text, rf"{command} --run <run_id>")
+        for removed in ("--synthesis", "--depscan", "--exposure", "--out", "<synthesis>", "<scan>"):
+            with self.subTest(removed=removed):
+                self.assertNotIn(removed, text)
 
-    def test_worklist_command_redirects_into_the_scratch_dir(self):
+    def test_worklist_is_written_by_the_script_into_the_scratch_dir(self):
         text = SKILL.read_text(encoding="utf-8")
         self.assertIn("runfiles.py scratch [path] --run <run_id> --skill discover:resilience", text)
-        self.assertRegex(text, r"resilience_evidence\.py [^\n]*> <scratch>/worklist\.json")
+        self.assertNotRegex(text, r"resilience_evidence\.py [^\n]*\s>\s")
+
+    def test_the_contract_is_drafted_and_sealed_through_the_run(self):
+        flat = " ".join(SKILL.read_text(encoding="utf-8").split())
+        self.assertIn("`runfiles.py draft [path] --run <run_id> resilience.json`", flat)
+        self.assertIn("seals it as `resilience.json` in the run", flat)
+        self.assertIn("writes `resilience.html` in the run", flat)
+        self.assertNotIn("docs/resilience.html", flat)
 
     def test_finding_fields_copied_from_the_worklist(self):
         text = _text()
@@ -144,7 +153,7 @@ class TestSkillProse(unittest.TestCase):
 
     def test_synthesis_digest_is_stated(self):
         flat = " ".join(SKILL.read_text(encoding="utf-8").split())
-        self.assertIn("`inputs.synthesis_sha256` is the SHA-256 of the `<synthesis>` file's bytes", flat)
+        self.assertIn("`inputs.synthesis_sha256` is the SHA-256 of the run's `synthesis.json` file's bytes", flat)
 
     def test_never_says_subagent(self):
         self.assertNotIn("subagent", _text())
@@ -174,44 +183,22 @@ class TestPipeline(unittest.TestCase):
                     self.assertIn(finding["id"], html)
 
     def test_cli_scripts_in_skill_order(self):
-        scripts = REPO / "discover" / "scripts"
         with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp).resolve()
-            root = fixtures.build_fixture(tmp / "repo")
-            synthesis = tmp / "synthesis.json"
-            synthesis.write_text(json.dumps(fixtures.synthesis(root)), encoding="utf-8")
-
-            def run(name, *args):
-                return subprocess.run(
-                    [sys.executable, str(scripts / name), *map(str, args)], capture_output=True, text=True
-                )
-
-            opened = run("runfiles.py", "open", root, "--skill", "discover:resilience")
-            self.assertEqual(opened.returncode, 0, opened.stderr)
-            scan = run("depscan.py", "--run", json.loads(opened.stdout)["run_id"])
-            self.assertEqual(scan.returncode, 0, scan.stderr)
-            depscan = Path(scan.stdout.strip().splitlines()[-1])
-            self.assertTrue(depscan.is_file())
-            worklist = run("resilience_evidence.py", synthesis, depscan)
-            self.assertEqual(worklist.returncode, 0, worklist.stderr)
-            (tmp / "worklist.json").write_text(worklist.stdout, encoding="utf-8")
-            listed = json.loads(worklist.stdout)
-            self.assertEqual(listed["target"], fixtures.synthesis(root)["target"])
+            w = world(Path(tmp).resolve())
+            listed = w.worklist()
+            self.assertEqual(listed["target"], fixtures.synthesis(w.root)["target"])
             self.assertTrue(listed["items"])
             self.assertEqual(
                 {i["id"] for i in listed["items"]},
-                {f["id"] for f in fixtures.contract(root)["findings"] if not f["proposed"]},
+                {f["id"] for f in w.contract()["findings"] if not f["proposed"]},
             )
-            resilience = tmp / "resilience.json"
-            resilience.write_text(json.dumps(fixtures.contract(root, synthesis)), encoding="utf-8")
-            check = run("resilience_check.py", resilience, synthesis, depscan)
+            w.claim(w.contract())
+            check = w.check()
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
-            out = tmp / "r.html"
-            report = run(
-                "resilience_report.py", resilience, "--synthesis", synthesis, "--depscan", depscan, "--out", out
-            )
+            report = w.report()
             self.assertEqual(report.returncode, 0, report.stdout + report.stderr)
-            self.assertIn(CHECKED_LINE, out.read_text(encoding="utf-8"))
+            page = w.run.directory / f"resilience.{w.run_id}.html"
+            self.assertIn(CHECKED_LINE, page.read_text(encoding="utf-8"))
 
 
 class TestRegistration(unittest.TestCase):

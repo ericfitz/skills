@@ -1,7 +1,7 @@
 ---
 name: resilience
 description: Assess what a system does and what an operator would see when each run-time dependency degrades or fails. Per dependency and failure mode, it states the handling found (cited), what is required, a status, and a remediation item with an expected signal. Read-only. Use when a dependency model needs a monitoring and resilience gap analysis, or before planning failure testing. Emits the discover:resilience contract and an HTML report.
-argument-hint: "[path] [--ref <branch>] [--run <id>] [--synthesis <file.json>] [--exposure <synthesis.exposure.json>] [--out <file.html>]"
+argument-hint: "[path] [--ref <branch>] [--run <id>]"
 ---
 
 # resilience
@@ -13,13 +13,17 @@ item with an expected signal. This is the judging layer (layer 3): scripts
 gather and check evidence, you read the code and decide.
 
 **This skill executes nothing against the target.** It reads files and the
-contracts below; the only files written are the contract and the HTML report.
+contracts below; the only files written are run files: the worklist (in the run's
+`work/resilience` scratch), `resilience.json` and `resilience.html`. Every input and output
+is a file of the run, read and written by the scripts through the run, so each is paired by
+run: a file that carries another run's id is refused, naming both ids. Nothing is written
+into the target.
 
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/resilience.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/resilience.example.json`
 Failure modes, applicability and baseline: `${CLAUDE_PLUGIN_ROOT}/references/failure-modes.json`
 Handling signatures: `${CLAUDE_PLUGIN_ROOT}/references/handling-signatures.md`
-Validate the synthesis you were handed with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis <file.json>` (exit 0 = valid).
+Validate the synthesis with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis --run <run_id>` (exit 0 = valid).
 Scripts: `${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py`, `${CLAUDE_PLUGIN_ROOT}/scripts/resilience_evidence.py`,
 `${CLAUDE_PLUGIN_ROOT}/scripts/resilience_check.py`, `${CLAUDE_PLUGIN_ROOT}/scripts/resilience_report.py`
 
@@ -30,43 +34,41 @@ A script failure prints one `{"error": ...}` JSON object on stderr and exits 2; 
 
 ## Usage
 
-    /discover:resilience [path] [--ref <branch>] [--run <id>] [--synthesis <file.json>] [--exposure <synthesis.exposure.json>] [--out <file.html>]
+    /discover:resilience [path] [--ref <branch>] [--run <id>]
 
-`--out` overrides the report location below. `--exposure` is read as a
-`synthesis` document whose `required_for[]` entries name `journey:<id>`; it
-only fills each finding's `journeys[]` with the journeys proven to reach the
-dependency (a lower bound: unresolved or not-reached links may also be
-exposed). The path to hand it is the one
-`runfiles.py path [path] --run <run_id> synthesis.exposure.json` prints.
+There is no path flag: every file the skill reads or writes is a file of the run, named by its key. The
+scripts read `synthesis.exposure.json` when the run has sealed it (see `exposure`): its `required_for[]`
+entries name `journey:<id>`, and it only fills each finding's `journeys[]` with the journeys proven to reach
+the dependency (a lower bound: unresolved or not-reached links may also be exposed). Otherwise they read
+`synthesis.json`.
 
 ## Procedure
 
-1. Obtain the `synthesis` contract: the `--synthesis` file, the one you were
-   handed, the sealed `synthesis.json` of the run (the path
-   `runfiles.py path [path] --run <run_id> synthesis.json` prints), or invoke `synthesize` by name with
-   `--run <run_id>` and the target and take the `synthesis.json` path it reports: it seals
-   the contract in the run, so never rewrite it from the reply. Never invoke the discovery
-   skills yourself and never run another plugin's scripts by path. Validate it with
-   `validate.py synthesis`.
+1. Obtain the run and its `synthesis` contract. Handed `--run <id>`, run
+   `runfiles.py join [path] --run <id>` and use the `directory` and `scan_root` it prints;
+   otherwise run `runfiles.py open [path] [--ref <ref>] --skill discover:resilience`. `<run_dir>` is
+   that `directory`. The skill reads `synthesis.json` from the run and from nowhere else: when the run
+   has no sealed one (`runfiles.py path [path] --run <run_id> synthesis.json` exits 2), invoke
+   `synthesize` by name with `--run <run_id>` and the target and take the `synthesis.json` path it
+   reports. It seals the contract in the run, so never rewrite it from the reply. A synthesis made by hand, or sealed in another run, is never
+   read in place or copied in. Never invoke the discovery skills yourself and never run another
+   plugin's scripts by path. Validate it with `validate.py synthesis --run <run_id>`.
 
-2. Scripted scan: handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the
-   `directory` and `scan_root` it prints; otherwise run
-   `runfiles.py open [path] [--ref <ref>] --skill discover:resilience` and then
+2. Scripted scan: run
    `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>` (skip it when
-   the run already holds a scan). `<run_dir>` is that `directory` and the tree to read is its
-   `scan_root`. `<scan>` below is the path `runfiles.py path [path] --run <run_id> depscan.json`
-   prints. A saved index without `findings.alarm_defs` predates this skill: run the scan
-   again, never read the gap as "none".
+   `runfiles.py path [path] --run <run_id> depscan.json` already prints a scan). The scan is sealed in
+   the run as `depscan.json`, and the tree to read is the `scan_root` that `open` or `join` printed
+   (the commit's snapshot for a `--ref` run). A saved index without `findings.alarm_defs` predates
+   this skill: run the scan again, never read the gap as "none".
 
-3. Build the worklist; the script prints to stdout only, so redirect it:
+3. Build the worklist. The script writes `worklist.json` in the run's scratch directory
+   (`runfiles.py scratch [path] --run <run_id> --skill discover:resilience` prints that directory)
+   and prints its path:
 
-       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py scratch [path] --run <run_id> --skill discover:resilience
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_evidence.py <synthesis> <scan> [--exposure <file>] > <scratch>/worklist.json
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_evidence.py --run <run_id>
 
-   `<scratch>` is the directory the first command prints.
-
-   Check the exit code; on a failure the file can be empty or partial, so fix
-   the cause and re-run before judging `worklist.json`.
+   Check the exit code; on a failure no worklist is left, so fix the cause and re-run before
+   judging `worklist.json`.
 
    It has one item per
    dependency and applicable failure mode, with the call-site `sites`, the
@@ -120,25 +122,27 @@ exposed). The path to hand it is the one
    `condition`). Never copy `baseline` itself; it is not a schema key. The top level also needs `contract_version`
    (`1.0.0`), and `target` and `ref` (the worklist's `target` and `ref`; the
    checker rejects any other value).
-   `inputs.synthesis_sha256` is the SHA-256 of the `<synthesis>` file's bytes: pass that same file to the checker,
-   and never edit the value or the file. Write
-   `<run_dir>/resilience.json`, and run
-   `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_check.py <resilience.json> <synthesis> <scan> [--exposure <file>]`.
-   Fix the document until it exits 0. Never change a status only to satisfy
+   `inputs.synthesis_sha256` is the SHA-256 of the run's `synthesis.json` file's bytes, which the
+   worklist records: never edit the value or the file. Claim the draft with
+   `runfiles.py draft [path] --run <run_id> resilience.json`, write the contract into the path it
+   prints, and run
+   `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_check.py --run <run_id>`.
+   It validates the draft and seals it as `resilience.json` in the run, printing the sealed path;
+   a contract that fails stays a draft, with one error per line. Fix the document and run it
+   again (a sealed contract is re-checked in place).
+   Never change a status only to satisfy
    the checker without re-reading the evidence. Exit 2 is not a contract
-   error: an input is unreadable or malformed, the synthesis and scan index are
-   for different targets or refs, the scan index is stale, or its `scan_root`
-   is gone. Read the `{"error": ...}` line; for a stale index or missing
-   `scan_root`, re-run steps 2 and 3, then check again. When the document cannot pass without changing a
+   error: an input is unreadable, malformed or another run's, the scan index is stale, or the
+   scan root is gone. Read the `{"error": ...}` line; for a stale index or a missing
+   scan root, start a new run, then check again. When the document cannot pass without changing a
    status against the evidence, stop and report the checker's lines.
 
-9. `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_report.py <resilience.json> --synthesis <synthesis> --depscan <scan> [--exposure <file>] --out <path>`.
-   The page then states that the contract passed the checker. Default path: a
-   working-tree run writes `docs/resilience.html` in the target when `docs/`
-   exists, otherwise `<run_dir>/resilience.html`; a `--ref` run always writes
-   `<run_dir>/resilience.html`; `--out` overrides both. Then emit the contract
+9. `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_report.py --run <run_id> [--title <text>]`.
+   It checks the sealed contract again first, so the page states that the contract passed the
+   checker, and writes `resilience.html` in the run (it prints the path; the page prints the run
+   id). Nothing is written into the target. Then emit the contract
    and a short summary: counts by status, excluded counts, coverage limits,
-   and both paths.
+   the run id and both paths.
 
 ## Rules
 
