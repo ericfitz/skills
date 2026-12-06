@@ -2,7 +2,9 @@
 
 import json
 import re
+import shutil
 import stat
+import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -171,7 +173,43 @@ def test_a_spec_outside_the_repository_is_refused(target, capsys, value):
     run = copy_full(new_run(target), ["stack.json"])
     write_config(target, openapi_spec=value)
     assert report(run) == 2
-    assert "leaves the repository" in error_of(capsys)
+    assert "outside the repository" in error_of(capsys)
+
+
+def test_the_specs_resolve_from_the_git_top_level_for_a_subdirectory_target(tmp_path):
+    repo = tmp_path / "repo"
+    service = repo / "services" / "shop"
+    service.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    run = copy_full(new_run(service), ["stack.json"])
+    shutil.copyfile(FULL / "openapi.json", repo / "openapi.json")  # at the top level, not under the target
+    write_config(repo, openapi_spec="openapi.json")
+    assert run.target == service.resolve()
+    assert report(run) == 0
+    assert "openapi.json" in input_rows(run)
+
+
+@pytest.mark.parametrize("value", ["../outside.json", "a/../../outside.json"])
+def test_a_spec_leaving_the_top_level_of_a_subdirectory_target_is_refused(tmp_path, capsys, value):
+    repo = tmp_path / "repo"
+    service = repo / "services" / "shop"
+    service.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    shutil.copyfile(FULL / "openapi.json", tmp_path / "outside.json")
+    run = copy_full(new_run(service), ["stack.json"])
+    write_config(repo, openapi_spec=value)
+    assert report(run) == 2
+    assert "outside the repository" in error_of(capsys)
+
+
+def test_a_spec_symlink_pointing_outside_the_repository_is_refused(target, tmp_path, capsys):
+    outside = tmp_path / "outside.json"
+    shutil.copyfile(FULL / "openapi.json", outside)
+    run = copy_full(new_run(target), ["stack.json"])
+    (target / "linked.json").symlink_to(outside)
+    write_config(target, openapi_spec="linked.json")
+    assert report(run) == 2
+    assert "outside the repository" in error_of(capsys)
 
 
 def test_a_missing_arazzo_file_is_a_note_not_an_error(target):

@@ -594,6 +594,24 @@ def local_dir(target: Path, area: str) -> Path:
     return local / area
 
 
+def project_file(target: Path, value: str, *, label: str) -> Path:
+    """``value`` (a path a config names) joined to the git top level containing ``target``, and kept inside it.
+
+    An absolute path, ``~``, or a path whose real location (symlinks followed) is outside the top level is refused with
+    a RunFilesError naming ``label``. The file need not exist.
+    """
+    top = resolve_target(None, Path(target))
+    real_top = Path(os.path.realpath(top))
+    escape = f"{label} is {value!r}, which is outside the repository; give a path relative to its top level"
+    if os.path.isabs(value) or value.startswith("~"):
+        raise RunFilesError(escape)
+    joined = top / os.path.normpath(value)
+    real = Path(os.path.realpath(joined))
+    if not _inside(real, real_top) or not _inside(joined, top):
+        raise RunFilesError(escape)
+    return joined
+
+
 def _directory_for(run: Run, row: Row) -> Path:
     home = _homes(row)[0]
     if home == "run":

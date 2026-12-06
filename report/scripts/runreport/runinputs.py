@@ -63,16 +63,16 @@ def _load_contract(run: runfiles.Run, key: str, kind: str) -> LoadedInput:
 
 
 def _spec(config: dict, key: str, target: Path) -> Path | None:
-    """The file ``key`` of the config names, inside the target; None when the key is absent."""
+    """The file ``key`` of the config names, from the git top level and inside it; None when the key is absent."""
     value = config.get(key)
     if value is None:
         return None
     if not isinstance(value, str) or not value.strip():
         raise ReportInputError(f"{key} in {CONFIG_AREA}/{CONFIG_NAME}: expected a path relative to the repository root")
-    path = (target / value).resolve()
-    if path != target and target not in path.parents:
-        raise ReportInputError(f"{key} in {CONFIG_AREA}/{CONFIG_NAME}: {value!r} leaves the repository {target}")
-    return path
+    try:
+        return runfiles.project_file(target, value, label=f"{key} in {CONFIG_AREA}/{CONFIG_NAME}")
+    except runfiles.RunFilesError as exc:
+        raise ReportInputError(str(exc)) from exc
 
 
 def _config(target: Path) -> tuple[dict, Path | None]:
@@ -80,7 +80,7 @@ def _config(target: Path) -> tuple[dict, Path | None]:
     if not path.is_file():
         return {}, None
     try:
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        document = yaml.safe_load(runfiles.read_regular_text(path))
     except (OSError, UnicodeDecodeError, yaml.YAMLError, ValueError, RecursionError) as exc:
         raise ReportInputError(f"{path}: cannot read the config: {exc}") from exc
     if document is None:

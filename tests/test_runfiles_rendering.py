@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 import runfiles
@@ -31,7 +32,7 @@ def test_a_cli_sealed_rendering_is_drafted_and_sealed_twice(target, key):
         drafted = cli("draft", "--run", run.run_id, key, cwd=target)
         assert drafted.returncode == 0, drafted.stderr
         path = drafted.stdout.strip()
-        open(path, "w", encoding="utf-8").write(f"# round {round_number}\n")
+        Path(path).write_text(f"# round {round_number}\n", encoding="utf-8")
         sealed = cli("seal", "--run", run.run_id, key, cwd=target)
         assert sealed.returncode == 0, sealed.stderr
         assert runfiles.sealed_path(run, key).read_text(encoding="utf-8") == f"# round {round_number}\n"

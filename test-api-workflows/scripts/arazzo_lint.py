@@ -333,18 +333,6 @@ def _detail(noise, other):
 INIT_REMEDY = "run /test-api-workflows:init in the target repository"
 
 
-def _inside_top(top, real_top, key, value):
-    """``value`` joined to the git top level; an absolute path, or one that resolves outside it, is refused."""
-    escape = f"config key {key} is {value!r}, which is outside the repository; give a path relative to its top level"
-    if os.path.isabs(value) or value.startswith("~"):
-        raise LintError(escape)
-    joined = top / os.path.normpath(value)
-    real = Path(os.path.realpath(joined))
-    if not (real == real_top or real_top in real.parents) or not (joined == top or top in joined.parents):
-        raise LintError(escape)
-    return joined
-
-
 def _spec_paths(target):
     """(openapi, arazzo) paths named by ``.local/openapi/config.yaml``, relative to the target's git top level."""
     path = runfiles.local_dir(target, "openapi") / "config.yaml"
@@ -360,14 +348,15 @@ def _spec_paths(target):
         raise LintError(f"{path} is not valid YAML ({type(exc).__name__}); {INIT_REMEDY}") from exc
     if not isinstance(config, dict):
         raise LintError(f"{path}: expected a mapping at the top level; {INIT_REMEDY}")
-    top = runfiles.resolve_target(None, Path(target))
-    real_top = Path(os.path.realpath(top))
     paths = []
     for key in ("openapi_spec", "arazzo_spec"):
         value = config.get(key)
         if not isinstance(value, str) or not value.strip():
             raise LintError(f"{path}: {key} must be a non-empty string; {INIT_REMEDY}")
-        paths.append(_inside_top(top, real_top, key, value))
+        try:
+            paths.append(runfiles.project_file(Path(target), value, label=f"config key {key}"))
+        except runfiles.RunFilesError as exc:
+            raise LintError(str(exc)) from exc
     return tuple(paths)
 
 
