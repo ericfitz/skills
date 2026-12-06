@@ -74,7 +74,7 @@ Formatting requirements:
 - Unix line endings (`\n`)
 
 Safe write:
-1. Copy the current file (if it exists) into the directory `runfiles.py scratch --run <id> --skill localization:update-json` prints, under its path relative to the project root, unless a copy is already there; if an earlier copy was interrupted, remove the partial copy and redo it.
+1. Copy the current file (if it exists) into the directory `runfiles.py scratch --run <id> --skill localization:update-json` prints, under its path relative to the project root, unless a copy is already there. If `jq empty <copy>` fails on an existing copy, an earlier copy was interrupted before step 3 ran, so the file is still the true original: remove the copy and redo it. A copy that parses is kept.
 2. Write new content to `<file_path>.tmp`.
 3. `rename(<tmp>, <file_path>)` for atomic replacement.
 4. Preserve original permissions.

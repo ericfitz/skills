@@ -55,7 +55,7 @@ Then:
 
 1. Read the plan file at the path the script printed.
 2. If it contains REFER recommendations:
-   1. Back up locale files: copy `<locales_dir>/*.<ext>` with `cp -n` (first copy wins, so a resumed run keeps the true originals) into the directory `runfiles.py scratch --run <run_id> --skill localization:backfill` prints.
+   1. Back up locale files: copy `<locales_dir>/*.<ext>` with `cp -n` (first copy wins, so a resumed run keeps the true originals) into the directory `runfiles.py scratch --run <run_id> --skill localization:backfill` prints. `cp -n` may exit nonzero when it skips a file that is already there (GNU coreutils 9.2 and later); that skip is expected. If an earlier copy was interrupted, `jq empty <copy>` fails on it: delete that copy and copy the file again (the locale file itself is not edited until step 2).
    2. Apply each REFER change to the master locale — replace the literal value with a `{{reference}}` template.
    3. Apply the same reference change to every non-master locale (jq filter).
    4. Run `format_command` from config if present.

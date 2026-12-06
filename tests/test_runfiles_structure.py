@@ -244,6 +244,22 @@ def test_no_old_name_is_left_in_fuzzing_prose():
     assert not problems, problems
 
 
+_REJECTED_ONLY = re.compile(r"dedupe_plan_file")
+
+
+def _bare_dedupe_plan_file(text: str) -> bool:
+    """The check test_no_old_name_is_left_in_localization_prose applies to one document."""
+    text = " ".join(text.split())
+    return any(not text[hit.end() :].lstrip("`").startswith(" is rejected") for hit in _REJECTED_ONLY.finditer(text))
+
+
+def test_a_bare_dedupe_plan_file_is_flagged_and_the_rejected_form_is_not():
+    assert _bare_dedupe_plan_file("Set `dedupe_plan_file` to a path.")
+    assert _bare_dedupe_plan_file("It is `dedupe_plan_file`, a key. A config with `dedupe_plan_file` is rejected.")
+    assert not _bare_dedupe_plan_file("A config with `dedupe_plan_file` is rejected.")
+    assert not _bare_dedupe_plan_file("A config with dedupe_plan_file\nis rejected.")
+
+
 def test_no_old_name_is_left_in_localization_prose():
     files = [p for p in skill_files() if _plugin_of(p) == "localization"]
     assert len(files) == 7
@@ -265,9 +281,8 @@ def test_no_old_name_is_left_in_localization_prose():
         text = " ".join((ROOT / path).read_text(encoding="utf-8").split())
         problems += [f"{path}: {token}" for token in banned if token in text]
         # the retired config key may be named only where a sentence says it is rejected
-        for hit in re.finditer("dedupe_plan_file", text):
-            if not text[hit.end() :].lstrip("`").startswith(" is rejected"):
-                problems.append(f"{path}: dedupe_plan_file outside a sentence saying it is rejected")
+        if _bare_dedupe_plan_file(text):
+            problems.append(f"{path}: dedupe_plan_file outside a sentence saying it is rejected")
         if path == "localization/skills/backfill/SKILL.md":
             problems += [
                 f"{path}: missing {token}"

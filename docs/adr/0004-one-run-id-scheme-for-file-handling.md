@@ -157,7 +157,7 @@ is not yet confirmed by him.
 6. `environment` gets no copy; `env_check.py` asks git for the top level, and outside a repository reports a
    `scope: repo` config as not found.
 7. `env_check.py` does not apply the main-checkout fallback for `.local/`. `issues` and `test-ui` readers do not fall
-   back either; the readers and the check should move together (follow-up issue).
+   back either; the readers and the check should move together (follow-up issue #161).
 8. Localization scratch is per skill (`work/analyze/`, `work/backfill/`, `work/update-json/`).
 9. Both localization scripts open their own run when not handed `--run`; `--run` takes an id, never `latest`;
    `--dry-run` opens nothing.
