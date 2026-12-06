@@ -69,10 +69,6 @@ class TestContracts(unittest.TestCase):
         self.assertEqual(adv[0].ids, ["CVE-1"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestApplyProse(unittest.TestCase):
     """The bump documents state `notApplied` as every adapter's contract (#162)."""
 
@@ -88,13 +84,13 @@ class TestApplyProse(unittest.TestCase):
             "notApplied",
             "`replaced`",
             "go list -mod=readonly -m -e -json",
-            "pip list --format json",
-            "uv.lock",
             "--upgrade-package",
             "already locked",
-            "neither",
-            "from",
-            "resolved",
+            "lands in neither list",
+            "(pnpm `from`, npm `resolved`)",
+            "after the last step (`go mod tidy`, and `go work sync` in a workspace)",
+            "uv reads `uv.lock` before and after; pip reads `pip list --format json` after the install",
+            "(landed or exceeded; Node uses the release line",
             "-r update",
         ):
             self.assertIn(needle, row, needle)
@@ -107,8 +103,13 @@ class TestApplyProse(unittest.TestCase):
         self.assertIn("every ecosystem", text)
         self.assertIn("**If a result carries a non-empty `notApplied`**", text)
         self.assertIn("`replaced`", text)
+        self.assertNotIn("except a Go", text)
 
     def test_adding_adapters_names_every_adapter(self):
         text = (self.ROOT / "reference" / "adding-adapters.md").read_text()
         self.assertNotIn("(Node does this from `ls --json`)", text)
         self.assertIn("Node, Go and Python", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
