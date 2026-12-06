@@ -203,7 +203,7 @@ repo. A new run is a new file; a sealed `synthesis.json` is never replaced.
    `inventory.categories.<cat>.assumptions` (most of them do); they stay
    there, unchanged and not copied up, and `dependency-report` reads both locations.
    Write it to the draft path `runfiles.py draft` printed, with the file-writing tool,
-   as exact JSON, and seal it
+   as exact JSON with `run_id` set to the run's id, and seal it
    (`validate.py synthesis --run <run_id>`, exit 0 = valid and sealed, printing the
    sealed path); fix what it names and save the draft again until it passes. Then reply with the path and a
    short prose summary: service and component

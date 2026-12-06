@@ -60,6 +60,7 @@ def test_depgraph_takes_target_and_ref_from_the_manifest(tmp_path):
     run = runfiles.open_run(root, skill="discover:synthesize", ref="HEAD")
     install(run, "topology.json", {"components": []})
     install(run, "ids.json", idmap.build_document({"components": []}))
+    install(run, "service.json", example("service"))
     code, document, err = run_depgraph(run)
     assert code == 0, err
     assert document["target"] == str(run.target)
@@ -161,3 +162,37 @@ def test_health_writes_beside_the_graph_and_prints_its_path():
     assert code == 0, err
     assert Path(out.strip()) == graph_path(run).parent / "health.json"
     assert run_health(run)[0] == 0
+
+
+def test_a_run_with_no_sealed_envelope_is_refused():
+    run = build_run([], example("topology"))
+    code, document, err = run_depgraph(run)
+    assert code == 2 and document is None
+    message = json.loads(err)["error"]
+    assert run.run_id in message
+    for key in ENVELOPES:
+        assert f"{key}.json" in message
+    assert not graph_path(run).exists()
+
+
+def test_a_claimed_but_unsealed_envelope_is_refused_not_skipped():
+    run = build_run([example("service")], example("topology"))
+    runfiles.claim_draft(run, "network.json")
+    code, _, err = run_depgraph(run)
+    assert code == 2
+    message = json.loads(err)["error"]
+    assert "network.json" in message and "service.json" not in message and run.run_id in message
+
+
+def test_a_failed_rerun_removes_the_previous_graph_and_health():
+    run = build_run(six(), example("topology"))
+    assert run_depgraph(run)[0] == 0 and run_health(run)[0] == 0
+    path = runfiles.sealed_path(run, "service.json")
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["categories"]["service"]["dependencies"] = ["just-a-string"]
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert run_depgraph(run)[0] == 2
+    assert not graph_path(run).exists()
+    assert not (graph_path(run).parent / "health.json").exists()
+    code, _, err = run_health(run)
+    assert code == 2 and "depgraph.py --run" in json.loads(err)["error"]

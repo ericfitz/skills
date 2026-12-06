@@ -693,3 +693,16 @@ def test_the_companion_flags_belong_to_the_path_form(tmp_path, contract, flag):
     run_ = sealed_run(tmp_path, "personas", "journeys")
     message = usage_error(run_validate(run_, contract, flag, ex("personas")))
     assert "path form" in message and flag in message
+
+
+def test_personas_difference_names_top_level_keys_and_order_only_changes():
+    import validate
+
+    base = {"personas": [{"id": "P1"}, {"id": "P2"}], "assumptions": [], "run_id": "a"}
+    assert validate._personas_difference(base, {**base, "run_id": "b"}) == ""
+    changed = validate._personas_difference({**base, "assumptions": ["x"]}, base)
+    assert changed == "top-level 'assumptions' differs"
+    reordered = {**base, "personas": list(reversed(base["personas"]))}
+    assert validate._personas_difference(reordered, base) == "the documents differ"
+    added = {**base, "personas": [*base["personas"], {"id": "P3"}]}
+    assert validate._personas_difference(added, base) == "persona P3 is not in personas.json"

@@ -512,11 +512,15 @@ class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
                 assert_phrase_in(self, needle, section)
         assert_phrase_not_in(self, "depscan.py` with `--write`", section)
 
+    def test_synthesize_says_the_contract_carries_the_runs_id(self):
+        text = collapse_ws(body(skill_path("synthesize")))
+        assert_phrase_in(self, "as exact JSON with `run_id` set to the run's id", text)
+
     def test_synthesize_says_how_to_write_the_file(self):
         text = body(skill_path("synthesize"))
         assert_phrase_in(
             self,
-            "Write it to the draft path `runfiles.py draft` printed, with the file-writing tool, as exact JSON, and seal it",
+            "Write it to the draft path `runfiles.py draft` printed, with the file-writing tool, as exact JSON with `run_id` set to the run's id, and seal it",
             text,
         )
 

@@ -14,7 +14,8 @@ Usage:
 
 Every input is a sealed file of the run, read through the resolver, which refuses a file whose `run_id` is not the
 run's: envelopes that came from another run, and so from another target or ref, never merge. The envelopes read are
-those of the six categories that are sealed (an absent one is not an error), and `topology.json` and `ids.json`
+those of the six categories that are sealed (an absent one is not an error, but at least one must be, and a
+claimed but unsealed one is refused), and `topology.json` and `ids.json`
 are required. One `component:<slug>` graph node is added per first-party component in the topology, with the id
 `ids.json` lists for its name, so links to the system's own components resolve and health can key on them. The
 inventory is unchanged. `target` and `ref` in the document are the run manifest's.
@@ -25,7 +26,8 @@ which is why it is not a sealed file) and its path is printed. health.py reads i
 Exit codes:
     0  graph document written. Links (`related_ids`, `depends_on`) whose target matches no node are listed in the
        document's `unresolved` and counted on stderr; they are not an error.
-    2  the run or one of its files was unusable (not sealed, not valid JSON, or another run's), a dependency
+    2  no envelope is sealed, one is claimed but unsealed, or the run or one of its files was unusable (not
+       sealed, not valid JSON, or another run's), a dependency
        entry is missing a required field (id, name, or lifecycle) or is otherwise malformed (e.g. a bare string
        instead of an object, or a category value that isn't a dict), or a topology component id cannot be built
        (the topology is not an object, a component lacks a string `name`, a name slugs to empty, `ids.json` does
@@ -92,7 +94,22 @@ def main(argv=None):
 
     try:
         run = runfiles.load_run(args.run, script=__file__)
-        loaded = [runfiles.read_json(run, key) for key in ENVELOPE_KEYS if runfiles.sealed_path(run, key).exists()]
+        # A rerun that fails must not leave the previous graph (or the health derived from it) to be read as current.
+        for stale in (graph_path(run), graph_path(run).with_name("health.json")):
+            stale.unlink(missing_ok=True)
+        sealed = [key for key in ENVELOPE_KEYS if runfiles.sealed_path(run, key).exists()]
+        drafts = [key for key in ENVELOPE_KEYS if key not in sealed and runfiles.draft_path(run, key).exists()]
+        if drafts:
+            return _fail(
+                f"run {run.run_id}: {', '.join(drafts)} is claimed but not sealed (a producer is still writing it, "
+                "or died); seal it with validate.py or start a new run"
+            )
+        if not sealed:
+            return _fail(
+                f"run {run.run_id}: none of {', '.join(ENVELOPE_KEYS)} is sealed; "
+                "run the discovery skills in this run first"
+            )
+        loaded = [runfiles.read_json(run, key) for key in sealed]
         topology = runfiles.read_json(run, "topology.json")
         ids = runfiles.read_json(run, "ids.json")
     except runfiles.RunFilesError as exc:
