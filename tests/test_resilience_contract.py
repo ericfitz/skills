@@ -1,5 +1,6 @@
 # tests/test_resilience_contract.py
 import copy
+import hashlib
 import json
 import subprocess
 import sys
@@ -35,6 +36,17 @@ def _errors(doc):
 
 
 class TestResilienceSchema(unittest.TestCase):
+    def test_example_digest_is_the_synthesis_examples(self):
+        digest = hashlib.sha256((CONTRACTS / "examples" / "synthesis.example.json").read_bytes()).hexdigest()
+        self.assertEqual(
+            _example()["inputs"]["synthesis_sha256"], digest, "synthesis.example.json changed: set this value"
+        )
+
+    def test_synthesis_sha256_is_an_optional_string(self):
+        inputs = SCHEMA["properties"]["inputs"]
+        self.assertEqual(inputs["properties"]["synthesis_sha256"]["type"], "string")
+        self.assertNotIn("synthesis_sha256", inputs["required"])
+
     def test_schema_and_example_validate(self):
         self.assertEqual(_errors(_example()), [])
         proc = subprocess.run(

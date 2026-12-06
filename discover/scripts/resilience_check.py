@@ -26,7 +26,7 @@ import sys
 
 from jsonargs import JsonErrorParser
 from resiliencelib.check import ScanRootMissing, check_documents
-from resiliencelib.evidence import EvidenceError
+from resiliencelib.evidence import EvidenceError, read_json_with_sha256
 from resiliencelib.modes import load_modes
 
 
@@ -52,14 +52,24 @@ def main(argv=None):
     paths = {"contract": args.contract, "synthesis": args.synthesis, "scan": args.depscan}
     if args.exposure:
         paths["exposure"] = args.exposure
-    docs = {}
+    docs, digest = {}, None
     for label, path in paths.items():
         try:
-            docs[label] = _load(path)
+            if label == "synthesis":
+                docs[label], digest = read_json_with_sha256(path)
+            else:
+                docs[label] = _load(path)
         except (OSError, ValueError) as exc:  # ValueError covers JSONDecodeError and UnicodeDecodeError
             return _fail(f"unreadable {label} document: {path}: {exc}")
     try:
-        errors = check_documents(docs["contract"], docs["synthesis"], docs["scan"], load_modes(), docs.get("exposure"))
+        errors = check_documents(
+            docs["contract"],
+            docs["synthesis"],
+            docs["scan"],
+            load_modes(),
+            docs.get("exposure"),
+            synthesis_sha256=digest,
+        )
     except (ScanRootMissing, EvidenceError) as exc:
         return _fail(str(exc))
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:

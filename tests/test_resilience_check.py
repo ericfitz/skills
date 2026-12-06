@@ -103,6 +103,10 @@ class Base(unittest.TestCase):
 
 
 class TestRules(Base):
+    def test_a_recorded_digest_is_an_error_when_the_checker_was_given_none(self):
+        self.w.contract["inputs"]["synthesis_sha256"] = "0" * 64
+        self.assert_rule(self.w.check(), "coverage", "inputs.synthesis_sha256")
+
     def test_the_worked_example_passes(self):
         self.assertEqual(self.w.check(), [])
 
@@ -524,7 +528,8 @@ class TestCli(unittest.TestCase):
         self.root = fixtures.build_fixture(self.tmp / "repo")
         self.synth = fixtures.synthesis(self.root)
         self.scan = build_scan(self.root)
-        self.contract = fixtures.contract(self.root)
+        (self.tmp / "synthesis.json").write_text(json.dumps(self.synth))
+        self.contract = fixtures.contract(self.root, self.tmp / "synthesis.json")
 
     def run_cli(self, contract=None, scan=None, *extra, raw=None):
         paths = {
@@ -550,6 +555,19 @@ class TestCli(unittest.TestCase):
         self.assertGreaterEqual(len(lines), 2)
         for line in lines:
             self.assertRegex(line, r"^\S+: [a-z-]+: ")
+
+    def test_a_digest_that_is_not_the_synthesis_files_exits_1_naming_the_field(self):
+        own = self.contract["inputs"]["synthesis_sha256"]
+        for label, value in (("zeros", "0" * 64), ("upper-cased", own.upper()), ("absent", None)):
+            with self.subTest(label):
+                contract = copy.deepcopy(self.contract)
+                if value is None:
+                    del contract["inputs"]["synthesis_sha256"]
+                else:
+                    contract["inputs"]["synthesis_sha256"] = value
+                proc = self.run_cli(contract)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn("$: coverage: inputs.synthesis_sha256", proc.stdout)
 
     def test_schema_error_exits_1(self):
         del self.contract["findings"][0]["status"]

@@ -55,6 +55,10 @@
           "type": "string",
           "description": "The contract_version of the synthesis document that was analyzed."
         },
+        "synthesis_sha256": {
+          "type": "string",
+          "description": "SHA-256, lowercase hex, of the bytes of the synthesis file that was analyzed. A content hash of that file, not a commit hash."
+        },
         "scan": {
           "type": "object",
           "additionalProperties": false,

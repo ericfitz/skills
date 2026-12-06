@@ -108,7 +108,9 @@ exposed).
    `requirement.baseline` (or from the condition text when the source is
    `condition`). Never copy `baseline` itself; it is not a schema key. The top level also needs `contract_version`
    (`1.0.0`), and `target` and `ref` (the worklist's `target` and `ref`; the
-   checker rejects any other value). Write
+   checker rejects any other value).
+   `inputs.synthesis_sha256` is the SHA-256 of the `<synthesis>` file's bytes: pass that same file to the checker,
+   and never edit the value or the file. Write
    `<run_dir>/resilience.json`, and run
    `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_check.py <resilience.json> <synthesis> <run_dir>/depscan.json [--exposure <file>]`.
    Fix the document until it exits 0. Never change a status only to satisfy

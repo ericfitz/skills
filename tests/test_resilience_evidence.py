@@ -1,5 +1,6 @@
 # tests/test_resilience_evidence.py
 import copy
+import hashlib
 import json
 import subprocess
 import sys
@@ -61,6 +62,11 @@ class TestWorklist(unittest.TestCase):
 
     def worklist(self, synth=None, scan=None, exposure=None):
         return build_worklist(synth or self.synth, scan or self.scan, MODES, exposure)
+
+    def test_inputs_carry_the_synthesis_digest_only_when_given(self):
+        self.assertNotIn("synthesis_sha256", self.worklist()["inputs"])
+        w = build_worklist(self.synth, self.scan, MODES, synthesis_sha256="ab" * 32)
+        self.assertEqual(w["inputs"]["synthesis_sha256"], "ab" * 32)
 
     def test_constants(self):
         self.assertEqual((SWEEP_FILES_PER_DEPENDENCY, SWEEP_FILES_TOTAL), (20, 200))
@@ -315,6 +321,16 @@ class TestCli(unittest.TestCase):
         out = json.loads(proc.stdout)
         self.assertEqual({i["id"] for i in out["items"]}, EIGHT)
         self.assertEqual(proc.stdout, self.run_cli().stdout)
+
+    def test_cli_records_the_sha256_of_the_synthesis_file_bytes(self):
+        sp = self.tmp / "synthesis-crlf.json"
+        sp.write_bytes(json.dumps(self.synth, indent=3).encode() + b"\r\n")
+        first = self.run_cli(synth_path=sp)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(
+            json.loads(first.stdout)["inputs"]["synthesis_sha256"], hashlib.sha256(sp.read_bytes()).hexdigest()
+        )
+        self.assertEqual(first.stdout, self.run_cli(synth_path=sp).stdout)
 
     def test_stale_index_exits_2(self):
         scan = copy.deepcopy(self.scan)

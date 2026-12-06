@@ -5,6 +5,7 @@
 """
 
 import copy
+import hashlib
 import json
 from pathlib import Path
 
@@ -95,8 +96,18 @@ def synthesis(root) -> dict:
     return _example("synthesis.example.json", root)
 
 
-def contract(root) -> dict:
-    return _example("resilience.example.json", root)
+def contract(root, synthesis_file=None) -> dict:
+    """The example contract for the fixture.
+
+    inputs.synthesis_sha256 is the SHA-256 of synthesis_file's bytes, or removed when no file is
+    given (in-process tests build the worklist without one).
+    """
+    doc = _example("resilience.example.json", root)
+    if synthesis_file is None:
+        doc["inputs"].pop("synthesis_sha256", None)
+    else:
+        doc["inputs"]["synthesis_sha256"] = hashlib.sha256(Path(synthesis_file).read_bytes()).hexdigest()
+    return doc
 
 
 def _add_service(doc: dict, dep_id: str, name: str, evidence: str, kind: str) -> dict:

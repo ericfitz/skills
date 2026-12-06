@@ -143,6 +143,10 @@ class TestSkillProse(unittest.TestCase):
         self.assertIn("Exit 2 is not a contract error", flat)
         self.assertIn("stop and report the checker's lines", flat)
 
+    def test_synthesis_digest_is_stated(self):
+        flat = " ".join(SKILL.read_text(encoding="utf-8").split())
+        self.assertIn("`inputs.synthesis_sha256` is the SHA-256 of the `<synthesis>` file's bytes", flat)
+
     def test_never_says_subagent(self):
         self.assertNotIn("subagent", _text())
 
@@ -199,7 +203,7 @@ class TestPipeline(unittest.TestCase):
                 {f["id"] for f in fixtures.contract(root)["findings"] if not f["proposed"]},
             )
             resilience = tmp / "resilience.json"
-            resilience.write_text(json.dumps(fixtures.contract(root)), encoding="utf-8")
+            resilience.write_text(json.dumps(fixtures.contract(root, synthesis)), encoding="utf-8")
             check = run("resilience_check.py", resilience, synthesis, depscan)
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
             out = tmp / "r.html"

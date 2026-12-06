@@ -249,7 +249,14 @@ def _header(contract, worklist, errors):
 
 
 def _coverage(contract, worklist, scan_root, errors):
-    if contract["inputs"] != worklist["inputs"]:
+    mine_inputs, want_inputs = dict(contract["inputs"]), dict(worklist["inputs"])
+    mine_digest, want_digest = mine_inputs.pop("synthesis_sha256", None), want_inputs.pop("synthesis_sha256", None)
+    if mine_digest != want_digest:
+        errors.append(
+            f"$: coverage: inputs.synthesis_sha256 {mine_digest!r} is not the SHA-256 of the synthesis file "
+            f"checked against ({want_digest!r}); copy inputs from the worklist built from that file"
+        )
+    if mine_inputs != want_inputs:
         errors.append("$: coverage: inputs differ from the worklist's")
     mine, want = dict(contract["coverage"]), dict(worklist["coverage"])
     mine_sweep, want_sweep = dict(mine.pop("sweep")), dict(want.pop("sweep"))
@@ -339,13 +346,19 @@ class ScanRootMissing(ValueError):
 
 
 def check_documents(
-    contract: dict, synthesis: dict, scan: dict, modes: list[dict], exposure: dict | None = None
+    contract: dict,
+    synthesis: dict,
+    scan: dict,
+    modes: list[dict],
+    exposure: dict | None = None,
+    *,
+    synthesis_sha256: str | None = None,
 ) -> list[str]:
     """Rebuild the worklist and run check_contract.
 
     Raises EvidenceError (stale or mismatched input) or ScanRootMissing.
     """
-    worklist = build_worklist(synthesis, scan, modes, exposure)
+    worklist = build_worklist(synthesis, scan, modes, exposure, synthesis_sha256=synthesis_sha256)
     scan_root = Path(worklist["scan_root"])
     if not scan_root.is_dir():
         raise ScanRootMissing(

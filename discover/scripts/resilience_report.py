@@ -29,7 +29,7 @@ from validate import CONTRACTS, validate
 
 from jsonargs import JsonErrorParser
 from resiliencelib.check import ScanRootMissing, check_documents
-from resiliencelib.evidence import EvidenceError
+from resiliencelib.evidence import EvidenceError, read_json_with_sha256
 from resiliencelib.modes import load_modes
 from resiliencelib.render import render_resilience
 
@@ -60,16 +60,26 @@ def main(argv: list[str] | None = None) -> int:
             raise ReportInputError(f"{source}: does not match the resilience schema: {shown}")
         modes = load_modes()
         if checked:
-            docs = {}
+            docs, digest = {}, None
             for label, path in (("synthesis", args.synthesis), ("scan", args.depscan), ("exposure", args.exposure)):
                 if path is None:
                     continue
                 try:
-                    docs[label] = json.loads(path.expanduser().read_text(encoding="utf-8"))
+                    if label == "synthesis":
+                        docs[label], digest = read_json_with_sha256(path.expanduser())
+                    else:
+                        docs[label] = json.loads(path.expanduser().read_text(encoding="utf-8"))
                 except (OSError, ValueError) as exc:  # ValueError covers JSONDecodeError and UnicodeDecodeError
                     raise ReportInputError(f"unreadable {label} document: {path}: {exc}") from exc
             try:
-                problems = check_documents(artifact.data, docs["synthesis"], docs["scan"], modes, docs.get("exposure"))
+                problems = check_documents(
+                    artifact.data,
+                    docs["synthesis"],
+                    docs["scan"],
+                    modes,
+                    docs.get("exposure"),
+                    synthesis_sha256=digest,
+                )
             except (ScanRootMissing, EvidenceError) as exc:
                 raise ReportInputError(f"{source}: cannot be checked: {exc}") from exc
             except (KeyError, TypeError, AttributeError) as exc:

@@ -389,8 +389,9 @@ def world(tmp_path):
     work = tmp_path / "work"
     work.mkdir()
     paths = (work / "synthesis.json", work / "depscan.json", work / "resilience.json")
-    for path, doc in zip(paths, (fixtures.synthesis(root), build_scan(root), fixtures.contract(root)), strict=True):
-        path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    paths[0].write_text(json.dumps(fixtures.synthesis(root), indent=2), encoding="utf-8")
+    paths[1].write_text(json.dumps(build_scan(root), indent=2), encoding="utf-8")
+    paths[2].write_text(json.dumps(fixtures.contract(root, paths[0]), indent=2), encoding="utf-8")
     return paths
 
 
@@ -429,6 +430,14 @@ def test_checked_run_with_files_from_another_analysis_exits_2(cli, world, capsys
     synthesis.write_text(json.dumps(doc), encoding="utf-8")
     assert cli.main(_args(world)) == 2
     assert "target mismatch" in json.loads(capsys.readouterr().err)["error"]
+
+
+def test_checked_run_refuses_a_synthesis_other_than_the_one_analyzed(cli, world, tmp_path, capsys):
+    synthesis = world[0]
+    text = synthesis.read_text(encoding="utf-8")
+    synthesis.write_text(json.dumps(json.loads(text)), encoding="utf-8")
+    assert cli.main(_args(world, "--out", str(tmp_path / "other.html"))) == 2
+    assert "inputs.synthesis_sha256" in json.loads(capsys.readouterr().err)["error"]
 
 
 def _mismatched_target(synthesis, scan):

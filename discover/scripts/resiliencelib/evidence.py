@@ -7,7 +7,10 @@ choose a status. Nothing here reads the target or judges handling.
 """
 
 import copy
+import hashlib
+import json
 import re
+from pathlib import Path
 
 from depgraphlib.ids import slug
 from depscanlib.source import OTHER_LANGUAGES, SOURCE_LANGUAGES
@@ -244,8 +247,27 @@ def _item(dep, category, mode, anchors, sites, correlated, journeys) -> dict:
     }
 
 
-def build_worklist(synthesis: dict, scan: dict, modes: list[dict], exposure: dict | None = None) -> dict:
-    """Return the worklist; raise EvidenceError for a stale, mismatched or malformed input."""
+def read_json_with_sha256(path) -> tuple[object, str]:
+    """Read path once; return its parsed JSON and the SHA-256 (lowercase hex) of its raw bytes.
+
+    Raises OSError if unreadable, ValueError (JSONDecodeError, UnicodeDecodeError) if not UTF-8 JSON.
+    """
+    data = Path(path).read_bytes()
+    return json.loads(data.decode("utf-8")), hashlib.sha256(data).hexdigest()
+
+
+def build_worklist(
+    synthesis: dict,
+    scan: dict,
+    modes: list[dict],
+    exposure: dict | None = None,
+    *,
+    synthesis_sha256: str | None = None,
+) -> dict:
+    """Return the worklist; raise EvidenceError for a stale, mismatched or malformed input.
+
+    synthesis_sha256 is the digest of the synthesis file's bytes; None (a caller holding no file) omits it.
+    """
     _check_inputs(synthesis, scan, exposure)
     coverage = _coverage(synthesis, scan)
     health = synthesis["health"]
@@ -283,15 +305,18 @@ def build_worklist(synthesis: dict, scan: dict, modes: list[dict], exposure: dic
         rows = [r for r in scan["findings"][key] if r.get("path_class") == "first-party" and id(r) not in seen]
         return sorted(rows, key=lambda r: (r["file"], r["line"]))
 
+    inputs = {
+        "synthesis_contract_version": synthesis["contract_version"],
+        "scan": {"scan_version": scan["scan_version"], "confidence": scan["coverage"]["confidence"]},
+        "exposure": exposure is not None,
+    }
+    if synthesis_sha256 is not None:
+        inputs["synthesis_sha256"] = synthesis_sha256
     return {
         "target": synthesis["target"],
         "ref": scan.get("ref"),
         "scan_root": scan["scan_root"],
-        "inputs": {
-            "synthesis_contract_version": synthesis["contract_version"],
-            "scan": {"scan_version": scan["scan_version"], "confidence": scan["coverage"]["confidence"]},
-            "exposure": exposure is not None,
-        },
+        "inputs": inputs,
         "coverage": coverage,
         "sweep_limits": {"per_dependency": SWEEP_FILES_PER_DEPENDENCY, "total": SWEEP_FILES_TOTAL},
         "items": items,
