@@ -147,7 +147,7 @@ PHRASES = (
     "`not_observed` needs at least one `observed: false`",
     "--force",
     "synthesis.exposure.json",
-    "mktemp -d",
+    "runfiles.py open [path] [--ref <branch>] --skill test-integration:chaos-plan",
     "executes nothing",
     "never as nothing to test",
 )
@@ -222,15 +222,15 @@ def test_flags_in_the_skill_are_the_ones_the_parsers_accept():
     usage = re.search(r"^## Usage\n(.*?)^## ", raw(), re.MULTILINE | re.DOTALL).group(1)
     skill_flags = set(FLAG.findall(usage))
     # --ref belongs to the skill (it is forwarded to the discover skills), every other flag is the generator's
-    assert "--ref" in skill_flags and "--ref" not in generate | report
-    assert skill_flags - {"--ref"} <= generate
+    assert {"--ref", "--run"} <= skill_flags and not {"--ref", "--run"} & (generate | report)
+    assert skill_flags - {"--ref", "--run", "--skill"} <= generate
     for command in commands():
         used = set(FLAG.findall(command)) - {"--script"}
         script = re.search(r"scripts/(\w+\.py)", command).group(1)
         allowed = report if script == "chaos_report.py" else generate if " generate " in command else set()
         assert used <= allowed, (command, used - allowed)
-        assert "--ref" not in command
-    every = set(FLAG.findall(raw())) - {"--script", "--ref"}
+        assert not {"--ref", "--run", "--skill"} & set(FLAG.findall(command))
+    every = set(FLAG.findall(raw())) - {"--script", "--ref", "--run", "--skill"}
     assert every <= generate | report | {"--synthesis"}, every - (generate | report)
     assert re.search(r"--accept-proposed <mode>\[,<mode>\.\.\.\]", raw())
 
@@ -381,7 +381,7 @@ def test_commands_in_the_skill_parse_with_the_real_parsers(tmp_path):
 def test_commands_in_the_skill_run_end_to_end(tmp_path):
     found = commands()
     assert [re.search(r"scripts/(\w+\.py)( generate| check)?", c).groups() for c in found] == KINDS
-    assert "mkdir -p <work_dir>" in raw()
+    assert "`<work_dir>` below is that `directory`" in text()
     for command in found:
         if "generate" in command:
             assert "--out <plan_path>" in command, command
@@ -724,8 +724,8 @@ def test_architecture_does_not_claim_the_output_is_always_beside_the_resilience_
         line for line in ARCHITECTURE.read_text(encoding="utf-8").splitlines() if line.startswith("| `chaos-plan`")
     )
     flat = squash(row)
-    assert "written to the work directory the skill reports" in flat
-    assert "only when that directory is outside the repository" in flat and "`mktemp -d` directory" in flat
+    assert "written to the run's directory, which the skill reports" in flat
+    assert "beside the resilience file only" not in flat and "`mktemp -d`" not in flat
     assert "written beside the resilience file |" not in flat
 
 
@@ -733,9 +733,9 @@ def test_step_two_takes_the_synthesis_path_that_synthesize_reports():
     step2 = text().split("2. **Work dir and inputs.**", 1)[1].split("3. **Exposure.**", 1)[0]
     for phrase in (
         "when none was given, invoke `discover:synthesize` by name",
-        "it saves its contract as `synthesis.json` in its own run dir and replies with that path and a summary",
+        "it saves its contract as `synthesis.json` in the run and replies with the run id, that path and a summary",
         "take the path it reports as the synthesis file and never rewrite the contract from the reply",
-        "with `--synthesis <synthesis.json>` and take the `resilience.json` path it reports",
+        "with `--run <run_id>` and `--synthesis <synthesis.json>` and take the `resilience.json` path it reports",
     ):
         assert phrase in step2, phrase
     assert "file-writing tool" not in step2

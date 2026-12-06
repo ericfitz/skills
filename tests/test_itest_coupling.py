@@ -113,12 +113,12 @@ class TestCrossPluginCoupling(unittest.TestCase):
                 self.assertIn(f"`<run_dir>/{name}.json`", intro)
         self.assertIn("with the file tools", intro)
 
-    def test_itest_discovery_skills_save_to_a_handed_run_dir(self):
+    def test_itest_discovery_skills_save_to_the_run(self):
         for name in ("conventions", "critique", "state"):
             with self.subTest(skill=name):
                 path = REPO / "test-integration" / "skills" / name / "SKILL.md"
                 text = " ".join(path.read_text(encoding="utf-8").split())
-                self.assertIn(f"Handed a run dir, save the contract as `<run_dir>/{name}.json`", text)
+                self.assertIn(f"Save the contract as `<run_dir>/{name}.json`", text)
                 self.assertIn("Never write into the target repo", text)
                 self.assertLess(text.index("## Output location"), text.index("## Procedure"))
 
@@ -129,11 +129,11 @@ class TestCrossPluginCoupling(unittest.TestCase):
         self.assertIn("empty `assessed` list: emit it as Output location says", step1)
         self.assertNotIn("emit an empty `assessed` list", flat)
 
-    def test_phase1_creates_the_run_dir_first_and_stack_saves_there(self):
+    def test_phase1_opens_the_run_first_and_stack_saves_there(self):
         text = PLAN.read_text(encoding="utf-8")
         phase1 = " ".join(text[text.index("## Phase 1") : text.index("## Phase 2")].split())
-        self.assertLess(phase1.index("mktemp -d"), phase1.index("Invoke `discover:stack`"))
-        self.assertIn("Hand it the run dir: it saves its contract as `<run_dir>/stack.json`", phase1)
+        self.assertLess(phase1.index("runfiles.py open"), phase1.index("Invoke `discover:stack`"))
+        self.assertIn("Hand it `--run <run_id>`: it saves its contract as `<run_dir>/stack.json`", phase1)
 
     def test_phase3_reply_carries_each_saved_files_path(self):
         text = PLAN.read_text(encoding="utf-8")
@@ -206,13 +206,13 @@ class TestCrossPluginCoupling(unittest.TestCase):
         phase3 = text[text.index("## Phase 3") : text.index("## Phase 4")]
         self.assertIn(
             "If `personas.json` or `journeys.json` is absent, name the missing file and re-run the journeys "
-            "discovery, handed the run dir, before going on: never rebuild a contract from a subagent's summary",
+            "discovery, with `--run <run_id>`, before going on: never rebuild a contract from a subagent's summary",
             phase3,
         )
         report = text[text.index("9. **Run report.**") : text.index("## Rules")]
         self.assertIn(
             "If `stack.json`, `docs.json` or `topology.json` is absent, name the missing file and re-run its "
-            "phase (Phase 1, 2 or 3), handed the run dir, before invoking the report: never rebuild a contract "
+            "phase (Phase 1, 2 or 3), with `--run <run_id>`, before invoking the report: never rebuild a contract "
             "from a summary",
             report,
         )

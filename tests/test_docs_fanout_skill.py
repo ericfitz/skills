@@ -28,7 +28,7 @@ def test_skill_names_the_fanout_cli_and_dispatch():
         "**No-subagent fallback:**",
         "no Task tool",
         "25-document",
-        "mkdir -p",
+        "runfiles.py scratch --run <run_id> --skill docs",
         "<run_dir>/docs.json",
         "Never build a retrieval mechanism",
         "Never read source code",
@@ -187,4 +187,4 @@ def test_populated_extract_built_from_the_reference_passes_check_extract():
 def test_skill_handles_bad_reader_replies_and_exit_two():
     assert "not the one-line form" in SKILL
     assert "exit 2" in SKILL.lower()
-    assert "default the current directory" in " ".join(SKILL.split())
+    assert "`<scan_root>` is the target repo root" in " ".join(SKILL.split())

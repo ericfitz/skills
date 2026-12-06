@@ -1,6 +1,7 @@
 ---
 name: exposure
 description: Find which user journeys reach which run-time dependencies, by resolving each journey entry point and each dependency call site to a node in a code graph and querying the paths between them. A link is reachable, not_reached or unresolved; not_reached is never proof. Read-only. Use when a dependency model needs to say which workflows a failing dependency would break. Emits the discover:exposure contract, a synthesis copy carrying journey ids, and an HTML report.
+argument-hint: "[path] [--ref <branch>] [--run <id>] [--out <file.html>]"
 ---
 
 # exposure
@@ -41,7 +42,7 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
 
 ## Usage
 
-    /discover:exposure [path] [--ref <branch>] [--out <file.html>]
+    /discover:exposure [path] [--ref <branch>] [--run <id>] [--out <file.html>]
 
 `--out` overrides the report location in step 11.
 
@@ -51,37 +52,39 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
    `min_version` in `${CLAUDE_PLUGIN_ROOT}/requirements.json`, stop and print
    the install command declared there.
 
-2. Obtain the `synthesis` contract. Find the run dir, the directory
-   the six discovery envelopes and the `synthesis` contract are saved in; this
-   is the `directory` that `runfiles.py open` printed. When not handed a run dir, run
-   `runfiles.py open [path] [--ref <ref>] --skill discover:exposure` and then
-   `depscan.py --run <run_id>`; the tree to read is its `scan_root`. Neither writes into the repo:
+2. Obtain the `synthesis` contract. Handed `--run <id>`, run
+   `runfiles.py join [path] --run <id>` and use the `directory` and `scan_root` it prints;
+   otherwise run `runfiles.py open [path] [--ref <ref>] --skill discover:exposure` and then
+   `depscan.py --run <run_id>`; the tree to read is its `scan_root`. `<run_dir>` is that
+   `directory`, where the six discovery envelopes and the `synthesis` contract are saved.
+   Neither writes into the repo:
 
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py join [<path>] --run <run_id>
        python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py open [<path>] [--ref <ref>] --skill discover:exposure
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>
 
-   Handed no contract, invoke `discover:synthesize` by name with the same
-   `--ref`. It saves its contract as `<run_dir>/synthesis.json` and replies
-   with that path and a summary: use the saved file as it is, and never
-   rewrite the contract from the reply. If the path it reports is in another
-   directory, the ref moved between the two scans: use the reported file's
-   directory as the run dir.
-   Handed a contract instead, `mkdir -p <run_dir>` and put it at
-   `<run_dir>/synthesis.json`: copy a file with `cp` (unless it is already
-   that file), or write a contract handed as text with the file-writing tool
-   as exact JSON. Step 4 exits 2 when the run's scan (`depscan.<run_id>.json`) is missing or its
+   (`join` when handed `--run`, `open` otherwise; skip `depscan.py` when
+   `runfiles.py path --run <run_id> depscan.json` already prints a scan.)
+   Handed no contract and finding none in the run, invoke `discover:synthesize` by name
+   with `--run <run_id>` and the target. It saves its contract as `<run_dir>/synthesis.json`
+   and replies with the run id, that path and a summary: use the saved file as it is, and
+   never rewrite the contract from the reply.
+   Handed a contract instead, put it at `<run_dir>/synthesis.json`: copy a file with `cp`
+   (unless it is already that file), or write a contract handed as text with the
+   file-writing tool as exact JSON. Step 4 exits 2 when the run's scan
+   (`depscan.<run_id>.json`) is missing or its
    `ref` is not the contract's (both the working tree, or the same commit), so a
    contract handed for another ref is refused: re-run `discover:synthesize` on
    the current ref.
    Either way, validate it with `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis <run_dir>/synthesis.json`.
-   The scan root is the `scan_root` that `runfiles.py open` printed: `<path>`, or the commit's snapshot for a `--ref` run.
+   The scan root is the `scan_root` that `open` or `join` printed: `<path>`, or the commit's snapshot for a `--ref` run.
 
 3. Journeys: when `<scan_root>/docs/journeys.md` exists the script reads its
    last `json` block (the confirmed set) and ignores any journeys file.
-   Otherwise invoke `discover:journeys` by name, handing it the run dir and
+   Otherwise invoke `discover:journeys` by name with `--run <run_id>` and
    `<scan_root>` as its path (for a `--ref` run that is the snapshot, never the
    live tree). It saves its contract as `<run_dir>/journeys.json` and replies
-   with that path and a summary: pass the saved file to step 4 as it is, and
+   with the run id, that path and a summary: pass the saved file to step 4 as it is, and
    never rewrite the contract from the reply. The links are then reported as
    candidates, not confirmed journeys.
    Journeys whose `status` is `trimmed` are not analyzed.

@@ -1,6 +1,7 @@
 ---
 name: stack
 description: Identify what a codebase is built with — languages, runtimes, package managers, build commands, and monorepo layout. Use when profiling an unfamiliar project, before test design, dependency work, or onboarding documentation. Emits the discover:stack contract.
+argument-hint: "[path] [--run <id>]"
 ---
 
 # stack
@@ -20,24 +21,24 @@ When the invoking skill asks for this contract's schema, also reply with the abs
 
 ## Usage
 
-    /discover:stack [path]     # default: current directory
+    /discover:stack [path] [--run <id>]
 
-`path` may be an extracted snapshot rather than a live checkout: an orchestrator running on a `--ref` snapshot
-passes the scan's `scan_root` (a `git archive` of the branch). To profile a branch
-standalone, check it out or extract it (`git archive <ref> | tar -x -C <dir>`) and pass
-that directory; this skill takes no `--ref` itself.
+Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
+and `scan_root` it prints; otherwise run `runfiles.py open [path] --skill discover:stack`
+and use the same. `<run_dir>` below is that `directory`. Profile `scan_root`: `path`
+for a working-tree run, the snapshot of the branch for a `--ref` run. This skill takes no
+`--ref` itself; the ref belongs to the run.
 
 ## Output location
 
-Emit the contract as your reply. When an orchestrating skill gives you a run dir, also save it to
-`<run_dir>/stack.json`. Standalone, keep it in the reply (or the session scratchpad if it
-is large) — never write it into the target repo.
+Emit the contract as your reply, with the run id, and save it as `<run_dir>/stack.json`.
+Never write it into the target repo. A second run replaces the file.
 
 ## Procedure
 
 1. Run the inventory script:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/profile_inventory.py <path>
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/profile_inventory.py <scan_root>
 
    `--script` is required: it isolates the run from the target repo's own project
    config, which would otherwise be resolved and can fail on repos with private

@@ -1,6 +1,7 @@
 ---
 name: network
 description: Enumerate the names, hosts, and ports a system must resolve and connect to — inbound listeners, outbound endpoints, DNS, proxies, and ingress. Nothing is resolved or probed. Read-only. Use when mapping a system's network surface or planning egress policy. Emits the discover:discovery contract.
+argument-hint: "[path] [--ref <branch>] [--run <id>]"
 ---
 
 # network
@@ -20,27 +21,29 @@ Sequence: `${CLAUDE_PLUGIN_ROOT}/references/running-discovery.md`
 
 ## Usage
 
-    /discover:network [path] [--ref <branch>]
+    /discover:network [path] [--ref <branch>] [--run <id>]
 
 Standalone invocation: if you were not handed a `discover:topology` contract,
-invoke `discover:topology` first and use its output as `seeded_by`. Never run
+invoke `discover:topology` first, handing it `--run <run_id>` (the run below) and the target, and use its output as `seeded_by`. Never run
 the inventory script by path.
 
-If you were not handed a run dir, run
-`runfiles.py open [path] [--ref <branch>] --skill discover:network` and then
-`depscan.py --run <run_id>`; the run dir is the `directory` that `open` printed
-and the tree to read is its `scan_root`. Pass `--ref` only when asked to
-analyse a branch other than the working tree:
+Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
+and `scan_root` it prints; otherwise run
+`runfiles.py open [path] [--ref <branch>] --skill discover:network` and use the same.
+`<run_dir>` below is that `directory`. Pass `--ref` only when asked to analyse a
+branch other than the working tree; it belongs to `open`, and a joined run keeps
+the ref it was opened with. The tree to read is `scan_root`. Scan it once per run:
 
+    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py join [<path>] --run <run_id>
     python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py open [<path>] [--ref <branch>] --skill discover:network
     uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>
 
-`depscan.py` prints the path of the scan, `depscan.<run_id>.json` in the run
-dir, which also holds everything else this run writes, so two sessions on two
-branches never overwrite each other. Use `python3` in place of
-`uv run --script` if `uv` is unavailable. If another discovery skill already
-produced a run dir for the same target and ref, read the scan in it
-rather than scanning again.
+(`join` when handed `--run`, `open` otherwise.) `depscan.py` prints the path of
+the scan, `depscan.<run_id>.json` in the run dir, which also holds everything
+else this run writes, so two sessions on two branches never overwrite each
+other. Use `python3` in place of `uv run --script` if `uv` is unavailable. If
+the run already holds a scan (`runfiles.py path --run <run_id> depscan.json`
+prints its path), read that scan rather than scanning again.
 Put any scratch file (scripts, drafts, intermediates) in `<run_dir>/work/network/`, never
 in `<run_dir>` itself, which is for envelopes and shared inputs; other skills run
 concurrently and would overwrite it.
@@ -67,8 +70,7 @@ use the ids it lists for the components and services the topology names (rule:
 
 ## Output location
 
-Save the envelope as `<run_dir>/network.json`, in the run dir the shared scan
-printed or you were handed, and reply with that path and the summary, never the
+Save the envelope as `<run_dir>/network.json`, in the run dir, and reply with the run id, that path and the summary, never the
 envelope text. This skill always has a run dir. An envelope whose `status` is
 `"failed"` is saved the same way. A second run replaces the file. Never write into
 the target repo.
@@ -113,7 +115,7 @@ the target repo.
 9. Set `lifecycle` to `run` on every dependency — these are needed while the service runs.
 10. Save the envelope as Output location says and validate the saved file
     (`validate.py discovery <run_dir>/network.json`, exit 0 = valid); fix what it names and
-    save again until it passes. Then reply with the path and a short prose summary: entry count by
+    save again until it passes. Then reply with the run id, the path and a short prose summary: entry count by
     `direction`, how many carry no declared resolution mechanism, and the category's `status`.
 
 ## Rules

@@ -1,6 +1,7 @@
 ---
 name: personas
 description: Identify the kinds of users a system has, human (end user, admin, operator, auditor) and automation (CI pipelines, service accounts, integrations, scheduled jobs, API clients, agents), each with its use cases and file:line evidence. Read-only. Use when profiling an unfamiliar project, before journey discovery or an access-control review. Emits the discover:personas contract.
+argument-hint: "[path] [--run <id>]"
 ---
 
 # personas
@@ -18,7 +19,11 @@ When the invoking skill asks for this contract's schema, also reply with the abs
 
 ## Usage
 
-    /discover:personas [path]
+    /discover:personas [path] [--run <id>]
+
+Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
+and `scan_root` it prints; otherwise run `runfiles.py open [path] --skill discover:personas` and use
+the same. `<run_dir>` below is that `directory`; read the target at `scan_root`.
 
 ## Input
 
@@ -27,13 +32,12 @@ The `docs` contract names actors in `requirements[].actors` and
 `journey_evidence[].actor`, and its `glossary[]` holds the project's vocabulary.
 
 **Standalone invocation:** if you were not handed them, invoke `discover:stack`, then
-`discover:docs`, and use their output.
+`discover:docs`, each handed `--run <run_id>` and the target, and use their output.
 
 ## Output location
 
-Handed a run dir, save the contract as `<run_dir>/personas.json` and reply with the
-path and the summary. Otherwise emit the contract as your reply (or save it to the
-session scratchpad when it is large). Never write into the target repo.
+Save the contract as `<run_dir>/personas.json` and reply with the run id, the path and the
+summary. Never write into the target repo. A second run replaces the file.
 
 ## Procedure
 

@@ -1,6 +1,7 @@
 ---
 name: topology
 description: Determine how a system deploys and what it depends on — components, real dependencies, third-party services, configuration, startup order, and how hard each component is to stand up. Read-only. Use when profiling an unfamiliar project for test design, deployment documentation, or onboarding. Emits the discover:topology contract.
+argument-hint: "[path] [--run <id>]"
 ---
 
 # topology
@@ -20,19 +21,22 @@ When the invoking skill asks for this contract's schema, also reply with the abs
 
 ## Usage
 
-    /discover:topology [path]
+    /discover:topology [path] [--run <id>]
 
-`path` may be an extracted snapshot (see `discover:stack`); an orchestrator running on a `--ref` snapshot passes the scan's `scan_root`.
+Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
+and `scan_root` it prints; otherwise run `runfiles.py open [path] --skill discover:topology`
+and use the same. `<run_dir>` below is that `directory`. Read `scan_root`: `path` for a
+working-tree run, the snapshot of the branch for a `--ref` run.
 
 Standalone invocation: if you were not handed a `stack` contract, invoke
-`discover:stack` first and use its output. Do not run the inventory script directly.
+`discover:stack` first, handing it `--run <run_id>` and the target, and use its output. Do not run the inventory script directly.
 
 ## Output location
 
-Emit the contract as your reply. When an orchestrating skill gives you a run dir, also save it to
-`<run_dir>/topology.json`, and hand that run dir on to `discover:stack` when you invoke it, so its
-contract is saved as `<run_dir>/stack.json`. Standalone, keep it in the reply (or the session scratchpad if it
-is large) — never write it into the target repo.
+Emit the contract as your reply, with the run id, and save it as `<run_dir>/topology.json`.
+Never write it into the target repo. A second run replaces the file.
+`discover:stack`, invoked with `--run <run_id>`, saves its contract as `<run_dir>/stack.json`
+in the same run.
 
 ## Procedure
 

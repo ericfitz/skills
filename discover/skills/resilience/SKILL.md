@@ -1,6 +1,7 @@
 ---
 name: resilience
 description: Assess what a system does and what an operator would see when each run-time dependency degrades or fails. Per dependency and failure mode, it states the handling found (cited), what is required, a status, and a remediation item with an expected signal. Read-only. Use when a dependency model needs a monitoring and resilience gap analysis, or before planning failure testing. Emits the discover:resilience contract and an HTML report.
+argument-hint: "[path] [--ref <branch>] [--run <id>] [--synthesis <file.json>] [--exposure <synthesis.exposure.json>] [--out <file.html>]"
 ---
 
 # resilience
@@ -29,7 +30,7 @@ A script failure prints one `{"error": ...}` JSON object on stderr and exits 2; 
 
 ## Usage
 
-    /discover:resilience [path] [--ref <branch>] [--synthesis <file.json>] [--exposure <synthesis.exposure.json>] [--out <file.html>]
+    /discover:resilience [path] [--ref <branch>] [--run <id>] [--synthesis <file.json>] [--exposure <synthesis.exposure.json>] [--out <file.html>]
 
 `--out` overrides the report location below. `--exposure` is read as a
 `synthesis` document whose `required_for[]` entries name `journey:<id>`; it
@@ -40,21 +41,27 @@ exposed).
 ## Procedure
 
 1. Obtain the `synthesis` contract: the `--synthesis` file, the one you were
-   handed, or invoke `synthesize` by name with the same `--ref` and take the
-   `synthesis.json` path it reports: it saves the contract in the run dir, so
-   never rewrite it from the reply. Never invoke the discovery skills yourself
-   and never run another plugin's scripts by path. Validate it with `validate.py synthesis`.
+   handed, the `synthesis.json` of the run, or invoke `synthesize` by name with
+   `--run <run_id>` and the target and take the `synthesis.json` path it reports: it saves
+   the contract in the run, so never rewrite it from the reply. Never invoke the discovery
+   skills yourself and never run another plugin's scripts by path. Validate it with
+   `validate.py synthesis`.
 
-2. Scripted scan: when not handed a run dir, run `runfiles.py open [path] [--ref <ref>] --skill discover:resilience`
-   and then `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>`; the run dir is the
-   `directory` that `open` printed and the tree to read is its `scan_root`. `<scan>` below is the path
-   `runfiles.py path --run <run_id> depscan.json` prints. A saved index without `findings.alarm_defs` predates this skill: run
-   the scan again, never read the gap as "none".
+2. Scripted scan: handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the
+   `directory` and `scan_root` it prints; otherwise run
+   `runfiles.py open [path] [--ref <ref>] --skill discover:resilience` and then
+   `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>` (skip it when
+   the run already holds a scan). `<run_dir>` is that `directory` and the tree to read is its
+   `scan_root`. `<scan>` below is the path `runfiles.py path --run <run_id> depscan.json`
+   prints. A saved index without `findings.alarm_defs` predates this skill: run the scan
+   again, never read the gap as "none".
 
 3. Build the worklist; the script prints to stdout only, so redirect it:
 
-       mkdir -p <run_dir>/work/resilience
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_evidence.py <synthesis> <scan> [--exposure <file>] > <run_dir>/work/resilience/worklist.json
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py scratch --run <run_id> --skill resilience
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_evidence.py <synthesis> <scan> [--exposure <file>] > <scratch>/worklist.json
+
+   `<scratch>` is the directory the first command prints.
 
    Check the exit code; on a failure the file can be empty or partial, so fix
    the cause and re-run before judging `worklist.json`.

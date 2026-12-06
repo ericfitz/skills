@@ -1,7 +1,7 @@
 ---
 name: project
-description: Render the saved outputs of a run (discovery contracts, test plans, Arazzo, OpenAPI) as one offline HTML report with plain-language summaries and raw contract data one click away. Use when saved outputs need a readable report, or when another skill hands over its run directory. Reads only the files it is handed; runs no discovery.
-argument-hint: "--input <file> [--schema <schema>]... [--openapi <file>] [--out <file.html>] [--title <text>] [--no-open]"
+description: Render the saved outputs of a run (discovery contracts, test plans, Arazzo, OpenAPI) as one offline HTML report with plain-language summaries and raw contract data one click away. Use when saved outputs need a readable report, or when another skill hands over its run id. Reads only the files it is handed; runs no discovery.
+argument-hint: "--input <file> [--schema <schema>]... [--openapi <file>] [--run <id>] [--out <file.html>] [--title <text>] [--no-open]"
 ---
 
 # project
@@ -13,11 +13,16 @@ list of what was not run. Raw contract data stays one click away.
 
 ## Usage
 
-    /report:project --input <file> [--schema <schema>]... [--openapi <file>] [--out <file.html>] [--title <text>] [--no-open]
+    /report:project --input <file> [--schema <schema>]... [--openapi <file>] [--run <id>] [--out <file.html>] [--title <text>] [--no-open]
 
-An invoking skill hands over the same list by name: the files, each optionally
-with its schema path, plus the optional OpenAPI file, output path, title and
+An invoking skill hands over the same list by name: `--run <id>`, the files, each
+optionally with its schema path, plus the optional OpenAPI file, output path, title and
 `--no-open`.
+
+Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory` it
+prints as `<run_dir>`. This skill cannot produce its inputs, so it never opens a run: with
+no `--run` it defaults to `--run latest`, the newest run for the target, and says which
+run it used.
 
 ## Inputs
 
@@ -54,10 +59,9 @@ listed in the report and skipped.
 
 ## Output location
 
-Use the caller's `--out`. Otherwise write `run-report.html` in the run directory
-the invoking skill handed over. With neither, use a fresh directory from
-`mktemp -d "${TMPDIR:-/tmp}/run-report-XXXXXX"`. Never write inside the target
-repository.
+Use the caller's `--out`. Otherwise write `run-report.html` in `<run_dir>`, the
+`directory` of the run (`--run latest` when none was handed). Never write inside the
+target repository.
 
 ## Summaries
 

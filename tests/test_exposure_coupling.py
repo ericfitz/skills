@@ -120,7 +120,6 @@ def test_skill_names_every_field_the_validators_require():
         "`structural_hint`",
         "`root`",
         "`--force`",
-        "mkdir -p",
         "exits 2",
         "`exposure.resolution.json`",
         "exposure.review.json",
@@ -166,10 +165,9 @@ def test_skill_says_rerunning_link_redoes_steps_8_through_11():
 def test_skill_reads_the_synthesis_that_synthesize_saved():
     step2 = prose().split("2. Obtain the `synthesis` contract", 1)[1].split("3. Journeys:", 1)[0]
     for phrase in (
-        "invoke `discover:synthesize` by name with the same `--ref`",
+        "invoke `discover:synthesize` by name with `--run <run_id>` and the target",
         "saves its contract as `<run_dir>/synthesis.json`",
         "never rewrite the contract from the reply",
-        "use the reported file's directory as the run dir",
         "copy a file with `cp` (unless it is already that file)",
         "write a contract handed as text with the file-writing tool as exact JSON",
         "exits 2 when the run's scan (`depscan.<run_id>.json`) is missing or its `ref` is not the contract's",
@@ -185,7 +183,7 @@ def test_skill_hands_journeys_the_run_dir_and_reads_the_saved_file():
     text = prose()
     step3 = text.split("3. Journeys:", 1)[1].split("4. Resolve:", 1)[0]
     for phrase in (
-        "invoke `discover:journeys` by name, handing it the run dir and `<scan_root>` as its path",
+        "invoke `discover:journeys` by name with `--run <run_id>` and `<scan_root>` as its path",
         "for a `--ref` run that is the snapshot, never the live tree",
         "saves its contract as `<run_dir>/journeys.json`",
         "never rewrite the contract from the reply",

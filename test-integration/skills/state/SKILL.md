@@ -1,6 +1,7 @@
 ---
 name: state
 description: Discover how test state can be established in a project — writable data stores, factories and builders, seed tooling, test-only endpoints, ID generation, and teardown affordances. Use when planning test data setup or diagnosing test isolation problems. Emits the test-integration:state contract.
+argument-hint: "[path] [--run <id>]"
 ---
 
 # state
@@ -17,7 +18,11 @@ Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/state.example.json
 
 ## Usage
 
-    /test-integration:state [path]
+    /test-integration:state [path] [--run <id>]
+
+Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
+and `scan_root` it prints; otherwise run `runfiles.py open [path] --skill test-integration:state` and use
+the same. `<run_dir>` below is that `directory`; read the target at `scan_root`.
 
 ## Input
 
@@ -29,15 +34,14 @@ describe what valid state actually looks like in this domain, which is what turn
 `direct_write_possible` from a literal answer into a useful one: a store you can write
 to but cannot write *validly* is worth reporting as such.
 
-**Standalone invocation:** if you were not handed one, invoke `discover:stack` and use
+**Standalone invocation:** if you were not handed one, invoke `discover:stack`, handing it `--run <run_id>` and the target, and use
 its output. If `discover` is unavailable, locate schema sources yourself using the
 tables in `references/state-and-fixtures.md`.
 
 ## Output location
 
-Handed a run dir, save the contract as `<run_dir>/state.json` and reply with the path
-and the summary. Otherwise emit the contract as your reply (or save it to the session
-scratchpad when it is large). Never write into the target repo.
+Save the contract as `<run_dir>/state.json` and reply with the run id, the path and the
+summary. Never write into the target repo. A second run replaces the file.
 
 ## Procedure
 

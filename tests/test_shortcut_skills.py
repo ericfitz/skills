@@ -76,8 +76,10 @@ class TestShortcutSkills(unittest.TestCase):
     def test_report_profile_hands_topology_and_access_matrix_their_contracts(self):
         _, body = split("report", "profile")
         flat = " ".join(body.split())
-        self.assertIn("`discover:topology` with `[path]` and the stack contract", flat)
-        self.assertIn("`discover:access-matrix` with `[path]` and the stack, docs, personas and journeys", flat)
+        self.assertIn("`discover:topology` with `[path] --run <run_id>` and the stack contract", flat)
+        self.assertIn(
+            "`discover:access-matrix` with `[path] --run <run_id>` and the stack, docs, personas and journeys", flat
+        )
 
     def test_access_matrix_invokes_only_the_inputs_it_was_not_handed(self):
         _, matrix = split("discover", "access-matrix")

@@ -1,6 +1,7 @@
 ---
 name: integration-test-plan
 description: Design an integration test suite for a project — discovering its stack, its documented requirements, deployment shape, customer journeys, test conventions, existing-test quality, and state affordances, then synthesizing a prioritized scenario plan. Use when asked to design, plan, or scope integration tests, or to find gaps in an existing integration suite. Requires the discover plugin.
+argument-hint: "[path] [--run <id>]"
 ---
 
 # integration-test-plan
@@ -14,7 +15,7 @@ Worked example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/scenario.ex
 
 ## Usage
 
-    /test-integration:integration-test-plan [path]
+    /test-integration:integration-test-plan [path] [--run <id>]
 
 ## Phase 0 — Preflight
 
@@ -37,22 +38,25 @@ documentation phase's batch readers and the Phase 3 subagents cannot ask anythin
 
 ## Phase 1 — Stack gate
 
-First create a run dir with `mktemp -d "${TMPDIR:-/tmp}/integration-test-plan-XXXXXX"`,
-outside the repository. It is the run dir of this phase and of every discovery phase
-below.
+Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
+and `scan_root` it prints; otherwise run
+`runfiles.py open [path] --skill test-integration:integration-test-plan` and use the same.
+`<run_dir>` below is that `directory`, outside the repository. The run is the run of this
+phase and of every discovery phase below.
 
-Invoke `discover:stack` for the target path, and ask it for its schema path. Hand it the
-run dir: it saves its contract as `<run_dir>/stack.json`, which the Run report step hands
-on. Every other phase depends on knowing the ecosystem, and its contract carries the repo
-inventory that all later phases use.
+Invoke `discover:stack` for the target path, and ask it for its schema path. Hand it
+`--run <run_id>`: it saves its contract as `<run_dir>/stack.json`, which the Run report
+step hands on. Every other phase depends on knowing the ecosystem, and its contract
+carries the repo inventory that all later phases use.
 
 If its `confidence` is `low`, say so before continuing — everything downstream inherits
 that uncertainty.
 
 ## Phase 2 — Documentation gate
 
-Invoke `discover:docs` here, in the main session, handing it the `stack` contract, the run
-dir, and any external pointers the user gave in Phase 0, and ask it for its schema path. It
+Invoke `discover:docs` here, in the main session, handing it the `stack` contract,
+`--run <run_id>`, and any external pointers the user gave in Phase 0, and ask it for its
+schema path. It
 runs in the main session because it dispatches its own batch readers, which a subagent
 cannot do. It returns the path of the saved `docs` contract and a summary rather than the
 contract itself.
@@ -75,28 +79,27 @@ tool), run the five phase discoveries yourself, sequentially, following the
 same instructions and saving the same files in the run dir.
 
 Dispatch five subagents concurrently, one per phase, each handed the `stack` contract,
-the path of the saved `docs` contract, and the run dir:
+the path of the saved `docs` contract, and `--run <run_id>`:
 
 | Subagent | Invokes | Saved in the run dir |
 |---|---|---|
 | topology | `discover:topology` | `topology.json` |
-| journeys | invokes `discover:personas`, then `discover:journeys` handed the personas contract | `personas.json` and `journeys.json` |
+| journeys | invokes `discover:personas`, then `discover:journeys`, both with `--run <run_id>` | `personas.json` and `journeys.json` |
 | conventions | `test-integration:conventions` | `conventions.json` |
 | critique | `test-integration:critique` | `critique.json` |
 | state | `test-integration:state` | `state.json` |
 
-Instruct each to invoke its skill **by name**, handed the run dir, and to ask each
-discover skill it invokes for its schema path. Each skill saves its contract in the run
-dir under the file name in the table, and the subagent replies with each saved file's
-path and a short summary (the journeys subagent saves two files), never the contract
-text: the contracts are too large to pass through a conversation. The reply also carries
-the schema path each discover skill reported, and the main session keeps it for the Run
-report step. Phase 5 reads the saved `personas.json` and `journeys.json`, and Phase 6
-reads the saved `topology.json`, `conventions.json`, `critique.json` and `state.json`,
-from the run dir with the file tools, in the main session.
-If `personas.json` or `journeys.json` is absent, name the missing file and re-run the
-journeys discovery, handed the run dir, before going on: never rebuild a contract from a
-subagent's summary.
+Instruct each to invoke its skill **by name**, with `--run <run_id>` and the target, and to
+ask each discover skill it invokes for its schema path. Each skill saves its contract in the
+run under the file name in the table, and the subagent replies with the run id, each saved
+file's path and a short summary (the journeys subagent saves two files), never the contract
+text: the contracts are too large to pass through a conversation. The reply also carries the
+schema path each discover skill reported, and the main session keeps it for the Run report
+step. Phase 5 reads the saved `personas.json` and `journeys.json`, and Phase 6 reads the
+saved `topology.json`, `conventions.json`, `critique.json` and `state.json`, from the run
+dir with the file tools, in the main session. If `personas.json` or `journeys.json` is
+absent, name the missing file and re-run the journeys discovery, with `--run <run_id>`,
+before going on: never rebuild a contract from a subagent's summary.
 
 If `conventions` and `critique` disagree about which tests are integration tests,
 report the disagreement in the plan. Do not silently pick a side.
@@ -180,7 +183,7 @@ discovery.
 Before step 1, read `<run_dir>/topology.json`, `<run_dir>/conventions.json`,
 `<run_dir>/critique.json` and `<run_dir>/state.json` with the file tools, in the main
 session. If one of the four is absent, name the missing file and re-run that Phase 3
-discovery, handed the run dir, before going on: never rebuild a contract from a
+discovery, with `--run <run_id>`, before going on: never rebuild a contract from a
 subagent's summary, and never start step 1 without all four. `standup_notes` is in the
 topology contract, `integration_separation` in the conventions contract, the state
 affordances in the state contract, and the verdicts the gap map uses in the critique
@@ -258,7 +261,7 @@ Work through these nine steps in order, presenting each and checking before movi
 
    This exists so an inconsistency found in passing is not lost when the session ends.
 9. **Run report.** Optional. When `report:project` is an available skill, invoke it by name,
-   handing it the run directory and these files, each with its producer's schema path:
+   handing it `--run <run_id>` and these files, each with its producer's schema path:
    `<run_dir>/stack.json`, `<run_dir>/docs.json`, `<run_dir>/personas.json`,
    `<run_dir>/journeys.json` and `<run_dir>/topology.json`, each with the schema path its
    discover skill reported in Phases 1 to 3 (a file whose schema path was not reported is
@@ -266,7 +269,7 @@ Work through these nine steps in order, presenting each and checking before movi
    `${CLAUDE_PLUGIN_ROOT}/references/contracts/scenario.schema.json`; and the target
    repository's `docs/journeys.md` with the journeys schema path when held. If `stack.json`,
    `docs.json` or `topology.json` is absent, name the missing file and re-run its phase
-   (Phase 1, 2 or 3), handed the run dir, before invoking the report: never rebuild a
+   (Phase 1, 2 or 3), with `--run <run_id>`, before invoking the report: never rebuild a
    contract from a summary. Report the saved report path. When `report:project` is not an
    available skill, say:
    "The run report was skipped: the `report` plugin is not installed." and end as this

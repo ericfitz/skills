@@ -68,7 +68,7 @@ def test_project_flags_are_the_ones_the_parser_accepts():
         text=True,
         check=True,
     ).stdout
-    accepted = set(re.findall(r"--[a-z][a-z-]*", help_text)) | {"--no-open", "--script"}
+    accepted = set(re.findall(r"--[a-z][a-z-]*", help_text)) | {"--no-open", "--script", "--run"}
     used = set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", PROJECT.read_text(encoding="utf-8")))
     assert used and used <= accepted, used - accepted
 
@@ -195,7 +195,12 @@ def test_skill_prose_lines_fit_their_wrap_width(name, width):
 
 def test_profile_preflights_discover_and_hands_schema_paths():
     text = flat(PROFILE)
-    for needle in ("discover plugin", "schema path", "report-profile-XXXXXX", "`report:project`"):
+    for needle in (
+        "discover plugin",
+        "schema path",
+        "runfiles.py open [path] --skill report:profile",
+        "`report:project`",
+    ):
         assert needle in text, needle
     assert "subagent" not in text.lower()
     assert text.index("Install the discover plugin") < text.index("`discover:stack` with")

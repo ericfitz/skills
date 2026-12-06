@@ -1,6 +1,7 @@
 ---
 name: conventions
 description: Determine how tests are written and run in a project — frameworks, runner commands, how integration tests are separated from unit tests, house style, and reusable fixtures and helpers. Use before writing or designing tests in an unfamiliar codebase. Emits the test-integration:conventions contract.
+argument-hint: "[path] [--run <id>]"
 ---
 
 # conventions
@@ -13,7 +14,11 @@ Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/conventions.exampl
 
 ## Usage
 
-    /test-integration:conventions [path]
+    /test-integration:conventions [path] [--run <id>]
+
+Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
+and `scan_root` it prints; otherwise run `runfiles.py open [path] --skill test-integration:conventions` and use
+the same. `<run_dir>` below is that `directory`; read the target at `scan_root`.
 
 ## Input
 
@@ -26,7 +31,7 @@ and runner commands available anywhere. Prefer it over inference — then check 
 what CI actually runs, because guides go stale and CI does not.
 
 **Standalone invocation:** if you were not handed one, invoke the `discover:stack`
-skill and use its output. If the `discover` plugin is not available, read the repo
+skill, handing it `--run <run_id>` and the target, and use its output. If the `discover` plugin is not available, read the repo
 directly using the fingerprint tables in `references/test-frameworks.md`, and say
 in your summary that you ran without an inventory.
 
@@ -35,9 +40,8 @@ plugin only through the `stack` contract.
 
 ## Output location
 
-Handed a run dir, save the contract as `<run_dir>/conventions.json` and reply with the path
-and the summary. Otherwise emit the contract as your reply (or save it to the session
-scratchpad when it is large). Never write into the target repo.
+Save the contract as `<run_dir>/conventions.json` and reply with the run id, the path and the
+summary. Never write into the target repo. A second run replaces the file.
 
 ## Procedure
 

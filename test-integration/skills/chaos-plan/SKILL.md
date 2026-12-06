@@ -1,6 +1,7 @@
 ---
 name: chaos-plan
 description: "Plan chaos tests for a system's run-time dependencies: one scenario per dependency and failure mode, with targets, injection methods, expected signals, pass criteria, journey-based priority and an embedded run protocol. Read-only: it generates a plan and runs nothing. Use when failure testing needs to be planned from the resilience and synthesis contracts, optionally ordered by the exposure contract. Emits the test-integration:chaos-plan contract and an HTML report."
+argument-hint: "[path] [--ref <branch>] [--run <id>] [--resilience <resilience.json>] [--synthesis <synthesis.json>] [--exposure <exposure.json>] [--profile <profile.json>] [--accept-proposed <mode>[,<mode>...]] [--out <chaos-plan.json>]"
 ---
 
 # chaos-plan
@@ -22,9 +23,12 @@ Any failure prints one `{"error": ...}` JSON object on stderr and exits 2: fix t
 
 ## Usage
 
-    /test-integration:chaos-plan [path] [--ref <branch>] [--resilience <resilience.json>] [--synthesis <synthesis.json>] [--exposure <exposure.json>] [--profile <profile.json>] [--accept-proposed <mode>[,<mode>...]] [--out <chaos-plan.json>]
+    /test-integration:chaos-plan [path] [--ref <branch>] [--run <id>] [--resilience <resilience.json>] [--synthesis <synthesis.json>] [--exposure <exposure.json>] [--profile <profile.json>] [--accept-proposed <mode>[,<mode>...]] [--out <chaos-plan.json>]
 
-`--ref` is forwarded to the discover skills when they have to be invoked; the scripts do not take it.
+Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory` and `scan_root` it prints;
+otherwise run `runfiles.py open [path] [--ref <branch>] --skill test-integration:chaos-plan` and use the same.
+`<work_dir>` below is that `directory`. `--ref` belongs to `open`, and a joined run keeps the ref it was opened with;
+the scripts do not take it.
 `--exposure` is the exposure contract `exposure.json`, not `synthesis.exposure.json`.
 Define two names used below: `<plan_path>` is the `--out` value when given, else `<work_dir>/chaos-plan.json`;
 `<plan_dir>` is the directory of `<plan_path>`. `<profile_file>` is the profile that step 4 ends with:
@@ -42,41 +46,38 @@ collected), else the `--profile` value when given.
    Consume other plugins' output by contract file or by name. Never reach into another plugin's directory
    and never run another plugin's scripts.
 
-2. **Work dir and inputs.** First fix `<work_dir>`: when `--resilience` was given and its directory is outside
-   the repository, that directory; in every other case a fresh one from `mktemp -d`, created before anything
-   else and reported to the user. The scripts refuse an output whose parent directory does not exist, and
-   nothing is ever written inside the repository. Create the directory when it is not there yet:
+2. **Work dir and inputs.** `<work_dir>` is the run's `directory`, which Usage fixed and which you report to the user.
+   Nothing is ever written inside the repository.
 
-       mkdir -p <work_dir>
+   Then the inputs: use the files given, else those of the run. A missing synthesis file is looked for as
+   `synthesis.json` beside the resilience file. The pair is checked by digest, not by location: `resilience.json`
+   records the SHA-256 of the synthesis file it analyzed (`inputs.synthesis_sha256`), and step 5's `generate` exits 2
+   when the synthesis file is not that file, the one found beside the resilience file included, or when the resilience
+   file records no digest. Use the synthesis file `discover:resilience` analyzed, or invoke `discover:resilience` again
+   with `--run <run_id>` and `--synthesis <synthesis.json>`; never edit the digest.
 
-   Then the inputs: use the files given. A missing synthesis file is looked for as `synthesis.json` beside the
-   resilience file. The pair is checked by digest, not by location: `resilience.json` records the SHA-256 of the
-   synthesis file it analyzed (`inputs.synthesis_sha256`), and step 5's `generate` exits 2 when the synthesis file is
-   not that file, the one found beside the resilience file included, or when the resilience file records no digest.
-   Use the synthesis file `discover:resilience` analyzed, or invoke `discover:resilience` again with `--synthesis
-   <synthesis.json>`; never edit the digest.
+   When `--resilience` was given and no synthesis file is given or found beside it, do not invoke `discover:synthesize`
+   and use the fresh file: it can never match the recorded digest. Stop and ask the user for the synthesis.json that
+   `discover:resilience` analyzed. Only if the user agrees, invoke `discover:synthesize` by name (with `--run <run_id>`
+   and the same path, asking it for its schema path), take the path it reports as the synthesis file, then invoke
+   `discover:resilience` again by name with `--run <run_id>` and `--synthesis <synthesis.json>` and use both new files.
+   If the user declines, stop without generating a plan and say why: the resilience file's synthesis file is not
+   available.
 
-   When `--resilience` was given and no synthesis file is given or found beside it, do not invoke
-   `discover:synthesize` and use the fresh file: it can never match the recorded digest. Stop and ask the user for
-   the synthesis.json that `discover:resilience` analyzed. Only if the user agrees, invoke `discover:synthesize` by
-   name (same path and `--ref`, asking it for its schema path), take the path it reports as the synthesis file, then
-   invoke `discover:resilience` again by name with `--synthesis <synthesis.json>` and use both new files. If the
-   user declines, stop without generating a plan and say why: the resilience file's synthesis file is not available.
-
-   When no `--resilience` was given, first get the synthesis file: use the one given with `--synthesis`; when none
-   was given, invoke `discover:synthesize` by name (same path and `--ref`) and ask it for its schema path: it saves
-   its contract as `synthesis.json` in its own run dir and replies with that path and a summary, so take the path it
-   reports as the synthesis file and never rewrite the contract from the reply. Then invoke `discover:resilience` by
-   name, asking it for its schema path, with `--synthesis <synthesis.json>` and take the `resilience.json` path it
-   reports. The plan and report still go to `<work_dir>`.
+   When no `--resilience` was given, first get the synthesis file: use the one given with `--synthesis`; when none was
+   given, invoke `discover:synthesize` by name with `--run <run_id>` and the same path and ask it for its schema path:
+   it saves its contract as `synthesis.json` in the run and replies with the run id, that path and a summary, so take
+   the path it reports as the synthesis file and never rewrite the contract from the reply. Then invoke
+   `discover:resilience` by name, asking it for its schema path, with `--run <run_id>` and `--synthesis
+   <synthesis.json>` and take the `resilience.json` path it reports. The plan and report still go to `<work_dir>`.
 
 3. **Exposure.** `--exposure` is the exposure contract `exposure.json`, not `synthesis.exposure.json`. Use the file
-   given. When none is given, ask the user once whether to run `discover:exposure` (by name, asking it for its schema
-   path; it needs `graphify`) or to continue without journey ordering. If the user says to run it, first check that
-   `discover:exposure` is an available skill; if it is not, omit `--exposure` and say journey ordering is unavailable.
-   When it runs, hand it the synthesis file so that it does not run `discover:synthesize` again, then take the
-   `exposure.json` path it reports and pass that file as `--exposure`. Without an exposure file, omit `--exposure`
-   and say in the summary that scenarios are ordered by status alone.
+   given. When none is given, ask the user once whether to run `discover:exposure` (by name with `--run <run_id>`,
+   asking it for its schema path; it needs `graphify`) or to continue without journey ordering. If the user says to run
+   it, first check that `discover:exposure` is an available skill; if it is not, omit `--exposure` and say journey
+   ordering is unavailable. When it runs, hand it the synthesis file so that it does not run `discover:synthesize`
+   again, then take the `exposure.json` path it reports and pass that file as `--exposure`. Without an exposure file,
+   omit `--exposure` and say in the summary that scenarios are ordered by status alone.
 
 4. **Environment profile.** When the user gave `--profile <file>`, start from that file, still ask
    the questions the file leaves empty, and, if any answer is added, write a new `<work_dir>/profile.json`
@@ -135,7 +136,7 @@ collected), else the `--profile` value when given.
    `by_status.not_assessable` count in the generator's summary line (step 5), not a field of the plan.
 
 10. **Run report.** Optional. When `report:project` is an available skill, invoke it by name, handing it
-    `<plan_dir>` as the run directory, `<plan_path>` with
+    `--run <run_id>`, `<plan_path>` with
     `${CLAUDE_PLUGIN_ROOT}/references/contracts/chaos-plan.schema.json`, and the resilience, synthesis and
     exposure files this run used, each with the schema path its discover skill reported in this session, or
     without one when none was reported. Report the saved report path. When `report:project` is not an

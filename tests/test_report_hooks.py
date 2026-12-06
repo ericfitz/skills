@@ -54,7 +54,7 @@ def test_chaos_hook_has_no_foreign_flags():
         assert flag not in text
     assert re.search(r"sub-?agent", text, re.IGNORECASE) is None
     step = section(HOOKS["chaos-plan"], "10. **Run report.**", "\n## ")
-    assert "chaos-plan.schema.json" in step and "<plan_dir>" in step and "<plan_path>" in step
+    assert "chaos-plan.schema.json" in step and "--run <run_id>" in step and "<plan_path>" in step
 
 
 def test_arazzo_hands_the_openapi_spec_and_shortcut_is_untouched():

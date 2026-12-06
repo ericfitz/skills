@@ -450,8 +450,8 @@ class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
     def test_dependency_report_takes_a_handed_synthesis_path(self):
         text = collapse_ws(body(skill_path("dependency-report")))
         for needle in (
-            "if you were not handed a `synthesis` contract or the path of a saved `synthesis.json`",
-            "Take the `synthesis` contract or `synthesis.json` path you were handed",
+            "if `<run_dir>/synthesis.json` does not exist and you were not handed a `synthesis` contract",
+            "Take the `synthesis` contract you were handed or the `synthesis.json` of the run",
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, text)
@@ -461,7 +461,7 @@ class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
         self.assertLess(text.index("## Output location"), text.index("## Procedure"))
         for needle in (
             "Save the contract as `<run_dir>/synthesis.json`",
-            "reply with that path and the summary, never the contract text",
+            "reply with the run id, that path and the summary, never the contract text",
             "Never write into the target repo",
             "validate the saved file (`validate.py synthesis <run_dir>/synthesis.json`",
             "Then reply with the path and a short prose summary",
@@ -474,10 +474,10 @@ class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
         text = collapse_ws(body(skill_path("synthesize")))
         for needle in (
             "(exit 0 = valid) before replying.",
-            "handing it the run dir: it saves `<run_dir>/topology.json` and hands the run dir on to"
-            " `discover:stack`, which saves `<run_dir>/stack.json`",
-            "handing each the run dir",
-            "Each saves its envelope as `<run_dir>/<category>.json` and replies with that path and a summary",
+            "it saves `<run_dir>/topology.json` and invokes `discover:stack` with the same `--run <run_id>`,"
+            " which saves `<run_dir>/stack.json`",
+            "each with `--run <run_id>` and the target",
+            "Each saves its envelope as `<run_dir>/<category>.json` and replies with the run id, that path and a summary",
             "never rewrite an envelope from a reply",
             "still saves its file",
             "name the missing file and invoke that skill again",
@@ -500,7 +500,7 @@ class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
         text = collapse_ws(body(skill_path("synthesize")))
         section = text[text.index("## Output location") : text.index("## Procedure")]
         for needle in (
-            "it is the directory the envelopes are in (its name is the run id)",
+            "This skill always works in a run: handed the envelopes without `--run`, open one as Usage says",
             "Never write into the target repo",
         ):
             with self.subTest(needle=needle):
@@ -519,9 +519,8 @@ class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
         arch = (REPO / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
         row = next(line for line in arch.splitlines() if line.startswith("| **Contract** |"))
         for needle in (
-            "A producer that always has a run dir (for example `synthesize`, `docs`, `exposure`, `resilience` and the six"
-            " discovery skills) always saves",
-            "any other producer does so when handed a run dir",
+            "Every producer works in a run: handed `--run <id>` it calls `runfiles.py join`, otherwise `runfiles.py open`",
+            "A skill that invokes another hands it `--run <id>` and the target, never a directory",
         ):
             with self.subTest(needle=needle):
                 assert_phrase_in(self, needle, row)
@@ -533,7 +532,7 @@ class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
                 "read the `synthesis.json` it saves",
                 "read the saved `synthesis.json` whose path it reports",
             ],
-            "dependency-model": ["Hand it the `synthesis.json` path from step 1"],
+            "dependency-model": ["It finds `synthesis.json` in the run"],
         }
         for name, needles in expected.items():
             text = collapse_ws(body(skill_path(name)))
@@ -559,14 +558,15 @@ class TestDiscoverySkillsSaveTheirOwnEnvelope(unittest.TestCase):
                 self.assertLess(text.index("## Output location"), text.index("## Procedure"))
                 for needle in (
                     f"Save the envelope as `<run_dir>/{category}.json`",
-                    "reply with that path and the summary, never the envelope text",
+                    "reply with the run id, that path and the summary, never the envelope text",
                     "This skill always has a run dir",
                     'An envelope whose `status` is `"failed"` is saved the same way',
                     "Never write into the target repo",
                     f"validate the saved file (`validate.py discovery <run_dir>/{category}.json`",
-                    "Then reply with the path and a short prose summary",
+                    "Then reply with the run id, the path and a short prose summary",
                     "(exit 0 = valid) before replying.",
-                    "If you were not handed a run dir, run `runfiles.py open [path] [--ref <branch>]",
+                    "Handed `--run <id>`, run `runfiles.py join [path] --run <id>`",
+                    "otherwise run `runfiles.py open [path] [--ref <branch>]",
                 ):
                     self.assertIn(needle, text)
                 for stale in (
@@ -581,9 +581,9 @@ class TestDiscoverySkillsSaveTheirOwnEnvelope(unittest.TestCase):
         self.assertIn('save the envelope with `status: "failed"`', text)
         self.assertNotIn('emit the envelope with `status: "failed"`', text)
 
-    def test_topology_hands_a_run_dir_on_to_stack(self):
+    def test_topology_hands_the_run_on_to_stack(self):
         text = collapse_ws(body(skill_path("topology")))
-        self.assertIn("hand that run dir on to `discover:stack` when you invoke it", text)
+        self.assertIn("`discover:stack`, invoked with `--run <run_id>`, saves its contract", text)
         self.assertIn("`<run_dir>/stack.json`", text)
 
 

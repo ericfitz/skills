@@ -1,6 +1,7 @@
 ---
 name: access-matrix
 description: Build an access-control matrix of personas against journeys, where each cell is allowed, denied, conditional or unknown with file:line evidence from role checks, authorization middleware, policy files and documented requirements, and cells where documentation and code disagree are flagged. Read-only. Use when reviewing who can do what in a system. Emits the discover:access-matrix contract.
+argument-hint: "[path] [--run <id>]"
 ---
 
 # access-matrix
@@ -19,7 +20,11 @@ When the invoking skill asks for this contract's schema, also reply with the abs
 
 ## Usage
 
-    /discover:access-matrix [path]
+    /discover:access-matrix [path] [--run <id>]
+
+Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
+and `scan_root` it prints; otherwise run `runfiles.py open [path] --skill discover:access-matrix` and use
+the same. `<run_dir>` below is that `directory`; read the target at `scan_root`.
 
 ## Input
 
@@ -29,13 +34,12 @@ may do what in the project's own words.
 
 **Standalone invocation:** invoke only the inputs you were not handed, among
 `discover:stack`, `discover:docs`, `discover:personas` and `discover:journeys`, in that
-order, and use their output. Never re-run one you were handed.
+order, each handed `--run <run_id>` and the target, and use their output. Never re-run one you were handed.
 
 ## Output location
 
-Handed a run dir, save the contract as `<run_dir>/access-matrix.json` and reply with
-the path and the summary. Otherwise emit the contract as your reply (or save it to the
-session scratchpad when it is large). Never write into the target repo.
+Save the contract as `<run_dir>/access-matrix.json` and reply with the run id, the path and the
+summary. Never write into the target repo. A second run replaces the file.
 
 ## Procedure
 

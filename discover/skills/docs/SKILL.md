@@ -1,6 +1,7 @@
 ---
 name: docs
 description: Read a project's documentary record — PRDs, requirements documents, specifications, design docs, ADRs, wiki pages — and extract the requirements, user-workflow evidence, domain vocabulary, and invariants it states. Use when profiling an unfamiliar project, gathering requirements, or establishing what a system was supposed to do. Emits the discover:docs contract.
+argument-hint: "[path] [--run <id>] [--budget N]"
 ---
 
 # docs
@@ -19,7 +20,11 @@ When the invoking skill asks for this contract's schema, also reply with the abs
 
 ## Usage
 
-    /discover:docs [path] [--budget N]
+    /discover:docs [path] [--run <id>] [--budget N]
+
+Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
+and `scan_root` it prints; otherwise run `runfiles.py open [path] --skill discover:docs`
+and use the same. `<run_dir>` below is that `directory`; read the target at `scan_root`.
 
 `--budget N` is the number of documents to deep-read; the default is 150. The budget
 applies only when subagents can be dispatched; otherwise see the no-subagent fallback.
@@ -31,15 +36,14 @@ You are normally handed a `discover:stack` contract; use `inventory.docs` and
 document pointers — URLs, wiki locations, local paths.
 
 **Standalone invocation:** if you were not handed a `stack` contract, invoke
-`discover:stack` first and use its output. If you were not given external pointers and
+`discover:stack` first, handing it `--run <run_id>` and the target, and use its output. If you were not given external pointers and
 you are running in a conversation with the user, ask once whether any requirements
 documents, PRDs, or specifications live outside the repository, and accept "none".
 
 ## Output location
 
-When handed a run dir, save the contract to `<run_dir>/docs.json` and reply with that
-path and the summary, not the JSON. With no run dir, create one with `mktemp -d` outside
-the target repo. Never write into the target repo.
+Save the contract to `<run_dir>/docs.json` and reply with the run id, that path and the
+summary, not the JSON. Never write into the target repo.
 
 ## Procedure
 
@@ -58,14 +62,13 @@ the target repo. Never write into the target repo.
 
 4. **Rank** by the signals in the reference, in the order given.
 
-5. **Create a work dir.** `mktemp -d` does not create parents, so make them first
-   (`<run_dir>` is the one you were handed, else a fresh `mktemp -d` outside the target
-   repo):
+5. **Find the work dir.** This skill's scratch directory in the run:
 
-       mkdir -p "<run_dir>/work/docs"
-       mktemp -d "<run_dir>/work/docs/fanout-XXXXXX"
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py scratch --run <run_id> --skill docs
 
-   Call the second command's output `<work_dir>`. Write the ranked candidate list to
+   Call the directory it prints `<work_dir>`. `plan` refuses a work dir that already holds a
+   plan, so on a second pass in the same run make a fresh subdirectory of it with `mkdir`
+   and use that as `<work_dir>`. Write the ranked candidate list to
    `<work_dir>/ranked.json`: an object with three keys, `sources_available` and
    `unavailable_sources` (the arrays from steps 1 and 2) and `documents`, the candidates
    best first. Each document has `locator`, `doc_type`, `title`, and `last_modified`
@@ -101,10 +104,9 @@ the target repo. Never write into the target repo.
 8. **Merge.**
 
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/docs_fanout.py merge \
-         --work-dir <work_dir> --out <run_dir>/docs.json --root <path>
+         --work-dir <work_dir> --out <run_dir>/docs.json --root <scan_root>
 
-   `<path>` is the target repo root (the `[path]` argument, default the current
-   directory); the script refuses an `--out` inside it. It builds the
+   `<scan_root>` is the target repo root; the script refuses an `--out` inside it. It builds the
    contract and prints a one-line JSON summary (`found`, `read`, `deferred`,
    `below_budget`, `failed_batches`, `failed_documents`, `requirements`,
    `journey_evidence`, `glossary`, `coverage_confidence`). A batch whose extract is

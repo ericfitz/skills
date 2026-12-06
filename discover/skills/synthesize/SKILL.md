@@ -1,6 +1,7 @@
 ---
 name: synthesize
 description: Gather the six dependency-model discovery contracts for a repository, merge them into one graph, and derive which dependencies carry a failure-relevant health condition. Read-only. Use when a system's dependency inventory and health picture need to be assembled from the six discovery skills' output. Emits the discover:synthesis contract.
+argument-hint: "[path] [--ref <branch>] [--run <id>]"
 ---
 
 # synthesize
@@ -24,42 +25,46 @@ When the invoking skill asks for this contract's schema, also reply with the abs
 
 ## Usage
 
-    /discover:synthesize [path] [--ref <branch>]
+    /discover:synthesize [path] [--ref <branch>] [--run <id>]
 
-Standalone invocation: if you were not handed the six discovery envelopes,
-run `runfiles.py open [path] [--ref <branch>] --skill discover:synthesize` and then
-`depscan.py --run <run_id>` once first (the run dir is the `directory` that `open` printed; the
-tree to read is its `scan_root`), then invoke `discover:topology` (which invokes `discover:stack`)
-on `scan_root` — with `--ref` that is the snapshot, not the live tree —
-handing it the run dir: it saves `<run_dir>/topology.json` and hands the run dir
-on to `discover:stack`, which saves `<run_dir>/stack.json`. Never write either
-file yourself. Then write the shared id list the six skills read:
+Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
+and `scan_root` it prints; otherwise run
+`runfiles.py open [path] [--ref <branch>] --skill discover:synthesize` and use the same.
+`<run_dir>` below is that `directory`; the ref belongs to `open`, and a joined run keeps
+the ref it was opened with.
+
+Standalone invocation: if you were not handed the six discovery envelopes, run
+`depscan.py --run <run_id>` once first (unless `runfiles.py path --run <run_id> depscan.json`
+already prints a scan; the tree to read is `scan_root`), then invoke `discover:topology`
+(which invokes `discover:stack`) with `--run <run_id>` and `scan_root` as the target — with
+`--ref` that is the snapshot, not the live tree: it saves `<run_dir>/topology.json` and
+invokes `discover:stack` with the same `--run <run_id>`, which saves `<run_dir>/stack.json`.
+Never write either file yourself. Then write the shared id list the six skills read:
 
     uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/idmap.py <run_dir>/topology.json --write
 
 Then invoke the six discovery skills **by name** — `/discover:service`,
 `/discover:package`, `/discover:config`,
 `/discover:security`, `/discover:platform`,
-`/discover:network` — handing each the run dir, in any order. Each saves its
-envelope as `<run_dir>/<category>.json` and replies with that path and a
+`/discover:network` — each with `--run <run_id>` and the target, in any order. Each saves its
+envelope as `<run_dir>/<category>.json` and replies with the run id, that path and a
 summary: use the saved file as it is, and never rewrite an envelope from a
 reply. Never run the inventory script by path, and never reach into a discovery
 skill's internals.
 
 ## Output location
 
-Save the contract as `<run_dir>/synthesis.json`, in the run dir the shared scan
-printed (the directory the six envelopes are saved in), and reply with that path
-and the summary, never the contract text. This skill always has a run dir: if
-you were handed the envelopes without it, it is the directory the envelopes are in
-(its name is the run id). Never write into the target repo. A second run replaces the file.
+Save the contract as `<run_dir>/synthesis.json`, in the run the six envelopes are
+saved in, and reply with the run id, that path and the summary, never the contract
+text. This skill always works in a run: handed the envelopes without `--run`, open one
+as Usage says. Never write into the target repo. A second run replaces the file.
 
 ## Procedure
 
 1. Gather the six envelopes. For each discovery skill whose output you were
-   not already handed, invoke it by name, handing it the run dir and passing
-   the same `--ref` to each; it saves `<run_dir>/<category>.json` and replies
-   with the path. A skill that reports `status: "failed"` for its category
+   not already handed, invoke it by name with `--run <run_id>` and the
+   target; it saves `<run_dir>/<category>.json` and replies with the run id and the
+   path. A skill that reports `status: "failed"` for its category
    still saves its file: use it as saved, do not skip it or retry the scan. If a
    skill has replied and its file is absent, name the missing file and invoke
    that skill again: never write an envelope from a reply. A working-tree run
@@ -206,5 +211,5 @@ you were handed the envelopes without it, it is the directory the envelopes are 
 - No criticality, ranking, or blast radius judgment. `required_for[]` records
   which callers need a condition met, not how important any of them are — that
   judgment belongs to a later layer.
-- Invoke the six discovery skills, and `discover:topology`, by name — never by
+- Invoke the six discovery skills, and `discover:topology`, by name with `--run <run_id>` — never by
   running the inventory script by path.

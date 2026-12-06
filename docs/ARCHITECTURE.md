@@ -13,7 +13,7 @@ determines whether you can build on the edge and expect it to keep working.
 
 | Coupling | Mechanism | Stability |
 |---|---|---|
-| **Contract** | A versioned JSON schema under `<plugin>/references/contracts/`. The producing skill emits exactly one conforming JSON object. A producer that always has a run dir (for example `synthesize`, `docs`, `exposure`, `resilience` and the six discovery skills) always saves the object as a file there and replies with the path and a summary; any other producer does so when handed a run dir, and otherwise returns the contract in its reply (small contracts may also be returned inline). The consumer is handed the contract or its path, or invokes the producer itself when running standalone. | **Supported interface.** Build on these. |
+| **Contract** | A versioned JSON schema under `<plugin>/references/contracts/`. The producing skill emits exactly one conforming JSON object. Every producer works in a run: handed `--run <id>` it calls `runfiles.py join`, otherwise `runfiles.py open`. It saves the object as a file there and replies with the run id, the path and a summary (`stack` and `topology` also return the contract in the reply). A skill that invokes another hands it `--run <id>` and the target, never a directory. The consumer is handed `--run <id>` (or the contract), or invokes the producer itself when running standalone. | **Supported interface.** Build on these. |
 | **Artifact** | A file on disk that one skill writes and another reads from a well-known path — `docs/journeys.md`, `results_dir/latest.db`. | Stable path, but the format is owned by the writer. |
 | **Local config** | `.local/<plugin>/config.yaml` and the shared `.local/repos.json` / `.local/gh-projects.json`. Provisioned out of band or by an `init` skill; consumer skills read, never write. | Per-repo and machine-local; never committed except where noted. |
 
@@ -177,23 +177,23 @@ and produces none; it is a preflight, not a stage.
 `discover:stack` is the gate. Its contract carries the repo inventory produced by
 `profile_inventory.py`, so no downstream skill re-runs the census. `discover:docs` is the
 second gate: `journeys` and the `test-integration` discovery skills read the documentary record
-from its contract rather than re-reading the documents. `docs` deep-reads 150 documents by default (`--budget N`), fanning the reading out to subagent batch readers via `docs_fanout.py`; large contracts such as `docs` are handed over as files in the run dir rather than through the conversation, and the skill falls back to a 25-document inline read when it cannot dispatch subagents.
+from its contract rather than re-reading the documents. `docs` deep-reads 150 documents by default (`--budget N`), fanning the reading out to subagent batch readers via `docs_fanout.py`; large contracts such as `docs` are handed over as files in the run rather than through the conversation, and the skill falls back to a 25-document inline read when it cannot dispatch subagents.
 
 `discover:personas` proposes the kinds of users, human and automation, from `stack` and `docs`; `journeys` reads `personas`, references them from each journey, groups journeys into clusters, and marks near-duplicates `trimmed` instead of capping or dropping them. `discover:access-matrix` reads `personas` and `journeys` (with `stack` and `docs`) and emits one cell per persona and kept journey. Both are candidates for a human to confirm.
 
 `test-integration:integration-test-plan` orchestrates skills in both `discover` and `test-integration`, where
 `localization:backfill` and `discover:synthesize` each orchestrate only within their own plugin. It runs
 the two gates in sequence, fans the remaining five phases out concurrently, holds a
-human confirmation gate, and emits the `scenario` contract. It always saves the `scenario` contract as `scenarios.json` in its run directory; its durable side effect in the repository is
+human confirmation gate, and emits the `scenario` contract. It always saves the `scenario` contract as `scenarios.json` in its run; its durable side effect in the repository is
 `docs/journeys.md` — the confirmed personas and clustered journeys, with the `discover:journeys` contract (and the confirmed `personas` contract under its `personas` key) in
 a fenced JSON block at the end. Its confirmation gate confirms personas together with the journeys. That file is the handoff to `test-api-workflows:arazzo`, which is
 why the arazzo skill can skip discovery entirely.
 
 `test-integration:chaos-plan` also spans plugins, as a consumer rather than an orchestrator: it reads the `resilience`, `synthesis` and
 (optionally) `exposure` contracts from `discover` as saved files, and invokes `discover:synthesize`, `discover:resilience` and
-`discover:exposure` by name when a contract is missing, taking the path of the file each one saves in its own run dir. `resilience.json` records the SHA-256 of the synthesis file it analyzed (`inputs.synthesis_sha256`), and `chaos-plan` refuses a pair whose synthesis file is not that file. It executes nothing.
+`discover:exposure` by name when a contract is missing, handing each `--run <id>` and taking the path of the file each one saves in the run. `resilience.json` records the SHA-256 of the synthesis file it analyzed (`inputs.synthesis_sha256`), and `chaos-plan` refuses a pair whose synthesis file is not that file. It executes nothing.
 
-`discover:stack` and `discover:topology` take a path only; under `synthesize --ref` they are handed the scan's `scan_root` snapshot and their contracts are saved to `<run_dir>/stack.json` and `<run_dir>/topology.json` (invoked directly, outside the dependency-model sequence, they stay in the reply, never in the target repo). `idmap.py` then reads `topology.json` and writes `<run_dir>/ids.json`, the one list of component and service ids the six discovery skills use, so a link in one skill resolves to an entry in another; without a topology contract there is no `ids.json` and the skills slug by the rule in `categories.md`.
+`discover:stack` and `discover:topology` take a path and `--run <id>`; they read the run's `scan_root` (the snapshot for a `--ref` run) and save their contracts to `<run_dir>/stack.json` and `<run_dir>/topology.json` in the run, also returning them in the reply, never in the target repo. `idmap.py` then reads `topology.json` and writes `<run_dir>/ids.json`, the one list of component and service ids the six discovery skills use, so a link in one skill resolves to an entry in another; without a topology contract there is no `ids.json` and the skills slug by the rule in `categories.md`.
 
 `discover:topology` is the seed for all six dependency discovery skills — the same
 refinement-tier relationship `stack` has to `topology`, and the same one-way direction
@@ -255,7 +255,7 @@ the scan's run dir instead, so the checked-out tree is never touched, and `--out
 | `conventions` | How tests are written and run here — frameworks, runner commands, unit/integration separation, house style | `conventions` contract | `stack`; `docs` optional |
 | `critique` | Which existing tests mislead — over-mocking, implementation-detail assertions, non-determinism; keep/repair/replace/delete per test | `critique` contract | `stack`; `docs` optional |
 | `state` | How test state can be established and torn down — writable stores, factories, seeds, test-only endpoints | `state` contract | `stack`; `docs` optional |
-| `chaos-plan` | A chaos test plan with one scenario per dependency and failure mode, ordered by the journeys that reach each dependency, and an embedded run protocol; it executes nothing | `chaos-plan` contract and `chaos-plan.html`, written to the work directory the skill reports (beside the resilience file only when that directory is outside the repository; otherwise a `mktemp -d` directory) | `resilience` and `synthesis` contracts; `exposure` contract optional; an environment profile supplied by the dev owner; optionally hands its run to `report:project` at the end |
+| `chaos-plan` | A chaos test plan with one scenario per dependency and failure mode, ordered by the journeys that reach each dependency, and an embedded run protocol; it executes nothing | `chaos-plan` contract and `chaos-plan.html`, written to the run's directory, which the skill reports (the generator's own default is beside the resilience file) | `resilience` and `synthesis` contracts; `exposure` contract optional; an environment profile supplied by the dev owner; optionally hands its run to `report:project` at the end |
 
 ### test-api-workflows
 
@@ -314,7 +314,7 @@ These have no cross-plugin edges. Internal orchestration is noted where it exist
 
 ## Run files
 
-One resolver, `scripts/runfiles.py` (standard library only), decides where every file a skill writes or hands on lives. Each of `discover`, `test-integration`, `report` and `test-api-workflows` carries a byte-identical copy at `<plugin>/scripts/runfiles.py`, generated by `scripts/gen_runfiles.py`; a copy learns which plugin it belongs to from the `.claude-plugin/plugin.json` above its `scripts/` directory. So far `depscan.py` and `exposure.py` import it (they ask it for the run and the scan); the other scripts convert in later tasks.
+One resolver, `scripts/runfiles.py` (standard library only), decides where every file a skill writes or hands on lives. Each of `discover`, `test-integration`, `report` and `test-api-workflows` carries a byte-identical copy at `<plugin>/scripts/runfiles.py`, generated by `scripts/gen_runfiles.py`; a copy learns which plugin it belongs to from the `.claude-plugin/plugin.json` above its `scripts/` directory. So far `depscan.py` (through `depscanlib/run.py`), `exposure.py` and the report's `runreport/inputs.py` (for `key_of`, from its own copy) import it; the other scripts convert in later tasks.
 
 **Three homes.** A file lives in one of three places, named by its row in the resolver's table:
 

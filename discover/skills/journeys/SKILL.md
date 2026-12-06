@@ -1,6 +1,7 @@
 ---
 name: journeys
 description: Identify the key workflows users actually perform with a system, mined from documentation evidence, routes, CLI commands, and UI entry points, ranked by business criticality with dependency edges between them. Use when profiling an unfamiliar project for test design, documentation, or product understanding. Emits the discover:journeys contract.
+argument-hint: "[path] [--run <id>]"
 ---
 
 # journeys
@@ -18,7 +19,11 @@ When the invoking skill asks for this contract's schema, also reply with the abs
 
 ## Usage
 
-    /discover:journeys [path]
+    /discover:journeys [path] [--run <id>]
+
+Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
+and `scan_root` it prints; otherwise run `runfiles.py open [path] --skill discover:journeys` and use
+the same. `<run_dir>` below is that `directory`; read the target at `scan_root`.
 
 ## Input
 
@@ -30,13 +35,13 @@ vocabulary; name candidates in it. The `personas` contract names who performs a 
 and each persona's `use_cases[]` are candidate journeys.
 
 **Standalone invocation:** if you were not handed them, invoke `discover:stack`, then
-`discover:docs`, then `discover:personas`, and use their output.
+`discover:docs`, then `discover:personas`, each handed `--run <run_id>` and the target,
+and use their output.
 
 ## Output location
 
-Handed a run dir, save the contract as `<run_dir>/journeys.json` and reply with the path
-and the summary. Otherwise emit the contract as your reply (or save it to the session
-scratchpad when it is large). Never write into the target repo.
+Save the contract as `<run_dir>/journeys.json` and reply with the run id, the path and the
+summary. Never write into the target repo. A second run replaces the file.
 
 ## Procedure
 
@@ -49,7 +54,7 @@ scratchpad when it is large). Never write into the target repo.
    `persona_id` and an `actor` that is that persona's name. When a journey's actor
    matches no persona, add that persona to the personas you were handed (an inferred one
    also gets an `assumptions[]` entry) so every candidate still has a `persona_id`. Save
-   the amended personas back to `<run_dir>/personas.json` (the file you were handed) and
+   the amended personas back to `<run_dir>/personas.json` (the file in this run) and
    re-validate it with `validate.py personas <personas.json>` before you validate the
    journeys. Never leave `persona_id` unset and never invent an id that is not in the
    personas.

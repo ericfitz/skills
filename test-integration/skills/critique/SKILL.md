@@ -1,6 +1,7 @@
 ---
 name: critique
 description: Assess the quality of a project's existing integration tests — finding over-mocking, implementation-detail assertions, non-determinism, shared state, and missing failure paths — and recommend keep, repair, replace, or delete for each. Use when auditing a test suite or before adding tests to one. Emits the test-integration:critique contract.
+argument-hint: "[path] [--run <id>]"
 ---
 
 # critique
@@ -14,7 +15,11 @@ Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/critique.example.j
 
 ## Usage
 
-    /test-integration:critique [path]
+    /test-integration:critique [path] [--run <id>]
+
+Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
+and `scan_root` it prints; otherwise run `runfiles.py open [path] --skill test-integration:critique` and use
+the same. `<run_dir>` below is that `directory`; read the target at `scan_root`.
 
 ## Input
 
@@ -26,7 +31,7 @@ failure paths the project committed to handling. A test that covers only the hap
 of a documented `must` requirement is a `missing-failure-path` issue with evidence
 behind it, not a matter of taste.
 
-**Standalone invocation:** if you were not handed one, invoke `discover:stack` and use
+**Standalone invocation:** if you were not handed one, invoke `discover:stack`, handing it `--run <run_id>` and the target, and use
 its output. If `discover` is unavailable, find test files yourself and say so.
 
 You run in parallel with `/test-integration:conventions` and do not depend on it. If the census
@@ -36,9 +41,8 @@ reports the disagreement rather than resolving it silently.
 
 ## Output location
 
-Handed a run dir, save the contract as `<run_dir>/critique.json` and reply with the path
-and the summary. Otherwise emit the contract as your reply (or save it to the session
-scratchpad when it is large). Never write into the target repo.
+Save the contract as `<run_dir>/critique.json` and reply with the run id, the path and the
+summary. Never write into the target repo. A second run replaces the file.
 
 ## Procedure
 

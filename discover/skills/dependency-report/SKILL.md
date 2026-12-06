@@ -1,6 +1,7 @@
 ---
 name: dependency-report
 description: Render the dependency-model synthesis contract into a human-readable document — an inventory summary by category, the health definitions, the Mermaid dependency graph, cycles, and assumptions. Read-only. Use when a system's dependency and health picture needs to be handed to a reader rather than a downstream contract consumer. Writes docs/dependencies.md, or <run_dir>/dependencies.md for a --ref run so the checked-out tree is untouched, or the file named by --out.
+argument-hint: "[path] [--ref <branch>] [--run <id>] [--out <file.md>]"
 ---
 
 # dependency-report
@@ -22,7 +23,13 @@ Mermaid renderer: `${CLAUDE_PLUGIN_ROOT}/scripts/depgraphlib/mermaid.py`
 
 ## Usage
 
-    /discover:dependency-report [path] [--ref <branch>] [--out <file.md>]
+    /discover:dependency-report [path] [--ref <branch>] [--run <id>] [--out <file.md>]
+
+Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
+and `scan_root` it prints; otherwise run
+`runfiles.py open [path] [--ref <branch>] --skill discover:dependency-report` and use the
+same. `<run_dir>` below is that `directory`; the ref belongs to `open`, and a joined run
+keeps the ref it was opened with.
 
 `--out` writes the document to that file instead of either default below.
 A relative path resolves against the caller's working directory. Before
@@ -30,19 +37,18 @@ rendering anything, reject an `--out` that does not end in `.md` or whose
 parent directory does not exist, with a message naming the path. An existing
 file there is overwritten, as the defaults are.
 
-Bootstrap: if you were not handed a `synthesis` contract or the path of a
-saved `synthesis.json`, invoke `synthesize` by name, passing the same `--ref`,
-and read the `synthesis.json` it saves (it replies with the path, not the
-contract text). `synthesize` in turn invokes
+Bootstrap: if `<run_dir>/synthesis.json` does not exist and you were not handed a `synthesis`
+contract, invoke `synthesize` by name with `--run <run_id>` and the target, and read the
+`synthesis.json` it saves (it replies with the run id and the path, not the contract text). `synthesize` in turn invokes
 `discover:topology` and the six discovery skills by name to build one — never
 invoke any of them yourself, and never run the inventory script by
 path.
 
 ## Procedure
 
-1. Obtain the contract. Take the `synthesis` contract or `synthesis.json`
-   path you were handed, or invoke `synthesize` by name and read the saved
-   `synthesis.json` whose path it reports.
+1. Obtain the contract. Take the `synthesis` contract you were handed or the
+   `synthesis.json` of the run, or invoke `synthesize` by name with `--run <run_id>` and
+   read the saved `synthesis.json` whose path it reports.
 
 2. Assemble the sections of the document, in order — the document
    itself is written after step 4's verification, not here:
@@ -144,22 +150,16 @@ path.
    - **Working-tree run** (the contract has no `ref`): write
      `docs/dependencies.md` in the target repo.
    - **`--ref` run** (the contract carries `ref`): write
-     `<run_dir>/dependencies.md`, the run dir (the `directory` that `runfiles.py open` printed), the
-     directory the six discovery envelopes and the `synthesis` contract
-     are saved in. Never write into the repo: the checked-out branch is
-     not the one the document describes, and another agent may be
-     working in that tree. If you were handed the contract and
-     do not know the run dir, it is the directory the contract was saved in;
-     handed only the contract's text, open one without writing to the repo:
-
-         python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py open [<path>] --ref <ref.commit> --skill discover:dependency-report
-
-     prints it as the `directory`.
+     `<run_dir>/dependencies.md`, in the run the six discovery envelopes and
+     the `synthesis` contract are saved in. Never write into the repo: the checked-out
+     branch is not the one the document describes, and another agent may be working in
+     that tree. Handed only the contract's text, with no `--run`, you already opened a
+     run as Usage says; write there.
 
 5. Publish the document as an Artifact only when asked to; do not publish
    one by default.
 
-6. Emit a short prose summary: the path the document was written to,
+6. Emit a short prose summary: the run id, the path the document was written to,
    category count by status, the categories whose scan confidence is not
    `high`, component count, health entry
    count, cycle count, and whether the graph was render-verified.

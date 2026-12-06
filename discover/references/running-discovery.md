@@ -11,10 +11,11 @@ after it.
 
 1. **Create the run, then run `depscan.py` once** against it. Every one of the
    six skills reads this same output; the scan is not re-run per skill.
-   `runfiles.py open` creates the run dir and prints it; `depscan.py --run` writes
-   the scan there.
-2. **Invoke `discover:topology`** on the scan's `scan_root`, handing it the run
-   dir: it saves its contract as `<run_dir>/topology.json`. It supplies
+   `runfiles.py open` creates the run and prints it (a caller that already has a
+   run id uses `runfiles.py join --run <id>` instead); `depscan.py --run` writes the
+   scan there.
+2. **Invoke `discover:topology`** on the scan's `scan_root`, handing it
+   `--run <run_id>`: it saves its contract as `<run_dir>/topology.json`. It supplies
    `real_dependencies` and `external_third_parties` as starting evidence for the
    `service` category, and establishes the repo's deployment shape that several
    categories' evidence should be read against.
@@ -22,7 +23,7 @@ after it.
    `<run_dir>/ids.json`, the one list of component and service ids every skill
    uses (`categories.md`, "Ids"). Without a topology contract there is no
    `ids.json`, and the skills fall back to the slug rule.
-4. **Run the six skills — in any order, or concurrently** — each reading the same
+4. **Run the six skills — in any order, or concurrently** — each handed `--run <run_id>`, reading the same
    scan output and `ids.json` and saving its own envelope as
    `<run_dir>/<category>.json` with exactly one category populated. No skill
    depends on another skill's output; only on the shared scan, the seed contract
@@ -34,7 +35,7 @@ after it.
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py open [<repo>] [--ref <branch>] --skill <plugin:skill>
 uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>   # fallback, no deps
-# then discover:topology on scan_root, saved to <run_dir>/topology.json, then:
+# then discover:topology on scan_root with --run <run_id>, saved to <run_dir>/topology.json, then:
 uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/idmap.py <run_dir>/topology.json --write
 ```
 

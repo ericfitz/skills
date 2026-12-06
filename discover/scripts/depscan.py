@@ -9,7 +9,7 @@ Read-only: this walks and reads files. It resolves no names, opens no
 sockets, boots no containers, and runs no build.
 
 Usage:
-    uv run --script depscan.py --run RUN_ID [--force] [--indent N]
+    uv run --script depscan.py --run RUN_ID [--force]
     uv run --script depscan.py [PATH] [--indent N]
     python3 depscan.py ...   # fallback; no deps
 
