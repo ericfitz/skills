@@ -447,6 +447,15 @@ class TestPackageRecordsLoadingSites(unittest.TestCase):
 
 
 class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
+    def test_dependency_report_takes_a_handed_synthesis_path(self):
+        text = collapse_ws(body(skill_path("dependency-report")))
+        for needle in (
+            "if you were not handed a `synthesis` contract or the path of a saved `synthesis.json`",
+            "Take the `synthesis` contract or `synthesis.json` path you were handed",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, text)
+
     def test_synthesize_has_an_output_location_clause(self):
         text = collapse_ws(body(skill_path("synthesize")))
         self.assertLess(text.index("## Output location"), text.index("## Procedure"))

@@ -201,6 +201,22 @@ class TestCrossPluginCoupling(unittest.TestCase):
         self.assertIn("issues:create-issue", text)
         self.assertIn("no new issue-creation mechanism", text)
 
+    def test_phase5_and_the_run_report_name_a_missing_saved_file_and_rerun_its_phase(self):
+        text = " ".join(PLAN.read_text(encoding="utf-8").split())
+        phase3 = text[text.index("## Phase 3") : text.index("## Phase 4")]
+        self.assertIn(
+            "If `personas.json` or `journeys.json` is absent, name the missing file and re-run the journeys "
+            "discovery, handed the run dir, before going on: never rebuild a contract from a subagent's summary",
+            phase3,
+        )
+        report = text[text.index("9. **Run report.**") : text.index("## Rules")]
+        self.assertIn(
+            "If `stack.json`, `docs.json` or `topology.json` is absent, name the missing file and re-run its "
+            "phase (Phase 1, 2 or 3), handed the run dir, before invoking the report: never rebuild a contract "
+            "from a summary",
+            report,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

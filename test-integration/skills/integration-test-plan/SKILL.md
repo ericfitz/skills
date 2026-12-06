@@ -94,6 +94,9 @@ the schema path each discover skill reported, and the main session keeps it for 
 report step. Phase 5 reads the saved `personas.json` and `journeys.json`, and Phase 6
 reads the saved `topology.json`, `conventions.json`, `critique.json` and `state.json`,
 from the run dir with the file tools, in the main session.
+If `personas.json` or `journeys.json` is absent, name the missing file and re-run the
+journeys discovery, handed the run dir, before going on: never rebuild a contract from a
+subagent's summary.
 
 If `conventions` and `critique` disagree about which tests are integration tests,
 report the disagreement in the plan. Do not silently pick a side.
@@ -261,8 +264,11 @@ Work through these nine steps in order, presenting each and checking before movi
    discover skill reported in Phases 1 to 3 (a file whose schema path was not reported is
    handed without one); `<run_dir>/scenarios.json` with
    `${CLAUDE_PLUGIN_ROOT}/references/contracts/scenario.schema.json`; and the target
-   repository's `docs/journeys.md` with the journeys schema path when held. Report the saved
-   report path. When `report:project` is not an available skill, say:
+   repository's `docs/journeys.md` with the journeys schema path when held. If `stack.json`,
+   `docs.json` or `topology.json` is absent, name the missing file and re-run its phase
+   (Phase 1, 2 or 3), handed the run dir, before invoking the report: never rebuild a
+   contract from a summary. Report the saved report path. When `report:project` is not an
+   available skill, say:
    "The run report was skipped: the `report` plugin is not installed." and end as this
    skill does without it.
 
