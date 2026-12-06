@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import unittest
 
 from bumplib import contracts as c
@@ -70,3 +71,44 @@ class TestContracts(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestApplyProse(unittest.TestCase):
+    """The bump documents state `notApplied` as every adapter's contract (#162)."""
+
+    ROOT = Path(__file__).resolve().parent.parent / "dependencies" / "skills" / "bump"
+
+    def apply_row(self):
+        text = (self.ROOT / "reference" / "contracts.md").read_text()
+        return next(line for line in text.splitlines() if line.startswith("| `apply` |"))
+
+    def test_contracts_apply_row_covers_every_ecosystem(self):
+        row = self.apply_row()
+        for needle in (
+            "notApplied",
+            "`replaced`",
+            "go list -mod=readonly -m -e -json",
+            "pip list --format json",
+            "uv.lock",
+            "--upgrade-package",
+            "already locked",
+            "neither",
+            "from",
+            "resolved",
+            "-r update",
+        ):
+            self.assertIn(needle, row, needle)
+        self.assertNotIn('adds `"notApplied"`', row)
+
+    def test_skill_notapplied_is_not_node_only(self):
+        text = (self.ROOT / "SKILL.md").read_text()
+        self.assertNotIn("If a Node result carries", text)
+        self.assertNotIn('Node adds "notApplied"', text)
+        self.assertIn("every ecosystem", text)
+        self.assertIn("**If a result carries a non-empty `notApplied`**", text)
+        self.assertIn("`replaced`", text)
+
+    def test_adding_adapters_names_every_adapter(self):
+        text = (self.ROOT / "reference" / "adding-adapters.md").read_text()
+        self.assertNotIn("(Node does this from `ls --json`)", text)
+        self.assertIn("Node, Go and Python", text)
