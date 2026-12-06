@@ -179,10 +179,10 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
     ],
     "localization/scripts/find_duplicate_localizations.py": [
         ("--file", "project-file"),
-        ("--config", "generated"),
+        ("--run", "run"),
+        ("--force", "value"),
         ("--skippolicy", "value"),
         ("--reference", "value"),
-        ("--output", "generated"),
         ("--format", "value"),
     ],
     "report/scripts/project_report.py": [
@@ -238,10 +238,6 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
     ],
 }
 
-CODE: dict[str, int] = {
-    "localization/scripts/find_duplicate_localizations.py": 1,
-}
+CODE: dict[str, int] = {}
 
-PROSE: dict[str, dict[str, int]] = {
-    "localization/skills/backfill/SKILL.md": {"current directory": 1},
-}
+PROSE: dict[str, dict[str, int]] = {}

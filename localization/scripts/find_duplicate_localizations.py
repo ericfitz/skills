@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run
 # /// script
-# requires-python = ">=3.8"
+# requires-python = ">=3.9"
 # dependencies = [
 #     "pyyaml",
 # ]
@@ -28,19 +28,30 @@ The "best" key for a duplicate group is chosen by:
   2. Whether the leaf name is already proper ``camelCase``.
   3. Total path length (shorter wins).
 
+Runs and the plan file
+----------------------
+The script opens a run for the project (as ``localization:backfill``) and
+prints ``Run: <run_id>``; ``--run <run_id>`` joins an existing run of the same
+project instead. The plan is written to that run as
+``dedupe-plan.<run_id>.txt`` (``dedupe-plan.<run_id>.yaml`` with
+``--format yaml``) and the script prints its path. A second plan in one run is
+refused unless ``--force`` replaces it.
+
 Configuration discovery
 -----------------------
-When invoked without an explicit master file argument, this script walks
-up from the current working directory looking for
-``.claude/i18n.config.json`` (see `find_i18n_config`). It derives the
-master file path from:
+The project root is the git top level of the working directory (the working
+directory itself outside a repository), so the script may be run from any
+directory of the project. When invoked without ``--file`` it reads
+``<root>/.claude/i18n.config.json`` and nowhere else (no walk-up). It derives
+the master file path from:
 
-  - ``locales_dir`` (required)
-  - ``master_locale`` (required)
+  - ``locales_dir`` (required, relative to the root, inside the repository)
+  - ``master_locale`` (required, a plain name)
   - ``file_extension`` (default ``"json"``)
 
-A positional file argument always overrides config-derived paths so that
-existing ``pnpm run loc-dedupe`` invocations remain backward compatible.
+``--file`` overrides the config-derived path; it is relative to the root and
+must stay inside the repository. A config that still carries
+``dedupe_plan_file`` is rejected.
 
 Dependencies
 ------------
@@ -50,7 +61,7 @@ isolated environment automatically.
 
 Usage examples
 --------------
-  # Backward-compatible explicit invocation (uses config-derived path now):
+  # Config-derived master locale:
   uv run find_duplicate_localizations.py --skippolicy --reference
 
   # Explicit master locale file:
@@ -58,9 +69,15 @@ Usage examples
 
   # YAML output:
   uv run find_duplicate_localizations.py --reference --format yaml
+
+  # Another pass in the same run (verify after applying the plan):
+  uv run find_duplicate_localizations.py --reference --run <run_id> --force
 """
 
+from __future__ import annotations
+
 import argparse
+import io
 import json
 import re
 import sys
@@ -68,40 +85,10 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+import i18n_files
 import yaml
 
-CONFIG_FILENAME = ".claude/i18n.config.json"
-
-
-def find_i18n_config(start: Path | None = None, override: str | None = None):
-    """Locate an i18n config file by walking up the directory tree."""
-    if override:
-        path = Path(override).expanduser()
-        return path if path.is_file() else None
-    start = (start or Path.cwd()).resolve()
-    for d in [start, *start.parents]:
-        candidate = d / CONFIG_FILENAME
-        if candidate.is_file():
-            return candidate
-    return None
-
-
-def load_i18n_config(config_path: Path) -> dict[str, Any]:
-    """Load and minimally validate an i18n config file."""
-    with open(config_path, encoding="utf-8") as f:
-        config = json.load(f)
-    for required in ("locales_dir", "master_locale"):
-        if required not in config:
-            raise ValueError(f"i18n config {config_path} is missing required field: {required!r}")
-    config.setdefault("file_extension", "json")
-    return config
-
-
-def derive_master_from_config(config_path: Path, config: dict[str, Any]) -> str:
-    """Return the master locale file path from a config + its directory."""
-    base = config_path.parent.parent  # parent of .claude/
-    locales_dir = (base / config["locales_dir"]).resolve()
-    return str(locales_dir / f"{config['master_locale']}.{config['file_extension']}")
+import runfiles
 
 
 class LocalizationDeDuplicator:
@@ -266,9 +253,8 @@ class LocalizationDeDuplicator:
 
             self.dedup_plan.append(plan_entry)
 
-    def save_plan(self, output_file: str = "localization_dedup_plan.txt", output_format: str = "txt"):
-        output_path = Path(output_file)
-
+    def render_plan(self, output_format: str) -> str:
+        """The plan as text (``txt``) or YAML (``yaml``); nothing is written."""
         if output_format == "yaml":
             yaml_data = []
             for entry in self.dedup_plan:
@@ -279,53 +265,48 @@ class LocalizationDeDuplicator:
                         entry_data["refactor"] = key_info["refactor"]
                     yaml_entry["duplicates"].append(entry_data)
                 yaml_data.append(yaml_entry)
-            with open(output_path, "w", encoding="utf-8") as f:
-                yaml.dump(yaml_data, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+            return yaml.dump(yaml_data, default_flow_style=False, allow_unicode=True, sort_keys=False)
+        f = io.StringIO()
+        mode_name = "Reference" if self.reference_mode else "Legacy"
+        f.write(f"Localization De-duplication Plan ({mode_name} Mode)\n")
+        f.write("=" * 70 + "\n\n")
+
+        total_keys = len(self.key_value_map)
+        duplicate_groups = len(self.dedup_plan)
+        keys_to_keep = sum(1 for entry in self.dedup_plan for key_info in entry["keys"] if key_info["action"] == "KEEP")
+
+        f.write(f"Total keys analyzed: {total_keys}\n")
+        f.write(f"Duplicate groups found: {duplicate_groups}\n")
+
+        if self.reference_mode:
+            keys_to_refer = sum(
+                1 for entry in self.dedup_plan for key_info in entry["keys"] if key_info["action"] == "REFER"
+            )
+            f.write(f"Keys to convert to references: {keys_to_refer}\n")
+            f.write(f"Keys to keep: {keys_to_keep}\n")
         else:
-            with open(output_path, "w", encoding="utf-8") as f:
-                mode_name = "Reference" if self.reference_mode else "Legacy"
-                f.write(f"Localization De-duplication Plan ({mode_name} Mode)\n")
-                f.write("=" * 70 + "\n\n")
+            keys_to_delete = sum(
+                1 for entry in self.dedup_plan for key_info in entry["keys"] if key_info["action"] == "DELETE"
+            )
+            keys_to_move = sum(
+                1 for entry in self.dedup_plan for key_info in entry["keys"] if key_info["action"] == "MOVE"
+            )
+            f.write(f"Keys to delete: {keys_to_delete}\n")
+            f.write(f"Keys to move: {keys_to_move}\n")
+            f.write(f"Keys to keep: {keys_to_keep}\n")
 
-                total_keys = len(self.key_value_map)
-                duplicate_groups = len(self.dedup_plan)
-                keys_to_keep = sum(
-                    1 for entry in self.dedup_plan for key_info in entry["keys"] if key_info["action"] == "KEEP"
-                )
+        f.write("\n" + "=" * 70 + "\n\n")
 
-                f.write(f"Total keys analyzed: {total_keys}\n")
-                f.write(f"Duplicate groups found: {duplicate_groups}\n")
+        for entry in self.dedup_plan:
+            f.write(f'Value: "{entry["value"]}"\n')
+            for key_info in entry["keys"]:
+                f.write(f"  {key_info['instruction']}\n")
+                if "refactor" in key_info:
+                    f.write(f"  {key_info['refactor']}\n")
+            f.write("\n")
+        return f.getvalue()
 
-                if self.reference_mode:
-                    keys_to_refer = sum(
-                        1 for entry in self.dedup_plan for key_info in entry["keys"] if key_info["action"] == "REFER"
-                    )
-                    f.write(f"Keys to convert to references: {keys_to_refer}\n")
-                    f.write(f"Keys to keep: {keys_to_keep}\n")
-                else:
-                    keys_to_delete = sum(
-                        1 for entry in self.dedup_plan for key_info in entry["keys"] if key_info["action"] == "DELETE"
-                    )
-                    keys_to_move = sum(
-                        1 for entry in self.dedup_plan for key_info in entry["keys"] if key_info["action"] == "MOVE"
-                    )
-                    f.write(f"Keys to delete: {keys_to_delete}\n")
-                    f.write(f"Keys to move: {keys_to_move}\n")
-                    f.write(f"Keys to keep: {keys_to_keep}\n")
-
-                f.write("\n" + "=" * 70 + "\n\n")
-
-                for entry in self.dedup_plan:
-                    f.write(f'Value: "{entry["value"]}"\n')
-                    for key_info in entry["keys"]:
-                        f.write(f"  {key_info['instruction']}\n")
-                        if "refactor" in key_info:
-                            f.write(f"  {key_info['refactor']}\n")
-                    f.write("\n")
-
-        print(f"De-duplication plan saved to: {output_path}")
-
-    def run(self, output_file: str = "localization_dedup_plan.txt", output_format: str = "txt"):
+    def analyze(self) -> None:
         print("Loading localization file...")
         self.load_localization_file()
         print("Extracting key-value pairs...")
@@ -335,22 +316,25 @@ class LocalizationDeDuplicator:
         print(f"Found {duplicate_count} groups of duplicate values")
         print("Creating de-duplication plan...")
         self.create_dedup_plan()
-        print("Saving plan...")
-        self.save_plan(output_file, output_format)
-        print("\nDone!")
 
 
-def main():
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Find duplicate localization strings and generate a de-duplication plan."
+        description="Find duplicate localization strings and write a de-duplication plan to a run.",
+        allow_abbrev=False,
     )
     parser.add_argument(
         "--file",
-        help="Path to master locale JSON. If omitted, derived from --config or .claude/i18n.config.json.",
+        help="Master locale JSON, relative to the repository top level. If omitted, derived from the config.",
     )
     parser.add_argument(
-        "--config",
-        help="Path to i18n config file (defaults to walking up for .claude/i18n.config.json).",
+        "--run",
+        help="Join this run (the id printed as 'Run: <run_id>') instead of opening one.",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Replace the plan if this run already holds one.",
     )
     parser.add_argument(
         "--skippolicy",
@@ -363,46 +347,63 @@ def main():
         help="Use reference mode: convert duplicates to key references instead of deleting.",
     )
     parser.add_argument(
-        "--output",
-        "-o",
-        default="localization_dedup_plan.txt",
-        help="Output file name (default: localization_dedup_plan.txt).",
-    )
-    parser.add_argument(
         "--format",
         "-f",
         choices=["txt", "yaml"],
         default="txt",
-        help="Output format (default: txt).",
+        help="Plan format (default: txt).",
     )
-    args = parser.parse_args()
+    return parser
 
-    locale_file = args.file
-    if not locale_file:
-        config_path = find_i18n_config(override=args.config)
-        if not config_path:
-            print(
-                "Error: no --file argument provided and no .claude/i18n.config.json found "
-                "by walking up from the current directory. Pass --file or --config.",
-                file=sys.stderr,
-            )
-            sys.exit(2)
-        config = load_i18n_config(config_path)
-        locale_file = derive_master_from_config(config_path, config)
-        print(f"Using i18n config: {config_path}")
-        print(f"Master file:       {locale_file}")
 
-    output_file: str = args.output
-    if args.format == "yaml" and not output_file.endswith((".yaml", ".yml")):
-        output_file = str(Path(output_file).with_suffix(".yaml"))
+def master_file(root: Path, file_arg: str | None) -> Path:
+    if file_arg:
+        return i18n_files.project_file(root, file_arg, label=f"--file {file_arg}")
+    config = i18n_files.load_config(root)
+    if config is None:
+        raise i18n_files.I18nError(
+            f"no --file argument and no {i18n_files.CONFIG_RELPATH} at {root} (the repository top level), "
+            f"that is {root / i18n_files.CONFIG_RELPATH}. Create it there or pass --file."
+        )
+    master, _ = i18n_files.locale_files(root, config)
+    print(f"Using i18n config: {root / i18n_files.CONFIG_RELPATH}")
+    print(f"Master file:       {master}")
+    return master
 
-    deduplicator = LocalizationDeDuplicator(
-        locale_file,
-        skip_policy=args.skippolicy,
-        reference_mode=args.reference,
-    )
-    deduplicator.run(output_file, args.format)
+
+def main() -> int:
+    args = build_parser().parse_args()
+    try:
+        i18n_files.vet_run_arg(args.run)
+        root = i18n_files.project_root()
+        locale_file = master_file(root, args.file)
+        deduplicator = LocalizationDeDuplicator(
+            str(locale_file),
+            skip_policy=args.skippolicy,
+            reference_mode=args.reference,
+        )
+        try:
+            deduplicator.analyze()
+        except (OSError, ValueError) as exc:
+            print(f"Error: cannot read {locale_file}: {exc}", file=sys.stderr)
+            return 1
+        text = deduplicator.render_plan(args.format)
+        key = "dedupe-plan.yaml" if args.format == "yaml" else "dedupe-plan.txt"
+        run = i18n_files.get_run(root, args.run, skill="localization:backfill", script=__file__)
+        print(f"Run: {run.run_id}")
+        try:
+            path = runfiles.write_text(run, key, text, force=args.force)
+        except runfiles.RunFilesError as exc:
+            raise i18n_files.I18nError(
+                f"{exc}. Pass --force to replace the plan, or omit --run to start a new run."
+            ) from exc
+    except (i18n_files.I18nError, runfiles.RunFilesError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    print(f"De-duplication plan saved to: {path}")
+    print("\nDone!")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

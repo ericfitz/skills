@@ -1,0 +1,17 @@
+- value: Save
+  duplicates:
+  - instruction: KEEP common.save
+  - instruction: REFER dialog.saveButton TO {{common.save}}
+  - instruction: REFER toolbar.save TO {{common.save}}
+- value: Cancel
+  duplicates:
+  - instruction: REFER dialog.Dismiss TO {{dialog.cancel}}
+  - instruction: KEEP dialog.cancel
+- value: Hello
+  duplicates:
+  - instruction: KEEP page.greeting
+  - instruction: REFER toolbar.title TO {{page.greeting}}
+- value: Shared text
+  duplicates:
+  - instruction: KEEP tos.a
+  - instruction: REFER tos2.b TO {{tos.a}}

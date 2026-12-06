@@ -28,12 +28,15 @@ Optional:
 
 ```jsonc
 {
-  "format_command":    "<shell command that normalizes formatting, e.g. 'pnpm run format'>",
-  "dedupe_plan_file":  "<path where the dedupe script writes its plan, default 'localization_dedup_plan.txt'>"
+  "format_command":    "<shell command that normalizes formatting, e.g. 'pnpm run format'>"
 }
 ```
 
-If `format_command` is absent, the format step is skipped.
+If `format_command` is absent, the format step is skipped. The config is read at `<top level>/.claude/i18n.config.json` and nowhere else. A config that still carries the old plan-file key is rejected with the remedy: the plan is written to the run (see Step 1), so remove the key.
+
+## Usage
+
+Handed `--run <id>`, use it; otherwise run `runfiles.py open --skill localization:backfill` and use the `run_id` it prints. Hand `--run <run_id>` to the dedupe script and to [[analyze]], [[update-json]] and [[coverage]] so every step of one backfill shares one run.
 
 ## Process
 
@@ -43,20 +46,20 @@ Run the bundled dedupe script (`${CLAUDE_PLUGIN_ROOT}` is the root directory of 
 
 ```bash
 uv run "${CLAUDE_PLUGIN_ROOT}/scripts/find_duplicate_localizations.py" \
-  --skippolicy --reference
+  --skippolicy --reference --run <run_id>
 ```
 
-The script reads `.claude/i18n.config.json` to find the master locale, then writes its plan to `localization_dedup_plan.txt` in the current directory (override with `-o`).
+The script reads `<top level>/.claude/i18n.config.json` to find the master locale, then writes its plan to the run as `dedupe-plan.<run_id>.txt` and prints that path.
 
 Then:
 
-1. Read the plan file.
+1. Read the plan file at the path the script printed.
 2. If it contains REFER recommendations:
-   1. Back up locale files: `mkdir -p /tmp/i18n-dedup-backups && cp <locales_dir>/*.<ext> /tmp/i18n-dedup-backups/`.
+   1. Back up locale files: copy `<locales_dir>/*.<ext>` into the directory `runfiles.py scratch --run <run_id> --skill localization:backfill` prints.
    2. Apply each REFER change to the master locale — replace the literal value with a `{{reference}}` template.
    3. Apply the same reference change to every non-master locale (jq filter).
    4. Run `format_command` from config if present.
-   5. Re-run the dedupe script to verify zero duplicates remain.
+   5. Re-run the dedupe script with `--force` to verify zero duplicates remain (it replaces the plan in the run).
 3. If no duplicates, continue to step 2.
 
 ### Step 2: Analyze locales
@@ -191,7 +194,7 @@ Files modified:
 
 | Error | Behavior |
 |-------|----------|
-| `check_command` fails | Report and exit. |
+| The analyzer (`scripts/check-i18n.py`) fails | Report and exit. |
 | Sub-agent fails | Log, continue other locales, report at end. |
 | File write fails | Log, continue, report at end. |
 | Invalid JSON in sub-agent response | Skip that locale, log. |
@@ -213,7 +216,7 @@ Files modified:
 
 ## Skills Used
 
-- [[analyze]] — analysis using the configured `check_command`.
+- [[analyze]] — analysis using the bundled `check-i18n.py` analyzer.
 - [[detect-nonloc]] — filter (inline in sub-agent).
 - [[translate-to]] — translate (inline in sub-agent).
 - [[validate-translation]] — verify (inline in sub-agent).

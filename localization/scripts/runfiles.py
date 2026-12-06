@@ -178,6 +178,7 @@ def _build_table() -> dict[str, Row]:
             sealed="cli",
         ),
         _row("dedupe-plan.txt", "run", "index", "localization:backfill"),
+        _row("dedupe-plan.yaml", "run", "index", "localization:backfill"),
         _row(
             "chaos-plan.json",
             "project:chaos",

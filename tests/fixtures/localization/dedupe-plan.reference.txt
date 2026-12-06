@@ -1,0 +1,27 @@
+Localization De-duplication Plan (Reference Mode)
+======================================================================
+
+Total keys analyzed: 10
+Duplicate groups found: 4
+Keys to convert to references: 5
+Keys to keep: 4
+
+======================================================================
+
+Value: "Save"
+  KEEP common.save
+  REFER dialog.saveButton TO {{common.save}}
+  REFER toolbar.save TO {{common.save}}
+
+Value: "Cancel"
+  REFER dialog.Dismiss TO {{dialog.cancel}}
+  KEEP dialog.cancel
+
+Value: "Hello"
+  KEEP page.greeting
+  REFER toolbar.title TO {{page.greeting}}
+
+Value: "Shared text"
+  KEEP tos.a
+  REFER tos2.b TO {{tos.a}}
+

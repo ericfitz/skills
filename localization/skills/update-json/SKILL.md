@@ -26,6 +26,10 @@ Safely add, update, or remove keys in a JSON i18n file while preserving formatti
 }
 ```
 
+## Run
+
+Handed `--run <id>`, use it; otherwise run `runfiles.py open --skill localization:update-json` and use the `run_id` it prints. The run holds the backup of the file's original (see "Safe write").
+
 ## Process
 
 ### 1. Read current file
@@ -70,7 +74,7 @@ Formatting requirements:
 - Unix line endings (`\n`)
 
 Safe write:
-1. Copy current file to `<file_path>.bak` (if it exists).
+1. Copy the current file (if it exists) into the directory `runfiles.py scratch --run <id> --skill localization:update-json` prints, under its path relative to the project root, unless a copy is already there.
 2. Write new content to `<file_path>.tmp`.
 3. `rename(<tmp>, <file_path>)` for atomic replacement.
 4. Preserve original permissions.
@@ -125,7 +129,7 @@ deletions: ["old.feature.title"]
 ## Implementation Notes
 
 1. **Atomic writes**: temp + rename, always. Prevents corruption on crash.
-2. **Backup retention**: one `.bak`. Use timestamped backups only when explicitly required.
+2. **Backup retention**: one original per run, in the run's scratch; a later write in the same run keeps the first copy.
 3. **Key counting**: leaf keys only (string values). `about` (object) is not counted; `about.title` (string) is.
 4. **Dot-notation limits**: literal dots in key names are not supported — use nested structure instead. Empty segments (`a..b`) and leading/trailing dots are invalid.
 5. **Concurrent access**: this skill is not multi-writer safe. Use external locking if multiple processes may write.

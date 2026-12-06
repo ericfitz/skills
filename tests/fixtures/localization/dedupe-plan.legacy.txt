@@ -1,0 +1,37 @@
+Localization De-duplication Plan (Legacy Mode)
+======================================================================
+
+Total keys analyzed: 10
+Duplicate groups found: 4
+Keys to delete: 5
+Keys to move: 2
+Keys to keep: 2
+
+======================================================================
+
+Value: "Save"
+  KEEP common.save
+  REFACTOR no changes needed for common.save
+  DELETE dialog.saveButton
+  REFACTOR rename dialog.saveButton to common.save
+  DELETE toolbar.save
+  REFACTOR rename toolbar.save to common.save
+
+Value: "Cancel"
+  DELETE dialog.Dismiss
+  REFACTOR rename dialog.Dismiss to dialog.cancel
+  KEEP dialog.cancel
+  REFACTOR no changes needed for dialog.cancel
+
+Value: "Hello"
+  MOVE page.greeting TO common.greeting
+  REFACTOR rename page.greeting to common.greeting
+  DELETE toolbar.title
+  REFACTOR rename toolbar.title to common.greeting
+
+Value: "Shared text"
+  MOVE tos.a TO common.a
+  REFACTOR rename tos.a to common.a
+  DELETE tos2.b
+  REFACTOR rename tos2.b to common.a
+

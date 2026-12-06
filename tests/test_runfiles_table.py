@@ -74,6 +74,7 @@ EXPECTED = [
         sealed="cli",
     ),
     row("dedupe-plan.txt", "run", "index", "localization:backfill"),
+    row("dedupe-plan.yaml", "run", "index", "localization:backfill"),
     row(
         "chaos-plan.json",
         "project:chaos",

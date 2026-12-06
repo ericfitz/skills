@@ -234,3 +234,37 @@ def test_no_old_name_is_left_in_fuzzing_prose():
         text = " ".join((ROOT / path).read_text(encoding="utf-8").split())
         problems += [f"{path}: {token}" for token in banned if token in text]
     assert not problems, problems
+
+
+def test_no_old_name_is_left_in_localization_prose():
+    files = [p for p in skill_files() if _plugin_of(p) == "localization"]
+    assert len(files) == 7
+    banned = (
+        "/tmp/",
+        "$TMPDIR",
+        "old-<basename>",
+        ".bak",
+        "--config",
+        "--output",
+        "`-o`",
+        "dedupe_plan_file",
+        "localization_dedup_plan",
+        "walked up from",
+        "Walks up from",
+        "current directory",
+    )
+    problems = []
+    for path in files:
+        text = " ".join((ROOT / path).read_text(encoding="utf-8").split())
+        problems += [f"{path}: {token}" for token in banned if token in text]
+        if path == "localization/skills/backfill/SKILL.md":
+            problems += [
+                f"{path}: missing {token}"
+                for token in (
+                    "runfiles.py open --skill localization:backfill",
+                    "dedupe-plan.<run_id>.txt",
+                    "--run <run_id>",
+                )
+                if token not in text
+            ]
+    assert not problems, problems
