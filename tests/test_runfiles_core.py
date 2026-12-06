@@ -1,0 +1,417 @@
+"""The resolver core (#156): root, run id, file table, paired read, atomic write."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import runfiles
+from runfiles_fixtures import foreign, install, new_run
+
+RUN_ID = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$")
+FIXED = datetime(2026, 12, 6, 14, 15, 3, tzinfo=UTC)
+
+
+@pytest.fixture
+def target(tmp_path):
+    path = tmp_path / "repo"
+    path.mkdir()
+    return path
+
+
+def cli(*args, cwd=None):
+    return subprocess.run(
+        [sys.executable, runfiles.__file__, *map(str, args)], capture_output=True, text=True, cwd=cwd, check=False
+    )
+
+
+def files_in(directory: Path) -> set[str]:
+    return {p.name for p in directory.iterdir()}
+
+
+def test_run_id_has_the_format_and_sorts_in_start_order(target, monkeypatch):
+    times = iter([FIXED, FIXED.replace(second=9)])
+    monkeypatch.setattr(runfiles, "_now", lambda: next(times))
+    first = new_run(target)
+    second = new_run(target)
+    assert RUN_ID.match(first.run_id) and RUN_ID.match(second.run_id)
+    names = [p.name for p in (first.root / "runs").iterdir()]
+    assert sorted(names) == [first.run_id, second.run_id]
+
+
+def test_open_creates_the_root_0700_and_a_manifest(target, monkeypatch):
+    monkeypatch.chdir(target.parent)
+    run = runfiles.open_run("repo", skill="discover:stack")
+    assert (run.root.stat().st_mode & 0o777) == 0o700
+    manifest = json.loads((run.directory / f"run.{run.run_id}.json").read_text(encoding="utf-8"))
+    assert set(manifest) == {"layout", "run_id", "target", "ref", "started_at", "opened_by"}
+    assert manifest["layout"] == runfiles.LAYOUT
+    assert manifest["run_id"] == run.run_id
+    assert manifest["target"] == str(target.resolve()) and os.path.isabs(manifest["target"])
+    assert manifest["ref"] is None and manifest["opened_by"] == "discover:stack"
+    assert run.scan_root == run.target == target.resolve()
+
+
+def test_open_draws_again_on_a_collision(target, monkeypatch):
+    monkeypatch.setattr(runfiles, "_now", lambda: FIXED)
+    draws = iter(["aaaaaa", "aaaaaa", "bbbbbb"])
+    monkeypatch.setattr(secrets, "token_hex", lambda n: next(draws))
+    first, second = new_run(target), new_run(target)
+    assert (first.run_id, second.run_id) == ("20261206T141503Z-aaaaaa", "20261206T141503Z-bbbbbb")
+    assert len(list((first.root / "runs").iterdir())) == 2
+
+
+def _root_is_a_symlink(root: Path, target: Path):
+    elsewhere = root.parent / "elsewhere"
+    elsewhere.mkdir()
+    root.symlink_to(elsewhere)
+    return elsewhere, "symlink"
+
+
+def _root_is_a_file(root: Path, target: Path):
+    root.write_text("not a directory", encoding="utf-8")
+    return None, "not a directory"
+
+
+def _root_is_another_users(root: Path, target: Path, monkeypatch=None):
+    root.mkdir(mode=0o700)
+    return root, "owned by uid"
+
+
+def _root_is_inside_the_target(root: Path, target: Path):
+    return None, "inside the target"
+
+
+@pytest.mark.parametrize("case", ["symlink", "file", "other-uid", "inside-target"])
+def test_root_is_refused(case, target, monkeypatch, estack_tmp):
+    root = runfiles.default_root()
+    watch = None
+    if case == "symlink":
+        watch, reason = _root_is_a_symlink(root, target)
+    elif case == "file":
+        watch, reason = _root_is_a_file(root, target)
+    elif case == "other-uid":
+        watch, reason = _root_is_another_users(root, target)
+        real_stat = os.stat
+
+        def fake_stat(path, *args, **kwargs):
+            result = real_stat(path, *args, **kwargs)
+            if Path(path) == root:
+                return SimpleNamespace(st_mode=result.st_mode, st_uid=result.st_uid + 1)
+            return result
+
+        monkeypatch.setattr(os, "stat", fake_stat)
+    else:
+        inside = target / "tmp"
+        inside.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(inside))
+        root = runfiles.default_root()
+        watch, reason = inside, "inside the target"
+    with pytest.raises(runfiles.RunFilesError, match=re.escape(str(root))) as info:
+        new_run(target)
+    assert reason in str(info.value)
+    if watch is not None and watch.is_dir():
+        assert list(watch.iterdir()) == []
+
+
+def test_default_root_is_read_on_every_call(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "one"))
+    one = runfiles.default_root()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "two"))
+    two = runfiles.default_root()
+    assert one != two and one.name == two.name == f"estack-{os.getuid()}"
+
+
+def test_nothing_but_tmpdir_moves_the_root(target, tmp_path, monkeypatch, estack_tmp):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.setenv("ESTACK_ROOT", str(elsewhere))
+    monkeypatch.setenv("ESTACK_TMP", str(elsewhere))
+    done = cli("open", target, "--skill", "discover:stack")
+    assert done.returncode == 0, done.stderr
+    directory = os.path.realpath(json.loads(done.stdout)["directory"])
+    assert directory.startswith(os.path.realpath(estack_tmp) + os.sep)
+    assert list(elsewhere.iterdir()) == []
+    refused = cli("open", target, "--skill", "discover:stack", "--root", elsewhere)
+    assert refused.returncode == 2
+    assert "error" in json.loads(refused.stderr)
+
+
+def test_default_target_is_the_git_top_level(tmp_path, monkeypatch):
+    repo = tmp_path / "work" / "repo"
+    (repo / "sub" / "dir").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    assert runfiles.resolve_target(None, repo / "sub" / "dir") == repo.resolve()
+    loose = tmp_path / "loose"
+    loose.mkdir()
+    assert runfiles.resolve_target(None, loose) == loose.resolve()
+    empty = tmp_path / "empty-path"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    assert runfiles.resolve_target(None, repo / "sub") == (repo / "sub").resolve()
+
+
+def test_resolve_target_rejects_a_missing_directory(tmp_path):
+    with pytest.raises(runfiles.RunFilesError, match="not a directory"):
+        runfiles.resolve_target("nowhere", tmp_path)
+
+
+@pytest.mark.parametrize("key", ["notes.json", "../synthesis.json", "synthesis", ""])
+def test_a_path_exists_only_for_a_table_row(key, target):
+    run = new_run(target)
+    before = files_in(run.directory)
+    for verb in ("path", "draft", "seal"):
+        done = cli(verb, target, "--run", run.run_id, key)
+        assert done.returncode == 2, (verb, done.stderr)
+        message = json.loads(done.stderr)["error"]
+        assert "synthesis.json" in message and "permitted keys" in message
+    assert files_in(run.directory) == before
+
+
+def test_draft_claim_is_exclusive(target):
+    run = new_run(target)
+    draft = runfiles.claim_draft(run, "stack.json")
+    assert draft.name == f"stack.{run.run_id}.draft.json" and draft.is_file()
+    with pytest.raises(runfiles.RunFilesError, match=rf"{run.run_id}.*start a new run"):
+        runfiles.claim_draft(run, "stack.json")
+    assert [p.name for p in run.directory.glob("stack.*")] == [draft.name]
+
+
+@pytest.mark.parametrize("content", ["{", '{"a": 1}', '{"run_id": "20200101T000000Z-000000"}', None])
+def test_seal_checks_parse_and_this_runs_id(content, target):
+    run = new_run(target)
+    draft = runfiles.claim_draft(run, "stack.json")
+    final = runfiles.sealed_path(run, "stack.json")
+    text = json.dumps({"run_id": run.run_id}) if content is None else content
+    draft.write_text(text, encoding="utf-8")
+    if content is None:
+        assert runfiles.seal(run, "stack.json") == final
+        assert final.is_file() and not draft.exists()
+        return
+    with pytest.raises(runfiles.RunFilesError, match=re.escape(draft.name)):
+        runfiles.seal(run, "stack.json")
+    assert draft.exists() and not final.exists()
+
+
+def test_seal_needs_a_draft(target):
+    run = new_run(target)
+    with pytest.raises(runfiles.RunFilesError, match="no draft"):
+        runfiles.seal(run, "stack.json")
+
+
+def test_cli_seal_refuses_a_validator_row(target):
+    run = new_run(target)
+    draft = runfiles.claim_draft(run, "synthesis.json")
+    draft.write_text(json.dumps({"run_id": run.run_id}), encoding="utf-8")
+    done = cli("seal", target, "--run", run.run_id, "synthesis.json")
+    assert done.returncode == 2
+    assert "validate.py" in json.loads(done.stderr)["error"]
+    assert draft.exists()
+    assert runfiles.seal(run, "synthesis.json", validated_by="validate.py").is_file()
+
+
+def test_a_rendering_is_replaced_in_place(target):
+    run = new_run(target)
+    runfiles.write_text(run, "run-report.html", "<p>one</p>")
+    path = runfiles.write_text(run, "run-report.html", "<p>two</p>")
+    assert path.read_text(encoding="utf-8") == "<p>two</p>"
+
+
+def test_write_json_stamps_the_id_and_leaves_no_temporary_file(target, monkeypatch):
+    run = new_run(target)
+    path = runfiles.write_json(run, "stack.json", {"a": 1, "run_id": "ignored"})
+    assert json.loads(path.read_text(encoding="utf-8")) == {"a": 1, "run_id": run.run_id}
+    before, content = files_in(run.directory), path.read_text(encoding="utf-8")
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(OSError, match="disk full"):
+        runfiles.write_json(run, "stack.json", {"a": 2}, force=True)
+    assert path.read_text(encoding="utf-8") == content
+    assert files_in(run.directory) == before
+
+
+def test_second_write_needs_force(target):
+    run = new_run(target)
+    runfiles.write_json(run, "stack.json", {"a": 1})
+    with pytest.raises(runfiles.RunFilesError, match=rf"{run.run_id}.*already exists.*start a new run"):
+        runfiles.write_json(run, "stack.json", {"a": 2})
+    assert runfiles.read_json(run, "stack.json")["a"] == 1
+    runfiles.write_json(run, "stack.json", {"a": 2}, force=True)
+    assert runfiles.read_json(run, "stack.json")["a"] == 2
+
+
+def test_read_rejects_another_runs_file(target):
+    a, b = new_run(target), new_run(target)
+    install(b, "synthesis.json", {"x": 1})
+    foreign(a, b, "synthesis.json")
+    with pytest.raises(runfiles.RunFilesError) as info:
+        runfiles.read_json(a, "synthesis.json")
+    assert a.run_id in str(info.value) and b.run_id in str(info.value)
+
+
+def test_read_rejects_a_file_without_run_id(target):
+    run = new_run(target)
+    path = runfiles.sealed_path(run, "synthesis.json")
+    path.write_text('{"x": 1}', encoding="utf-8")
+    with pytest.raises(runfiles.RunFilesError, match=re.escape(path.name)):
+        runfiles.read_json(run, "synthesis.json")
+
+
+def test_read_of_an_unsealed_file_names_the_file(target):
+    run = new_run(target)
+    with pytest.raises(runfiles.RunFilesError, match=rf"synthesis\.{run.run_id}\.json is not sealed"):
+        runfiles.read_json(run, "synthesis.json")
+    runfiles.claim_draft(run, "synthesis.json")
+    with pytest.raises(runfiles.RunFilesError, match="not sealed"):
+        runfiles.read_json(run, "synthesis.json")
+
+
+def test_a_tool_file_is_paired_by_name_alone(target):
+    run = new_run(target)
+    runfiles.sealed_path(run, "syft.json").write_text('{"artifacts": []}', encoding="utf-8")
+    assert runfiles.read_json(run, "syft.json") == {"artifacts": []}
+    written = runfiles.write_json(run, "graph.calls.json", {"nodes": []})
+    assert json.loads(written.read_text(encoding="utf-8")) == {"nodes": []}
+
+
+def test_json_contracts_do_not_go_through_the_text_functions(target):
+    run = new_run(target)
+    with pytest.raises(runfiles.RunFilesError, match="write_json"):
+        runfiles.write_text(run, "stack.json", "{}")
+    with pytest.raises(runfiles.RunFilesError, match="read_json"):
+        runfiles.read_text(run, "stack.json")
+    with pytest.raises(runfiles.RunFilesError, match="write_text"):
+        runfiles.write_json(run, "run-report.html", {})
+
+
+def test_plugin_record_is_written_once_per_plugin(target, tmp_path):
+    plugin = tmp_path / "fakeplug"
+    (plugin / ".claude-plugin").mkdir(parents=True)
+    (plugin / "scripts").mkdir()
+    (plugin / ".claude-plugin" / "plugin.json").write_text('{"name": "fakeplug"}', encoding="utf-8")
+    script = plugin / "scripts" / "tool.py"
+    script.write_text("", encoding="utf-8")
+    run = new_run(target)
+    assert list(run.directory.glob("plugin.*")) == []
+    runfiles.load_run(run.run_id, script=script)
+    record = run.directory / f"plugin.fakeplug.{run.run_id}.json"
+    first = record.read_text(encoding="utf-8")
+    runfiles.load_run(run.run_id, script=script)
+    runfiles.load_run(run.run_id, script=None)
+    assert [p.name for p in run.directory.glob("plugin.*")] == [record.name]
+    assert record.read_text(encoding="utf-8") == first
+    body = json.loads(first)
+    assert body["run_id"] == run.run_id and body["plugin"] == "fakeplug"
+    assert body["contracts_dir"] == str((plugin / "references" / "contracts").resolve())
+    reloaded = runfiles.load_run(run.run_id, script=script)
+    assert runfiles.schema_path(reloaded, "stack.json") is None  # no schema file there
+    contracts = plugin / "references" / "contracts"
+    contracts.mkdir(parents=True)
+    (contracts / "discovery.schema.json").write_text("{}", encoding="utf-8")
+    assert runfiles.schema_path(reloaded, "stack.json") is None  # stack.json's owner is discover, not fakeplug
+    assert runfiles.schema_path(reloaded, "depscan.json") is None  # a row without a schema
+
+
+def test_plugin_of_is_none_without_a_manifest(tmp_path):
+    (tmp_path / "scripts").mkdir()
+    assert runfiles.plugin_of(tmp_path / "scripts" / "x.py") is None
+    assert runfiles.plugin_of(None) is None
+
+
+def test_key_of_splits_the_name_from_the_run_id():
+    assert runfiles.key_of("synthesis.20261206T141503Z-3fa9c1.json") == ("synthesis.json", "20261206T141503Z-3fa9c1")
+    assert runfiles.key_of("synthesis.json") == ("synthesis.json", None)
+    assert runfiles.key_of("exposure.resolution.20261206T141503Z-3fa9c1.json")[0] == "exposure.resolution.json"
+    draft = "synthesis.20261206T141503Z-3fa9c1.draft.json"
+    assert runfiles.key_of(draft) == (draft, None)
+
+
+def test_load_run_refuses_a_manifest_that_is_not_this_layout(target):
+    run = new_run(target)
+    manifest = run.directory / f"run.{run.run_id}.json"
+    body = json.loads(manifest.read_text(encoding="utf-8"))
+    for broken in ({**body, "layout": 99}, {**body, "run_id": "20200101T000000Z-000000"}, "{"):
+        manifest.write_text(broken if isinstance(broken, str) else json.dumps(broken), encoding="utf-8")
+        with pytest.raises(runfiles.RunFilesError, match="update the plugin or start a new run"):
+            runfiles.load_run(run.run_id)
+    manifest.unlink()
+    with pytest.raises(runfiles.RunFilesError, match="no manifest"):
+        runfiles.load_run(run.run_id)
+
+
+def test_open_records_a_ref_as_name_and_commit(target):
+    git = ["git", "-C", str(target), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+    (target / "f.txt").write_text("x", encoding="utf-8")
+    subprocess.run([*git, "add", "f.txt"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "seed"], check=True)
+    commit = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    run = runfiles.open_run(target, skill="discover:stack", ref="main")
+    assert run.ref == {"name": "main", "commit": commit}
+    assert run.scan_root == run.root / "snapshots" / commit
+    for bad in ("--upload-pack=x", "no-such-ref"):
+        with pytest.raises(runfiles.RunFilesError, match="ref"):
+            runfiles.open_run(target, skill="discover:stack", ref=bad)
+
+
+def test_cli_verbs_round_trip_and_check_the_target(target, tmp_path):
+    opened = cli("open", target, "--skill", "discover:stack")
+    info = json.loads(opened.stdout)
+    assert set(info) == {"run_id", "directory", "target", "ref", "scan_root"} and info["ref"] is None
+    run_id = info["run_id"]
+    unsealed = cli("path", target, "--run", run_id, "stack.json")
+    assert unsealed.returncode == 2 and "not sealed" in json.loads(unsealed.stderr)["error"]
+    drafted = cli("draft", target, "--run", run_id, "stack.json")
+    draft = Path(drafted.stdout.strip())
+    assert drafted.returncode == 0 and draft.name == f"stack.{run_id}.draft.json"
+    assert cli("draft", target, "--run", run_id, "stack.json").returncode == 2
+    draft.write_text(json.dumps({"run_id": run_id}), encoding="utf-8")
+    sealed = cli("seal", target, "--run", run_id, "stack.json")
+    assert sealed.returncode == 0, sealed.stderr
+    assert cli("path", target, "--run", run_id, "stack.json").stdout.strip() == sealed.stdout.strip()
+    other = tmp_path / "other"
+    other.mkdir()
+    wrong = cli("path", other, "--run", run_id, "stack.json")
+    assert wrong.returncode == 2 and "belongs to target" in json.loads(wrong.stderr)["error"]
+    work = cli("scratch", target, "--run", run_id, "--skill", "discover:stack")
+    assert work.returncode == 0 and Path(work.stdout.strip()).is_dir()
+
+
+def test_skill_names_are_checked(target):
+    for bad in ("stack", "Discover:stack", "../x:y", "a:b:c", ""):
+        with pytest.raises(runfiles.RunFilesError, match="<plugin>:<skill>"):
+            runfiles.open_run(target, skill=bad)
+    run = new_run(target)
+    with pytest.raises(runfiles.RunFilesError, match="<plugin>:<skill>"):
+        runfiles.scratch(run, "../x")
+    assert runfiles.scratch(run, "discover:stack") == run.directory / "work" / "discover.stack"
+
+
+def test_project_rows_live_under_local_in_the_target(target):
+    run = new_run(target)
+    plan = runfiles.write_json(run, "chaos-plan.json", {"steps": []})
+    assert plan == target.resolve() / ".local" / "chaos" / f"chaos-plan.{run.run_id}.json"
+    assert runfiles.read_json(run, "chaos-plan.json")["run_id"] == run.run_id
+    db = runfiles.sealed_path(run, "cats-results.db")
+    assert db.parent == target.resolve() / ".local" / "cats" / "results"
+
+
+def test_cli_errors_are_one_json_object_exit_2(target):
+    run = new_run(target)
+    done = cli("path", target, "--run", run.run_id, "bad.json")
+    assert done.returncode == 2
+    assert done.stdout == ""
+    assert list(json.loads(done.stderr)) == ["error"]
+    assert cli().returncode == 2
