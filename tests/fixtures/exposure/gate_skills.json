@@ -102,7 +102,7 @@
    "id": "find-specs",
    "entry_point": "/test-api-workflows:init",
    "evidence": [
-    "test-api-workflows/scripts/find_specs.py:159",
+    "test-api-workflows/scripts/find_specs.py:162",
     "README.md:88"
    ],
    "expect_resolved": true,
@@ -276,7 +276,7 @@
    "id": "service:rg",
    "sites": [
     {
-     "site": "test-api-workflows/scripts/find_specs.py:59",
+     "site": "test-api-workflows/scripts/find_specs.py:62",
      "expect_node": {
       "file": "test-api-workflows/scripts/find_specs.py",
       "name": "_rg_candidates"

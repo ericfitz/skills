@@ -80,7 +80,7 @@ class TestArazzoSkill(unittest.TestCase):
 
     def test_arazzo_reports_when_no_external_validator_ran(self):
         lower = " ".join(ARAZZO.read_text(encoding="utf-8").lower().split())
-        self.assertIn("no external validator", lower)
+        self.assertIn("or that none did", lower)
 
     def test_arazzo_skips_trimmed_journeys_and_reads_older_docs(self):
         text = ARAZZO.read_text(encoding="utf-8")

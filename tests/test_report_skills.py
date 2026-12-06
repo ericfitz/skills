@@ -171,6 +171,8 @@ WRAPPED = [
     ("report/skills/profile/SKILL.md", 80),
     ("test-integration/skills/integration-test-plan/SKILL.md", 92),
     ("test-integration/skills/chaos-plan/SKILL.md", 120),
+    ("test-api-workflows/skills/arazzo/SKILL.md", 80),
+    ("test-api-workflows/skills/init/SKILL.md", 80),
 ]
 
 
@@ -184,7 +186,7 @@ def test_skill_prose_lines_fit_their_wrap_width(name, width):
         stripped = line.strip()
         if line.startswith("|"):
             continue
-        if line.startswith("    ") and (stripped.startswith("uv run") or stripped.startswith("/")):
+        if line.startswith("    ") and (stripped.startswith(("uv run", "/", "openapi_spec:", "arazzo_spec:"))):
             continue
         if len(line) > width:
             too_long.append(f"{name}:{number + 1} ({len(line)})")

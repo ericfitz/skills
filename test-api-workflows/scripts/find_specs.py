@@ -41,10 +41,13 @@ MARKERS = {
 # well-formed document, and its arazzo-parameter rule flags every auth header the OpenAPI spec models as a
 # securityScheme, so a valid document exits 1. verify() would report both as invalid; arazzo_lint.py, which
 # classifies that noise and fails closed, is the Arazzo lint path instead.
+# spectral has no default ruleset (it exits 2 without one), so it gets the plugin's bundled one, resolved from this
+# file's location and never from the cwd. Its default --fail-severity is error, so warnings do not mark a spec invalid.
+SPECTRAL_OPENAPI_RULESET = Path(__file__).resolve().parent.parent / "references" / "spectral" / "openapi.spectral.yaml"
 VALIDATORS = (
     ("vacuum", ("openapi",), lambda p: ["vacuum", "lint", str(p)]),
     ("redocly", ("openapi", "arazzo"), lambda p: ["redocly", "lint", str(p)]),
-    ("spectral", ("openapi",), lambda p: ["spectral", "lint", str(p)]),
+    ("spectral", ("openapi",), lambda p: ["spectral", "lint", "--ruleset", str(SPECTRAL_OPENAPI_RULESET), str(p)]),
 )
 
 

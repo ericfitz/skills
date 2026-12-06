@@ -16,6 +16,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "test-api-workflows" / "scripts"))
 
 import find_specs
+import yaml
 
 MINIMAL_OPENAPI_YAML = """openapi: 3.1.0
 info:
@@ -167,6 +168,74 @@ class TestValidatorSelection(TempTree):
         with patch.dict(os.environ, self._stubs("vacuum")):
             entry = find_specs.verify(p, self.root, "arazzo")
         self.assertEqual((entry["validator"], entry["valid"]), ("structural", True))
+
+
+class TestSpectralRuleset(unittest.TestCase):
+    """spectral has no default ruleset: find_specs passes the bundled one."""
+
+    RULESETS = REPO / "test-api-workflows" / "references" / "spectral"
+
+    def _argv(self):
+        build = {name: build for name, _kinds, build in find_specs.VALIDATORS}["spectral"]
+        return build(Path("/some/openapi.yaml"))
+
+    def test_spectral_argv_passes_the_bundled_openapi_ruleset(self):
+        argv = self._argv()
+        self.assertEqual(argv[:2], ["spectral", "lint"])
+        self.assertEqual(argv[-1], "/some/openapi.yaml")
+        self.assertIn("--ruleset", argv)
+        ruleset = Path(argv[argv.index("--ruleset") + 1])
+        self.assertTrue(ruleset.is_absolute())
+        self.assertTrue(ruleset.is_file())
+        self.assertEqual(ruleset.resolve(), (self.RULESETS / "openapi.spectral.yaml").resolve())
+
+    def test_ruleset_path_does_not_depend_on_cwd(self):
+        here = os.getcwd()
+        try:
+            with tempfile.TemporaryDirectory() as other:
+                os.chdir(other)
+                argv = self._argv()
+        finally:
+            os.chdir(here)
+        self.assertTrue(Path(argv[argv.index("--ruleset") + 1]).is_file())
+
+    def test_bundled_rulesets_extend_the_spectral_presets(self):
+        for name, preset in (("openapi", "spectral:oas"), ("arazzo", "spectral:arazzo")):
+            doc = yaml.safe_load((self.RULESETS / f"{name}.spectral.yaml").read_text(encoding="utf-8"))
+            self.assertEqual(doc, {"extends": [preset]}, name)
+
+
+class TestSpectralProse(unittest.TestCase):
+    PLUGIN = REPO / "test-api-workflows"
+
+    def _flat(self, rel):
+        return " ".join((self.PLUGIN / rel).read_text(encoding="utf-8").split())
+
+    def test_init_says_spectral_runs_with_the_bundled_openapi_ruleset(self):
+        text = self._flat("skills/init/SKILL.md")
+        self.assertIn(
+            "`spectral` runs with the plugin's bundled `references/spectral/openapi.spectral.yaml` ruleset", text
+        )
+
+    def test_arazzo_prefers_redocly_and_uses_the_bundled_arazzo_ruleset(self):
+        text = self._flat("skills/arazzo/SKILL.md")
+        for needle in (
+            "preferring `redocly` when both are",
+            "`${CLAUDE_PLUGIN_ROOT}/references/spectral/arazzo.spectral.yaml`",
+            "Never write a ruleset file anywhere.",
+            "so after `redocly` also run the structural self-check of step 3",
+            "so after `spectral` also run the structural self-check of step 3",
+            "state explicitly which external validator ran (`redocly` or `spectral`), or that none did",
+        ):
+            self.assertIn(needle, text, needle)
+        self.assertNotIn("state explicitly that no external validator ran", text)
+        self.assertNotIn("lint it with", text)
+
+    def test_requirements_describe_the_bundled_rulesets(self):
+        reqs = json.loads((self.PLUGIN / "requirements.json").read_text(encoding="utf-8"))
+        why = {t["name"]: t["why"] for t in reqs["tools"]}["spectral"]
+        self.assertIn("bundled rulesets", why)
+        self.assertNotIn("lint it with --ruleset", why)
 
 
 class TestDiscoverAndMain(TempTree):
