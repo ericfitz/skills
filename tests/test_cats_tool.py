@@ -14,6 +14,7 @@ from unittest import mock
 import cats_tool as CT
 import runfiles
 from cats_fixtures import _tmp_dir, cats_json, make_config
+from repobuilder import git_commit_all, git_init
 from catslib import config as cfg
 from catslib import parse as P
 from catslib import runner as run
@@ -56,6 +57,77 @@ class TestResolveDb(unittest.TestCase):
         config = make_config(self)
         db = make_db(self, config)
         self.assertEqual(CT.resolve_db(config, str(db)), db)
+
+
+class TestLoad(unittest.TestCase):
+    def _chdir(self, path: Path) -> None:
+        cwd = os.getcwd()
+        os.chdir(path)
+        self.addCleanup(os.chdir, cwd)
+
+    def _repo(self, *, config: bool = True) -> Path:
+        root = git_init(_tmp_dir(self)).resolve()
+        (root / "openapi.json").write_text("{}")
+        if config:
+            self._write_config(root)
+        return root
+
+    def _write_config(self, where: Path) -> Path:
+        path = where / ".local" / "cats" / "config.yaml"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            "version: 1\nspec: openapi.json\nserver: http://localhost:8080\n"
+            "false_positives: fp.yaml\nidentities:\n  admin: {token_cmd: 'echo t'}\n"
+        )
+        return path
+
+    def _fails(self) -> str:
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+            CT.load()
+        self.assertEqual(ctx.exception.code, 2)
+        return err.getvalue()
+
+    def test_config_is_found_from_a_subdirectory(self):
+        root = self._repo()
+        sub = root / "a" / "b"
+        sub.mkdir(parents=True)
+        self._chdir(sub)
+        config = CT.load()
+        self.assertEqual(config.repo_root, root)
+        self.assertEqual(config.config_path, root / ".local" / "cats" / "config.yaml")
+
+    def test_a_config_below_the_top_level_is_not_used(self):
+        root = self._repo(config=False)
+        sub = root / "old"
+        sub.mkdir()
+        self._write_config(sub)
+        self._chdir(sub)
+        err = self._fails()
+        self.assertIn(str(root), err)
+        self.assertIn("/test-api-fuzzing:init", err)
+
+    def test_a_linked_worktree_uses_the_main_checkouts_config_and_its_own_tree(self):
+        main = self._repo()
+        (main / ".gitignore").write_text(".local/\n")
+        git_commit_all(main)
+        linked = _tmp_dir(self).resolve() / "linked"
+        runfiles._git(main, "worktree", "add", "-q", str(linked), "-b", "side")
+        linked = linked.resolve()
+        self.assertFalse((linked / ".local").exists())
+        self._chdir(linked)
+        config = CT.load()
+        self.assertEqual(config.config_path, main / ".local" / "cats" / "config.yaml")
+        self.assertEqual(config.repo_root, linked)
+        self.assertEqual(config.spec, linked / "openapi.json")
+        self.assertEqual(config.results_dir, main / ".local" / "cats" / "results")
+
+    def test_no_config_names_the_project_root(self):
+        root = self._repo(config=False)
+        self._chdir(root)
+        err = self._fails()
+        self.assertIn(f"No .local/cats/config.yaml for {root}.", err)
+        self.assertIn("Run /test-api-fuzzing:init to create one.", err)
 
 
 class TestOpenResultsDb(unittest.TestCase):
@@ -485,6 +557,73 @@ class TestCmdInit(unittest.TestCase):
             CT.cmd_init(self._args())
         self.assertEqual(ctx.exception.code, 2)
 
+    def _repo(self) -> Path:
+        root = git_init(_tmp_dir(self)).resolve()
+        (root / "openapi.json").write_text("{}")
+        return root
+
+    def _main(self, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        code = 0
+        with mock.patch.object(sys, "argv", ["cats_tool.py", *argv]), redirect_stdout(out), redirect_stderr(err):
+            try:
+                CT.main()
+            except SystemExit as exc:
+                code = exc.code
+        return code, out.getvalue(), err.getvalue()
+
+    def test_init_from_a_subdirectory_writes_at_the_git_top_level(self):
+        root = self._repo()
+        sub = root / "services" / "api"
+        sub.mkdir(parents=True)
+        self._chdir(sub)
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            CT.cmd_init(self._args())
+        self.assertTrue((root / ".local" / "cats" / "config.yaml").is_file())
+        self.assertTrue((root / CT.DEFAULT_RULES).is_file())
+        self.assertEqual(list(sub.iterdir()), [])
+
+    def test_init_outside_a_repository_uses_the_working_directory(self):
+        root = _tmp_dir(self).resolve()
+        (root / "openapi.json").write_text("{}")
+        self._chdir(root)
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            CT.cmd_init(self._args())
+        self.assertTrue((root / ".local" / "cats" / "config.yaml").is_file())
+
+    def test_init_refuses_a_spec_or_rules_path_outside_the_repository(self):
+        for flag, value in (
+            ("--spec", "../x.json"),
+            ("--spec", "/abs/x.json"),
+            ("--rules", "../fp.yaml"),
+            ("--rules", "~/fp.yaml"),
+        ):
+            with self.subTest(flag=flag, value=value):
+                root = self._repo()
+                self._chdir(root)
+                code, _, err = self._main("init", "--non-interactive", flag, value)
+                self.assertEqual(code, 2)
+                self.assertIn(flag, err)
+                self.assertFalse((root / ".local").exists())
+                self.assertFalse((root / "test").exists())
+
+    def test_init_notes_an_unignored_results_directory(self):
+        root = self._repo()
+        self._chdir(root)
+        code, _, err = self._main("init", "--non-interactive")
+        self.assertEqual(code, 0)
+        self.assertIn("is not ignored by git", err)
+        self.assertIn("this tool never edits it", err)
+        self.assertFalse((root / ".gitignore").exists())
+
+    def test_init_is_silent_when_local_is_ignored(self):
+        root = self._repo()
+        (root / ".gitignore").write_text(".local/\n")
+        self._chdir(root)
+        code, _, err = self._main("init", "--non-interactive")
+        self.assertEqual(code, 0)
+        self.assertNotIn("not ignored", err)
+
 
 class TestCmdRunPruning(unittest.TestCase):
     """cmd_run's --no-prune threading and its "Pruned ..." summary line
@@ -594,6 +733,22 @@ class TestCmdRunPruning(unittest.TestCase):
             CT.cmd_run(self._args())
 
         self.assertNotIn("Pruned", out.getvalue())
+
+    def test_run_notes_an_unignored_results_directory(self):
+        config = make_config(self)
+        db = make_db(self, config)
+        git_init(config.repo_root)
+        err = io.StringIO()
+        with (
+            mock.patch.object(CT, "load", return_value=config),
+            mock.patch.object(CT, "execute", return_value=self._result(config, db)),
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(err),
+            self.assertRaises(SystemExit),
+        ):
+            CT.cmd_run(self._args())
+        self.assertIn("is not ignored by git", err.getvalue())
+        self.assertIn("this tool never edits it", err.getvalue())
 
 
 class TestCmdPrune(unittest.TestCase):

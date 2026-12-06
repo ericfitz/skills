@@ -15,7 +15,9 @@ do for you, and finishes with a `doctor` check.
 uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py init
 ```
 
-If `.local/cats/config.yaml` already exists, this prints a message and exits 0
+`init` may be run from any directory of the repository: it writes at the
+repository's top level, never in the directory you are in. If
+`.local/cats/config.yaml` already exists, this prints a message and exits 0
 without changing anything — pass `--force` to overwrite.
 
 Useful flags (all optional):
@@ -88,18 +90,12 @@ Every hook and `token_cmd` receives these environment variables:
 directory; `CATS_REPORT_DIR` is this run's raw CATS report directory
 (`cats-report.<run_id>.raw/` in it) and `CATS_RUN_ID` is the run's id.
 
-## 3. Offer to update .gitignore
+## 3. Relay the .gitignore note
 
 Results always go to `.local/cats/results/`, a fixed directory with no setting.
-Read the repo's `.gitignore`. If it does not already ignore `.local/`, offer to
-append one line for it:
-
-```
-.local/
-```
-
-Only append — never rewrite or reorder the rest of the file. Skip this step
-silently if the line (or an equivalent pattern) is already present.
+If `init` printed a note that the directory is not ignored by git, relay it and
+leave the decision to the user. This skill never edits `.gitignore`. Say nothing
+when no note was printed.
 
 ## 4. Verify with doctor
 

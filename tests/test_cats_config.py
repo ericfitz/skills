@@ -16,42 +16,6 @@ default_identity: admin
 """
 
 
-class TestFindConfig(unittest.TestCase):
-    def test_finds_config_by_walking_up(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            (root / ".local" / "cats").mkdir(parents=True)
-            target = root / ".local" / "cats" / "config.yaml"
-            target.write_text(MINIMAL)
-            deep = root / "a" / "b" / "c"
-            deep.mkdir(parents=True)
-            self.assertEqual(cfg.find_config(deep), target)
-
-    def test_returns_none_when_absent(self):
-        with tempfile.TemporaryDirectory() as d:
-            self.assertIsNone(cfg.find_config(Path(d)))
-
-    def test_dotdot_does_not_escape_to_a_non_ancestor(self):
-        # Config lives only under <root>/sub. A start path whose lexical ".."
-        # navigation lands back at <root> must NOT find it, because <root>/sub
-        # is not an ancestor of <root>.
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            (root / "sub" / ".local" / "cats").mkdir(parents=True)
-            (root / "sub" / ".local" / "cats" / "config.yaml").write_text(MINIMAL)
-            start = root / "sub" / "decoy" / ".." / ".."
-            self.assertIsNone(cfg.find_config(start))
-
-    def test_dotdot_normalizes_to_a_real_ancestor(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            (root / ".local" / "cats").mkdir(parents=True)
-            target = root / ".local" / "cats" / "config.yaml"
-            target.write_text(MINIMAL)
-            start = root / "a" / "b" / ".." / ".."
-            self.assertEqual(cfg.find_config(start), target)
-
-
 class TestLoadConfig(unittest.TestCase):
     def _write(self, body):
         d = tempfile.mkdtemp()
@@ -60,6 +24,16 @@ class TestLoadConfig(unittest.TestCase):
         p = root / ".local" / "cats" / "config.yaml"
         p.write_text(body)
         return p
+
+    def test_repo_root_argument_wins_over_the_config_location(self):
+        p = self._write(MINIMAL)
+        other = Path(tempfile.mkdtemp()).resolve()
+        c = cfg.load_config(p, repo_root=other)
+        self.assertEqual(c.repo_root, other)
+        self.assertEqual(c.spec, other / "openapi.json")
+        self.assertEqual(c.false_positives, other / "test/cats/false-positives.yaml")
+        self.assertEqual(c.config_path, p)
+        self.assertEqual(c.results_dir, p.parents[2].resolve() / ".local" / "cats" / "results")
 
     def test_defaults_applied(self):
         c = cfg.load_config(self._write(MINIMAL))

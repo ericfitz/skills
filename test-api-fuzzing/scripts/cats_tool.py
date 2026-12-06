@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import webbrowser
@@ -27,7 +28,6 @@ from catslib.config import (
     INITIAL_RULES_YAML,
     Config,
     ConfigError,
-    find_config,
     load_config,
     render_init_config,
 )
@@ -107,13 +107,39 @@ def _print_capped(label: str, items: list[str], cap: int = DELTA_CAP) -> None:
         print(f"  ... and {len(items) - cap} more")
 
 
+def _config_path(root: Path) -> Path:
+    return runfiles.local_dir(root, "cats") / "config.yaml"
+
+
+def _not_ignored(path: Path) -> bool:
+    """True when git says ``path`` is in a repository and not ignored; false when it is ignored or git cannot say."""
+    try:
+        done = subprocess.run(["git", "-C", str(path.parent), "check-ignore", "-q", str(path)], capture_output=True)
+    except OSError:
+        return False
+    return done.returncode == 1
+
+
+def _note_unignored(directory: Path) -> None:
+    if _not_ignored(directory):
+        print(
+            f"note: {directory} is not ignored by git, so results show as untracked files; "
+            "add `.local/` to .gitignore if that is not wanted (this tool never edits it)",
+            file=sys.stderr,
+        )
+
+
 def load() -> Config:
-    """Find and load the repo's config, or exit 2 with an actionable message."""
-    path = find_config(Path.cwd())
-    if path is None:
-        print("No .local/cats/config.yaml found. Run /test-api-fuzzing:init to create one.", file=sys.stderr)
+    """Load the config of the project root (the git top level, never the working directory), or exit 2."""
+    root = runfiles.cli_target(None)
+    path = _config_path(root)
+    if not path.is_file():
+        print(
+            f"No .local/cats/config.yaml for {root}. Run /test-api-fuzzing:init to create one.",
+            file=sys.stderr,
+        )
         sys.exit(2)
-    return load_config(path)
+    return load_config(path, repo_root=root)
 
 
 def resolve_db(config: Config, value: str | None) -> Path:
@@ -212,17 +238,20 @@ def _discover_spec(repo_root: Path, *, non_interactive: bool) -> str:
 
 
 def cmd_init(args: argparse.Namespace) -> None:
-    repo_root = Path.cwd()
-    config_path = repo_root / ".local" / "cats" / "config.yaml"
+    repo_root = runfiles.cli_target(None)
+    config_path = _config_path(repo_root)
 
     if config_path.exists() and not args.force:
         print(f"{config_path} already exists; pass --force to overwrite.")
         sys.exit(0)
 
+    if args.spec:
+        runfiles.project_file(repo_root, args.spec, label="--spec")
+    rules = args.rules
+    runfiles.project_file(repo_root, rules, label="--rules")
     spec = args.spec or _discover_spec(repo_root, non_interactive=args.non_interactive)
     server = args.server
     health_url = args.health_url or server
-    rules = args.rules
 
     config_text = render_init_config(
         spec=spec,
@@ -242,8 +271,9 @@ def cmd_init(args: argparse.Namespace) -> None:
         rules_path.write_text(INITIAL_RULES_YAML)
         print(f"Wrote {rules_path}")
 
-    results_path = repo_root / ".local" / "cats" / "results"
+    results_path = config_path.parent / "results"
     results_path.mkdir(parents=True, exist_ok=True)
+    _note_unignored(results_path)
 
     print()
     print(
@@ -347,6 +377,8 @@ def cmd_run(args: argparse.Namespace) -> None:
             f"\nPruned {len(result.pruned)} old run database(s), reclaimed "
             f"{_human_bytes(result.pruned_bytes)} (keep_runs: {config.keep_runs})"
         )
+
+    _note_unignored(config.results_dir)
 
     reasons = result.contamination_reasons
     if reasons:

@@ -239,7 +239,7 @@ CODE: dict[str, int] = {
     "session/scripts/handoff-hint.sh": 1,
     "session/scripts/idle-handoff.sh": 1,
     "session/scripts/repo-state.sh": 2,
-    "test-api-fuzzing/scripts/cats_tool.py": 4,
+    "test-api-fuzzing/scripts/cats_tool.py": 2,
 }
 
 PROSE: dict[str, dict[str, int]] = {

@@ -11,9 +11,6 @@ from typing import Any
 
 import yaml
 
-from . import results
-
-CONFIG_RELPATH = Path(".local") / "cats" / "config.yaml"
 SUPPORTED_VERSIONS = {1}
 
 TOP_LEVEL_KEYS = {
@@ -120,18 +117,6 @@ class Config:
         return self.identities[key]
 
 
-def find_config(start: Path) -> Path | None:
-    """Walk up from *start* looking for .local/cats/config.yaml."""
-    # os.path.abspath normalizes ".." lexically without touching symlinks, so a
-    # symlinked checkout still resolves against its logical (not physical) ancestors.
-    current = Path(os.path.abspath(start))
-    for directory in [current, *current.parents]:
-        candidate = directory / CONFIG_RELPATH
-        if candidate.is_file():
-            return candidate
-    return None
-
-
 def _reject_unknown(section: Any, allowed: set[str], where: str, path: Path) -> None:
     if not isinstance(section, dict):
         raise ConfigError(f"{path}: '{where}' must be a mapping")
@@ -196,7 +181,8 @@ def _validate_auth_template(template: str, path: Path) -> None:
             )
 
 
-def load_config(path: Path) -> Config:
+def load_config(path: Path, repo_root: Path | None = None) -> Config:
+    """Load *path*; *repo_root* defaults to the directory holding its `.local/`."""
     try:
         raw = yaml.safe_load(path.read_text()) or {}
     except OSError as exc:
@@ -211,16 +197,19 @@ def load_config(path: Path) -> Config:
     version = raw.get("version", 1)
     if version not in SUPPORTED_VERSIONS:
         raise ConfigError(f"{path}: unsupported version {version!r}; supported: {sorted(SUPPORTED_VERSIONS)}")
-    # repo_root is the directory containing .local/ (resolved: callers compare paths)
-    repo_root = path.parents[2].resolve()
-    fixed = repo_root / ".local" / "cats" / "results"
+    # The results directory sits beside the config, in the `.local/` that holds it
+    # (the main checkout's, for a linked worktree); repo_root is the tree the spec,
+    # rules and hooks resolve against (resolved: callers compare paths).
+    local_root = path.parents[2].resolve()
+    repo_root = local_root if repo_root is None else repo_root.resolve()
+    fixed = local_root / ".local" / "cats" / "results"
     if "results_dir" in raw:
         value = raw["results_dir"]
         message = (
             f"{path}: 'results_dir' is no longer a setting: results are always written to {fixed}. Delete that line."
         )
         if isinstance(value, str) and value.strip():
-            old = Path(os.path.normpath(repo_root / value.strip()))
+            old = Path(os.path.normpath(local_root / value.strip()))
             # Offer the move only for a directory distinct from the fixed one and
             # neither containing it (".", "..") nor inside it: a blind mv there
             # would move the repository, its parent, or a directory onto itself.
@@ -361,7 +350,7 @@ def load_config(path: Path) -> Config:
         spec=repo_root / spec_raw,
         server=server_raw.rstrip("/"),
         health_url=health_url_raw.rstrip("/"),
-        results_dir=results.results_dir(repo_root),
+        results_dir=fixed,
         false_positives=repo_root / false_positives_raw,
         retain_raw_report=_require_bool(raw.get("retain_raw_report"), "retain_raw_report", path, False),
         allow_suppressing_5xx=_require_bool(raw.get("allow_suppressing_5xx"), "allow_suppressing_5xx", path, False),
