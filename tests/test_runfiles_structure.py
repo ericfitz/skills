@@ -6,6 +6,7 @@ the same commit; a task that adds an argument classifies it. Both directions fai
 
 from __future__ import annotations
 
+import subprocess
 import textwrap
 
 import pytest
@@ -17,6 +18,7 @@ from runfiles_structure import (
     PLUGINS,
     PROSE,
     ROOT,
+    _tracked,
     found_arguments,
     found_code,
     found_prose,
@@ -120,3 +122,19 @@ def test_the_resolver_is_exempt_by_name_only(tmp_path):
     (tmp_path / "myrunfiles.py").write_text(body, encoding="utf-8")
     assert found_code(tmp_path / "runfiles.py") == 0
     assert found_code(tmp_path / "myrunfiles.py") == 2
+
+
+def test_the_file_scan_sees_untracked_files_and_survives_a_plain_rm(tmp_path):
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    (tmp_path / "kept.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "gone.py").write_text("x = 2\n", encoding="utf-8")
+    (tmp_path / ".gitignore").write_text("ignored.py\n", encoding="utf-8")
+    git("add", "kept.py", "gone.py", ".gitignore")
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "seed")
+    (tmp_path / "gone.py").unlink()  # rm, not git rm
+    (tmp_path / "fresh.py").write_text("x = 3\n", encoding="utf-8")  # untracked
+    (tmp_path / "ignored.py").write_text("x = 4\n", encoding="utf-8")
+    assert _tracked("*.py", root=tmp_path) == ["fresh.py", "kept.py"]

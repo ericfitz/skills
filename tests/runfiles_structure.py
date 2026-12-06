@@ -4,6 +4,11 @@
 temp-directory, cwd and "beside the" uses that the run-files scheme retires. The entries of class ``generated`` and
 ``target-cwd``, and every entry of ``CODE`` and ``PROSE``, are the pending violations: a task that removes one removes
 its entry in the same commit, and the tests fail on a stale entry as well as on a new one.
+
+Class ``generated`` is wider than its name: it also holds the external-input arguments the ADR removes (``--config``,
+``--openapi``, ``--schema``, ``--profile``, ``--arazzo``, ``--report``, ``--summaries``, which become local config or
+plugin records) and the script intermediates (``--ranked``, ``--work-dir``, the worklist), which become fixed names
+under ``work/<skill>/``. Do not reclassify them: each is a path argument that leaves the command line.
 """
 
 from __future__ import annotations
@@ -66,11 +71,16 @@ def found_prose(path: Path) -> dict[str, int]:
     return {token: n for token, n in counts.items() if n}
 
 
-def _tracked(*pathspecs: str) -> list[str]:
+def _tracked(*pathspecs: str, root: Path = ROOT) -> list[str]:
+    """Tracked and untracked-but-not-ignored files, minus any deleted from the working tree."""
     out = subprocess.run(
-        ["git", "ls-files", "-z", "--", *pathspecs], cwd=ROOT, capture_output=True, text=True, check=True
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *pathspecs],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
-    return sorted(p for p in out.split("\0") if p)
+    return sorted({p for p in out.split("\0") if p and (root / p).exists()})
 
 
 def plugin_scripts() -> list[str]:
