@@ -320,7 +320,7 @@ One resolver, `scripts/runfiles.py` (standard library only), decides where every
 
 | Home | Where | Lifetime |
 |---|---|---|
-| `run` | `<tempfile.gettempdir()>/estack-<uid>/runs/<run_id>/` | Retention: the five newest runs per target, nothing changed within 24 hours is deleted |
+| `run` | `<tempfile.gettempdir()>/estack-<uid>/runs/<run_id>/` | Retention: the five newest runs per target, nothing changed within 24 hours is deleted; a run directory without a parseable manifest is pruned too (a parseable manifest of another layout never is) |
 | `project:<area>` | `<project>/.local/<area>/` (the git top level; in a linked worktree, the main checkout's `.local/` when the worktree has none) | Never pruned |
 | `published:<path>` | A fixed path in the target, such as `docs/journeys.md`, copied from a sealed run file by `publish` | Owned by the project |
 
@@ -334,7 +334,7 @@ One resolver, `scripts/runfiles.py` (standard library only), decides where every
 | `<stem>.<run_id>.draft.<ext>` | A draft: a producer is still writing it |
 | `work/<skill>/` | One skill's private scratch |
 
-**The table.** A path can be obtained only for a row of `TABLE`: each row names the file, its home, its kind (`contract`, `index`, `tool` or `rendering`), the owning skill, the schema (for a contract), the files it derives from, and what seals it (`cli`, `script` or a validator's file name). A consumer in run R reads input X only from the path derived for (R, X) and rejects it unless the content's `run_id` is R. The freeze rule refuses rewriting a file once a direct derivation of it exists.
+**The table.** A path can be obtained only for a row of `TABLE`: each row names the file, its home, its kind (`contract`, `index`, `tool` or `rendering`), the owning skill, the schema (for a contract), the files it derives from, and what seals it (`cli`, `script` or a validator's file name). The `pairing` column is `run` for most rows and `provenance` for `chaos-plan.json`, `chaos-plan.html` and `cats-results.db`, whose home is a project directory (`project:chaos`, `project:cats/results`) that outlives any run. A `home` may name two places, as `run,published:docs/journeys.md` does: the sealed run file and the copy `publish` writes into the target. A consumer in run R reads input X only from the path derived for (R, X) and rejects a JSON contract or index unless the content's `run_id` is R (a `tool` row, whose format is another tool's, is exempt). The resolver as it stands applies that check to every non-`tool` row, `provenance` rows included; the `provenance` rule (a project file is paired by what it records about its inputs, not by run) is declared in the table and not yet enforced by code. The freeze rule refuses rewriting a file once a direct derivation of it exists.
 
 **How a skill gets a run.** `runfiles.py open --skill <plugin>:<skill> [target] [--ref REF]` creates a run and prints it; a skill handed `--run <id>` calls `join --run <id>` (which also accepts `--run latest`, `--need KEY` and `--lacks KEY`). Then `path`, `draft`, `seal`, `publish` and `scratch` take `--run <id>`. A script that imports the module passes `script=__file__` so the plugin record names the right plugin.
 

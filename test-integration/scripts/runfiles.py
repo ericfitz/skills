@@ -878,7 +878,7 @@ def prune(root: Path, target: Path, *, now: float | None = None) -> list[str]:
 
     Runs of ``target`` beyond the five newest go, as does a run directory without a parseable manifest; a manifest of
     another layout is never touched, and nothing changed within 24 hours is deleted. A snapshot goes when no remaining
-    run's manifest names its commit.
+    run's manifest names its commit and nothing in it changed within 24 hours.
     """
     now = datetime.now(UTC).timestamp() if now is None else now
     runs = Path(root) / "runs"

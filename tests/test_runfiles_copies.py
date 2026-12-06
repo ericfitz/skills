@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
 import json
 import os
 import re
@@ -15,7 +16,17 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 GENERATOR = ROOT / "scripts" / "gen_runfiles.py"
 CANONICAL = ROOT / "scripts" / "runfiles.py"
-PLUGINS = ("discover", "test-integration", "report", "test-api-workflows")
+
+
+def _plugins() -> tuple[str, ...]:
+    spec = importlib.util.spec_from_file_location("gen_runfiles_for_test", GENERATOR)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.PLUGINS
+
+
+PLUGINS = _plugins()
 
 
 def generate(*args: str) -> subprocess.CompletedProcess:
