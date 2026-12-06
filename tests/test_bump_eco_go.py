@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -584,3 +586,99 @@ class TestGoRenames(unittest.TestCase):
             res = go.handle("apply", ["github.com/ThalesGroup/crypto11@v1.6.8"])
         self.assertEqual(res["renamed"][0]["declared"], "github.com/eclipse-keypont/crypto11")
         self.assertEqual(res["applied"], [])
+
+
+class TestGoAuditFailure(unittest.TestCase):
+    STDERR = 'govulncheck: fetching vulnerabilities: Get "https://vuln.go.dev/index/modules.json.gz": dial tcp: i/o timeout\n'
+
+    def _audit(self, returncode, fixture=None, stdout="", stderr=""):
+        if fixture:
+            stdout = (FIX / fixture).read_text()
+        done = subprocess.CompletedProcess(["govulncheck"], returncode, stdout, stderr)
+        with (
+            mock.patch.object(go.shutil, "which", return_value="/usr/bin/govulncheck"),
+            mock.patch.object(go, "_run", return_value=done),
+        ):
+            return go.handle("audit", [])
+
+    def test_a_nonzero_exit_with_no_findings_raises(self):
+        with self.assertRaises(RuntimeError) as cm:
+            self._audit(1, "govulncheck_db_unreachable.json", stderr=self.STDERR)
+        self.assertIn("govulncheck exited 1 with no findings", str(cm.exception))
+        self.assertIn("i/o timeout", str(cm.exception))
+
+    def test_the_error_masks_a_url_credential(self):
+        stderr = 'Get "https://user:hunter2@mirror.example/index": 401'
+        with self.assertRaises(RuntimeError) as cm:
+            self._audit(1, "govulncheck_db_unreachable.json", stderr=stderr)
+        self.assertIn("https://***@mirror.example", str(cm.exception))
+        self.assertNotIn("hunter2", str(cm.exception))
+
+    def test_the_tail_is_the_last_300_characters_and_falls_back_to_stdout(self):
+        r = subprocess.CompletedProcess([], 1, "OUT" + "o" * 400, "ERR" + "e" * 400)
+        self.assertEqual(go._error_tail(r), "e" * 300)
+        r = subprocess.CompletedProcess([], 1, "  out text  ", "  \n")
+        self.assertEqual(go._error_tail(r), "out text")
+
+    def test_a_nonzero_exit_with_findings_returns_them(self):
+        self.assertEqual(len(self._audit(3, "govulncheck_findings_gin.json")), 4)
+
+    def test_exit_zero_with_no_findings_is_clean(self):
+        self.assertEqual(self._audit(0, "govulncheck_osv_only_no_findings.json"), [])
+
+    def test_a_malformed_finding_is_an_audit_failure(self):
+        for text in ('{"finding": []}', '{"finding": {"osv": "GO-1", "trace": [{}]}}'):
+            with self.subTest(text=text), self.assertRaises(RuntimeError) as cm:
+                self._audit(3, stdout=text, stderr="boom")
+            self.assertIn("govulncheck output is unusable", str(cm.exception))
+            self.assertIn("exited 3", str(cm.exception))
+
+    def test_a_truncated_stream_is_an_error_not_a_short_list(self):
+        text = (FIX / "govulncheck_findings_gin.json").read_text()
+        with self.assertRaisesRegex(ValueError, "undecodable"):
+            go.parse_vuln(text[:-40])
+        with self.assertRaises(RuntimeError):
+            self._audit(3, stdout=text[:-40])
+
+    def test_a_non_string_field_is_an_error(self):
+        bad = (
+            {"osv": "GO-1", "fixed_version": 5, "trace": [{"module": "m", "version": "v1"}]},
+            {"osv": "GO-1", "trace": [{"module": 7, "version": "v1"}]},
+            {"osv": "GO-1", "trace": [{"module": "m", "version": 1}]},
+            {"osv": "GO-1", "trace": [{"module": "m", "version": None}]},
+        )
+        for finding in bad:
+            with self.subTest(finding=finding), self.assertRaisesRegex(ValueError, "not a string"):
+                go.parse_vuln(json.dumps({"finding": finding}))
+
+    def test_the_cli_reports_the_failure(self):
+        import bump
+
+        self.assertEqual(Path(bump.__file__).resolve(), BASE / "dependencies" / "scripts" / "bump.py")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(RuntimeError):
+            self._audit(1, "govulncheck_db_unreachable.json", stderr=self.STDERR)
+        done = subprocess.CompletedProcess(
+            ["govulncheck"], 1, (FIX / "govulncheck_db_unreachable.json").read_text(), self.STDERR
+        )
+        with (
+            contextlib.redirect_stderr(err),
+            mock.patch.object(go.shutil, "which", return_value="/usr/bin/govulncheck"),
+            mock.patch.object(go, "_run", return_value=done),
+        ):
+            self.assertEqual(bump.main(["ecosystem", "go", "audit"]), 1)
+        got = json.loads(err.getvalue().strip().splitlines()[-1])
+        self.assertTrue(got["error"].startswith("RuntimeError: govulncheck exited 1"))
+
+    def test_the_cli_reports_a_malformed_finding_without_a_traceback(self):
+        import bump
+
+        done = subprocess.CompletedProcess(["govulncheck"], 3, '{"finding": []}', "")
+        err = io.StringIO()
+        with (
+            contextlib.redirect_stderr(err),
+            mock.patch.object(go.shutil, "which", return_value="/usr/bin/govulncheck"),
+            mock.patch.object(go, "_run", return_value=done),
+        ):
+            self.assertEqual(bump.main(["ecosystem", "go", "audit"]), 1)
+        self.assertTrue(json.loads(err.getvalue())["error"].startswith("RuntimeError: govulncheck output is unusable"))

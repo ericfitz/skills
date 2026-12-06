@@ -120,8 +120,8 @@ _LEVELS = {"module": 1, "package": 2, "symbol": 3}
 
 
 def _json_stream(json_text: str):
-    """Yield each object of a stream of concatenated JSON values; stop at the first
-    undecodable one."""
+    """Yield each object of a stream of concatenated JSON values. Content that cannot be
+    decoded raises ValueError: a truncated stream must not silently drop its tail."""
     dec = json.JSONDecoder()
     idx, n = 0, len(json_text)
     while idx < n:
@@ -131,8 +131,8 @@ def _json_stream(json_text: str):
             return
         try:
             obj, idx = dec.raw_decode(json_text, idx)
-        except ValueError:
-            return
+        except ValueError as e:
+            raise ValueError(f"govulncheck output has undecodable content at offset {idx}: {e}") from e
         yield obj
 
 
@@ -144,7 +144,8 @@ def parse_vuln(json_text: str) -> list:
     `finding` message is the verdict: the OSV id, the module and version it was found
     in (the first trace frame) and the version that fixes it (absent when none does).
     Emit one Advisory per (module, OSV id) that has a finding; the `osv` record only
-    supplies its summary and severity. A finding that names no module raises."""
+    supplies its summary and severity. A malformed finding, or a stream with undecodable
+    content, raises ValueError."""
     osvs, found, module_level = {}, {}, {}
     for obj in _json_stream(json_text):
         if not isinstance(obj, dict):
@@ -162,6 +163,13 @@ def parse_vuln(json_text: str) -> list:
         trace = finding.get("trace")
         frame = trace[0] if isinstance(trace, list) and trace and isinstance(trace[0], dict) else {}
         module = frame.get("module", "")
+        for name, value in (
+            ("module", module),
+            ("version", frame.get("version", "")),
+            ("fixed_version", finding.get("fixed_version") or ""),
+        ):
+            if not isinstance(value, str):
+                raise ValueError(f"govulncheck finding {name} is not a string: {osv_id or '(no id)'}")
         if not osv_id or not module:
             raise ValueError(f"govulncheck finding without a module: {osv_id or '(no id)'}")
         level = "symbol" if frame.get("function") else "package" if frame.get("package") else "module"
@@ -293,6 +301,13 @@ def parse_renamed(output: str) -> list:
     return [{"required": m.group(2), "declared": m.group(1)} for m in _RENAMED.finditer(output)]
 
 
+def _error_tail(result) -> str:
+    """The last 300 characters of stderr (stdout when stderr is empty), with the
+    credential of any URL masked: a database mirror URL may carry one."""
+    text = result.stderr.strip() or result.stdout.strip()
+    return re.sub(r"://[^/@\s]+@", "://***@", text)[-300:]
+
+
 def _run(args):
     """Safe: args is a list, no shell — metacharacters in package specs cannot inject."""
     return subprocess.run(args, capture_output=True, text=True)
@@ -420,7 +435,15 @@ def handle(verb, argv):
         if shutil.which("govulncheck") is None:
             return []
         out = _run(["govulncheck", "-json", "./..."])
-        return parse_vuln(out.stdout)
+        try:
+            advs = parse_vuln(out.stdout)
+        except ValueError as e:
+            raise RuntimeError(
+                f"govulncheck output is unusable ({e}); exited {out.returncode}: {_error_tail(out)}"
+            ) from e
+        if out.returncode != 0 and not advs:
+            raise RuntimeError(f"govulncheck exited {out.returncode} with no findings: {_error_tail(out)}")
+        return advs
     if verb == "apply":
         steps = [["go", "get", spec] for spec in argv]  # spec e.g. "github.com/foo/bar@v1.2.3"
         steps.append(["go", "mod", "tidy"])
