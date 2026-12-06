@@ -733,7 +733,7 @@ def test_step_two_takes_the_synthesis_path_that_synthesize_reports():
     step2 = text().split("2. **Work dir and inputs.**", 1)[1].split("3. **Exposure.**", 1)[0]
     for phrase in (
         "when none was given, invoke `discover:synthesize` by name",
-        "it saves its contract as `synthesis.json` in the run and replies with the run id, that path and a summary",
+        "it seals its contract as `synthesis.json` in the run and replies with the run id, that path and a summary",
         "take the path it reports as the synthesis file and never rewrite the contract from the reply",
         "with `--run <run_id>`, the target and `--synthesis <synthesis.json>` and take the `resilience.json` path it reports",
     ):
@@ -761,7 +761,9 @@ def test_step_two_says_the_pair_is_checked_by_digest():
     )
     assert "stop without generating a plan and say why" in flat
     # Order: lookup clauses come before the digest sentence.
-    assert flat.index("beside the resilience file") < flat.index("The pair is checked by digest")
+    assert flat.index("is looked for in the run as its sealed `synthesis.json`") < flat.index(
+        "The pair is checked by digest"
+    )
     # With --resilience and no synthesis file, synthesize is not the fallback.
     assert "When the synthesis file is still missing, invoke `discover:synthesize`" not in flat
     assert "`chaos-plan` refuses a pair whose synthesis file is not that file" in squash(

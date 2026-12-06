@@ -10,12 +10,6 @@ category the least confident value wins, in the order low, partial, not stated
 is never hidden by a stronger one.
 """
 
-import json
-
-
-class MixedProvenanceError(ValueError):
-    """Envelopes were discovered from different repos or refs."""
-
 
 class InvalidProvenanceError(ValueError):
     """An envelope's scan is present but is not a recognized scan provenance."""
@@ -49,9 +43,6 @@ def merge_envelopes(envelopes):
     findings, and collapsing them would let a report state as fact that a
     system has no dependencies of a kind when the scan simply broke.
     """
-    provenance = {(e.get("target"), json.dumps(e.get("ref"), sort_keys=True)) for e in envelopes}
-    if len(provenance) > 1:
-        raise MixedProvenanceError(f"envelopes disagree on target/ref: {sorted(provenance)}")
     categories = {}
     weakest = {}
     for envelope in envelopes:

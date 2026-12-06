@@ -375,18 +375,22 @@ class TestSharedIdList(unittest.TestCase):
         self.assertLess(scan, topology)
         self.assertLess(topology, idmap)
 
-    def test_report_documents_out(self):
+    def test_dependency_report_names_no_output_flag(self):
         text = collapse_ws(body(skill_path("dependency-report")))
-        self.assertIn("--out", text)
-        self.assertIn("does not end in `.md`", text)
-        self.assertIn("parent directory does not exist", text)
+        self.assertNotIn("--out", text)
+        self.assertIn("runfiles.py publish [path] --run <run_id> dependencies.md", text)
+        self.assertIn("runfiles.py scratch [path] --run <run_id> --skill discover:dependency-report", text)
+        self.assertNotIn("/tmp/", text)
+        self.assertNotIn("--out", body(skill_path("dependency-model")))
 
-    def test_report_frontmatter_and_catalog_mention_out(self):
+    def test_report_frontmatter_and_catalog_name_publishing_not_an_output_flag(self):
         head = body(skill_path("dependency-report")).split("---")[1]
-        self.assertIn("--out", head)
+        self.assertNotIn("--out", head)
+        self.assertIn("publishes it to docs/dependencies.md", head)
         arch = (REPO / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
         row = next(ln for ln in arch.splitlines() if ln.startswith("| `dependency-report` | Renders"))
-        self.assertIn("--out", row)
+        self.assertNotIn("--out", row)
+        self.assertIn("published to `docs/dependencies.md`", row)
 
     def test_architecture_states_who_fills_required_for(self):
         arch = collapse_ws((REPO / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8"))
@@ -414,7 +418,6 @@ class TestScanConfidenceIsCarriedAndStated(unittest.TestCase):
         arch = (REPO / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
         row = next(ln for ln in arch.splitlines() if ln.startswith("| `dependency-report` | Renders"))
         self.assertIn("scan confidence", row)
-        self.assertIn("--out", row)
         readme = (REPO / "README.md").read_text(encoding="utf-8")
         bullet = next(ln for ln in readme.splitlines() if ln.startswith("- **dependency-report**"))
         self.assertIn("scan confidence", bullet)
@@ -451,8 +454,9 @@ class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
     def test_dependency_report_takes_a_handed_synthesis_path(self):
         text = collapse_ws(body(skill_path("dependency-report")))
         for needle in (
-            "if `<run_dir>/synthesis.json` does not exist and you were not handed a `synthesis` contract",
-            "Take the `synthesis` contract you were handed or the `synthesis.json` of the run",
+            "if the run has no sealed `synthesis.json`",
+            "and you were not handed a `synthesis` contract",
+            "Take the `synthesis` contract you were handed or the sealed `synthesis.json` of the run",
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, text)
@@ -461,10 +465,10 @@ class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
         text = collapse_ws(body(skill_path("synthesize")))
         self.assertLess(text.index("## Output location"), text.index("## Procedure"))
         for needle in (
-            "Save the contract as `<run_dir>/synthesis.json`",
-            "reply with the run id, that path and the summary, never the contract text",
+            "Draft the contract with `runfiles.py draft [path] --run <run_id> synthesis.json`",
+            "Reply with the run id, the sealed path that prints and the summary, never the contract text",
             "Never write into the target repo",
-            "validate the saved file (`validate.py synthesis <run_dir>/synthesis.json`",
+            "seal it (`validate.py synthesis --run <run_id>`",
             "Then reply with the path and a short prose summary",
         ):
             with self.subTest(needle=needle):
@@ -474,7 +478,7 @@ class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
     def test_synthesize_never_writes_another_skills_contract(self):
         text = collapse_ws(body(skill_path("synthesize")))
         for needle in (
-            "(exit 0 = valid) before replying.",
+            "(exit 0 = valid and sealed) before replying.",
             "it seals `topology.json` in the run and invokes `discover:stack` with the same `--run <run_id>`,"
             " which seals `stack.json`",
             "each with `--run <run_id>` and the target",
@@ -512,7 +516,7 @@ class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
         text = body(skill_path("synthesize"))
         assert_phrase_in(
             self,
-            "Write it to `<run_dir>/synthesis.json` with the file-writing tool, as exact JSON, and validate the saved file",
+            "Write it to the draft path `runfiles.py draft` printed, with the file-writing tool, as exact JSON, and seal it",
             text,
         )
 
@@ -530,10 +534,10 @@ class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
         expected = {
             "resilience": ["take the `synthesis.json` path it reports"],
             "dependency-report": [
-                "read the `synthesis.json` it saves",
-                "read the saved `synthesis.json` whose path it reports",
+                "read the `synthesis.json` it seals",
+                "read the `synthesis.json` whose path it reports",
             ],
-            "dependency-model": ["It finds `synthesis.json` in the run"],
+            "dependency-model": ["It finds the sealed `synthesis.json` in the run"],
         }
         for name, needles in expected.items():
             text = collapse_ws(body(skill_path(name)))
@@ -547,7 +551,7 @@ class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
     def test_architecture_names_the_saved_synthesis_file(self):
         arch = (REPO / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
         row = next(line for line in arch.splitlines() if line.startswith("| `synthesize` |"))
-        self.assertIn("`synthesis` contract at `<run_dir>/synthesis.json`", row)
+        self.assertIn("`synthesis` contract, sealed in the run as `synthesis.json`", row)
 
 
 class TestDiscoverySkillsSaveTheirOwnEnvelope(unittest.TestCase):
@@ -609,7 +613,7 @@ class TestFinalReviewWording(unittest.TestCase):
     def test_dependency_report_does_not_say_synthesize_saved_the_envelopes(self):
         text = collapse_ws(body(skill_path("dependency-report")))
         assert_phrase_not_in(self, "`synthesize` saved its envelopes in", text)
-        assert_phrase_in(self, "the six discovery envelopes and the `synthesis` contract are saved in", text)
+        assert_phrase_in(self, "`runfiles.py path [path] --run <run_id> synthesis.json`", text)
 
     def test_exposure_docstring_says_a_refused_run_writes_nothing_separately(self):
         text = " ".join((REPO / "discover" / "scripts" / "exposure.py").read_text(encoding="utf-8").split())

@@ -63,13 +63,13 @@ scripts, drafts, intermediates) to its own directory, the one `runfiles.py scrat
 --run <run_id> --skill <plugin:skill>` prints, and nothing else. `<run_dir>` itself holds
 the contracts and shared inputs, among them: `depscan.<run_id>.json`, `topology.json` and
 `ids.json` (steps 2 and 3), `stack.json` (on the `synthesize` path), the six envelopes
-`<category>.json` (each saved by its own skill), `synthesis.json` (saved by `synthesize`),
+`<category>.json` (each saved by its own skill), `synthesis.json` (sealed by `synthesize`),
 `exposure.json` and `resilience.json` (saved by `discover:exposure` and
 `discover:resilience` when they run), `syft.json` (written by `package`, read-only for
 everyone else), `journeys.json` (saved by `discover:journeys`), the files
 `discover:exposure` writes (`exposure.resolution.json`, `graph.calls.json`,
 `graphify-out/`, `exposure.review.json`, `exposure.html`, `synthesis.exposure.json`),
-`dependencies.md` (`dependency-report` on a `--ref` run), `resilience.html`
+`dependencies.md` (sealed by `dependency-report`, which publishes it to `docs/dependencies.md` unless the run is a `--ref` run), `resilience.html`
 (`discover:resilience`, on a `--ref` run or when the target has no `docs/`) and, when
 `test-integration:chaos-plan` uses the run dir as its work dir, `chaos-plan.json`,
 `chaos-plan.html` and `profile.json`.
@@ -139,9 +139,11 @@ is read-only) and scans that instead: only the files committed on that branch,
 whatever is checked out. It writes nothing to the repo. Every skill then reads evidence from the scan's `scan_root` (the
 snapshot) rather than the repo path; evidence paths stay repo-relative, so
 `file:line` citations hold against that branch. The scan's `ref` (`name` and
-resolved `commit`) is copied into every envelope, and `depgraph.py` refuses to
-merge envelopes whose `target` or `ref` disagree: a merge across two branches
-would describe a system that exists on neither.
+resolved `commit`) is copied into every envelope, and `depgraph.py` merges only the
+sealed envelopes of one run, each carrying that run's id (it exits 2 naming both ids
+for a file copied in from another run), so a merge across two branches, which are two
+runs, cannot happen: it would describe a system that exists on neither. The merged
+document's `target` and `ref` are the run manifest's.
 
 ## The six skills
 

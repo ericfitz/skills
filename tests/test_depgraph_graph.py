@@ -8,6 +8,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from depgraph_fixtures import build_run, run_depgraph
 from depgraphlib.graph import (
     build_graph,
     component_nodes,
@@ -345,49 +346,20 @@ class TestInvalidDependency(unittest.TestCase):
         """A4: depgraph.py's own docstring documents only exit 0 and exit 2.
         A dependency missing a required field must fail the same clean way
         an unreadable envelope does, not crash with an uncaught KeyError."""
-        import io
-        import json
-        import tempfile
-        from contextlib import redirect_stderr
-
-        import depgraph
-
         bad = {"id": "service:pg", "name": "postgres", "evidence": [], "related_ids": [], "details": {}}
         envelope = {
             "contract_version": "1.0.0",
             "target": "/r",
             "categories": {"service": {"status": "discovered", "dependencies": [bad], "assumptions": []}},
         }
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump(envelope, f)
-            path = f.name
-        self.addCleanup(lambda: Path(path).unlink(missing_ok=True))
-
-        buf = io.StringIO()
-        with redirect_stderr(buf):
-            code = depgraph.main([path, "--indent", "0"])
+        code, err = self._run_cli_with_envelope(envelope)
         self.assertEqual(code, 2)
-        last_error(buf.getvalue(), only=True)
+        last_error(err, only=True)
 
     def _run_cli_with_envelope(self, envelope):
-        """Write envelope to a temp file, run depgraph.main over it, and
-        return (exit_code, stderr_text)."""
-        import io
-        import json
-        import tempfile
-        from contextlib import redirect_stderr
-
-        import depgraph
-
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump(envelope, f)
-            path = f.name
-        self.addCleanup(lambda: Path(path).unlink(missing_ok=True))
-
-        buf = io.StringIO()
-        with redirect_stderr(buf):
-            code = depgraph.main([path, "--indent", "0"])
-        return code, buf.getvalue()
+        """Run depgraph over a run holding the envelope; return (exit_code, stderr_text)."""
+        code, _, err = run_depgraph(build_run([envelope]))
+        return code, err
 
     def test_a_bare_string_dependency_is_exit_2_not_a_traceback(self):
         """I6: this shape crashes in merge.py before build_graph's own
@@ -613,14 +585,8 @@ class TestCliOutputShape(unittest.TestCase):
         a working-document rendering the report skill consumes, which the
         contract itself does not carry (D4 keeps presentation out of the
         artifact #50 and #51 consume). unresolved is the other extra: links
-        synthesize must reconcile before it builds the contract."""
-        import io
-        import json
-        import tempfile
-        from contextlib import redirect_stdout
-
-        import depgraph
-
+        synthesize must reconcile before it builds the contract. target (and
+        ref, for a --ref run) come from the run manifest."""
         envelope = {
             "contract_version": "1.0.0",
             "target": "/r",
@@ -628,29 +594,14 @@ class TestCliOutputShape(unittest.TestCase):
                 "service": {"status": "discovered", "dependencies": [dep("service:pg", "postgres")], "assumptions": []}
             },
         }
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump(envelope, f)
-            path = f.name
-        self.addCleanup(lambda: Path(path).unlink(missing_ok=True))
-
-        buf = io.StringIO()
-        with redirect_stdout(buf):
-            depgraph.main([path, "--indent", "0"])
-        out = json.loads(buf.getvalue())
-
-        self.assertEqual(set(out), {"inventory", "components", "graph", "mermaid", "unresolved"})
+        code, out, err = run_depgraph(build_run([envelope]), "--indent", "0")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(set(out), {"target", "inventory", "components", "graph", "mermaid", "unresolved"})
         self.assertEqual(set(out["graph"]), {"nodes", "edges", "cycles"})
         self.assertEqual(out["inventory"]["categories"]["service"]["dependencies"], [dep("service:pg", "postgres")])
         self.assertEqual(out["components"], [])
 
     def test_topology_components_become_contract_shaped_components_and_nodes(self):
-        import io
-        import json
-        import tempfile
-        from contextlib import redirect_stdout
-
-        import depgraph
-
         envelope = {
             "contract_version": "1.0.0",
             "target": "/r",
@@ -663,18 +614,8 @@ class TestCliOutputShape(unittest.TestCase):
             },
         }
         topology = {"components": [{"name": "api", "role": "HTTP API", "evidence": ["cmd/api/main.go:1"]}]}
-        paths = []
-        for doc in (envelope, topology):
-            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-                json.dump(doc, f)
-                paths.append(f.name)
-        for path in paths:
-            self.addCleanup(lambda p=path: Path(p).unlink(missing_ok=True))
-
-        buf = io.StringIO()
-        with redirect_stdout(buf):
-            self.assertEqual(depgraph.main([paths[0], "--topology", paths[1], "--indent", "0"]), 0)
-        out = json.loads(buf.getvalue())
+        code, out, err = run_depgraph(build_run([envelope], topology), "--indent", "0")
+        self.assertEqual(code, 0, err)
         self.assertEqual(
             out["components"],
             [{"id": "component:api", "name": "api", "role": "HTTP API", "evidence": ["cmd/api/main.go:1"]}],

@@ -85,8 +85,9 @@ one `journeys.json`; a second run needs a new run.
 
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py journeys --run <run_id>
 
-   It reads the run's sealed `personas.json` unless the journeys document embeds its own
-   `personas`. Exit 0 means valid and sealed; use `python3` in place of `uv run --script`
+   It reads the run's sealed `personas.json`. A journeys document may embed `personas`,
+   but a run has one source of truth: embedded personas that differ from the sealed
+   `personas.json` are refused (exit 2, naming the difference). Exit 0 means valid and sealed; use `python3` in place of `uv run --script`
    when `uv` is unavailable. Fix the draft and re-run until it exits 0.
 9. **Summary.** Reply with a short prose summary: kept and trimmed counts, the clusters,
    and the candidates you were least certain about.

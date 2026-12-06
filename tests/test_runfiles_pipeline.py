@@ -161,3 +161,84 @@ def test_a_companion_of_another_run_is_rejected_in_the_chain(tmp_path):
     assert done.returncode == 2, done.stderr
     message = json.loads(done.stderr)["error"]
     assert mine["run_id"] in message and theirs["run_id"] in message
+
+
+def _inventory(repo, cwd, run_id):
+    """Everything synthesize reads: the scan, stack, topology, syft, ids and the six envelopes."""
+    assert script("discover", "depscan.py", "--run", run_id, cwd=cwd).returncode == 0
+    for key, name in (("stack.json", "stack"), ("topology.json", "topology")):
+        draft_as(repo, cwd, run_id, key, example(name))
+        seal(repo, cwd, run_id, key)
+    draft_as(repo, cwd, run_id, "syft.json", SYFT)
+    seal(repo, cwd, run_id, "syft.json")
+    assert script("discover", "idmap.py", "--run", run_id, cwd=cwd).returncode == 0
+    for stem in ENVELOPES:
+        draft_as(repo, cwd, run_id, f"{stem}.json", example(stem))
+        done = script("discover", "validate.py", "discovery", "--run", run_id, f"{stem}.json", cwd=cwd)
+        assert done.returncode == 0, done.stderr
+
+
+def _synthesize(repo, cwd, run):
+    run_id, directory = run["run_id"], Path(run["directory"])
+    _inventory(repo, cwd, run_id)
+    graph = script("discover", "depgraph.py", "--run", run_id, cwd=cwd)
+    assert graph.returncode == 0, graph.stderr
+    assert graph.stdout.strip() == f"{directory}/work/synthesize/depgraph.json"
+    health = script("discover", "health.py", "--run", run_id, cwd=cwd)
+    assert health.returncode == 0, health.stderr
+    assert health.stdout.strip() == f"{directory}/work/synthesize/health.json"
+    draft_as(repo, cwd, run_id, "synthesis.json", example("synthesis"))
+    done = script("discover", "validate.py", "synthesis", "--run", run_id, cwd=cwd)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == f"{directory}/synthesis.{run_id}.json"
+    return directory
+
+
+def test_stage_synthesis(tmp_path):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    before = listing(repo)
+    run = open_run(repo, cwd)
+    run_id = run["run_id"]
+    directory = _synthesize(repo, cwd, run)
+    assert not [p.name for p in directory.iterdir() if ".draft." in p.name]
+    # the report is a rendering of the sealed synthesis: sealed in the run, published to docs/ for a working tree
+    claimed = script("discover", "runfiles.py", "draft", repo, "--run", run_id, "dependencies.md", cwd=cwd)
+    Path(claimed.stdout.strip()).write_text(f"<!-- run {run_id} -->\n# Dependencies\n")
+    seal(repo, cwd, run_id, "dependencies.md")
+    published = script("discover", "runfiles.py", "publish", repo, "--run", run_id, "dependencies.md", cwd=cwd)
+    assert published.returncode == 0, published.stderr
+    assert published.stdout.strip() == str(repo / "docs" / "dependencies.md")
+    assert listing(cwd) == []
+    (repo / "docs" / "dependencies.md").unlink()
+    (repo / "docs").rmdir()
+    assert listing(repo) == before
+
+
+def test_stage_synthesis_a_ref_run_publishes_nothing(tmp_path):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    before = listing(repo)
+    run = open_run(repo, cwd, "--ref", "HEAD")
+    run_id = run["run_id"]
+    directory = _synthesize(repo, cwd, run)
+    done = script("discover", "runfiles.py", "draft", repo, "--run", run_id, "dependencies.md", cwd=cwd)
+    Path(done.stdout.strip()).write_text(f"<!-- run {run_id} -->\n# Dependencies\n")
+    seal(repo, cwd, run_id, "dependencies.md")
+    assert (directory / f"dependencies.{run_id}.md").is_file()
+    published = script("discover", "runfiles.py", "publish", repo, "--run", run_id, "dependencies.md", cwd=cwd)
+    assert published.returncode == 0, published.stderr
+    assert published.stdout.strip() == ""
+    assert listing(repo) == before
+    assert listing(cwd) == []
+
+
+def test_a_foreign_envelope_stops_the_chain_at_depgraph(tmp_path):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    mine, theirs = open_run(repo, cwd), open_run(repo, cwd)
+    _inventory(repo, cwd, theirs["run_id"])
+    _inventory(repo, cwd, mine["run_id"])
+    planted = Path(mine["directory"]) / f"service.{mine['run_id']}.json"
+    shutil.copyfile(Path(theirs["directory"]) / f"service.{theirs['run_id']}.json", planted)
+    done = script("discover", "depgraph.py", "--run", mine["run_id"], cwd=cwd)
+    assert done.returncode == 2, done.stderr
+    message = json.loads(done.stderr)["error"]
+    assert mine["run_id"] in message and theirs["run_id"] in message

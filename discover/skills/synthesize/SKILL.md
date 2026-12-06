@@ -16,7 +16,7 @@ or run against the target.
 
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/synthesis.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/synthesis.example.json`
-Validate the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis <file.json>` (exit 0 = valid) before replying.
+Validate and seal the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis --run <run_id>` (exit 0 = valid and sealed) before replying.
 Definitions: `${CLAUDE_PLUGIN_ROOT}/references/definitions.md`
 Merge script: `${CLAUDE_PLUGIN_ROOT}/scripts/depgraph.py`
 Health script: `${CLAUDE_PLUGIN_ROOT}/scripts/health.py`
@@ -55,10 +55,12 @@ skill's internals.
 
 ## Output location
 
-Save the contract as `<run_dir>/synthesis.json`, in the run the six envelopes are
-saved in, and reply with the run id, that path and the summary, never the contract
-text. This skill always works in a run: handed the envelopes without `--run`, open one
-as Usage says. Never write into the target repo. A second run replaces the file.
+Draft the contract with `runfiles.py draft [path] --run <run_id> synthesis.json`, which prints
+the path to write, in the run the six envelopes are sealed in, and seal it with
+`validate.py synthesis --run <run_id>` (step 6). Reply with the run id, the sealed path
+that prints and the summary, never the contract text. This skill always works in a run:
+handed the envelopes without `--run`, open one as Usage says. Never write into the target
+repo. A new run is a new file; a sealed `synthesis.json` is never replaced.
 
 ## Procedure
 
@@ -73,15 +75,16 @@ as Usage says. Never write into the target repo. A second run replaces the file.
    the path each skill reports in this run, and treat a
    skill whose reply names no path, or a path that is absent, as missing.
 
-2. Run `depgraph.py` over the sealed envelope files, passing the topology
-   contract so the system's own components become graph nodes. The topology path is the
-   one `runfiles.py path [path] --run <run_id> topology.json` prints, and each envelope's
-   is the one the same command prints for `service.json`, `package.json`, `config.json`,
-   `security.json`, `platform.json` or `network.json`; never compose one:
+2. Run `depgraph.py` on the run. It reads the run's sealed envelopes (`service.json`,
+   `package.json`, `config.json`, `security.json`, `platform.json`, `network.json`),
+   `topology.json` and `ids.json` itself, so the system's own components become graph
+   nodes; pass it no path:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depgraph.py ENVELOPE.json [ENVELOPE.json ...] --topology TOPOLOGY.json
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depgraph.py --run <run_id>
 
-   This returns `{"inventory": {...}, "components": [...], "graph": {...},
+   It writes `depgraph.json` in the run's scratch directory for this skill, prints that
+   path (read the file with the file tools), and the file holds `{"target": "...",
+   "inventory": {...}, "components": [...], "graph": {...},
    "mermaid": {...}, "unresolved": [...]}`: the
    merged inventory (key union across categories), the topology's
    `components[]` with a `component:<slug>` id added (first-party, so they
@@ -94,9 +97,9 @@ as Usage says. Never write into the target repo. A second run replaces the file.
    rendering. The `inventory` includes `provenance`: each category's scan
    confidence, merged so the least confident envelope wins. It is taken
    unchanged with the rest of `inventory` — never raise a confidence. If it
-   exits 2 because the envelopes disagree on `target` or
-   `ref`, they came from different repos or branches: re-run discovery for
-   one of them instead of merging. If it exits 2 with `invalid scan
+   exits 2 naming an envelope and two run ids, that file was copied from
+   another run: seal a fresh one by running its discovery skill in this run, never
+   merge it. If it exits 2 with `invalid scan
    provenance`, the named envelope's `scan` is malformed: correct it in the
    saved envelope from the run's scan (`depscan.<run_id>.json`) (`scan_version`,
    `coverage.confidence`) and re-run. Take `inventory`, `components` and `graph` unchanged into the contract.
@@ -128,11 +131,12 @@ as Usage says. Never write into the target repo. A second run replaces the file.
    entry has its assumption; `unresolved` itself is not carried into the
    contract.
 
-3. Run `health.py` over depgraph.py's final output:
+3. Run `health.py` on the run, after depgraph.py's final run:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/health.py DEPGRAPH_OUT.json
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/health.py --run <run_id>
 
-   It returns `{"health": [...], "unattached": [...]}`, sorted, so two runs
+   It reads `depgraph.json` from the scratch directory, writes `health.json` beside it
+   and prints that path. The file holds `{"health": [...], "unattached": [...]}`, sorted, so two runs
    over the same envelopes give identical `health[]`. It applies the
    failability test in `definitions.md` as far as the envelopes record it —
    not by `lifecycle` and not by category: a dependency contributes a
@@ -190,18 +194,18 @@ as Usage says. Never write into the target repo. A second run replaces the file.
    unchanged from the merged inventory. A `failed` category stays `failed` — never flattened to an
    empty list, because that would assert absence where a scan merely broke.
 
-6. Assemble the contract: `contract_version` (`1.1.0`), `target`, `ref` (from the
-   envelopes; omit it for a working-tree run), the `inventory`, `components`
+6. Assemble the contract: `contract_version` (`1.1.0`), `target`, `ref` (both from
+   `depgraph.json`, which took them from the run; omit `ref` for a working-tree run), the `inventory`, `components`
    and `graph` from step 2 unchanged, the `health` array from steps 3-4, and
    top-level `assumptions` holding only the cross-cutting ones: those you
    added while deriving conditions plus any an envelope carries at its top
    level. Per-category assumptions live at
    `inventory.categories.<cat>.assumptions` (most of them do); they stay
    there, unchanged and not copied up, and `dependency-report` reads both locations.
-   Write it to `<run_dir>/synthesis.json` with the file-writing tool, as exact
-   JSON, and validate the saved file
-   (`validate.py synthesis <run_dir>/synthesis.json`, exit 0 = valid); fix what
-   it names and save again until it passes. Then reply with the path and a
+   Write it to the draft path `runfiles.py draft` printed, with the file-writing tool,
+   as exact JSON, and seal it
+   (`validate.py synthesis --run <run_id>`, exit 0 = valid and sealed, printing the
+   sealed path); fix what it names and save the draft again until it passes. Then reply with the path and a
    short prose summary: service and component
    count, condition count by `kind`, any category whose status is
    `failed`, and every category whose scan confidence is not `high`.

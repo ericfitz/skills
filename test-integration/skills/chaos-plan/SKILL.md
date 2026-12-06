@@ -49,14 +49,15 @@ collected), else the `--profile` value when given.
 2. **Work dir and inputs.** `<work_dir>` is the run's `directory`, which Usage fixed and which you report to the user.
    Nothing is ever written inside the repository.
 
-   Then the inputs: use the files given, else those of the run. A missing synthesis file is looked for as
-   `synthesis.json` beside the resilience file. The pair is checked by digest, not by location: `resilience.json`
+   Then the inputs: use the files given, else those of the run. A missing synthesis file is looked for in the
+   run as its sealed `synthesis.json`, the path `runfiles.py path [path] --run <run_id> synthesis.json` prints (that is
+   what `<synthesis.json>` means below). The pair is checked by digest, not by location: `resilience.json`
    records the SHA-256 of the synthesis file it analyzed (`inputs.synthesis_sha256`), and step 5's `generate` exits 2
-   when the synthesis file is not that file, the one found beside the resilience file included, or when the resilience
+   when the synthesis file is not that file, the one found in the run included, or when the resilience
    file records no digest. Use the synthesis file `discover:resilience` analyzed, or invoke `discover:resilience` again
    with `--run <run_id>`, the target and `--synthesis <synthesis.json>`; never edit the digest.
 
-   When `--resilience` was given and no synthesis file is given or found beside it, do not invoke `discover:synthesize`
+   When `--resilience` was given and no synthesis file is given or found in the run, do not invoke `discover:synthesize`
    and use the fresh file: it can never match the recorded digest. Stop and ask the user for the synthesis.json that
    `discover:resilience` analyzed. Only if the user agrees, invoke `discover:synthesize` by name (with `--run <run_id>`
    and the same target, asking it for its schema path), take the path it reports as the synthesis file, then invoke
@@ -66,7 +67,7 @@ collected), else the `--profile` value when given.
 
    When no `--resilience` was given, first get the synthesis file: use the one given with `--synthesis`; when none was
    given, invoke `discover:synthesize` by name with `--run <run_id>` and the same target and ask it for its schema path:
-   it saves its contract as `synthesis.json` in the run and replies with the run id, that path and a summary, so take
+   it seals its contract as `synthesis.json` in the run and replies with the run id, that path and a summary, so take
    the path it reports as the synthesis file and never rewrite the contract from the reply. Then invoke
    `discover:resilience` by name, asking it for its schema path, with `--run <run_id>`, the target and `--synthesis
    <synthesis.json>` and take the `resilience.json` path it reports. The plan and report still go to `<work_dir>`.

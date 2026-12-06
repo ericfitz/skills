@@ -6,7 +6,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
-from depgraphlib.merge import InvalidProvenanceError, MixedProvenanceError, merge_envelopes
+from depgraphlib.merge import InvalidProvenanceError, merge_envelopes
 
 OMIT = object()
 
@@ -66,33 +66,6 @@ class TestMergeEnvelopes(unittest.TestCase):
         self.assertEqual(
             json.dumps(merge_envelopes(envs), sort_keys=True), json.dumps(merge_envelopes(envs), sort_keys=True)
         )
-
-    def test_envelopes_from_different_refs_are_refused(self):
-        """Merging two branches' discoveries would report a system that exists
-        on neither."""
-        a, b = env("service", []), env("network", [])
-        a["ref"] = {"name": "main", "commit": "a" * 40}
-        with self.assertRaises(MixedProvenanceError):
-            merge_envelopes([a, b])
-
-    def test_envelopes_from_different_targets_are_refused(self):
-        a, b = env("service", []), env("network", [])
-        b["target"] = "/other"
-        with self.assertRaises(MixedProvenanceError):
-            merge_envelopes([a, b])
-
-    def test_matching_refs_merge(self):
-        a, b = env("service", []), env("network", [])
-        a["ref"] = b["ref"] = {"name": "main", "commit": "a" * 40}
-        self.assertEqual(sorted(merge_envelopes([a, b])["categories"]), ["network", "service"])
-
-    def test_ref_key_order_does_not_matter(self):
-        """Envelopes are written by LLM agents; the same ref may arrive with
-        its keys in either order."""
-        a, b = env("service", []), env("network", [])
-        a["ref"] = {"name": "main", "commit": "a" * 40}
-        b["ref"] = {"commit": "a" * 40, "name": "main"}
-        self.assertEqual(len(merge_envelopes([a, b])["categories"]), 2)
 
 
 class TestProvenance(unittest.TestCase):

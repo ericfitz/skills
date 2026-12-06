@@ -116,7 +116,7 @@
    "id": "depgraph",
    "entry_point": "/discover:synthesize",
    "evidence": [
-    "discover/scripts/depgraph.py:45",
+    "discover/scripts/depgraph.py:85",
     "README.md:88"
    ],
    "expect_resolved": true,

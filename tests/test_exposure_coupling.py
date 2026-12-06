@@ -166,10 +166,11 @@ def test_skill_reads_the_synthesis_that_synthesize_saved():
     step2 = prose().split("2. Obtain the `synthesis` contract", 1)[1].split("3. Journeys:", 1)[0]
     for phrase in (
         "invoke `discover:synthesize` by name with `--run <run_id>` and the target",
-        "saves its contract as `<run_dir>/synthesis.json`",
+        "seals its contract as `synthesis.json` in the run",
+        "`runfiles.py path [path] --run <run_id> synthesis.json` prints",
         "never rewrite the contract from the reply",
-        "copy a file with `cp` (unless it is already that file)",
-        "write a contract handed as text with the file-writing tool as exact JSON",
+        "`<synthesis>` is that file (unless it is already the run's)",
+        "write it with the file-writing tool as exact JSON",
         "exits 2 when the run's scan (`depscan.<run_id>.json`) is missing or its `ref` is not the contract's",
         "re-run `discover:synthesize` on the current ref",
     ):

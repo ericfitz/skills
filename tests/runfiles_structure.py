@@ -111,7 +111,7 @@ def scan_prose() -> dict[str, dict[str, int]]:
 
 
 ARGUMENTS: dict[str, list[tuple[str, str]]] = {
-    "discover/scripts/depgraph.py": [("envelopes", "generated"), ("--topology", "generated"), ("--indent", "value")],
+    "discover/scripts/depgraph.py": [("--run", "run"), ("--indent", "value")],
     "discover/scripts/depscan.py": [
         ("path", "target"),
         ("--json", "value"),
@@ -145,7 +145,7 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
         ("--title", "value"),
         ("--open", "value"),
     ],
-    "discover/scripts/health.py": [("document", "generated"), ("--indent", "value")],
+    "discover/scripts/health.py": [("--run", "run"), ("--indent", "value")],
     "discover/scripts/idmap.py": [("--run", "run"), ("--force", "value")],
     "discover/scripts/pkglifecycle.py": [("--run", "run"), ("--indent", "value")],
     "discover/scripts/profile_inventory.py": [("path", "target"), ("--json", "value"), ("--indent", "value")],
@@ -294,8 +294,6 @@ CODE: dict[str, int] = {
 
 PROSE: dict[str, dict[str, int]] = {
     "dependencies/skills/bump/SKILL.md": {"--out": 1},
-    "discover/skills/dependency-model/SKILL.md": {"--out": 3},
-    "discover/skills/dependency-report/SKILL.md": {"--out": 6},
     "discover/skills/exposure/SKILL.md": {"--out": 4},
     "discover/skills/resilience/SKILL.md": {"--out": 5},
     "localization/skills/backfill/SKILL.md": {"current directory": 1},
@@ -304,5 +302,5 @@ PROSE: dict[str, dict[str, int]] = {
     "session/skills/go/SKILL.md": {"--out": 1},
     "test-api-fuzzing/skills/report/SKILL.md": {"--out": 2},
     "test-api-workflows/skills/arazzo/SKILL.md": {"--out": 1, "beside the": 1},
-    "test-integration/skills/chaos-plan/SKILL.md": {"--out": 6, "beside the": 2},
+    "test-integration/skills/chaos-plan/SKILL.md": {"--out": 6},
 }

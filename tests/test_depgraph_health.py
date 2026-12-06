@@ -11,7 +11,9 @@ sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "discover" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from depgraph_fixtures import build_run, graph_path, plant_graph, run_depgraph, run_health
 from depgraphlib.graph import link_graph
 from depgraphlib.health import InvalidLoadingSiteError, derive_health
 from depgraphlib.merge import merge_envelopes
@@ -371,28 +373,28 @@ class TestDynamicallyLoadedPackages(unittest.TestCase):
     def test_cli_rejects_a_site_without_a_line_number(self):
         bad = [{"kind": "dynamic-import", "evidence": ["app/plugins.py"]}]
         doc = document(dep("package:plugin", related=["component:api"], loading_sites=bad), components=["api"])
-        with tempfile.TemporaryDirectory() as tmp:
-            src = Path(tmp) / "in.json"
-            src.write_text(json.dumps(doc))
-            out = subprocess.run([sys.executable, str(SCRIPTS / "health.py"), str(src)], capture_output=True, text=True)
-        self.assertEqual(out.returncode, 2)
-        self.assertIn("invalid loading site", json.loads(out.stderr)["error"])
+        run = build_run()
+        plant_graph(run, json.dumps(doc))
+        code, _, err = run_health(run)
+        self.assertEqual(code, 2)
+        self.assertIn("invalid loading site", json.loads(err)["error"])
 
 
 class TestCli(unittest.TestCase):
-    def run_cli(self, *args):
-        return subprocess.run([sys.executable, str(SCRIPTS / "health.py"), *args], capture_output=True, text=True)
-
     def test_output_validates_as_synthesis_health(self):
         synthesis = json.loads((EXAMPLES / "synthesis.example.json").read_text())
+        run = build_run()
+        plant_graph(run, json.dumps(synthesis))
+        first = run_health(run)
+        health_file = graph_path(run).parent / "health.json"
+        first_bytes = health_file.read_bytes()
+        second = run_health(run)
+        self.assertEqual(first[0], 0, first[2])
+        self.assertEqual(second[0], 0)
+        self.assertEqual(first_bytes, health_file.read_bytes())
+        synthesis["health"] = first[1]["health"]
+        self.assertTrue(synthesis["health"])
         with tempfile.TemporaryDirectory() as tmp:
-            src = Path(tmp) / "in.json"
-            src.write_text(json.dumps(synthesis))
-            first, second = self.run_cli(str(src)), self.run_cli(str(src))
-            self.assertEqual(first.returncode, 0, first.stderr)
-            self.assertEqual(first.stdout, second.stdout)
-            synthesis["health"] = json.loads(first.stdout)["health"]
-            self.assertTrue(synthesis["health"])
             out = Path(tmp) / "out.json"
             out.write_text(json.dumps(synthesis))
             check = subprocess.run(
@@ -401,11 +403,34 @@ class TestCli(unittest.TestCase):
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
 
     def test_non_depgraph_input_exits_2(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            bad = Path(tmp) / "bad.json"
-            bad.write_text("{}")
-            self.assertEqual(self.run_cli(str(bad)).returncode, 2)
-            self.assertEqual(self.run_cli(str(Path(tmp) / "missing.json")).returncode, 2)
+        run = build_run()
+        plant_graph(run, "{}")
+        self.assertEqual(run_health(run)[0], 2)
+
+    def test_health_reads_the_scratch_graph(self):
+        run = build_run([SERVICE_ENVELOPE])
+        code, _, err = run_health(run)
+        self.assertEqual(code, 2)
+        self.assertIn("depgraph.py --run", json.loads(err)["error"])
+        self.assertEqual(run_depgraph(run)[0], 0)
+        code, result, err = run_health(run)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(set(result), {"health", "unattached"})
+        self.assertTrue((graph_path(run).parent / "health.json").is_file())
+
+    def test_health_names_the_missing_step_when_the_graph_is_absent_or_unreadable(self):
+        run = build_run()
+        for text, needle in ((None, "depgraph.py --run"), ("{not json", "unreadable")):
+            with self.subTest(text=text):
+                if text is not None:
+                    plant_graph(run, text)
+                code, _, err = run_health(run)
+                self.assertEqual(code, 2)
+                self.assertIn(needle, json.loads(err)["error"])
+                self.assertIn(run.run_id, json.loads(err)["error"])
+
+
+SERVICE_ENVELOPE = {"categories": {"service": {"status": "discovered", "assumptions": [], "dependencies": []}}}
 
 
 if __name__ == "__main__":

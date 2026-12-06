@@ -1,13 +1,13 @@
 ---
 name: dependency-report
-description: Render the dependency-model synthesis contract into a human-readable document — an inventory summary by category, the health definitions, the Mermaid dependency graph, cycles, and assumptions. Read-only. Use when a system's dependency and health picture needs to be handed to a reader rather than a downstream contract consumer. Writes docs/dependencies.md, or <run_dir>/dependencies.md for a --ref run so the checked-out tree is untouched, or the file named by --out.
-argument-hint: "[path] [--ref <branch>] [--run <id>] [--out <file.md>]"
+description: Render the dependency-model synthesis contract into a human-readable document — an inventory summary by category, the health definitions, the Mermaid dependency graph, cycles, and assumptions. Read-only. Use when a system's dependency and health picture needs to be handed to a reader rather than a downstream contract consumer. Seals dependencies.md in the run and publishes it to docs/dependencies.md for a working-tree run; a --ref run leaves the checked-out tree untouched.
+argument-hint: "[path] [--ref <branch>] [--run <id>]"
 ---
 
 # dependency-report
 
-Render the `synthesis` contract into `docs/dependencies.md` (see step 4 for
-where a `--ref` run writes it instead): a human-readable
+Render the `synthesis` contract into `dependencies.md` in the run, published to
+`docs/dependencies.md` (see step 4; a `--ref` run is not published): a human-readable
 document covering the inventory, the health definitions, the dependency
 graph, its cycles, and the assumptions behind all of it.
 
@@ -17,13 +17,13 @@ queried at runtime.
 
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/synthesis.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/synthesis.example.json`
-Validate the contract you were handed with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis <file.json>` (exit 0 = valid).
+Validate the run's contract with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis --run <run_id>` (exit 0 = valid; a sealed file is checked in place).
 Definitions: `${CLAUDE_PLUGIN_ROOT}/references/definitions.md`
 Mermaid renderer: `${CLAUDE_PLUGIN_ROOT}/scripts/depgraphlib/mermaid.py`
 
 ## Usage
 
-    /discover:dependency-report [path] [--ref <branch>] [--run <id>] [--out <file.md>]
+    /discover:dependency-report [path] [--ref <branch>] [--run <id>]
 
 Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
 and `scan_root` it prints; otherwise run
@@ -31,28 +31,27 @@ and `scan_root` it prints; otherwise run
 same. `<run_dir>` below is that `directory`; the ref belongs to `open`, and a joined run
 keeps the ref it was opened with.
 
-`--out` writes the document to that file instead of either default below.
-A relative path resolves against the caller's working directory. Before
-rendering anything, reject an `--out` that does not end in `.md` or whose
-parent directory does not exist, with a message naming the path. An existing
-file there is overwritten, as the defaults are.
+There is no output flag: the document is a run file, and the only place it is copied to
+is the one `publish` names.
 
-Bootstrap: if `<run_dir>/synthesis.json` does not exist and you were not handed a `synthesis`
+Bootstrap: if the run has no sealed `synthesis.json` (`runfiles.py path [path] --run <run_id>
+synthesis.json` prints its path when it has) and you were not handed a `synthesis`
 contract, invoke `synthesize` by name with `--run <run_id>` and the target, and read the
-`synthesis.json` it saves (it replies with the run id and the path, not the contract text). `synthesize` in turn invokes
+`synthesis.json` it seals (it replies with the run id and the path, not the contract text). `synthesize` in turn invokes
 `discover:topology` and the six discovery skills by name to build one — never
 invoke any of them yourself, and never run the inventory script by
 path.
 
 ## Procedure
 
-1. Obtain the contract. Take the `synthesis` contract you were handed or the
-   `synthesis.json` of the run, or invoke `synthesize` by name with `--run <run_id>` and
-   read the saved `synthesis.json` whose path it reports.
+1. Obtain the contract. Take the `synthesis` contract you were handed or the sealed
+   `synthesis.json` of the run (the path `runfiles.py path [path] --run <run_id> synthesis.json`
+   prints), or invoke `synthesize` by name with `--run <run_id>` and read the
+   `synthesis.json` whose path it reports.
 
 2. Assemble the sections of the document, in order — the document
    itself is written after step 4's verification, not here:
-   - **Provenance**, one line: the contract's `target`, and its `ref` name
+   - **Provenance**, one line opening with `Run <run_id>`, then the contract's `target`, and its `ref` name
      and commit when present, or "working tree" when absent — so a reader
      can tell which branch the document describes. Add the scan confidence of
      every category whose `inventory.provenance.<cat>.confidence` is not
@@ -122,7 +121,7 @@ path.
        PYTHONPATH=${CLAUDE_PLUGIN_ROOT}/scripts python3 -c "
        import json
        from depgraphlib.mermaid import to_mermaid
-       contract = json.load(open('CONTRACT.json'))  # substitute the path the contract was saved to
+       contract = json.load(open('CONTRACT.json'))  # substitute the path `runfiles.py path` printed for synthesis.json
        print(json.dumps(to_mermaid(contract['graph'])))
        "
 
@@ -139,27 +138,28 @@ path.
    section, that the graph exceeded the node cap, the `node_count`, and the
    `reason` given.
 
-4. If `mmdc` can be run — `npx -y -p @mermaid-js/mermaid-cli mmdc -i
-   fence.mmd -o /tmp/dependencies-graph.svg` on the fence's source — verify
-   the fence renders before writing the document. If `mmdc` cannot be run
-   (no network, `npx` unavailable), say so plainly in the graph section: the
-   diagram was not render-verified. Only now, with every section assembled
-   and the graph verified (or its unverified status noted), write the
-   document. With `--out`, write it to that path, whatever kind of run
-   this is. Otherwise:
-   - **Working-tree run** (the contract has no `ref`): write
-     `docs/dependencies.md` in the target repo.
-   - **`--ref` run** (the contract carries `ref`): write
-     `<run_dir>/dependencies.md`, in the run the six discovery envelopes and
-     the `synthesis` contract are saved in. Never write into the repo: the checked-out
-     branch is not the one the document describes, and another agent may be working in
-     that tree. Handed only the contract's text, with no `--run`, you already opened a
-     run as Usage says; write there.
+4. Keep the working files in the run's scratch directory for this skill,
+   `runfiles.py scratch [path] --run <run_id> --skill discover:dependency-report`, which
+   prints it: the fence's source goes in `fence.mmd` there. If `mmdc` can be run —
+   `npx -y -p @mermaid-js/mermaid-cli mmdc -i <scratch>/fence.mmd -o <scratch>/graph.svg` on
+   the fence's source — verify the fence renders before writing the document. If `mmdc`
+   cannot be run (no network, `npx` unavailable), say so plainly in the graph section: the
+   diagram was not render-verified. Only now, with every section assembled and the graph
+   verified (or its unverified status noted), write the document. Its header carries the
+   run id: the title, then the provenance line, which opens with `Run <run_id>`.
+   - Claim the draft with `runfiles.py draft [path] --run <run_id> dependencies.md`,
+     write the document to the path it prints, and seal it with `runfiles.py seal [path]
+     --run <run_id> dependencies.md`.
+   - Then publish it: `runfiles.py publish [path] --run <run_id> dependencies.md` copies
+     it to `docs/dependencies.md` in the target and prints that path. It prints nothing
+     and writes nothing when the run is a `--ref` run (the checked-out branch is not the
+     one the document describes, and another agent may be working in that tree), or when
+     the file already there differs from this one only in run ids.
 
 5. Publish the document as an Artifact only when asked to; do not publish
    one by default.
 
-6. Emit a short prose summary: the run id, the path the document was written to,
+6. Emit a short prose summary: the run id, the sealed path of the document and the published path (or that a `--ref` run is not published),
    category count by status, the categories whose scan confidence is not
    `high`, component count, health entry
    count, cycle count, and whether the graph was render-verified.

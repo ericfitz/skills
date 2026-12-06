@@ -66,17 +66,19 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
    (`join` when handed `--run`, `open` otherwise; skip `depscan.py` when
    `runfiles.py path [path] --run <run_id> depscan.json` already prints a scan.)
    Handed no contract and finding none in the run, invoke `discover:synthesize` by name
-   with `--run <run_id>` and the target. It saves its contract as `<run_dir>/synthesis.json`
-   and replies with the run id, that path and a summary: use the saved file as it is, and
-   never rewrite the contract from the reply.
-   Handed a contract instead, put it at `<run_dir>/synthesis.json`: copy a file with `cp`
-   (unless it is already that file), or write a contract handed as text with the
-   file-writing tool as exact JSON. Step 4 exits 2 when the run's scan
+   with `--run <run_id>` and the target. It seals its contract as `synthesis.json` in the run
+   and replies with the run id, that path and a summary: use the sealed file as it is, and
+   never rewrite the contract from the reply. `<synthesis>` below is the path
+   `runfiles.py path [path] --run <run_id> synthesis.json` prints.
+   Handed a contract instead, `<synthesis>` is that file (unless it is already the run's),
+   or, for a contract handed as text, write it with the file-writing tool as exact JSON
+   into the directory `runfiles.py scratch [path] --run <run_id> --skill discover:exposure`
+   prints. Step 4 exits 2 when the run's scan
    (`depscan.<run_id>.json`) is missing or its
    `ref` is not the contract's (both the working tree, or the same commit), so a
    contract handed for another ref is refused: re-run `discover:synthesize` on
    the current ref.
-   Either way, validate it with `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis <run_dir>/synthesis.json`.
+   Either way, validate it with `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis <synthesis>`.
    The scan root is the `scan_root` that `open` or `join` printed: `<path>`, or the commit's snapshot for a `--ref` run.
 
 3. Journeys: when `<scan_root>/docs/journeys.md` exists the script reads its
@@ -92,7 +94,7 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
 
 4. Resolve:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/exposure.py resolve --root <scan_root> --synthesis <run_dir>/synthesis.json --run-dir <run_dir> [--journeys <journeys_path>]
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/exposure.py resolve --root <scan_root> --synthesis <synthesis> --run-dir <run_dir> [--journeys <journeys_path>]
 
    Pass `--journeys` only when `discover:journeys` sealed a contract; `<journeys_path>` is the
    path `runfiles.py path [path] --run <run_id> journeys.json` prints.
@@ -168,7 +170,7 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
 
 9. Enrich:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/exposure.py enrich <run_dir>/exposure.json <run_dir>/synthesis.json
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/exposure.py enrich <run_dir>/exposure.json <synthesis>
 
    It writes `<run_dir>/synthesis.exposure.json` (path printed), a copy of the
    synthesis in which `health[].conditions[].required_for[]` also carries

@@ -41,8 +41,9 @@ exposed).
 ## Procedure
 
 1. Obtain the `synthesis` contract: the `--synthesis` file, the one you were
-   handed, the `synthesis.json` of the run, or invoke `synthesize` by name with
-   `--run <run_id>` and the target and take the `synthesis.json` path it reports: it saves
+   handed, the sealed `synthesis.json` of the run (the path
+   `runfiles.py path [path] --run <run_id> synthesis.json` prints), or invoke `synthesize` by name with
+   `--run <run_id>` and the target and take the `synthesis.json` path it reports: it seals
    the contract in the run, so never rewrite it from the reply. Never invoke the discovery
    skills yourself and never run another plugin's scripts by path. Validate it with
    `validate.py synthesis`.

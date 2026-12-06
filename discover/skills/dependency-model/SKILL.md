@@ -1,7 +1,7 @@
 ---
 name: dependency-model
 description: Shortcut that builds a system's whole dependency model in one command — runs synthesize (topology, the six dependency discovery skills, and the merge), then dependency-report to render docs/dependencies.md. Chains existing skills only.
-argument-hint: "[path] [--ref <branch>] [--run <id>] [--out <file.md>]"
+argument-hint: "[path] [--ref <branch>] [--run <id>]"
 disable-model-invocation: true
 ---
 
@@ -19,15 +19,15 @@ same.
 
 1. Invoke `discover:synthesize` with `[path] --run <run_id>`. It runs
    topology and the six dependency discovery skills itself, merges
-   them, saves the `synthesis` contract as `synthesis.json` in the run and replies
+   them, seals the `synthesis` contract as `synthesis.json` in the run and replies
    with the run id and that path.
-2. Invoke `discover:dependency-report` with `[path] --run <run_id>`
-   plus `[--out <file.md>]`. It finds `synthesis.json` in the run, so it does not run
-   `discover:synthesize` again. Report the path of the document it wrote.
+2. Invoke `discover:dependency-report` with `[path] --run <run_id>`. It finds the sealed
+   `synthesis.json` in the run, so it does not run `discover:synthesize` again. Report the
+   document's sealed path and where it was published, if anywhere.
 
 ## Usage
 
-    /discover:dependency-model [path] [--ref <branch>] [--run <id>] [--out <file.md>]
+    /discover:dependency-model [path] [--ref <branch>] [--run <id>]
 
 The bare form `/dependency-model` also works in Claude Code when no other command has
 that name; Codex uses the namespaced form only.

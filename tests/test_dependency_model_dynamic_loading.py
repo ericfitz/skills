@@ -1,7 +1,5 @@
 # tests/test_dependency_model_dynamic_loading.py
-import contextlib
 import copy
-import io
 import json
 import sys
 import tempfile
@@ -12,7 +10,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
-import depgraph
+from depgraph_fixtures import build_run, run_depgraph
 from depgraphlib.health import derive_health
 from depscanlib.report import build_scan
 from repobuilder import build_repo
@@ -31,15 +29,9 @@ def load(name):
 
 
 def health_for(envelope):
-    with tempfile.TemporaryDirectory() as tmp:
-        env, topo = Path(tmp, "package.json"), Path(tmp, "topology.json")
-        env.write_text(json.dumps(envelope))
-        topo.write_text((FIXTURES / "topology.json").read_text(encoding="utf-8"))
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = depgraph.main([str(env), "--topology", str(topo)])
-        assert code == 0
-    document = json.loads(out.getvalue())
+    run = build_run([envelope], json.loads((FIXTURES / "topology.json").read_text(encoding="utf-8")))
+    code, document, err = run_depgraph(run)
+    assert code == 0, err
     return derive_health(document)
 
 

@@ -648,6 +648,45 @@ def test_journeys_that_embed_personas_ignore_the_runs_file(tmp_path, J, P):
     assert run_validate(run_, "journeys").returncode == 0
 
 
+def test_journeys_validation_rejects_another_runs_personas(tmp_path, J):
+    mine = sealed_run(tmp_path)
+    theirs = sealed_run(tmp_path, "personas")
+    foreign(mine, theirs, "personas.json")
+    draft(mine, "journeys.json", J)
+    message = usage_error(run_validate(mine, "journeys"))
+    assert mine.run_id in message and theirs.run_id in message
+    assert not runfiles.sealed_path(mine, "journeys.json").exists()
+
+
+def test_journeys_that_embed_personas_still_reject_another_runs_personas(tmp_path, J, P):
+    mine = sealed_run(tmp_path)
+    theirs = sealed_run(tmp_path, "personas")
+    foreign(mine, theirs, "personas.json")
+    draft(mine, "journeys.json", {**J, "personas": P})
+    message = usage_error(run_validate(mine, "journeys"))
+    assert mine.run_id in message and theirs.run_id in message
+    assert not runfiles.sealed_path(mine, "journeys.json").exists()
+
+
+def test_embedded_personas_must_equal_the_runs_sealed_personas(tmp_path, J, P):
+    """One source of truth per run: embedded personas that differ from the sealed personas.json are refused."""
+    run_ = sealed_run(tmp_path, "personas")
+    changed = json.loads(json.dumps(P))
+    changed["personas"][0]["name"] = "Someone Else"
+    draft(run_, "journeys.json", {**J, "personas": changed})
+    message = usage_error(run_validate(run_, "journeys"))
+    assert "personas" in message and changed["personas"][0]["id"] in message
+    assert not runfiles.sealed_path(run_, "journeys.json").exists()
+    assert runfiles.draft_path(run_, "journeys.json").is_file()
+
+
+def test_embedded_personas_equal_to_the_sealed_ones_pass(tmp_path, J, P):
+    run_ = sealed_run(tmp_path, "personas")
+    draft(run_, "journeys.json", {**J, "personas": P})
+    r = run_validate(run_, "journeys")
+    assert r.returncode == 0, r.stderr
+
+
 @pytest.mark.parametrize("flag", ["--personas", "--journeys"])
 @pytest.mark.parametrize("contract", ["journeys", "access-matrix"])
 def test_the_companion_flags_belong_to_the_path_form(tmp_path, contract, flag):

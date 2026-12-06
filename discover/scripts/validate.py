@@ -210,6 +210,26 @@ def _emit(errors):
     return 1
 
 
+def _personas_difference(embedded, sealed):
+    """What differs between a journeys file's embedded personas and the run's sealed personas.json, or ""."""
+    embedded = {k: v for k, v in embedded.items() if k != "run_id"}
+    sealed = {k: v for k, v in sealed.items() if k != "run_id"}
+    if embedded == sealed:
+        return ""
+
+    def by_id(doc):
+        entries = doc.get("personas") if isinstance(doc, dict) else None
+        return {e["id"]: e for e in entries if isinstance(e, dict) and "id" in e} if isinstance(entries, list) else {}
+
+    mine, theirs = by_id(embedded), by_id(sealed)
+    parts = [f"persona {i} is not in personas.json" for i in sorted(mine.keys() - theirs.keys())]
+    parts += [f"persona {i} is missing from the embedded personas" for i in sorted(theirs.keys() - mine.keys())]
+    parts += [f"persona {i} differs" for i in sorted(mine.keys() & theirs.keys()) if mine[i] != theirs[i]]
+    keys = sorted(k for k in embedded.keys() | sealed.keys() if k != "personas" and embedded.get(k) != sealed.get(k))
+    parts += [f"top-level {k!r} differs" for k in keys]
+    return "; ".join(parts) or "the documents differ"
+
+
 def _check(args, instance, companions=None):
     """Return the error list for the parsed ``instance`` of args.contract, or raise _Usage.
 
@@ -241,7 +261,15 @@ def _check(args, instance, companions=None):
         embedded = isinstance(instance, dict) and "personas" in instance
         if args.personas is not None and embedded:
             raise _Usage("usage: --personas cannot be combined with a journeys file that embeds personas")
-        # An embedded personas block is self-contained: the run's personas.json is not read beside it.
+        # An embedded personas block is self-contained, but a run has one source of truth: when the run holds a
+        # sealed personas.json the embedded block must be that document.
+        if embedded and in_run and companions["personas"] is not None and isinstance(instance["personas"], dict):
+            difference = _personas_difference(instance["personas"], companions["personas"])
+            if difference:
+                raise _Usage(
+                    f"the embedded personas differ from the run's sealed personas.json ({difference}); "
+                    "embed that document unchanged or drop the embedded block"
+                )
         supplied_doc = None if embedded else (companions["personas"] if in_run else None)
         if args.personas is not None:
             supplied_doc = _read(args.personas)
