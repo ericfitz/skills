@@ -256,7 +256,7 @@ def satisfies(version: str, rng: str):
 _DEP_KEYS = ("dependencies", "devDependencies", "optionalDependencies")
 
 
-_RESOLVED_NAME = re.compile(r"^https?://[^/]+/((?:@[^/]+/)?[^/@]+)/-/")
+_RESOLVED_NAME = re.compile(r"^https?://[^/]+/(?:.*?/)??((?:@[^/]+/)?[^/@]+)/-/")
 
 
 def _real_name(key: str, child: dict) -> str:
@@ -517,14 +517,14 @@ def handle(verb, argv):
         # pnpm 10 leaves an undeclared (transitive) name where it is when the same `update`
         # also names a declared one (#138), so pnpm gets one call per kind. npm moves both
         # in one call.
+        # In a pnpm workspace a bare `update` only touches the root importer (#162).
+        recursive = ["-r"] if mgr == "pnpm" and (root / "pnpm-workspace.yaml").exists() else []
         if mgr == "pnpm":
             groups = [[n for n in update_names if n in declared], [n for n in update_names if n not in declared]]
         else:
             groups = [update_names]
         for names in groups:
             if names:
-                # In a pnpm workspace a bare `update` only touches the root importer (#162).
-                recursive = ["-r"] if mgr == "pnpm" and (root / "pnpm-workspace.yaml").exists() else []
                 err = _checked([mgr, *recursive, "update", *names])
                 if err:
                     return err

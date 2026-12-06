@@ -385,6 +385,13 @@ class TestInstalledVersions(unittest.TestCase):
         self.assertEqual(
             one("alias", "1.0.0", "https://registry.npmjs.org/@scope/pkg/-/pkg-1.0.0.tgz"), {"@scope/pkg": {"1.0.0"}}
         )
+        self.assertEqual(
+            one("a", "6.3.0", "https://host/artifactory/api/npm/npm-remote/semver/-/semver-6.3.0.tgz"),
+            {"semver": {"6.3.0"}},
+        )
+        self.assertEqual(
+            one("a", "1.0.0", "https://host/repository/npm/@scope/pkg/-/pkg-1.0.0.tgz"), {"@scope/pkg": {"1.0.0"}}
+        )
         self.assertEqual(one("local", "1.0.0", "file:../local"), {"local": {"1.0.0"}})
         self.assertEqual(one("g", "1.0.0", "git+ssh://git@github.com/o/g.git#abc"), {"g": {"1.0.0"}})
 
@@ -486,6 +493,7 @@ class TestApplyTransitive(unittest.TestCase):
     def test_pnpm_updates_recursively_in_a_workspace(self):
         node.handle("apply", ["ms@2.1.3", "cross-spawn@7.1.0"])
         self.assertIn(["pnpm", "update", "ms"], self.calls)
+        self.assertFalse(any("-r" in c for c in self.calls if "update" in c))
         self.calls.clear()
         (self.root / "pnpm-workspace.yaml").write_text("packages:\n  - 'packages/*'\n")
         node.handle("apply", ["ms@2.1.3", "cross-spawn@7.1.0"])
