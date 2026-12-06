@@ -13,7 +13,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
-from exposure_fixture import FIXTURE_FILES, bfs_runner, fake_build, fixture_journeys, fixture_synthesis
+from exposure_fixture import FIXTURE_FILES, bfs_runner, fake_build, fixture_journeys, fixture_synthesis, write_scan
 from schema_check import validate
 
 REPO = Path(__file__).resolve().parents[1]
@@ -55,7 +55,7 @@ def run_dir(tmp_path):
     synthesis.write_text(json.dumps(fixture_synthesis()), encoding="utf-8")
     journeys = tmp_path / "journeys.json"
     journeys.write_text(json.dumps(fixture_journeys()), encoding="utf-8")
-    run = tmp_path / "run"
+    run = write_scan(tmp_path / "run")
     args = ["resolve", "--root", str(root), "--synthesis", str(synthesis), "--run-dir", str(run),
             "--journeys", str(journeys)]  # fmt: skip
     assert cli(args) == 0

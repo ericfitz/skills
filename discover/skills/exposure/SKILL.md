@@ -52,8 +52,8 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
    the install command declared there.
 
 2. Obtain the `synthesis` contract. Find the run dir, the directory
-   `synthesize` saves its envelopes and its contract in; this prints it and
-   writes nothing into the repo:
+   the six discovery envelopes and the `synthesis` contract are saved in; this
+   prints it and writes nothing into the repo:
 
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py <path> [--ref <ref>] --write
 
@@ -66,7 +66,10 @@ that step. `validate.py` exits 1 on an invalid document (printing one error per 
    Handed a contract instead, `mkdir -p <run_dir>` and put it at
    `<run_dir>/synthesis.json`: copy a file with `cp` (unless it is already
    that file), or write a contract handed as text with the file-writing tool
-   as exact JSON.
+   as exact JSON. Step 4 exits 2 when `<run_dir>/depscan.json` is missing or its
+   `ref` is not the contract's (both the working tree, or the same commit), so a
+   contract handed for another ref is refused: re-run `discover:synthesize` on
+   the current ref.
    Either way, validate it with `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis <run_dir>/synthesis.json`.
    The scan root is `<path>`, or `<run_dir>/snapshot` for a `--ref` run.
 

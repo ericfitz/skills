@@ -20,6 +20,7 @@ from exposure_fixture import (
     fixture_journeys_md,
     fixture_synthesis,
     line_of,
+    write_scan,
 )
 from stderr_json import last_error
 
@@ -56,7 +57,7 @@ def inputs(tmp_path):
 
 @pytest.fixture
 def run_dir(tmp_path):
-    return tmp_path / "run"
+    return write_scan(tmp_path / "run")
 
 
 def args_for(repo, inputs, run_dir, *extra):
@@ -391,7 +392,6 @@ def test_journeys_error_names_the_real_flag(repo, inputs, run_dir, capsys):
 
 
 def test_symlinked_graph_output_into_the_scan_root_is_rejected(repo, inputs, run_dir, capsys):
-    run_dir.mkdir()
     (run_dir / "graphify-out").symlink_to(repo, target_is_directory=True)
     before = listing(repo)
     assert cli(args_for(repo, inputs, run_dir)) == 2
@@ -400,7 +400,6 @@ def test_symlinked_graph_output_into_the_scan_root_is_rejected(repo, inputs, run
 
 
 def test_symlinked_calls_graph_into_the_scan_root_is_rejected(repo, inputs, run_dir, capsys):
-    run_dir.mkdir()
     (run_dir / "graph.calls.json").symlink_to(repo / "planted.json")
     assert cli(args_for(repo, inputs, run_dir)) == 2
     assert "inside" in json.loads(capsys.readouterr().err)["error"]
@@ -481,3 +480,60 @@ def test_resolve_anchors_a_relative_target_at_the_synthesis_file_not_the_cwd(
     assert cli(args_for(snapshot, inputs, repo / "run")) == 2
     assert "inside the scan root" in json.loads(capsys.readouterr().err)["error"]
     assert listing(repo) == before
+
+
+MAIN = {"name": "main", "commit": "a" * 40}
+
+
+def _synthesis_at(inputs, ref):
+    doc = fixture_synthesis()
+    if ref is not None:
+        doc["ref"] = ref
+    inputs[0].write_text(json.dumps(doc), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "scan_ref,synthesis_ref,names",
+    [
+        (None, MAIN, ["the working tree", "a" * 40]),
+        (MAIN, None, ["the working tree", "a" * 40]),
+        (MAIN, {"name": "main", "commit": "b" * 40}, ["a" * 40, "b" * 40]),
+    ],
+)
+def test_synthesis_for_another_ref_than_the_scan_is_refused(
+    scan_ref, synthesis_ref, names, repo, inputs, tmp_path, capsys
+):
+    run_dir = write_scan(tmp_path / "run", scan_ref)
+    _synthesis_at(inputs, synthesis_ref)
+    assert cli(args_for(repo, inputs, run_dir)) == 2
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert all(name in error for name in names), error
+    assert "re-run discover:synthesize on the current ref" in error
+    assert sorted(p.name for p in run_dir.iterdir()) == ["depscan.json"]
+
+
+def test_same_commit_under_another_ref_name_is_accepted(repo, inputs, tmp_path):
+    run_dir = write_scan(tmp_path / "run", MAIN)
+    _synthesis_at(inputs, {"name": "HEAD", "commit": "a" * 40})
+    assert cli(args_for(repo, inputs, run_dir)) == 0
+
+
+def test_run_dir_without_a_scan_is_refused(repo, inputs, tmp_path, capsys):
+    missing, empty = tmp_path / "missing", tmp_path / "empty"
+    empty.mkdir()
+    for run_dir in (missing, empty):
+        assert cli(args_for(repo, inputs, run_dir)) == 2
+        error = json.loads(capsys.readouterr().err)["error"]
+        assert str(run_dir) in error and "depscan.json" in error, error
+    assert not missing.exists()
+    assert list(empty.iterdir()) == []
+
+
+@pytest.mark.parametrize("text", ["{", "[]", "{}", '{"ref": "main"}', '{"ref": {"name": "main"}}'])
+def test_unusable_scan_is_refused_and_never_read_as_the_working_tree(text, repo, inputs, tmp_path, capsys):
+    run_dir = write_scan(tmp_path / "run")
+    (run_dir / "depscan.json").write_text(text, encoding="utf-8")
+    assert cli(args_for(repo, inputs, run_dir)) == 2
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert str(run_dir / "depscan.json") in error, error
+    assert not (run_dir / "exposure.resolution.json").exists()

@@ -13,7 +13,7 @@ import pytest
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from exposure_fixture import FIXTURE_FILES, RECORDED_GRAPH, fixture_journeys, fixture_synthesis
+from exposure_fixture import FIXTURE_FILES, RECORDED_GRAPH, fixture_journeys, fixture_synthesis, write_scan
 
 REPO = Path(__file__).resolve().parents[1]
 PLUGIN = REPO / "discover"
@@ -172,8 +172,11 @@ def test_skill_reads_the_synthesis_that_synthesize_saved():
         "use the reported file's directory as the run dir",
         "copy a file with `cp` (unless it is already that file)",
         "write a contract handed as text with the file-writing tool as exact JSON",
+        "exits 2 when `<run_dir>/depscan.json` is missing or its `ref` is not the contract's",
+        "re-run `discover:synthesize` on the current ref",
     ):
         assert phrase in step2, phrase
+    assert "`synthesize` saves its envelopes" not in step2
     assert "take what it emits" not in step2
     assert step2.count("file-writing tool") == 1
 
@@ -334,8 +337,7 @@ def work(tmp_path):
     for rel, text in FIXTURE_FILES.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(text, encoding="utf-8")
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
+    run_dir = write_scan(tmp_path / "run")
     synthesis = run_dir / "synthesis.json"
     synthesis.write_text(json.dumps(fixture_synthesis()), encoding="utf-8")
     journeys = run_dir / "journeys.json"

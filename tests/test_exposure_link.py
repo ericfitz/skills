@@ -10,7 +10,15 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
-from exposure_fixture import FIXTURE_FILES, bfs_runner, fake_build, fixture_gate, fixture_journeys, fixture_synthesis
+from exposure_fixture import (
+    FIXTURE_FILES,
+    bfs_runner,
+    fake_build,
+    fixture_gate,
+    fixture_journeys,
+    fixture_synthesis,
+    write_scan,
+)
 from exposurelib.codegraph import CALL_RELATIONS
 from schema_check import validate
 
@@ -43,7 +51,7 @@ def run_dir(tmp_path, repo):
     synthesis.write_text(json.dumps(fixture_synthesis()), encoding="utf-8")
     journeys = tmp_path / "journeys.json"
     journeys.write_text(json.dumps(fixture_journeys()), encoding="utf-8")
-    run = tmp_path / "run"
+    run = write_scan(tmp_path / "run")
     args = ["resolve", "--root", str(repo), "--synthesis", str(synthesis), "--run-dir", str(run),
             "--journeys", str(journeys)]  # fmt: skip
     assert cli(args) == 0
@@ -581,6 +589,7 @@ def test_resolve_with_a_relative_run_dir_then_link_works(repo, tmp_path, monkeyp
     journeys.write_text(json.dumps(fixture_journeys()), encoding="utf-8")
     work = tmp_path / "work"
     work.mkdir()
+    write_scan(work / "relrun")
     monkeypatch.chdir(work)
     args = ["resolve", "--root", str(repo), "--synthesis", str(synthesis), "--run-dir", "relrun",
             "--journeys", str(journeys)]  # fmt: skip

@@ -12,7 +12,8 @@ Usage:
 resolve builds the code graph into RUN_DIR/graphify-out, writes RUN_DIR/graph.calls.json, resolves each journey
 entry point and each dependency site to a graph node, and writes RUN_DIR/exposure.resolution.json (path printed).
 The resolution file may hold LLM edits, so an existing one is never replaced without --force. Overlapping runs in
-one run dir are not supported; the atomic write keeps the file whole.
+one run dir are not supported; the atomic write keeps the file whole. It exits 2 unless RUN_DIR/depscan.json
+exists and is for the synthesis's ref (both the working tree, or the same commit), and then writes nothing.
 
 link RESOLUTION.json [--out EXPOSURE.json] re-validates the resolution file in full (it may hold LLM edits), queries
 paths, and writes EXPOSURE.json (default: exposure.json beside the resolution file; path printed). It is deterministic
@@ -134,10 +135,42 @@ def _check_dirs(root: Path, run_dir: Path, target: object, base: Path) -> None:
         _refuse_inside(written, roots, "--run-dir output")
 
 
+def _ref_text(ref: dict | None) -> str:
+    return "the working tree" if ref is None else f"{ref['name']} at commit {ref['commit']}"
+
+
+def _require_scan_ref(run_dir: Path, synthesis: dict, synthesis_path: Path) -> None:
+    """Refuse a synthesis that is not for the ref of the scan in `run_dir` (both the working tree, or one commit)."""
+    scan_path = run_dir / "depscan.json"
+    if not scan_path.is_file():
+        raise ExposureError(
+            f"--run-dir {run_dir} holds no depscan.json; pass the run dir that depscan.py --write printed "
+            "for this path and ref"
+        )
+    scan = read_json(scan_path)
+    if not isinstance(scan, dict) or "ref" not in scan:
+        raise ExposureError(f"{scan_path}: expected a depscan.py index with a 'ref' key")
+    scan_ref = scan["ref"]
+    if scan_ref is not None and not (
+        isinstance(scan_ref, dict) and isinstance(scan_ref.get("name"), str) and isinstance(scan_ref.get("commit"), str)
+    ):
+        raise ExposureError(f"{scan_path}: 'ref' must be null or an object with string 'name' and 'commit'")
+    synthesis_ref = synthesis.get("ref")
+    same = (scan_ref is None and synthesis_ref is None) or (
+        scan_ref is not None and synthesis_ref is not None and scan_ref["commit"] == synthesis_ref["commit"]
+    )
+    if not same:
+        raise ExposureError(
+            f"{synthesis_path} is for {_ref_text(synthesis_ref)}, but the scan in {scan_path} is for "
+            f"{_ref_text(scan_ref)}; re-run discover:synthesize on the current ref"
+        )
+
+
 def resolve(args, build, version) -> int:
     root, run_dir = Path(args.root), Path(args.run_dir)
     synthesis = _synthesis(Path(args.synthesis))
     _check_dirs(root, run_dir, synthesis["target"], Path(args.synthesis).parent)
+    _require_scan_ref(run_dir, synthesis, Path(args.synthesis))
     out = run_dir / RESOLUTION_FILE
     if out.exists() and not args.force:
         raise ExposureError(f"{out} already exists and may hold edits; pass --force to replace it")
@@ -147,7 +180,6 @@ def resolve(args, build, version) -> int:
 
     if out.exists():  # --force: drop the old resolution first, so a failure after the build cannot leave it
         out.unlink()  # beside a new graph.json whose node ids it no longer matches (exit 2, nothing stale)
-    run_dir.mkdir(parents=True, exist_ok=True)
     graph_json = build(root, run_dir / "graphify-out")
     calls_graph = write_calls_graph(graph_json, run_dir / "graph.calls.json")
     graph = load_graph(graph_json)

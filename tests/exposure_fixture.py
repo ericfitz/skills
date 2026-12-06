@@ -1,5 +1,6 @@
 """Fixture repository, labeled gate input and test doubles for the exposure feasibility gate."""
 
+import json
 import shutil
 import sys
 from collections import deque
@@ -268,6 +269,13 @@ func main() {
 }
 """,
 }
+
+
+def write_scan(run_dir: Path, ref: dict | None = None) -> Path:
+    """Create `run_dir` holding the `depscan.json` index `exposure.py resolve` requires; return `run_dir`."""
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "depscan.json").write_text(json.dumps({"ref": ref}), encoding="utf-8")
+    return run_dir
 
 
 def line_of(rel: str, needle: str, files: dict[str, str] | None = None) -> int:
