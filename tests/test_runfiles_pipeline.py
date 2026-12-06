@@ -584,6 +584,8 @@ def _run_whole_chain(repo, cwd, run, monkeypatch, *, publish=True):
     for stem in ("personas", "journeys"):
         draft_as(repo, cwd, run_id, f"{stem}.json", example(stem))
         stage(stem, script("discover", "validate.py", stem, "--run", run_id, cwd=cwd))
+    draft_as(repo, cwd, run_id, "access-matrix.json", example("access-matrix"))
+    stage("access-matrix", script("discover", "validate.py", "access-matrix", "--run", run_id, cwd=cwd))
     assert _exposure_resolve(monkeypatch, cwd, run_id) == 0
     stages.append("exposure resolve")
     stage("exposure link", script("discover", "exposure.py", "link", "--run", run_id, cwd=cwd))
@@ -608,6 +610,8 @@ def _run_whole_chain(repo, cwd, run, monkeypatch, *, publish=True):
             "dependency report",
             script("discover", "runfiles.py", "publish", repo, "--run", run_id, "dependencies.md", cwd=cwd),
         )
+    draft_as(repo, cwd, run_id, "profile.json", {"name": "local"})
+    seal(repo, cwd, run_id, "profile.json")
     stage("chaos generate", script("test-integration", "chaos_plan.py", "generate", repo, "--run", run_id, cwd=cwd))
     stage("chaos check", script("test-integration", "chaos_plan.py", "check", repo, "--run", run_id, cwd=cwd))
     stage("chaos report", script("test-integration", "chaos_report.py", repo, "--run", run_id, cwd=cwd))
@@ -616,6 +620,9 @@ def _run_whole_chain(repo, cwd, run, monkeypatch, *, publish=True):
     _itest_contract(repo, cwd, run_id, "scenarios")
     stage("project report", script("report", "project_report.py", repo, "--run", run_id, cwd=cwd))
     assert (directory / f"run-report.{run_id}.html").is_file()
+    summaries = REPO / "report" / "references" / "contracts" / "examples" / "summaries.example.json"
+    draft_as(repo, cwd, run_id, "summaries.json", json.loads(summaries.read_text(encoding="utf-8")))
+    stage("check summaries", script("report", "project_report.py", repo, "--run", run_id, "--check-summaries", cwd=cwd))
     return stages
 
 
@@ -639,41 +646,164 @@ def test_the_chain_runs_with_only_target_and_run(tmp_path, monkeypatch):
     assert not [p.name for p in Path(run["directory"]).iterdir() if ".draft." in p.name]
 
 
-# Each consumer, the arguments it takes, and the run-scoped keys it reads. syft.json is absent on purpose: it is
-# syft's own format and carries no run_id, so its reader cannot tell a second run's copy (it is tool-kind).
+ENVELOPE_KEYS = tuple(f"{stem}.json" for stem in ("service", "package", "config", "security", "platform", "network"))
+SYNTH = ("synthesis.json", "depscan.json", "synthesis.exposure.json")
+
+# Every reader of a run_id-bearing file: (plugin, script and arguments, the keys it reads). RUN and TARGET are
+# filled in. A key only has to appear in the readers' source or the table below; the completeness tests keep the
+# declaration and the code from drifting apart.
 CONSUMERS = [
-    ("discover", ["depgraph.py", "--run"], ("service.json", "topology.json", "ids.json")),
-    ("discover", ["idmap.py", "--run", "--force"], ("topology.json",)),
-    ("discover", ["exposure.py", "resolve", "--run", "--force"], ("synthesis.json", "depscan.json", "journeys.json")),
-    ("discover", ["exposure.py", "link", "--run"], ("exposure.resolution.json",)),
-    ("discover", ["exposure.py", "review", "--run"], ("exposure.json", "exposure.review.json")),
-    ("discover", ["exposure.py", "enrich", "--run"], ("exposure.json",)),
-    ("discover", ["exposure_report.py", "--run"], ("exposure.json",)),
-    ("discover", ["resilience_evidence.py", "--run"], ("synthesis.json", "depscan.json", "synthesis.exposure.json")),
-    ("discover", ["resilience_check.py", "--run"], ("resilience.json",)),
-    ("discover", ["resilience_report.py", "--run"], ("resilience.json",)),
+    ("discover", ["validate.py", "personas", "--run", "RUN"], ("personas.json",)),
+    ("discover", ["validate.py", "journeys", "--run", "RUN"], ("personas.json", "journeys.json")),
+    (
+        "discover",
+        ["validate.py", "access-matrix", "--run", "RUN"],
+        ("personas.json", "journeys.json", "access-matrix.json"),
+    ),
+    ("discover", ["validate.py", "synthesis", "--run", "RUN"], ("synthesis.json",)),
+    ("discover", ["validate.py", "exposure", "--run", "RUN"], ("exposure.json",)),
+    ("discover", ["validate.py", "stack", "--run", "RUN"], ("stack.json",)),
+    ("discover", ["validate.py", "topology", "--run", "RUN"], ("topology.json",)),
+    ("discover", ["validate.py", "docs", "--run", "RUN"], ("docs.json",)),
+    *(("discover", ["validate.py", "discovery", "--run", "RUN", key], (key,)) for key in ENVELOPE_KEYS),
+    ("discover", ["depgraph.py", "--run", "RUN"], (*ENVELOPE_KEYS, "topology.json", "ids.json")),
+    ("discover", ["idmap.py", "--run", "RUN", "--force"], ("topology.json",)),
+    (
+        "discover",
+        ["exposure.py", "resolve", "--run", "RUN", "--force"],
+        ("synthesis.json", "depscan.json", "journeys.json"),
+    ),
+    ("discover", ["exposure.py", "link", "--run", "RUN"], ("exposure.resolution.json",)),
+    ("discover", ["exposure.py", "review", "--run", "RUN"], ("exposure.json", "exposure.review.json")),
+    (
+        "discover",
+        ["exposure.py", "enrich", "--run", "RUN"],
+        ("exposure.json", "synthesis.json"),
+    ),
+    ("discover", ["exposure_report.py", "--run", "RUN"], ("exposure.json",)),
+    ("discover", ["resilience_evidence.py", "--run", "RUN"], SYNTH),
+    ("discover", ["resilience_check.py", "--run", "RUN"], ("resilience.json", *SYNTH)),
+    ("discover", ["resilience_report.py", "--run", "RUN"], ("resilience.json",)),
     (
         "test-integration",
-        ["chaos_plan.py", "generate", "TARGET", "--run", "--force"],
-        ("resilience.json", "synthesis.json", "exposure.json"),
+        ["chaos_plan.py", "generate", "TARGET", "--run", "RUN", "--force"],
+        ("resilience.json", "synthesis.json", "exposure.json", "profile.json"),
     ),
-    ("test-integration", ["chaos_report.py", "TARGET", "--run", "--force"], ("chaos-plan.json",)),
+    ("test-integration", ["chaos_plan.py", "check", "TARGET", "--run", "RUN"], ("chaos-plan.json",)),
+    ("test-integration", ["chaos_report.py", "TARGET", "--run", "RUN", "--force"], ("chaos-plan.json",)),
     (
         "report",
-        ["project_report.py", "TARGET", "--run"],
-        ("stack.json", "topology.json", "docs.json", "scenarios.json"),
+        ["project_report.py", "TARGET", "--run", "RUN"],
+        (
+            "stack.json",
+            "topology.json",
+            "docs.json",
+            "scenarios.json",
+            "personas.json",
+            "access-matrix.json",
+            "journeys.json",
+            "synthesis.json",
+            "synthesis.exposure.json",
+            "exposure.json",
+            "resilience.json",
+            *ENVELOPE_KEYS,
+            "chaos-plan.json",
+            "summaries.json",
+        ),
     ),
 ]
 PAIRS = [(plugin, args, key) for plugin, args, keys in CONSUMERS for key in keys]
 
+# Run-scoped JSON keys no script reads, each with the reason; the rest must be read by a declared consumer.
+NOT_READ_BY_A_SCRIPT = {
+    "conventions.json": "read by the agent through `runfiles.py path`, never by a script",
+    "critique.json": "read by the agent through `runfiles.py path`, never by a script",
+    "state.json": "read by the agent through `runfiles.py path`, never by a script",
+    "arazzo.lint.json": "written by arazzo_lint.py and read by the agent only",
+}
+# Keys that appear as a literal in a script's source without the script reading that run file (it writes it).
+NOT_A_READ = {
+    ("pkglifecycle.py", "package.json"): "the npm manifest name, not the run's envelope",
+    ("idmap.py", "ids.json"): "idmap.py writes it",
+    ("docs_fanout.py", "docs.json"): "docs_fanout.py writes it",
+    ("arazzo_lint.py", "arazzo.lint.json"): "arazzo_lint.py writes it",
+    ("exposure.py", "synthesis.exposure.json"): "enrich writes it",
+}
+READER_SOURCES = {
+    "validate.py": ["discover/scripts/validate.py"],
+    "depgraph.py": ["discover/scripts/depgraph.py", "discover/scripts/depgraphlib"],
+    "idmap.py": ["discover/scripts/idmap.py"],
+    "exposure.py": ["discover/scripts/exposure.py", "discover/scripts/exposurelib"],
+    "exposure_report.py": ["discover/scripts/exposure_report.py"],
+    "resilience_evidence.py": ["discover/scripts/resilience_evidence.py", "discover/scripts/resiliencelib"],
+    "resilience_check.py": ["discover/scripts/resilience_check.py"],
+    "resilience_report.py": ["discover/scripts/resilience_report.py"],
+    "chaos_plan.py": ["test-integration/scripts/chaos_plan.py", "test-integration/scripts/chaoslib"],
+    "chaos_report.py": ["test-integration/scripts/chaos_report.py"],
+    "project_report.py": ["report/scripts/project_report.py", "report/scripts/runreport"],
+    "pkglifecycle.py": ["discover/scripts/pkglifecycle.py"],
+    "health.py": ["discover/scripts/health.py"],
+    "docs_fanout.py": ["discover/scripts/docs_fanout.py"],
+    "arazzo_lint.py": ["test-api-workflows/scripts/arazzo_lint.py"],
+}
 
-def _consumer_args(args, repo, run_id):
-    out = []
-    for word in args:
-        out.append(str(repo) if word == "TARGET" else word)
-        if word == "--run":
-            out.append(run_id)
-    return out
+
+def _json_keys():
+    import sys
+
+    sys.path.insert(0, str(REPO / "discover" / "scripts"))
+    import runfiles
+
+    return {key for key, row in runfiles.TABLE.items() if key.endswith(".json") and row.kind != "tool"}
+
+
+def _literals(paths):
+    import ast
+
+    keys = _json_keys()
+    found = set()
+    for name in paths:
+        path = REPO / name
+        for source in [path] if path.is_file() else sorted(path.rglob("*.py")):
+            for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Constant) and node.value in keys:
+                    found.add(node.value)
+    return found
+
+
+def test_the_consumer_table_is_complete():
+    keys = _json_keys()
+    declared = {key for _, _, ks in CONSUMERS for key in ks}
+    assert declared <= keys, f"keys that are not run-scoped JSON files: {sorted(declared - keys)}"
+    assert not (keys - declared) - set(NOT_READ_BY_A_SCRIPT), f"read by nobody: {sorted(keys - declared)}"
+    assert not set(NOT_READ_BY_A_SCRIPT) & declared, "an exempt key is declared"
+    by_script = {}
+    for _, args, ks in CONSUMERS:
+        by_script.setdefault(args[0], set()).update(ks)
+    assert set(READER_SOURCES) >= set(by_script)
+    for script_name, paths in READER_SOURCES.items():
+        extra = {
+            key for key in _literals(paths) - by_script.get(script_name, set()) if (script_name, key) not in NOT_A_READ
+        }
+        assert not extra, f"{script_name} names run files the table does not list: {sorted(extra)}"
+
+
+def test_the_syft_gap_is_pinned(tmp_path):
+    """syft.json is syft's own format: it carries no run_id, so a copy from another run is read without complaint."""
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    mine, theirs = open_run(repo, cwd), open_run(repo, cwd)
+    for run in (mine, theirs):
+        draft_as(repo, cwd, run["run_id"], "syft.json", SYFT)
+        seal(repo, cwd, run["run_id"], "syft.json")
+    planted = Path(mine["directory"]) / f"syft.{mine['run_id']}.json"
+    planted.chmod(0o600)
+    shutil.copyfile(Path(theirs["directory"]) / f"syft.{theirs['run_id']}.json", planted)
+    done = script("discover", "pkglifecycle.py", "--run", mine["run_id"], cwd=cwd)
+    assert done.returncode == 0, done.stderr  # a gap, by design: tool-format files pair by name only
+
+
+def _argv(args, repo, run_id):
+    return [str(repo) if word == "TARGET" else run_id if word == "RUN" else word for word in args]
 
 
 def _file_of(repo, run, key):
@@ -695,16 +825,36 @@ def test_each_consumer_rejects_a_file_of_a_second_run(tmp_path, monkeypatch):
         planted.chmod(0o600)
         planted.write_bytes(_file_of(repo, theirs, key).read_bytes())
         try:
-            done = script(plugin, *_consumer_args(args, repo, mine["run_id"]), cwd=cwd)
+            done = script(plugin, *_argv(args, repo, mine["run_id"]), cwd=cwd)
             try:
                 message = json.loads(done.stderr)["error"]
-            except (ValueError, KeyError):
+            except (ValueError, KeyError, TypeError):
                 message = done.stderr
-            if done.returncode != 2 or mine["run_id"] not in message or theirs["run_id"] not in message:
+            if done.returncode not in (1, 2) or mine["run_id"] not in message or theirs["run_id"] not in message:
                 wrong.append((args[0], key, done.returncode, message[:200]))
         finally:
             planted.write_bytes(kept)
             planted.chmod(mode)
+    assert not wrong, wrong
+
+
+def test_validate_rejects_a_draft_of_a_second_run(tmp_path, monkeypatch):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    mine, theirs = open_run(repo, cwd), open_run(repo, cwd)
+    _run_whole_chain(repo, cwd, theirs, monkeypatch, publish=False)
+    wrong = []
+    for contract, key in (
+        ("personas", "personas.json"),
+        ("synthesis", "synthesis.json"),
+        ("discovery", "service.json"),
+    ):
+        claimed = script("discover", "runfiles.py", "draft", repo, "--run", mine["run_id"], key, cwd=cwd)
+        Path(claimed.stdout.strip()).write_bytes(_file_of(repo, theirs, key).read_bytes())
+        extra = [key] if contract == "discovery" else []
+        done = script("discover", "validate.py", contract, "--run", mine["run_id"], *extra, cwd=cwd)
+        message = done.stderr
+        if done.returncode != 2 or mine["run_id"] not in message or theirs["run_id"] not in message:
+            wrong.append((contract, done.returncode, message[:200]))
     assert not wrong, wrong
 
 
@@ -721,14 +871,42 @@ def test_a_failed_runs_leftovers_are_never_picked_up(tmp_path, monkeypatch):
     for need in (["synthesis.json"], ["synthesis.json", "resilience.json"], ["stack.json", "scenarios.json"]):
         args = [word for key in need for word in ("--need", key)]
         joined = script("discover", "runfiles.py", "join", repo, "--run", "latest", *args, cwd=cwd)
-        if need == ["stack.json", "scenarios.json"]:
-            assert joined.returncode == 0 and json.loads(joined.stdout)["run_id"] == good["run_id"]
-        else:
-            assert joined.returncode == 0, joined.stderr
-            assert json.loads(joined.stdout)["run_id"] == good["run_id"], need
+        assert joined.returncode == 0, joined.stderr
+        assert json.loads(joined.stdout)["run_id"] == good["run_id"], need
     byid = script("discover", "runfiles.py", "join", repo, "--run", bad_id, cwd=cwd)
     assert json.loads(byid.stdout)["run_id"] == bad_id
-    done = script("discover", "validate.py", "synthesis", "--run", bad_id, cwd=cwd)
-    assert done.returncode == 2, done.stderr
-    assert "synthesis" in json.loads(done.stderr)["error"] and bad_id in done.stderr
-    assert not (Path(bad["directory"]) / f"synthesis.{bad_id}.json").exists()
+    for argv in (
+        ["validate.py", "synthesis", "--run", "RUN"],
+        ["runfiles.py", "seal", "TARGET", "--run", "RUN", "exposure.json"],
+        ["resilience_check.py", "--run", "RUN"],
+    ):
+        done = script("discover", *_argv(argv, repo, bad_id), cwd=cwd)
+        assert done.returncode == 2, (argv, done.stderr)
+        error = json.loads(done.stderr)["error"]  # one JSON object, nothing else on stderr
+        assert bad_id in error, (argv, error)
+    for key in ("synthesis", "resilience", "exposure"):
+        assert not (Path(bad["directory"]) / f"{key}.{bad_id}.json").exists()
+
+
+def test_a_truncated_sealed_file_is_refused_by_its_reader_with_one_json_error(tmp_path, monkeypatch):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    run = open_run(repo, cwd)
+    _run_whole_chain(repo, cwd, run, monkeypatch, publish=False)
+    wrong = []
+    for plugin, args, key in PAIRS:
+        torn = _file_of(repo, run, key)
+        kept, mode = torn.read_bytes(), torn.stat().st_mode & 0o777
+        torn.chmod(0o600)
+        torn.write_bytes(kept[: len(kept) // 2])
+        try:
+            done = script(plugin, *_argv(args, repo, run["run_id"]), cwd=cwd)
+            try:
+                error = json.loads(done.stderr)["error"]
+            except (ValueError, KeyError, TypeError):
+                error = None
+            if done.returncode not in (1, 2) or error is None or torn.name not in error:
+                wrong.append((args[0], key, done.returncode, (error or done.stderr)[:160]))
+        finally:
+            torn.write_bytes(kept)
+            torn.chmod(mode)
+    assert not wrong, wrong

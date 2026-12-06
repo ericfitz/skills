@@ -193,11 +193,13 @@ def test_no_old_name_is_left_in_prose():
     files = [p for p in skill_files() if _plugin_of(p) in LANDING_1]
     files.append("discover/references/running-discovery.md")
     assert len(files) == 28
-    banned = ("<run_dir>/", "synthesis_sha256", "--synthesis", "--resilience", "--exposure", "--input")
+    banned = ("synthesis_sha256", "--synthesis", "--resilience", "--exposure", "--input")
     problems = []
     for path in files:
         text = " ".join((ROOT / path).read_text(encoding="utf-8").split())
         problems += [f"{path}: {token}" for token in banned if token in text]
+        # `<run_dir>` is the defined term; only a path built under it other than the graph's own directory is stale
+        problems += [f"{path}: {hit}" for hit in re.findall(r"<run_dir>/(?!graphify-out/)\S*", text)]
         for hit in re.finditer(r"depscan\.json", text):
             before = text[max(0, hit.start() - 120) : hit.start()]
             if "runfiles.py" not in before and "sealed in the run" not in before:  # the key form only

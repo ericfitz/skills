@@ -24,7 +24,7 @@ files listed below (`graphify-out/graph.json`, `graph.calls.json`,
 steps 2 and 3 (`synthesis.json`, `journeys.json` and whatever
 `discover:journeys` seals beside it), and the `cache/last_query_stamp`
 files that `graphify path` and `graphify explain` write beside whichever graph
-file they are given (`<directory>/graphify-out/cache/` and a temporary directory).
+file they are given (`<run_dir>/graphify-out/cache/` and a temporary directory).
 Every file is read and written by the scripts through the run, so each is paired by
 run: a file that carries another run's id is refused, naming both ids. Overlapping
 runs are not supported: run one exposure session per run.
@@ -56,7 +56,7 @@ There is no path flag: every file the skill reads or writes is a file of the run
 2. Obtain the run and its `synthesis` contract. Handed `--run <id>`, run
    `runfiles.py join [path] --run <id>` and use the `directory` and `scan_root` it prints;
    otherwise run `runfiles.py open [path] [--ref <ref>] --skill discover:exposure` and then
-   `depscan.py --run <run_id>`; the tree to read is its `scan_root`. `<directory>` is that
+   `depscan.py --run <run_id>`; the tree to read is its `scan_root`. `<run_dir>` is that
    `directory`, where the six discovery envelopes and the `synthesis` contract are sealed.
    Neither writes into the repo:
 
@@ -93,7 +93,7 @@ There is no path flag: every file the skill reads or writes is a file of the run
 
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/exposure.py resolve --run <run_id>
 
-   It builds the graph at `<directory>/graphify-out/graph.json` and writes `graph.calls.json` and
+   It builds the graph at `<run_dir>/graphify-out/graph.json` and writes `graph.calls.json` and
    `exposure.resolution.json` in the run (the resolution's path is printed). The resolution
    file records `journey_source`, the `journeys[]` and, per dependency, its `sites[]`; it
    names no path and carries the run's id. The file may hold your edits, so a re-run
@@ -107,7 +107,7 @@ There is no path flag: every file the skill reads or writes is a file of the run
    `run_id`):
    - A journey with a null `node_id` lists its `candidates` (node id, label,
      location) and a `reason`. Read each candidate with
-     `graphify explain "<node id>" --graph <directory>/graphify-out/graph.json`
+     `graphify explain "<node id>" --graph <run_dir>/graphify-out/graph.json`
      and the cited code. To resolve it, set `node_id` to an id that exists in
      the graph and `resolved_by` to `"llm"`; keep `reason` as is. To leave it
      unresolved, keep `node_id` null and `resolved_by` null; a null `node_id`
@@ -122,7 +122,7 @@ There is no path flag: every file the skill reads or writes is a file of the run
      differs). Do not read all of `graph.json`; search it with `rg` or `jq`
      (each node has `nodes[].id`, `label` and `source_file`) for the site's
      file name, run `graphify explain "<node id>" --graph
-     <directory>/graphify-out/graph.json` on any match, and read the cited code
+     <run_dir>/graphify-out/graph.json` on any match, and read the cited code
      around the site's line before choosing one.
    - Never guess, and never point an entry at a function that registers many
      handlers; leave it null instead. Change no other field.
