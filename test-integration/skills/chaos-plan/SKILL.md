@@ -60,13 +60,15 @@ collected), else the `--profile` value when given.
    `discover:synthesize` and use the fresh file: it can never match the recorded digest. Stop and ask the user for
    the synthesis.json that `discover:resilience` analyzed. Only if the user agrees, invoke `discover:synthesize` by
    name (same path and `--ref`, asking it for its schema path), take the path it reports as the synthesis file, then
-   invoke `discover:resilience` again by name with `--synthesis <synthesis.json>` and use both new files.
+   invoke `discover:resilience` again by name with `--synthesis <synthesis.json>` and use both new files. If the
+   user declines, stop without generating a plan and say why: the resilience file's synthesis file is not available.
 
-   When neither `--resilience` nor `--synthesis` was given, invoke `discover:synthesize` by name (same path and
-   `--ref`) and ask it for its schema path: it saves its contract as `synthesis.json` in its own run dir and replies
-   with that path and a summary, so take the path it reports as the synthesis file and never rewrite the contract
-   from the reply. Then invoke `discover:resilience` by name, asking it for its schema path, with `--synthesis
-   <synthesis.json>` and take the `resilience.json` path it reports. The plan and report still go to `<work_dir>`.
+   When no `--resilience` was given, first get the synthesis file: use the one given with `--synthesis`; when none
+   was given, invoke `discover:synthesize` by name (same path and `--ref`) and ask it for its schema path: it saves
+   its contract as `synthesis.json` in its own run dir and replies with that path and a summary, so take the path it
+   reports as the synthesis file and never rewrite the contract from the reply. Then invoke `discover:resilience` by
+   name, asking it for its schema path, with `--synthesis <synthesis.json>` and take the `resilience.json` path it
+   reports. The plan and report still go to `<work_dir>`.
 
 3. **Exposure.** `--exposure` is the exposure contract `exposure.json`, not `synthesis.exposure.json`. Use the file
    given. When none is given, ask the user once whether to run `discover:exposure` (by name, asking it for its schema

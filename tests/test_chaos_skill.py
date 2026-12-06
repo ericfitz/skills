@@ -731,7 +731,7 @@ def test_architecture_does_not_claim_the_output_is_always_beside_the_resilience_
 def test_step_two_takes_the_synthesis_path_that_synthesize_reports():
     step2 = text().split("2. **Work dir and inputs.**", 1)[1].split("3. **Exposure.**", 1)[0]
     for phrase in (
-        "When neither `--resilience` nor `--synthesis` was given, invoke `discover:synthesize` by name",
+        "when none was given, invoke `discover:synthesize` by name",
         "it saves its contract as `synthesis.json` in its own run dir and replies with that path and a summary",
         "take the path it reports as the synthesis file and never rewrite the contract from the reply",
         "with `--synthesis <synthesis.json>` and take the `resilience.json` path it reports",
@@ -755,6 +755,10 @@ def test_step_two_says_the_pair_is_checked_by_digest():
         assert phrase in squash(step2), phrase
     flat = squash(step2)
     assert "the fresh file" in flat
+    assert (
+        "When no `--resilience` was given, first get the synthesis file: use the one given with `--synthesis`" in flat
+    )
+    assert "stop without generating a plan and say why" in flat
     # Order: lookup clauses come before the digest sentence.
     assert flat.index("beside the resilience file") < flat.index("The pair is checked by digest")
     # With --resilience and no synthesis file, synthesize is not the fallback.

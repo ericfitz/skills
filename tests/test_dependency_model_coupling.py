@@ -588,10 +588,6 @@ class TestDiscoverySkillsSaveTheirOwnEnvelope(unittest.TestCase):
         self.assertIn("`<run_dir>/stack.json`", text)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestFinalReviewWording(unittest.TestCase):
     def test_dependency_report_does_not_say_synthesize_saved_the_envelopes(self):
         text = collapse_ws(body(skill_path("dependency-report")))
@@ -602,3 +598,7 @@ class TestFinalReviewWording(unittest.TestCase):
         text = " ".join((REPO / "discover" / "scripts" / "exposure.py").read_text(encoding="utf-8").split())
         assert_phrase_not_in(self, "and then writes nothing", text)
         assert_phrase_in(self, "A refused run writes nothing.", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
