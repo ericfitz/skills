@@ -328,7 +328,7 @@ def _check_run(args):
             f"{key} is sealed by `runfiles.py seal`, not by validate.py; seal it with --run {run.run_id}, "
             "then validate it in place"
         )
-    text = draft.read_text(encoding="utf-8")
+    text = runfiles.read_draft(run, key)
     runfiles.check_document(run, row, draft, text)
     instance = json.loads(text)
     if args.contract == "discovery":

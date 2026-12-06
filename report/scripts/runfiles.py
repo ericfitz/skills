@@ -667,6 +667,21 @@ def check_document(run: Run, row: Row, path: Path, text: str) -> None:
         )
 
 
+def read_draft(run: Run, key: str) -> str:
+    """The text of the draft of ``key``; a missing, non-regular or undecodable draft is one RunFilesError."""
+    draft = draft_path(run, key)
+    try:
+        return _read_regular(draft)
+    except FileNotFoundError:
+        raise RunFilesError(
+            f"run {run.run_id}: there is no draft {draft.name} to read; claim it first with draft"
+        ) from None
+    except (OSError, UnicodeDecodeError) as exc:
+        raise RunFilesError(
+            f"run {run.run_id}: draft {draft.name} is unreadable ({exc}); fix it or start a new run"
+        ) from exc
+
+
 def seal(run: Run, key: str, *, validated_by: str | None = None) -> Path:
     """Rename the draft of ``key`` to its final name once it parses and carries this run's id."""
     row = _lookup(key)
@@ -678,11 +693,7 @@ def seal(run: Run, key: str, *, validated_by: str | None = None) -> Path:
     if not draft.is_file():
         raise RunFilesError(f"run {run.run_id}: there is no draft {draft.name} to seal; claim it first with draft")
     if _is_json(row):
-        try:
-            text = _read_regular(draft)
-        except OSError as exc:
-            raise RunFilesError(f"run {run.run_id}: draft {draft.name} is unreadable ({exc})") from exc
-        check_document(run, row, draft, text)
+        check_document(run, row, draft, read_draft(run, key))
     if row.kind == "rendering":
         os.replace(draft, final)
         return final
@@ -697,11 +708,11 @@ def seal(run: Run, key: str, *, validated_by: str | None = None) -> Path:
 # ---------- read and write ----------
 
 
-def _read_sealed(run: Run, key: str) -> tuple[Row, Path, str]:
+def _read_sealed(run: Run, key: str, *, binary: bool = False) -> tuple[Row, Path, str | bytes]:
     row = _lookup(key)
     path = sealed_path(run, key)
     try:
-        return row, path, _read_regular(path)
+        return row, path, _read_regular(path, binary=binary)
     except FileNotFoundError:
         raise RunFilesError(
             f"run {run.run_id}: {path.name} is not sealed in this run; produce it or start a new run"
@@ -717,6 +728,11 @@ def read_json(run: Run, key: str) -> dict:
         raise RunFilesError(f"{key} is not a JSON file; use read_text")
     check_document(run, row, path, text)
     return parse_json(text)
+
+
+def read_sealed_bytes(run: Run, key: str) -> bytes:
+    """The raw bytes of the sealed ``key`` (for a digest); the same refusals as ``read_json`` except the run id."""
+    return _read_sealed(run, key, binary=True)[2]  # type: ignore[return-value]
 
 
 def read_text(run: Run, key: str) -> str:

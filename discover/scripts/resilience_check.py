@@ -54,12 +54,7 @@ def _contract(run):
             f"run {run.run_id}: there is no {KEY} to check; claim the draft with "
             f"`runfiles.py draft [path] --run {run.run_id} {KEY}` and write the contract into it"
         )
-    try:
-        text = draft.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise runfiles.RunFilesError(
-            f"run {run.run_id}: {draft.name} is unreadable ({exc}); fix it or start a new run"
-        ) from exc
+    text = runfiles.read_draft(run, KEY)
     runfiles.check_document(run, runfiles.TABLE[KEY], draft, text)
     return json.loads(text), False
 

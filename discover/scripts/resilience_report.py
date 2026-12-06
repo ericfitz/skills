@@ -48,8 +48,13 @@ def main(argv: list[str] | None = None) -> int:
                 f"`resilience_check.py --run {run.run_id}`"
             )
         path = runfiles.sealed_path(run, CONTRACT_KEY)
-        raw = path.read_bytes()
-        text = raw.decode("utf-8")
+        raw = runfiles.read_sealed_bytes(run, CONTRACT_KEY)
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise runfiles.RunFilesError(
+                f"run {run.run_id}: {path.name} is not UTF-8 ({exc}); start a new run"
+            ) from exc
         runfiles.check_document(run, runfiles.TABLE[CONTRACT_KEY], path, text)  # refuses another run's file
         data = json.loads(text)
         artifact = Artifact(path.name, path, hashlib.sha256(raw).hexdigest(), "application/json", text, data)
