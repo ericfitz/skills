@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -43,6 +44,35 @@ class TestGitHubCodeHost(unittest.TestCase):
         advs = {a.package: a for a in gh.parse_alerts((FIX / "dependabot_alerts.json").read_text())}
         self.assertEqual(advs["pypdf"].location, "writing/skills/boring/uv.lock")
         self.assertEqual(advs["qs"].location, "")
+
+    def test_alerts_asks_for_every_open_alert(self):
+        text = (FIX / "dependabot_alerts.json").read_text()
+        done = mock.Mock(returncode=0, stdout=text, stderr="")
+        with (
+            mock.patch("bumplib.codehosts.github.shutil.which", return_value="/usr/bin/gh"),
+            mock.patch("bumplib.codehosts.github._run", return_value=done) as run,
+        ):
+            result = gh.handle("alerts", [])
+        run.assert_called_once_with(
+            ["gh", "api", "--paginate", "repos/{owner}/{repo}/dependabot/alerts?state=open&per_page=100"]
+        )
+        self.assertEqual(len(result), len(gh.parse_alerts(text)))
+
+    def test_parse_alerts_accepts_one_array_per_page(self):
+        text = (FIX / "dependabot_alerts.json").read_text()
+        one = gh.parse_alerts(text)
+        two = gh.parse_alerts(text + "\n" + text)
+        self.assertEqual(len(two), 2 * len(one))
+        self.assertEqual([a.package for a in two], [a.package for a in one] * 2)
+
+    def test_parse_alerts_still_skips_an_alert_that_is_not_open(self):
+        alerts = json.loads((FIX / "dependabot_alerts.json").read_text())
+        closed = json.loads(json.dumps(alerts[0]))
+        closed["state"] = "fixed"
+        closed["dependency"]["package"]["name"] = "closed-pkg"
+        advs = gh.parse_alerts(json.dumps([*alerts, closed]))
+        self.assertNotIn("closed-pkg", [a.package for a in advs])
+        self.assertEqual(len(advs), len(gh.parse_alerts(json.dumps(alerts))))
 
     def test_parse_prs(self):
         ctx = gh.parse_prs((FIX / "dep_prs.json").read_text())

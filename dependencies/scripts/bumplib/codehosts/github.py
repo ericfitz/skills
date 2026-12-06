@@ -22,12 +22,24 @@ def parse_alerts(json_text: str) -> list:
     """Parse Dependabot alerts from GitHub API response.
 
     Args:
-        json_text: JSON array from repos/{owner}/{repo}/dependabot/alerts
+        json_text: one JSON array, or several concatenated (gh --paginate may print
+            one array per page), from repos/{owner}/{repo}/dependabot/alerts
 
     Returns:
         List of Advisory objects
     """
-    data = json.loads(json_text or "[]")
+    decoder = json.JSONDecoder()
+    data: list = []
+    text = json_text or ""
+    pos = 0
+    while True:
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+        if pos >= len(text):
+            break
+        page, pos = decoder.raw_decode(text, pos)
+        if isinstance(page, list):
+            data.extend(page)
     advs = []
     for a in data:
         if a.get("state") != "open":
@@ -168,7 +180,7 @@ def handle(verb, argv):
         if shutil.which("gh") is None:
             return []
         # gh substitutes {owner}/{repo} from the current repo automatically.
-        r = _run(["gh", "api", "repos/{owner}/{repo}/dependabot/alerts"])
+        r = _run(["gh", "api", "--paginate", "repos/{owner}/{repo}/dependabot/alerts?state=open&per_page=100"])
         if r.returncode != 0:
             return []
         return parse_alerts(r.stdout)
