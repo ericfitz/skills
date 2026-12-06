@@ -63,7 +63,7 @@ def _plain_name(config: dict, key: str) -> str:
     if not isinstance(value, str) or not value:
         raise I18nError(f"{CONFIG_RELPATH}: {key!r} must be a non-empty string")
     if "/" in value or os.sep in value or "\\" in value or ".." in value or "\0" in value or value.startswith("~"):
-        raise I18nError(f"{CONFIG_RELPATH}: {key!r} is {value!r}; give a plain name with no path separators, NUL or '..'")
+        raise I18nError(f"{CONFIG_RELPATH}: {key!r} is {value!r}; give a plain name, no separators, NUL or '..'")
     return value
 
 
