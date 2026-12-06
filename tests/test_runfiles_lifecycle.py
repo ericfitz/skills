@@ -421,10 +421,29 @@ def test_a_snapshot_lives_while_a_manifest_names_its_commit(repo):
     assert not first.directory.exists() and second.directory.is_dir()
     assert snapshot.is_dir(), "the second run still names the commit"
     age(second.directory)
+    age(snapshot)
     for _ in range(5):
         new_run(repo)
     assert not second.directory.exists()
     assert not snapshot.exists(), "no run names the commit any more"
+
+
+def test_an_unnamed_snapshot_changed_inside_24_hours_is_kept(repo):
+    run = new_run(repo)
+    snapshot = run.root / "snapshots" / ("a" * 40)
+    snapshot.mkdir(parents=True)
+    (snapshot / "file.txt").write_text("x", encoding="utf-8")
+    assert runfiles.prune(run.root, repo) == []
+    assert snapshot.is_dir(), "a ref run may have been opened since the manifests were scanned"
+    age(snapshot)
+    assert runfiles.prune(run.root, repo) == []
+    assert not snapshot.exists()
+
+
+def test_open_run_fails_cleanly_when_the_runs_directory_vanishes(repo, monkeypatch):
+    monkeypatch.setattr(runfiles, "_vet_runs", lambda base, *, create: None)
+    with pytest.raises(runfiles.RunFilesError, match="runs"):
+        new_run(repo)
 
 
 def test_a_snapshot_name_that_is_not_a_commit_is_left_alone(repo):

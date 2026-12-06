@@ -472,7 +472,8 @@ def open_run(target, *, skill: str, ref: str | None = None, script=None, root: P
     base = _vet_root(root if root is not None else default_root(), resolved, create=True)
     ref_record, scan_root = _resolve_ref(resolved, ref, base)
     runs = _vet_runs(base, create=True)
-    assert runs is not None
+    if runs is None:
+        raise RunFilesError(f"{base / 'runs'} disappeared while the run was being opened; start a new run")
     for _ in range(_ID_ATTEMPTS):
         started = _now()
         run_id = f"{started.strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(3)}"
@@ -913,7 +914,13 @@ def prune(root: Path, target: Path, *, now: float | None = None) -> list[str]:
     snapshots = Path(root) / "snapshots"
     if snapshots.is_dir() and not snapshots.is_symlink():
         for entry in sorted(snapshots.iterdir()):
-            if re.fullmatch(_COMMIT_PATTERN, entry.name) and not entry.is_symlink() and entry.name not in named:
+            if not re.fullmatch(_COMMIT_PATTERN, entry.name) or entry.is_symlink() or entry.name in named:
+                continue
+            try:
+                old = now - _newest_change(entry) >= KEEP_SECONDS
+            except OSError:
+                continue  # gone already
+            if old:  # a ref run opened since the manifest scan may be about to name it
                 _remove(entry, failed)
     return failed
 
