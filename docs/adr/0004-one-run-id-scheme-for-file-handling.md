@@ -1,0 +1,116 @@
+# ADR-0004: one run-id scheme for every file a skill writes or hands on
+
+Status: accepted (human decision, Eric Fitzgerald, 2026-12-05, #156). The section "Human decision" is
+Eric's; the section "Calls made by the design agent" applies it under his instruction to stop asking per-step
+questions (rationale for each call: `docs/superpowers/specs/2026-12-06-run-files-design.md`).
+
+## Context
+File handoffs between skills grew one rule at a time. Today a file is found by a path a caller passes (`--synthesis`,
+`--resilience`, `--exposure`, `--journeys`, `--run-dir`, `--work-dir`, `--out`, positional file arguments), by lying
+beside another file, or by a fixed name in a run dir keyed on a hash of repository path and commit
+(`discover/scripts/depscanlib/run.py:97`). Pairs are checked three different ways: a SHA-256 of the synthesis file
+(`resilience.inputs.synthesis_sha256`, #154), a ref comparison against `<run_dir>/depscan.json`
+(`exposure.py` `_require_scan_ref`, #154), and target/ref comparisons (`depgraph`, `resilience_evidence`,
+`chaos_plan`). Work dirs come from `mktemp -d` in skill prose, from the session scratchpad, or from the cwd.
+
+## Human decision (Eric Fitzgerald, 2026-12-05; his words, condensed)
+> I want to be consistent about handing file references between skills. I want to place all working files in a
+> well-known location; we can use some kind of per-run uniqueness in file names to link all files for a particular run
+> together; we don't use hashes in some cases and IDs in another case. If we need run ids, then we generate run ids and
+> embed them in the name (and possibly content) of every file generated during that run; then we can easily identify
+> all the files for a particular run. We should not use paths relative to cwd; we should always use a path in tmp or
+> equivalent, OR a relative path from the project root. We should not allow users or agents to influence where to put
+> the files or get the files. I want these characteristics for all file handling (and we can increase scope to fix
+> related skills if needed). I don't want to make per-step decisions anymore; I want this to be a universal
+> characteristic.
+
+## Calls made by the design agent
+The decision applied as one scheme. None of these is Eric's wording; each is a design call he can overrule.
+
+1. **Well-known locations.** Everything an analysis generates lives in a run directory
+   `<system temp dir>/estack-<uid>/runs/<run_id>/`. Generated files that are edited or queried long after their run live
+   at a fixed place under the project root: chaos plans in `.local/chaos/`, fuzzing results in `.local/cats/results/`.
+   Two documents are published at fixed names: `docs/journeys.md` and `docs/dependencies.md`. Nothing is resolved from
+   the cwd; the default target is the git top level, not the cwd.
+2. **Run ids.** A run id is `YYYYMMDDTHHMMSSZ-<6 hex>` (UTC), made unique by creating the run directory exclusively.
+   It is in the name of the run directory and of every generated file (`<stem>.<run_id>.<ext>`), and in the content
+   (`run_id`) of every JSON document whose format a plugin owns. Exempt from the name rule: trees a tool names
+   (commit snapshots, `graphify-out/`), one skill's private scratch (`work/<skill>/`), and the two published
+   documents, which carry the id in content. A file under its final name is complete; work in progress has a draft
+   name.
+3. **One pairing rule, two classes of file.** Run-scoped files (everything in a run directory): a consumer reads an
+   input only from the path its resolver derives for its own run, and rejects a file whose `run_id` is not that
+   run's. Provenance files (the two published documents, chaos plans, fuzzing results) are read by later runs by
+   design: at their fixed path, or by a named id or the newest id in their `.local/` directory; their id records
+   which run wrote them and is never compared. No digest, no ref or target comparison, no "beside" lookup.
+4. **No caller-chosen paths.** A skill or script takes the target path and, optionally, `--run <id>` or
+   `--run latest`. It takes no path to a generated file, a contract, a report or an output directory. A skill invoking
+   another hands it the run id, never a path. `--run` is checked against the id format before any path is built.
+5. **Universal.** The rule binds all eleven plugins. Each plugin that generates files carries a byte-identical copy of
+   one resolver module; nothing else may compose such a path.
+6. **Boundary.** The rule covers what skills generate. The target project's own tracked files that a skill reads or
+   edits in place (OpenAPI spec, Arazzo document, false-positive rules, locale files, manifests) stay where the
+   project keeps them, found from the project root or from `.local/` or `.claude/` config.
+7. **Commit snapshots are shared.** A `--ref` snapshot is extracted once per commit into
+   `<system temp dir>/estack-<uid>/snapshots/<commit>/` and read by every run of that commit. It is a copy of the
+   target, keyed by git's commit id, not something a run generates.
+8. **Three landings.** The handoff chain (discover, test-integration, report, test-api-workflows, with the resolver)
+   lands as one change; test-api-fuzzing and then localization with environment follow as their own.
+
+## Supersedes
+- **ADR 0001**, where they conflict: the run dir is no longer keyed on repository and commit, a later run never
+  replaces an earlier run's file, and `chaos-plan` no longer passes `--synthesis`. ADR 0001's core stands: `synthesize`
+  always saves its contract and replies with the path and a summary, never the contract text.
+- **#154 Decision 2** (`inputs.synthesis_sha256`; `chaos_plan.py` `require_same_analysis` and `resilience_check.py`
+  digest checks) and **#154 Decision 3** (`exposure.py` `_require_scan_ref`), both replaced by rule 3. #154 Decision 1
+  (each discovery skill saves its own envelope) stands under the new names.
+- **`chaos-plan` step 2's ask-for-the-analyzed-synthesis clause** and its "beside the resilience file" lookup.
+- The open handoff items of **#155** (exposure ref refusal branch, digest pattern, exposure digest pinning,
+  `_require_scan_ref` target comparison): moot under rule 3.
+
+## Flags and arguments removed
+- discover skills: `--out` (`exposure`, `resilience`, `dependency-report`, `dependency-model`), `--synthesis` and
+  `--exposure` (`resilience`).
+- discover scripts: `depscan.py --write`; `exposure.py resolve --root --synthesis --run-dir --journeys`, `link --out`
+  and every positional file of `link`, `review`, `enrich`; `exposure_report.py --out`; `resilience_evidence.py`,
+  `resilience_check.py` and `resilience_report.py` positional files, `--synthesis`, `--depscan`, `--exposure`,
+  `--out`; `docs_fanout.py --ranked --work-dir --out --root`; `validate.py <file>`, `--personas`, `--journeys`;
+  `idmap.py TOPOLOGY.json`; `depgraph.py ENVELOPE.json... --topology`; `health.py DEPGRAPH_OUT.json`;
+  `pkglifecycle.py --syft-json`.
+- test-integration: `chaos-plan --resilience --synthesis --exposure --out`, and `--profile <file>` (it becomes
+  `--profile <name>`, selecting `.local/chaos/profiles/<name>.json`);
+  `chaos_plan.py generate --resilience --synthesis --exposure --profile --out`, `check PLAN.json`;
+  `chaos_report.py PLAN.json --out`.
+- report: `project --input --schema --openapi --out`, `profile --out`;
+  `project_report.py --input --schema --openapi --summaries --out`.
+- test-api-workflows: `arazzo [journeys-doc-path]`; `arazzo_lint.py --arazzo --openapi --report --out`.
+- test-api-fuzzing: `init --results-dir` and the `results_dir` config key; `--db <path>` (the `latest` keyword and a
+  run id remain); `report --out`; `parse --report <dir>`.
+- localization: `find_duplicate_localizations.py --output/-o` and `--config`; `check-i18n.py --config`; `backfill`'s
+  `dedupe_plan_file` parameter.
+
+What remains: the target path, `--ref`, `--run <id>|latest`, names that are not paths (`--profile <name>`), non-path
+options (`--title`, `--open`, `--budget`, `--accept-proposed`, `--force`), and arguments naming the project's own
+files under the boundary (`cats_tool.py init --spec --rules`, the localization scripts' locale-file arguments).
+
+## Consequences
+- Every analysis is a new run. A re-run on the same tree or commit never overwrites; old runs are pruned (the five
+  newest per target are kept; nothing touched in the last 24 hours is deleted).
+- Reuse is explicit: `--run <id>` or `--run latest`. Without it a skill that can produce its inputs starts a new run.
+- Reports are always written in the run and their path is printed. A user who wants a report elsewhere copies it.
+  `docs/resilience.html` is no longer written into the target.
+- `chaos-plan` now writes inside the target, under `.local/chaos/` only: the plan is executed and filled in after its
+  run, so it cannot live where a reboot or pruning deletes it. Its "nothing is written inside the repository" promise
+  becomes "nothing outside `.local/chaos/`".
+- A published document is left untouched when only its run id would change, so its id names the last run that
+  changed it.
+- **Given up:** the digest detected a synthesis file whose bytes changed after resilience analyzed it. Run-id pairing
+  proves two files belong to one run, not that a file is unchanged. The scheme narrows the gap (a re-analysis is a new
+  run; a script refuses to replace a file once a contract derived from it exists) but an agent that rewrites a frozen
+  file with a file tool is not detected.
+- Breaking for existing users: `.local/cats/config.yaml` files carrying `results_dir` are rejected with a message
+  naming the new fixed directory (`.local/cats/results/`); earlier results must be moved there once.
+- Saved contracts gain an optional `run_id`; no contract or plugin version moves (project rule).
+- Run directories live in the system temp dir: a reboot, or a later session with a different `TMPDIR`, makes earlier
+  runs unreachable, and the skill starts a new run. Chaos plans, fuzzing results and published documents are not
+  affected.
