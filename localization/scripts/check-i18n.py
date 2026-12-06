@@ -235,22 +235,21 @@ def confirm_overwrite(file_path, auto_yes):
     if os.path.exists(file_path):
         if auto_yes:
             return True
-        response = input(f"File {file_path} already exists. Overwrite? (y/n): ").strip().lower()
+        try:
+            response = input(f"File {file_path} already exists. Overwrite? (y/n): ").strip().lower()
+        except EOFError:  # no answer is not a yes
+            return False
         return response == "y"
     return True
 
 
 def rename_and_save_json(data, original_path, auto_yes, run, root, dry_run=False):
-    """Copy the original into the run's scratch, then save the sorted JSON in place."""
+    """Copy the original into the run's scratch, then save the sorted JSON in place (the caller has confirmed)."""
     path = Path(original_path)
     if dry_run:
         print(f"[DRY RUN] Would copy {path} into the run's scratch for 'analyze'")
         print(f"[DRY RUN] Would save sorted JSON to {path}")
         return True
-
-    if not confirm_overwrite(path, auto_yes):
-        print(f"Error: Cannot overwrite {path}. Operation aborted.")
-        return False
 
     try:
         copy = i18n_files.back_up(run, "analyze", root, path)
@@ -270,6 +269,9 @@ def main(root, main_file_path, diff_files=None, auto_yes=False, dry_run=False, r
 
     run = None
     if not dry_run:
+        if not confirm_overwrite(Path(main_file_path), auto_yes):  # before the run exists: a refusal leaves none
+            print(f"Error: Cannot overwrite {main_file_path}. Operation aborted.")
+            return False
         run = i18n_files.get_run(root, run_id, skill="localization:analyze", script=__file__)
         print(f"Run: {run.run_id}")
 

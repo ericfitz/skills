@@ -54,7 +54,7 @@ def load_config(root: Path) -> dict | None:
 def project_file(root: Path, value: str, *, label: str) -> Path:
     try:
         return runfiles.project_file(root, value, label=label)
-    except runfiles.RunFilesError as exc:
+    except (runfiles.RunFilesError, ValueError) as exc:  # ValueError: an embedded NUL
         raise I18nError(str(exc)) from exc
 
 
@@ -62,8 +62,8 @@ def _plain_name(config: dict, key: str) -> str:
     value = config.get(key)
     if not isinstance(value, str) or not value:
         raise I18nError(f"{CONFIG_RELPATH}: {key!r} must be a non-empty string")
-    if "/" in value or os.sep in value or "\\" in value or ".." in value or value.startswith("~"):
-        raise I18nError(f"{CONFIG_RELPATH}: {key!r} is {value!r}; give a plain name with no path separators or '..'")
+    if "/" in value or os.sep in value or "\\" in value or ".." in value or "\0" in value or value.startswith("~"):
+        raise I18nError(f"{CONFIG_RELPATH}: {key!r} is {value!r}; give a plain name with no path separators, NUL or '..'")
     return value
 
 
@@ -107,11 +107,11 @@ def back_up(run, skill: str, root: Path, path: Path) -> Path:
         target = base / path.relative_to(root)
     except (runfiles.RunFilesError, ValueError) as exc:
         raise I18nError(str(exc)) from exc
-    target.parent.mkdir(parents=True, exist_ok=True)
     real_base = Path(os.path.realpath(base))
-    real_parent = Path(os.path.realpath(target.parent))
+    real_parent = Path(os.path.realpath(target.parent))  # resolves a link planted in the scratch directory
     if real_parent != real_base and real_base not in real_parent.parents:
         raise I18nError(f"the backup of {path} would land outside {base}; refusing")
+    target.parent.mkdir(parents=True, exist_ok=True)
     try:
         with open(target, "xb") as out:
             try:

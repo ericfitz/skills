@@ -13,6 +13,16 @@
       }
     },
     {
+      "name": "git",
+      "required": false,
+      "why": "runfiles.py asks git for the repository top level, where the config and every file argument are resolved; without git the working directory is used",
+      "probe": ["git", "--version"],
+      "install": {
+        "macos": "xcode-select --install",
+        "docs": "https://git-scm.com/downloads"
+      }
+    },
+    {
       "name": "jq",
       "required": false,
       "why": "backfill's Step 1 dedupe path rewrites duplicate-value keys across every non-master locale file with a jq filter",

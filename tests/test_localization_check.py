@@ -46,9 +46,15 @@ def make_project(base: Path, *, config: dict | None = CONFIG, repo: bool = True)
     return base
 
 
-def run_script(cwd: Path, *args: str) -> subprocess.CompletedProcess:
+def run_script(cwd: Path, *args: str, stdin: str = "") -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, str(SCRIPT), *args], cwd=cwd, capture_output=True, text=True, check=False, timeout=120
+        [sys.executable, str(SCRIPT), *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+        input=stdin,
     )
 
 
@@ -273,6 +279,48 @@ def test_a_symlink_in_locales_dir_pointing_outside_is_refused(tmp_path):
     assert {k: v for k, v in snapshot(project).items() if "es-ES" not in k} == {
         k: v for k, v in before.items() if "es-ES" not in k
     }
+
+
+@pytest.mark.parametrize("answer", ["n\n", ""])
+def test_declining_the_overwrite_opens_no_run(tmp_path, answer):
+    project = make_project(tmp_path / "p")
+    before = snapshot(project)
+    result = run_script(project, stdin=answer)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Operation aborted" in result.stdout
+    assert "Traceback" not in result.stderr
+    assert run_dirs() == []
+    assert snapshot(project) == before
+
+
+def test_a_backup_never_creates_directories_through_a_planted_link(tmp_path):
+    sys.path.insert(0, str(SCRIPT.parent))
+    try:
+        import i18n_files
+        import runfiles
+    finally:
+        sys.path.remove(str(SCRIPT.parent))
+    project = make_project(tmp_path / "p")
+    root = project.resolve()
+    run = runfiles.open_run(root, skill="localization:analyze")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (runfiles.scratch(run, "analyze") / "src").symlink_to(outside)
+    with pytest.raises(i18n_files.I18nError, match="outside"):
+        i18n_files.back_up(run, "analyze", root, root / "src" / "i18n" / "en-US.json")
+    assert list(outside.iterdir()) == []
+
+
+@pytest.mark.parametrize("key", ["master_locale", "file_extension", "locales_dir"])
+def test_a_nul_in_a_config_value_is_one_message_and_exit_2(tmp_path, key):
+    project = make_project(tmp_path / "p", config={**CONFIG, key: "en\u0000x"})
+    before = snapshot(project)
+    result = run_script(project, "-y")
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "Traceback" not in result.stderr
+    assert result.stderr.startswith("Error: ") and result.stderr.count("\n") == 1
+    assert run_dirs() == []
+    assert snapshot(project) == before
 
 
 def test_a_failed_backup_leaves_no_partial_original(tmp_path):
