@@ -472,3 +472,46 @@ def test_stage_test_plan(tmp_path):
     assert published.stat().st_mtime_ns == mtime
     assert listing(cwd) == []
     assert sorted(set(listing(repo)) - set(before)) == ["docs", "docs/journeys.md"]
+
+
+def _report_inputs(repo, cwd, run_id):
+    """A run holding the stack, topology and docs contracts and the scenarios plan."""
+    for key, name in (("stack.json", "stack"), ("topology.json", "topology"), ("docs.json", "docs")):
+        draft_as(repo, cwd, run_id, key, example(name))
+        seal(repo, cwd, run_id, key)
+    _itest_contract(repo, cwd, run_id, "scenarios")
+
+
+def test_stage_report(tmp_path):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    before = listing(repo)
+    run = open_run(repo, cwd, skill="report:project")
+    run_id, directory = run["run_id"], Path(run["directory"])
+    _report_inputs(repo, cwd, run_id)
+    report = script("report", "project_report.py", repo, "--run", run_id, cwd=cwd)
+    assert report.returncode == 0, report.stderr
+    page = directory / f"run-report.{run_id}.html"
+    assert report.stdout.splitlines()[0] == f"Report saved: {page}"
+    text = page.read_text(encoding="utf-8")
+    assert text.lower().startswith("<!doctype html>") and run_id in text
+    again = script("report", "project_report.py", repo, "--run", "latest", cwd=cwd)  # replaced in place
+    assert again.returncode == 0, again.stderr
+    assert sorted(p.name for p in directory.glob("run-report.*")) == [page.name]
+    assert listing(cwd) == []
+    assert listing(repo) == before
+
+
+def test_a_contract_of_another_run_stops_the_chain_at_the_report(tmp_path):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    mine = open_run(repo, cwd, skill="report:project")
+    theirs = open_run(repo, cwd, skill="report:project")
+    _report_inputs(repo, cwd, theirs["run_id"])
+    _report_inputs(repo, cwd, mine["run_id"])
+    planted = Path(mine["directory"]) / f"stack.{mine['run_id']}.json"
+    planted.chmod(0o600)
+    shutil.copyfile(Path(theirs["directory"]) / f"stack.{theirs['run_id']}.json", planted)
+    done = script("report", "project_report.py", repo, "--run", mine["run_id"], cwd=cwd)
+    assert done.returncode == 2, done.stderr
+    message = json.loads(done.stderr)["error"]
+    assert mine["run_id"] in message and theirs["run_id"] in message
+    assert not list(Path(mine["directory"]).glob("run-report.*"))

@@ -186,8 +186,8 @@ Prose-driven with human gates; validators are used when installed. `arazzo` read
 
 ### report — unified run report
 
-- **project** — Render the saved outputs of a run (discovery contracts, scenario and chaos plans, Arazzo, OpenAPI) as one offline HTML page: a plain-language summary per section, journeys, access matrix, dependencies, exposure and resilience, test plans, and a list of what was not run, with raw contract data one click away. Reads only the files it is handed; runs no discovery. Requires `uv`.
-- **profile** — Shortcut: `/profile` (Claude Code, when no other command has that name) or `/report:profile`; Codex: namespaced form only. Runs the `discover` skills `stack`, `docs`, `personas`, `journeys`, `access-matrix` and `topology`, saves the six contracts, then hands them to `project` with the schema path each skill reported. Needs the `discover` plugin.
+- **project** — Render the saved outputs of a run (discovery contracts, scenario and chaos plans, Arazzo, OpenAPI) as one offline HTML page: a plain-language summary per section, journeys, access matrix, dependencies, exposure and resilience, test plans, and a list of what was not run, with raw contract data one click away. Finds its inputs by run id (the run's sealed contracts, its chaos plan, `docs/journeys.md` and the specs named in `.local/openapi/config.yaml`); runs no discovery. Requires `uv`.
+- **profile** — Shortcut: `/profile` (Claude Code, when no other command has that name) or `/report:profile`; Codex: namespaced form only. Runs the `discover` skills `stack`, `docs`, `personas`, `journeys`, `access-matrix` and `topology`, saves the six contracts, then hands the run to `project`. Needs the `discover` plugin.
 
 ### environment
 

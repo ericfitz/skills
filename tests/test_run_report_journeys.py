@@ -12,12 +12,12 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "report" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from run_report_fixtures import FULL, Document, copy_full, pairs, render
+from run_report_fixtures import FULL, PLUGINS, Document, copy_full, new_run, render, where
 
-from runreport.inputs import InputSpec, load_bundle
 from runreport.layout import LABEL_MAX_PX, layered, track_path
 from runreport.model import build_model
 from runreport.render import render_report
+from runreport.runinputs import load_run_bundle
 from runreport.summaries import load_summaries
 
 JSON_NAMES = [
@@ -35,13 +35,14 @@ JSON_NAMES = [
 
 def render_edited(tmp_path, edit, names=JSON_NAMES, summaries=None, validate=True):
     """Render fixtures after `edit(files)` changes the parsed JSON of the copied files in place."""
-    copy_full(tmp_path, names)
-    files = {n: json.loads((tmp_path / n).read_text()) for n in names if n.endswith(".json")}
+    target = tmp_path / "project"
+    target.mkdir(parents=True)
+    run = copy_full(new_run(target, records=PLUGINS if validate else ()), names)
+    files = {n: json.loads(where(run, n).read_text()) for n in names if n.endswith(".json")}
     edit(files)
     for name, data in files.items():
-        (tmp_path / name).write_text(json.dumps(data), encoding="utf-8")
-    bundle = load_bundle([InputSpec(p, s if validate else None) for p, s in pairs(tmp_path, names)], None)
-    model = build_model(bundle)
+        where(run, name).write_text(json.dumps(data), encoding="utf-8")
+    model = build_model(load_run_bundle(run))
     return render_report(model, load_summaries(summaries, model))
 
 
@@ -323,14 +324,16 @@ def test_unknown_cell_with_conflict_never_says_allowed(tmp_path):
 
 def test_out_of_enum_access_value_is_colored_as_other(tmp_path):
     # Without a schema (not validated) an out-of-enum value reaches the page; it must use the neutral class.
-    copy_full(tmp_path, JSON_NAMES)
-    path = tmp_path / "access-matrix.json"
+    target = tmp_path / "project"
+    target.mkdir()
+    run = copy_full(new_run(target, records=()), JSON_NAMES)
+    path = where(run, "access-matrix.json")
     data = json.loads(path.read_text())
     cell = next(c for c in data["cells"] if (c["persona_id"], c["journey_id"]) == ("P2", "J2"))
     cell["access"] = "partial"
     path.write_text(json.dumps(data), encoding="utf-8")
-    bundle = load_bundle([InputSpec(p, None) for p, _ in pairs(tmp_path, JSON_NAMES)], None)
-    html = render_report(build_model(bundle), load_summaries(None, build_model(bundle)))
+    model = build_model(load_run_bundle(run))
+    html = render_report(model, load_summaries(None, model))
     td = Document(html).by_id("matrix-P2").all("td")[1]
     assert "access-other" in td.classes and "access-partial" not in td.classes
 

@@ -10,16 +10,14 @@ sys.path.insert(0, str(REPO / "report" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import pytest
-from run_report_fixtures import FULL, SUMMARIES, pairs
+from run_report_fixtures import FULL, SUMMARIES, load_fixtures
 
-from runreport.inputs import InputSpec, load_bundle
 from runreport.model import build_model
 from runreport.summaries import SUMMARY_KEYS, load_summaries, schema_errors, unresolved_cites
 
 
 def _model(names=None):
-    specs = [InputSpec(p, s) for p, s in pairs(FULL, names)]
-    return build_model(load_bundle(specs, FULL / "openapi.yaml"))
+    return build_model(load_fixtures(names))
 
 
 model = _model()

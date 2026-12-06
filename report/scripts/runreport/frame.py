@@ -79,13 +79,13 @@ def _whole_document(ctx: Context, loaded) -> str:
 def _inputs_table(ctx: Context) -> str:
     rows = "".join(
         f"<tr><td><code>{e(loaded.name)}</code></td><td>{e(loaded.kind)}</td>"
-        f"<td><code>{e(loaded.sha256)}</code></td>"
+        f"<td><code>{e(loaded.run_id or 'none')}</code></td>"
         f"<td>{'validated' if loaded.validated else 'not validated'}</td>"
         f"<td>{_whole_document(ctx, loaded)}</td></tr>"
         for loaded in ctx.model.bundle.inputs.values()
     )
     return (
-        '<div class="scroll"><table><thead><tr><th>File</th><th>Kind</th><th>SHA-256</th><th>Schema</th>'
+        '<div class="scroll"><table><thead><tr><th>File</th><th>Kind</th><th>Run</th><th>Schema</th>'
         "<th>Raw data</th></tr></thead>"
         f"<tbody>{rows}</tbody></table></div>"
     )

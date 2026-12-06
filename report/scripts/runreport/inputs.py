@@ -1,10 +1,11 @@
-"""Load, recognize and validate the explicitly handed-in run inputs. Nothing is searched for."""
+"""Load, recognize and validate report inputs: by path here, and by run through ``runinputs``."""
 
 from __future__ import annotations
 
-import hashlib
 import json
+import os
 import re
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -150,7 +151,7 @@ class LoadedInput:
     kind: str
     name: str
     path: Path
-    sha256: str
+    run_id: str | None  # the run the file belongs to; None for a file no run wrote (a spec, the journeys doc)
     data: object
     validated: bool
 
@@ -226,8 +227,12 @@ def _reject_constant(value: str) -> None:
 def _read(path: Path) -> tuple[Path, bytes, str]:
     try:
         resolved = path.resolve()
+        if not stat.S_ISREG(os.stat(resolved).st_mode):  # a FIFO would block the read
+            raise ReportInputError(f"{path}: not a regular file")
         raw = resolved.read_bytes()
-    except (OSError, RuntimeError) as exc:
+    except ReportInputError:
+        raise
+    except (OSError, RuntimeError, ValueError) as exc:
         raise ReportInputError(f"{path}: cannot read input: {exc}") from exc
     try:
         return resolved, raw, raw.decode("utf-8")
@@ -314,6 +319,13 @@ def _check(kind: str, name: str, data: object, schema_path: Path | None, schema_
     return schema_doc is not None
 
 
+def _run_id_of(name: str, data: object) -> str | None:
+    """The run a file says it belongs to: its content ``run_id``, else the id in its name, else None."""
+    if isinstance(data, dict) and isinstance(data.get("run_id"), str):
+        return data["run_id"]
+    return key_of(name)[1]
+
+
 def _is_arazzo(data: object) -> bool:
     return isinstance(data, dict) and "arazzo" in data and "workflows" in data
 
@@ -337,8 +349,7 @@ def _load_one(spec: InputSpec) -> LoadedInput | Path:
         except (OSError, RuntimeError) as exc:
             raise ReportInputError(f"{path}: cannot read input: {exc}") from exc
         return path
-    resolved, raw, text = _read(path)
-    digest = hashlib.sha256(raw).hexdigest()
+    resolved, _, text = _read(path)
     if suffix == ".md":
         if key_of(name)[0] == "journeys.md":
             data = _last_json_block(text, name)
@@ -353,7 +364,7 @@ def _load_one(spec: InputSpec) -> LoadedInput | Path:
             "journeys-doc",
             name,
             resolved,
-            digest,
+            _run_id_of(name, data),
             data,
             _check("journeys-doc", name, data, spec.schema, schema_doc),
         )
@@ -363,7 +374,7 @@ def _load_one(spec: InputSpec) -> LoadedInput | Path:
         if named and not isinstance(data, dict):
             raise ReportInputError(f"{name}:$: expected type object, got {type(data).__name__}")
         if named or _is_arazzo(data):
-            return LoadedInput("arazzo", name, resolved, digest, data, False)
+            return LoadedInput("arazzo", name, resolved, None, data, False)
         return path
     data = _parse_json(text, name)
     kind = FILE_NAMES.get(key_of(name)[0])
@@ -371,16 +382,18 @@ def _load_one(spec: InputSpec) -> LoadedInput | Path:
         kind = _by_keys(data)
     if kind is None:
         return path
-    return LoadedInput(kind, name, resolved, digest, data, _check(kind, name, data, spec.schema, schema_doc))
+    return LoadedInput(
+        kind, name, resolved, _run_id_of(name, data), data, _check(kind, name, data, spec.schema, schema_doc)
+    )
 
 
 def _load_openapi(path: Path) -> LoadedInput:
-    resolved, raw, text = _read(path)
+    resolved, _, text = _read(path)
     name = path.name
     data = _parse_yaml(text, name) if path.suffix.lower() in _YAML_SUFFIXES else _parse_json(text, name)
     if not isinstance(data, dict):
         raise ReportInputError(f"{name}:$: expected type object, got {type(data).__name__}")
-    return LoadedInput("openapi", name, resolved, hashlib.sha256(raw).hexdigest(), data, False)
+    return LoadedInput("openapi", name, resolved, None, data, False)
 
 
 def load_bundle(specs: list[InputSpec], openapi: Path | None = None) -> Bundle:
@@ -413,9 +426,14 @@ def load_bundle(specs: list[InputSpec], openapi: Path | None = None) -> Bundle:
         origin[key] = spec.path
     if openapi is not None:
         inputs["openapi"] = _load_openapi(openapi)
+    return assemble(inputs, unrecognized, unapplied)
+
+
+def assemble(inputs: dict[str, LoadedInput], unrecognized: list[Path], notes: list[str]) -> Bundle:
+    """The bundle of loaded inputs, with the notes and id-reference diagnostics every source of inputs shares."""
     bundle = Bundle(inputs, unrecognized)
     _add_notes(bundle)
-    bundle.notes.extend(unapplied)
+    bundle.notes.extend(notes)
     bundle.diagnostics = _diagnostics(bundle)
     return bundle
 

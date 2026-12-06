@@ -4,9 +4,12 @@ import hashlib
 import json
 import re
 import sys
+import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import runfiles
 import yaml
 
 sys.dont_write_bytecode = True
@@ -15,12 +18,13 @@ sys.path.insert(0, str(REPO / "report" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import project_report as cli
-from run_report_fixtures import FULL, SCHEMAS, SUMMARIES, Document, copy_full, pairs
+from run_report_fixtures import FULL, SUMMARIES, Document, copy_full, new_run, where, write_config
+from runfiles_fixtures import install
 
 from runreport import render as render_module
 from runreport.model import anchor
 
-PINNED_FULL_SHA256 = "22e91cbea0905c7db501fb0aa35151818d0d809e6a4951e28736d22e96a97044"
+PINNED_FULL_SHA256 = "b9706d4f45ccf645f9bb913180fc26849cc820fe3c578aa13d592dc624d3f6cf"
 
 DISCOVERY_ONLY = ["stack.json", "docs.json", "personas.json", "journeys.json", "access-matrix.json", "topology.json"]
 SECTION_IDS = [
@@ -37,21 +41,25 @@ SECTION_IDS = [
 ]
 
 
-def render(tmp_path, names=None, summaries=None, openapi="openapi.json", title=None) -> str:
-    """Render through main() into tmp_path and return the page text; fixtures are copied into tmp_path/in."""
-    source = copy_full(tmp_path / "in", names)
-    argv = []
-    for path, schema in pairs(source):
-        argv += ["--input", str(path)] + (["--schema", str(schema)] if schema else [])
-    if openapi:
-        argv += ["--openapi", str(copy_file(source, openapi))]
+def render_in(tmp_path, names=None, summaries=None, openapi="openapi.json", title=None):
+    """Render through main() a run of tmp_path/project holding the fixtures; returns (page text, run)."""
+    target = tmp_path / "project"
+    target.mkdir(parents=True)
+    run = new_run(target)
+    wanted = [p.name for p in sorted(FULL.iterdir()) if p.name not in ("openapi.json", "openapi.yaml")]
+    wanted = wanted if names is None else list(names)
+    copy_full(run, [*wanted, *([openapi] if openapi else [])], openapi=openapi)
     if summaries:
-        argv += ["--summaries", str(summaries)]
+        install(run, "summaries.json", summaries)
+    argv = [str(target), "--run", run.run_id]
     if title:
         argv += ["--title", title]
-    out = tmp_path / "run-report.html"
-    assert cli.main([*argv, "--out", str(out)]) == 0
-    return out.read_text(encoding="utf-8")
+    assert cli.main(argv) == 0
+    return runfiles.sealed_path(run, "run-report.html").read_text(encoding="utf-8"), run
+
+
+def render(tmp_path, names=None, summaries=None, openapi="openapi.json", title=None) -> str:
+    return render_in(tmp_path, names, summaries, openapi, title)[0]
 
 
 def copy_file(directory, name):
@@ -62,13 +70,6 @@ def copy_file(directory, name):
 
 def failures(text):
     return [e for e in Document(text).root.all() if "render-failure" in e.classes]
-
-
-def run_argv(directory, out, extra=()):
-    argv = []
-    for path, schema in pairs(directory):
-        argv += ["--input", str(path)] + (["--schema", str(schema)] if schema else [])
-    return [*argv, *extra, "--out", str(out)]
 
 
 def test_offline(tmp_path):
@@ -170,13 +171,17 @@ def test_worked_examples_render(tmp_path):
             (REPO / "discover" / "references" / "contracts" / "examples" / f"{stem}.example.json", f"{stem}.json")
         )
     for source, name in examples:
-        directory = tmp_path / source.stem
-        directory.mkdir()
-        (directory / name).write_bytes(source.read_bytes())
-        schema = SCHEMAS.get(name) or REPO / "discover" / "references" / "contracts" / "discovery.schema.json"
-        out = tmp_path / f"{source.stem}.html"
-        assert cli.main(["--input", str(directory / name), "--schema", str(schema), "--out", str(out)]) == 0, source
-        assert failures(out.read_text(encoding="utf-8")) == [], source
+        target = tmp_path / source.stem
+        target.mkdir()
+        run = new_run(target)
+        document = json.loads(source.read_text(encoding="utf-8"))
+        if name == "chaos-plan.json":
+            runfiles.write_project_json(run, name, document)
+        else:
+            runfiles.write_json(run, name, document)
+        assert cli.main([str(target), "--run", run.run_id]) == 0, source
+        page = runfiles.sealed_path(run, "run-report.html").read_text(encoding="utf-8")
+        assert failures(page) == [], source
 
 
 def _spec_figure(text):
@@ -188,12 +193,13 @@ def test_openapi_spec_is_never_embedded(tmp_path):
     spec = json.loads((FULL / "openapi.json").read_text())
     spec["info"]["description"] = marker
     spec.setdefault("components", {}).setdefault("schemas", {})["Marked"] = {"type": "string", "description": marker}
-    directory = copy_full(tmp_path / "in")
-    path = tmp_path / "custom-openapi.json"
-    path.write_text(json.dumps(spec), encoding="utf-8")
-    out = tmp_path / "r.html"
-    assert cli.main(run_argv(directory, out, ["--openapi", str(path)])) == 0
-    assert marker not in out.read_text(encoding="utf-8")
+    target = tmp_path / "project"
+    target.mkdir()
+    run = copy_full(new_run(target), ["stack.json"])
+    (target / "custom-openapi.json").write_text(json.dumps(spec), encoding="utf-8")
+    write_config(target, openapi_spec="custom-openapi.json")
+    assert cli.main([str(target), "--run", run.run_id]) == 0
+    assert marker not in runfiles.sealed_path(run, "run-report.html").read_text(encoding="utf-8")
 
 
 def test_openapi_json_yaml_and_absent(tmp_path):
@@ -234,25 +240,23 @@ HOSTILE = ["</script><script>alert(1)</script>", "<img src=x onerror=1>", "javas
 
 
 def test_hostile_strings_are_inert(tmp_path):
-    directory = copy_full(tmp_path / "in")
-    journeys = json.loads((directory / "journeys.json").read_text())
+    target = tmp_path / "project"
+    target.mkdir()
+    run = copy_full(new_run(target))
+    journeys = json.loads(where(run, "journeys.json").read_text())
     journeys["candidates"][0]["name"] = HOSTILE[0]
     journeys["candidates"][0]["evidence"] = [HOSTILE[1]]
-    (directory / "journeys.json").write_text(json.dumps(journeys), encoding="utf-8")
-    personas = json.loads((directory / "personas.json").read_text())
+    where(run, "journeys.json").write_text(json.dumps(journeys), encoding="utf-8")
+    personas = json.loads(where(run, "personas.json").read_text())
     personas["personas"][0]["description"] = HOSTILE[2]
-    (directory / "personas.json").write_text(json.dumps(personas), encoding="utf-8")
-    arazzo = (
-        (directory / "shop.arazzo.yaml").read_text().replace("workflowId: health-probe", f"workflowId: '{HOSTILE[1]}'")
-    )
-    (directory / "shop.arazzo.yaml").write_text(arazzo, encoding="utf-8")
+    where(run, "personas.json").write_text(json.dumps(personas), encoding="utf-8")
+    arazzo = where(run, "shop.arazzo.yaml")
+    arazzo.write_text(arazzo.read_text().replace("workflowId: health-probe", f"workflowId: '{HOSTILE[1]}'"))
     summaries = json.loads((FULL / "summaries.json").read_text())
     summaries["findings"][0]["body"] = HOSTILE[0] + HOSTILE[2]
-    (tmp_path / "summaries.json").write_text(json.dumps(summaries), encoding="utf-8")
-    out = tmp_path / "r.html"
-    argv = run_argv(directory, out, ["--summaries", str(tmp_path / "summaries.json")])
-    assert cli.main(argv) == 0
-    page = Document(out.read_text(encoding="utf-8"))
+    install(run, "summaries.json", summaries)
+    assert cli.main([str(target), "--run", run.run_id]) == 0
+    page = Document(runfiles.sealed_path(run, "run-report.html").read_text(encoding="utf-8"))
     assert len(page.root.all("script")) == 1 and not page.root.all("img")
     assert not any((e.attrs.get("href") or "").startswith("javascript:") for e in page.root.all())
     visible = [e.text for e in page.root.all() if e.tag not in {"script", "style"}]
@@ -261,23 +265,19 @@ def test_hostile_strings_are_inert(tmp_path):
 
 
 def _unvalidated_exposure(tmp_path):
-    directory = copy_full(tmp_path / "in")
-    exposure = json.loads((directory / "exposure.json").read_text())
+    target = tmp_path / "project"
+    target.mkdir()
+    run = copy_full(new_run(target, records=()))  # no plugin record: nothing is validated against its schema
+    exposure = json.loads(where(run, "exposure.json").read_text())
     exposure["links"] = [{}]
-    (directory / "exposure.json").write_text(json.dumps(exposure), encoding="utf-8")
-    argv = []
-    for path, schema in pairs(directory):
-        argv += ["--input", str(path)]
-        if schema and path.name != "exposure.json":
-            argv += ["--schema", str(schema)]
-    return argv
+    where(run, "exposure.json").write_text(json.dumps(exposure), encoding="utf-8")
+    return [str(target), "--run", run.run_id], runfiles.sealed_path(run, "run-report.html")
 
 
 def test_malformed_unvalidated_input_degrades_one_section(tmp_path, monkeypatch):
-    out = tmp_path / "r.html"
-    argv = _unvalidated_exposure(tmp_path)
+    argv, out = _unvalidated_exposure(tmp_path)
     # The section renderers tolerate every single-field type error in exposure.json, so the input renders.
-    assert cli.main([*argv, "--out", str(out)]) == 0
+    assert cli.main(argv) == 0
     assert failures(out.read_text(encoding="utf-8")) == []
     # A renderer that does raise on such data is contained to its own section, end to end through main().
 
@@ -286,7 +286,7 @@ def test_malformed_unvalidated_input_degrades_one_section(tmp_path, monkeypatch)
 
     sections = [(k, h, boom if k == "exposure" else f) for k, h, f in render_module.SECTIONS]
     monkeypatch.setattr(render_module, "SECTIONS", sections)
-    assert cli.main([*argv, "--out", str(out)]) == 0
+    assert cli.main(argv) == 0
     page = Document(out.read_text(encoding="utf-8"))
     found = [e for e in page.root.all() if "render-failure" in e.classes]
     assert len(found) == 1 and "KeyError" in found[0].text
@@ -299,16 +299,28 @@ def test_malformed_unvalidated_input_degrades_one_section(tmp_path, monkeypatch)
     assert [li.text for li in items.all("li")] == ["exposure"]
 
 
-def test_render_is_deterministic_and_pinned(tmp_path):
-    first = render(tmp_path / "a", summaries=FULL / "summaries.json")
+def _fixed_ids(monkeypatch, tmp_path):
+    """Every run gets the example id, so the rendered inputs table is the same bytes each time."""
+    monkeypatch.setattr(runfiles, "_now", lambda: datetime(2026, 12, 6, 14, 15, 3, tzinfo=UTC))
+    monkeypatch.setattr(runfiles.secrets, "token_hex", lambda n: "3fa9c1")
+    other = tmp_path / "other-tmp"  # a second root, so the second run may reuse the id
+    other.mkdir()
+    return lambda: monkeypatch.setattr(tempfile, "tempdir", str(other))
+
+
+def test_the_full_fixture_renders_to_the_pinned_bytes(tmp_path, monkeypatch):
+    use_second_root = _fixed_ids(monkeypatch, tmp_path)
+    first, run = render_in(tmp_path / "a", summaries=FULL / "summaries.json")
+    assert run.run_id == runfiles.EXAMPLE_RUN_ID
+    use_second_root()
     second = render(tmp_path / "b", summaries=FULL / "summaries.json")
     assert first == second
     digest = hashlib.sha256(first.encode("utf-8")).hexdigest()
     assert digest == PINNED_FULL_SHA256, digest
 
 
-def _contract(directory, name):
-    path = directory / name
+def _contract(run, name):
+    path = where(run, name)
     text = path.read_text(encoding="utf-8")
     if name.endswith(".json"):
         return json.loads(text)
@@ -329,21 +341,21 @@ MATRIX_POINTERS = re.compile(r"/cells/\d+(, /cells/\d+)*|/cells")
 
 
 def test_a_matrix_persona_with_no_cells_points_at_the_bare_cells_list(tmp_path):
-    copy_full(tmp_path, ["access-matrix.json", "personas.json"])  # personas supply the rows
-    path = tmp_path / "access-matrix.json"
+    target = tmp_path / "project"
+    target.mkdir()
+    run = copy_full(new_run(target), ["access-matrix.json", "personas.json"])  # personas supply the rows
+    path = where(run, "access-matrix.json")
     matrix = json.loads(path.read_text(encoding="utf-8"))
     quiet = matrix["cells"][0]["persona_id"]
     matrix["cells"] = [c for c in matrix["cells"] if c["persona_id"] != quiet]
     assert matrix["cells"]
     path.write_text(json.dumps(matrix), encoding="utf-8")
-    from runreport.inputs import InputSpec, load_bundle
     from runreport.model import build_model
     from runreport.render import render_report
+    from runreport.runinputs import load_run_bundle
     from runreport.summaries import load_summaries
 
-    model = build_model(
-        load_bundle([InputSpec(tmp_path / n, None) for n in ("access-matrix.json", "personas.json")], None)
-    )
+    model = build_model(load_run_bundle(run))
     page = Document(render_report(model, load_summaries(None, model)))
     (table,) = [t for t in page.root.all("table") if "matrix" in t.classes]
     controls = [d for d in table.all("details") if "raw" in d.classes]
@@ -357,7 +369,8 @@ def test_a_matrix_persona_with_no_cells_points_at_the_bare_cells_list(tmp_path):
 
 
 def test_every_raw_control_points_at_its_record(tmp_path):
-    page = Document(render(tmp_path, summaries=FULL / "summaries.json"))
+    text, run = render_in(tmp_path, summaries=FULL / "summaries.json")
+    page = Document(text)
     pointer_form = re.compile(r"^(/([^/~]|~[01])*)*$")
     # The renderer marks the access matrix with `<table class="matrix">`; its controls are the ones inside it.
     matrix_tables = [t for t in page.root.all("table") if "matrix" in t.classes]
@@ -374,7 +387,7 @@ def test_every_raw_control_points_at_its_record(tmp_path):
         if contract == "summaries (accepted findings)":
             derived += 1
             continue
-        document = _contract(tmp_path / "in", contract)
+        document = _contract(run, contract)
         if id(control) in matrix_controls:
             assert contract.startswith("access-matrix") and MATRIX_POINTERS.fullmatch(pointer), source
             seen_matrix += 1

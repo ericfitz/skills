@@ -1,7 +1,7 @@
 ---
 name: profile
 description: Shortcut that profiles a project end to end — runs stack, docs, personas, journeys, access-matrix and topology, saves the six contracts, then report:project to render one offline HTML report. Chains existing skills only.
-argument-hint: "[path] [--run <id>] [--out <file.html>] [--title <text>] [--no-open]"
+argument-hint: "[path] [--run <id>] [--title <text>] [--no-open]"
 disable-model-invocation: true
 ---
 
@@ -21,37 +21,29 @@ their contracts, and render one offline HTML report.
    Either prints the run id and the `directory`, which is never inside the
    target repository. Every step below gets `--run <run_id>`, never a directory.
 1. Invoke `discover:stack` with `[path] --run <run_id>`; it saves `stack.json`
-   in the run. Also ask it for the contract's schema path.
+   in the run.
 2. Invoke `discover:docs` with `[path] --run <run_id>` and the stack contract;
-   it saves `docs.json` in the run. Also ask it for the contract's schema path.
-   This skill runs in the main session so that docs can dispatch its batch
-   readers.
+   it saves `docs.json` in the run. This skill runs in the main session so
+   that docs can dispatch its batch readers.
 3. Invoke `discover:personas` with `[path] --run <run_id>` and the stack and
-   docs contracts; it saves `personas.json` in the run. Also ask it for the
-   contract's schema path.
+   docs contracts; it saves `personas.json` in the run.
 4. Invoke `discover:journeys` with `[path] --run <run_id>` and the stack, docs
-   and personas contracts; it saves `journeys.json` in the run. Also ask it for
-   the contract's schema path. In the final message, say that the journeys are
-   unconfirmed candidates.
+   and personas contracts; it saves `journeys.json` in the run. In the final
+   message, say that the journeys are unconfirmed candidates.
 5. Invoke `discover:access-matrix` with `[path] --run <run_id>` and the stack,
    docs, personas and journeys contracts (the files in the run), so it does not
    run stack or docs again and overwrite `stack.json` or `docs.json`. It saves
-   `access-matrix.json` in the run. Also ask it for the contract's schema path.
+   `access-matrix.json` in the run.
 6. Invoke `discover:topology` with `[path] --run <run_id>` and the stack
    contract from step 1, so it does not run stack again and overwrite
-   `stack.json`. It saves `topology.json` in the run. Also ask it for the
-   contract's schema path.
-7. Invoke `report:project` with `--run <run_id>` and the six saved files, each
-   with its reported schema path (`--input <file> --schema <schema>`; the
-   file is the path `runfiles.py path [path] --run <run_id> docs.json`
-   prints, and likewise for `stack.json`, `personas.json`, `journeys.json`,
-   `access-matrix.json` and `topology.json`), and `[--out
-   <file.html>] [--title <text>] [--no-open]`. Report the run id and the
-   report path.
+   `stack.json`. It saves `topology.json` in the run.
+7. Invoke `report:project` with `[path] --run <run_id>` and `[--title <text>]
+   [--no-open]`. It finds the six saved files and their schemas by the run id.
+   Report the run id and the report path.
 
 ## Usage
 
-    /report:profile [path] [--run <id>] [--out <file.html>] [--title <text>] [--no-open]
+    /report:profile [path] [--run <id>] [--title <text>] [--no-open]
 
 The bare form `/profile` also works in Claude Code when no other command has
 that name; Codex uses the namespaced form only.

@@ -11,12 +11,13 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "report" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from run_report_fixtures import Document, copy_full, pairs, render
+from run_report_fixtures import Document, copy_full, new_run, render, where
+from runfiles_fixtures import install
 
-from runreport.inputs import InputSpec, load_bundle
 from runreport.layout import LABEL_MAX_PX
 from runreport.model import anchor, build_model
 from runreport.render import SECTIONS, render_report
+from runreport.runinputs import load_run_bundle
 from runreport.summaries import SECTION_KEYS, load_summaries
 
 NAMES = [
@@ -34,17 +35,14 @@ NAMES = [
 
 
 def render_edited(tmp_path, edit, names=NAMES, openapi="openapi.json"):
-    copy_full(tmp_path, names)
-    files = {n: json.loads((tmp_path / n).read_text()) for n in names if n.endswith(".json")}
+    target = tmp_path / "project"
+    target.mkdir(parents=True)
+    run = copy_full(new_run(target, records=()), [*names, *([openapi] if openapi else [])], openapi=openapi)
+    files = {n: json.loads(where(run, n).read_text()) for n in names if n.endswith(".json")}
     edit(files)
     for name, data in files.items():
-        (tmp_path / name).write_text(json.dumps(data), encoding="utf-8")
-    if openapi:
-        copy_full(tmp_path, [openapi])
-    bundle = load_bundle(
-        [InputSpec(p, None) for p, _ in pairs(tmp_path, names)], tmp_path / openapi if openapi else None
-    )
-    model = build_model(bundle)
+        where(run, name).write_text(json.dumps(data), encoding="utf-8")
+    model = build_model(load_run_bundle(run))
     return render_report(model, load_summaries(None, model))
 
 
@@ -313,14 +311,15 @@ def test_arazzo_table_flags_duplicate_ids_and_unnamed_operations(tmp_path):
 
     import yaml
 
-    copy_full(tmp_path, [*NAMES, "openapi.json"])
-    path = tmp_path / "shop.arazzo.yaml"
+    target = tmp_path / "project"
+    target.mkdir()
+    run = copy_full(new_run(target, records=()), [*NAMES, "openapi.json"])
+    path = where(run, "shop.arazzo.yaml")
     doc = yaml.safe_load(path.read_text())
     doc["workflows"].append(copy.deepcopy(doc["workflows"][0]))
     doc["workflows"][3]["steps"] += [{"stepId": "bare"}, {"stepId": "sub", "workflowId": "J1"}]
     path.write_text(yaml.safe_dump(doc))
-    bundle = load_bundle([InputSpec(p, None) for p, _ in pairs(tmp_path, NAMES)], tmp_path / "openapi.json")
-    model = build_model(bundle)
+    model = build_model(load_run_bundle(run))
     page = Document(render_report(model, load_summaries(None, model)))
     section = page.section("Arazzo workflows")
     flagged = [r for r in rows_of(section) if "duplicate id" in r.text]
@@ -511,9 +510,12 @@ def test_every_track_fits_inside_the_viewbox_when_all_stations_share_a_column(tm
 def test_diagnostic_names_the_synthesis_file_the_report_reads(tmp_path):
     from run_report_fixtures import FULL
 
-    (tmp_path / "synthesis.json").write_text((FULL / "synthesis.exposure.json").read_text())
-    (tmp_path / "synthesis.exposure.json").write_text((FULL / "synthesis.exposure.json").read_text())
-    bundle = load_bundle([InputSpec(tmp_path / n, None) for n in ("synthesis.json", "synthesis.exposure.json")], None)
+    target = tmp_path / "project"
+    target.mkdir()
+    run = new_run(target, records=())
+    install(run, "synthesis.json", FULL / "synthesis.exposure.json")
+    install(run, "synthesis.exposure.json", FULL / "synthesis.exposure.json")
+    bundle = load_run_bundle(run)
     bundle.inputs["synthesis-exposure"].data = []  # as if that file did not hold an object
     bundle.synthesis()["graph"]["edges"][0]["kind"] = "calls"
     model = build_model(bundle)

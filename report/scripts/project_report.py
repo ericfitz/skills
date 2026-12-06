@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["pyyaml>=6.0"]
 # ///
-"""Render the explicitly handed-in run outputs as one offline HTML report."""
+"""Render a run's outputs as one offline HTML report in the run (run-report.<run_id>.html)."""
 
 import argparse
 import json
@@ -15,11 +15,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from runreport.inputs import InputSpec, load_bundle
+import runfiles
 from runreport.model import build_model
-from runreport.output import resolve_destination, write_report
 from runreport.render import render_report
-from runreport.summaries import load_summaries, schema_errors, unresolved_cites
+from runreport.runinputs import SUMMARIES_KEY, load_run_bundle
+from runreport.summaries import Prose, load_summaries, schema_errors, unresolved_cites
+
+REPORT_KEY = "run-report.html"
+SEALED_BY = "project_report.py"
 
 
 class _Usage(argparse.ArgumentParser):
@@ -29,26 +32,18 @@ class _Usage(argparse.ArgumentParser):
         sys.exit(2)
 
 
-class _AddInput(argparse.Action):
-    def __call__(self, parser, namespace, values, option_string=None):
-        namespace.specs.append([Path(values).expanduser(), None])
-
-
-class _AddSchema(argparse.Action):
-    def __call__(self, parser, namespace, values, option_string=None):
-        if not namespace.specs:
-            parser.error("--schema must follow the --input it validates")
-        if namespace.specs[-1][1] is not None:
-            parser.error("--schema given twice for one --input")
-        namespace.specs[-1][1] = Path(values).expanduser()
-
-
 _EPILOG = """\
+The run holds the inputs: every sealed contract of the run, the chaos plan of this run in .local/chaos/, the
+journeys document docs/journeys.md, and the openapi_spec and arazzo_spec files that .local/openapi/config.yaml
+names. Each contract is validated against the schema in the directory its plugin's record in the run names; a
+contract whose plugin left no record is rendered "not validated". --check-summaries validates the draft
+summaries.json of the run and seals it.
+
 Exit codes:
-  Exit 0  The report was written; or, with --check-summaries, the summaries file is valid. Output on stdout.
-  Exit 1  Only with --check-summaries: the summaries file is missing, unreadable, not JSON or schema-invalid.
-          One {"errors": [...]} JSON line on stderr.
-  Exit 2  A usage error; or an input, schema, OpenAPI file or destination that is unreadable or invalid.
+  Exit 0  The report was written; or, with --check-summaries, the summaries file is valid and sealed.
+  Exit 1  Only with --check-summaries: the summaries draft is missing, unreadable, not JSON, schema-invalid or
+          carries no run_id of this run. One {"errors": [...]} JSON line on stderr; the draft stays a draft.
+  Exit 2  A usage error; or a run, input, schema or spec that is missing, another run's or invalid.
           Nothing was written. One {"error": "..."} JSON line on stderr.
 
 Set RUN_REPORT_TRACEBACK=1 to print the traceback of an exit-2 error raised while loading or rendering to stderr.
@@ -62,15 +57,13 @@ def _parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         allow_abbrev=False,
     )
-    parser.set_defaults(specs=[])
-    parser.add_argument("--input", action=_AddInput, metavar="FILE", help="a run output; repeatable")
-    parser.add_argument("--schema", action=_AddSchema, metavar="FILE", help="schema for the preceding --input")
-    parser.add_argument("--openapi", type=Path, help="the OpenAPI spec (JSON or YAML)")
-    parser.add_argument("--summaries", type=Path, help="model-written summaries file")
-    parser.add_argument("--out", type=Path, help="HTML destination (required unless --check-summaries)")
+    parser.add_argument(
+        "target", nargs="?", default=None, help="the project the run is for (default: the current repo)"
+    )
+    parser.add_argument("--run", default="latest", help="run id, or latest (the newest run of the target; default)")
     parser.add_argument("--title", help="report title")
     parser.add_argument("--open", action="store_true", help="open the saved report in the default browser")
-    parser.add_argument("--check-summaries", action="store_true", help="validate --summaries and write nothing")
+    parser.add_argument("--check-summaries", action="store_true", help="validate the draft summaries.json and seal it")
     return parser
 
 
@@ -103,35 +96,50 @@ def main(argv: list[str] | None = None) -> int:
         return exc.code if isinstance(exc.code, int) else 2
 
 
+def _summaries(run: runfiles.Run, model) -> Prose:
+    """The run's sealed summaries; a draft is never read, and another run's file is an error."""
+    path = runfiles.sealed_path(run, SUMMARIES_KEY)
+    if not path.exists():
+        return Prose("absent")
+    runfiles.read_json(run, SUMMARIES_KEY)  # refuses a summaries file of another run
+    return load_summaries(path, model)
+
+
+def _check_summaries(run: runfiles.Run) -> int:
+    draft, sealed = runfiles.draft_path(run, SUMMARIES_KEY), runfiles.sealed_path(run, SUMMARIES_KEY)
+    path = draft if draft.exists() else sealed
+    if not path.exists():
+        errors = [f"run {run.run_id}: there is no draft {draft.name}; claim it with `runfiles.py draft` and write it"]
+    else:
+        errors = schema_errors(path)
+        if not errors:
+            try:
+                runfiles.check_document(run, runfiles.TABLE[SUMMARIES_KEY], path, path.read_text(encoding="utf-8"))
+            except runfiles.RunFilesError as exc:
+                errors = [str(exc)]
+    if errors:
+        json.dump({"errors": errors}, sys.stderr)
+        sys.stderr.write("\n")
+        return 1
+    model = build_model(load_run_bundle(run))
+    cites = unresolved_cites(path, model)
+    if path == draft:
+        runfiles.seal(run, SUMMARIES_KEY, validated_by=SEALED_BY)
+    print(json.dumps({"summaries": "valid", "unresolved_cites": cites}))
+    return 0
+
+
 def _run(argv: list[str] | None) -> int:
-    parser = _parser()
-    args = parser.parse_args(argv)
-    if not args.specs:
-        parser.error("at least one --input is required")
-    if args.check_summaries and args.summaries is None:
-        parser.error("--check-summaries requires --summaries")
-    if not args.check_summaries and args.out is None:
-        parser.error("--out is required unless --check-summaries is given")
-    specs = [InputSpec(path, schema) for path, schema in args.specs]
-    openapi = args.openapi.expanduser() if args.openapi else None
-    summaries = args.summaries.expanduser() if args.summaries else None
+    args = _parser().parse_args(argv)
     try:
+        target = runfiles.cli_target(args.target)
+        run = runfiles.join_run(target, args.run, lacks=REPORT_KEY, script=__file__)
         if args.check_summaries:
-            errors = schema_errors(summaries)
-            if errors:
-                json.dump({"errors": errors}, sys.stderr)
-                sys.stderr.write("\n")
-                return 1
-            model = build_model(load_bundle(specs, openapi))
-            print(json.dumps({"summaries": "valid", "unresolved_cites": unresolved_cites(summaries, model)}))
-            return 0
-        guarded = [s.path for s in specs] + [s.schema for s in specs if s.schema]
-        guarded += [p for p in (openapi, summaries) if p is not None]
-        output = resolve_destination(args.out, guarded)
-        model = build_model(load_bundle(specs, openapi))
-        html = render_report(model, load_summaries(summaries, model), args.title)
-        write_report(output, html, guarded)
-    except (OSError, ValueError, RuntimeError) as exc:
+            return _check_summaries(run)
+        model = build_model(load_run_bundle(run))
+        html = render_report(model, _summaries(run, model), args.title)
+        output = runfiles.write_text(run, REPORT_KEY, html)
+    except (OSError, ValueError, RuntimeError, runfiles.RunFilesError) as exc:
         if _traceback_wanted():
             traceback.print_exc(file=sys.stderr)
         return _fail(str(exc))

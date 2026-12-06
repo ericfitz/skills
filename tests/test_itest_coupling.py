@@ -174,7 +174,7 @@ class TestCrossPluginCoupling(unittest.TestCase):
         phase1 = " ".join(text[text.index("## Phase 1") : text.index("## Phase 2")].split())
         self.assertLess(phase1.index("runfiles.py open"), phase1.index("Invoke `discover:stack`"))
         self.assertIn("Hand it `--run <run_id>`: it seals its contract as `stack.json` in the run", phase1)
-        self.assertIn("`runfiles.py path [path] --run <run_id> stack.json`", phase1)
+        self.assertNotIn("runfiles.py path", phase1)  # the report finds the file by run; nothing is handed on
 
     def test_phase3_reply_carries_each_saved_files_path(self):
         text = PLAN.read_text(encoding="utf-8")

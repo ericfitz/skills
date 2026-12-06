@@ -12,18 +12,20 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "report" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from run_report_fixtures import FULL, copy_full, pairs
+from run_report_fixtures import FULL, copy_full, load_fixtures, new_run, where
 
-from runreport.inputs import InputSpec, load_bundle
+from runreport.inputs import load_bundle
 from runreport.model import ANCHOR_KINDS, anchor, build_model, resolve_cite
+from runreport.runinputs import load_run_bundle
 
 
-def _bundle(directory, names=None, openapi=True):
-    specs = [InputSpec(p, s) for p, s in pairs(directory, names)]
-    return load_bundle(specs, directory / "openapi.yaml" if openapi else None)
+def _run(tmp_path, names=None):
+    target = tmp_path / "project"
+    target.mkdir()
+    return copy_full(new_run(target), names)
 
 
-model = build_model(_bundle(FULL))
+model = build_model(load_fixtures())
 
 
 def test_anchor_is_injective_and_html_safe():
@@ -78,12 +80,12 @@ def test_resolve_cite(cite, expected):
 def test_exposure_ids_match_synthesis_ids_or_are_diagnosed(tmp_path):
     import json
 
-    copy_full(tmp_path)
-    path = tmp_path / "exposure.json"
+    run = _run(tmp_path)
+    path = where(run, "exposure.json")
     data = json.loads(path.read_text())
     data["links"][0]["dependency_id"] = "service:gone"
     path.write_text(json.dumps(data))
-    diagnostics = build_model(_bundle(tmp_path)).diagnostics
+    diagnostics = build_model(load_run_bundle(run)).diagnostics
     assert len(diagnostics) == 1
     assert diagnostics[0].startswith("exposure.json:$.links[0].dependency_id") and "'service:gone'" in diagnostics[0]
 
@@ -91,49 +93,49 @@ def test_exposure_ids_match_synthesis_ids_or_are_diagnosed(tmp_path):
 def test_other_cross_references_are_diagnosed(tmp_path):
     import json
 
-    copy_full(tmp_path)
-    scen = json.loads((tmp_path / "scenarios.json").read_text())
+    run = _run(tmp_path)
+    scen = json.loads((where(run, "scenarios.json")).read_text())
     scen["scenarios"][0]["journey_id"] = "J77"
     scen["scenarios"][0]["requirement_ids"] = ["R77"]
     scen["coverage_gaps"][1]["id"] = "R78"
-    (tmp_path / "scenarios.json").write_text(json.dumps(scen))
-    text = "\n".join(build_model(_bundle(tmp_path)).diagnostics)
+    (where(run, "scenarios.json")).write_text(json.dumps(scen))
+    text = "\n".join(build_model(load_run_bundle(run)).diagnostics)
     assert "scenarios.json:$.scenarios[0].journey_id: unresolved journey identifier 'J77'" in text
     assert "scenarios.json:$.scenarios[0].requirement_ids[0]: unresolved requirement identifier 'R77'" in text
     assert "scenarios.json:$.coverage_gaps[1].id: unresolved requirement identifier 'R78'" in text
 
 
 def test_dangling_checks_run_only_when_the_target_is_supplied(tmp_path):
-    copy_full(tmp_path, ["scenarios.json", "exposure.json", "chaos-plan.json"])
-    built = build_model(_bundle(tmp_path, openapi=False))
+    run = _run(tmp_path, ["scenarios.json", "exposure.json", "chaos-plan.json"])
+    built = build_model(load_run_bundle(run))
     assert built.diagnostics == []
 
 
 def test_partial_bundles_build():
     for names in (["stack.json"], ["journeys.md"], ["scenarios.json"], ["chaos-plan.json"], ["shop.arazzo.yaml"]):
-        built = build_model(_bundle(FULL, names, openapi=False))
+        built = build_model(load_fixtures(names, openapi=False))
         assert built.coverage is None
-    only_scen = build_model(_bundle(FULL, ["scenarios.json"], openapi=False))
+    only_scen = build_model(load_fixtures(["scenarios.json"], openapi=False))
     assert only_scen.kept == [] and only_scen.cluster_of == {} and only_scen.workflows == []
-    only_md = build_model(_bundle(FULL, ["journeys.md"], openapi=False))
+    only_md = build_model(load_fixtures(["journeys.md"], openapi=False))
     assert only_md.kept == ["J1", "J2", "J4"] and only_md.scenarios_of_journey == {}
     empty = build_model(load_bundle([]))
     assert empty.kept == [] and empty.diagnostics == []
 
 
 def test_no_spec_means_coverage_is_none():
-    assert build_model(_bundle(FULL, openapi=False)).coverage is None
+    assert build_model(load_fixtures(openapi=False)).coverage is None
 
 
 def test_duplicate_workflow_ids_stay_distinct_in_the_list(tmp_path):
     import yaml
 
-    copy_full(tmp_path)
-    path = tmp_path / "shop.arazzo.yaml"
+    run = _run(tmp_path)
+    path = where(run, "shop.arazzo.yaml")
     doc = yaml.safe_load(path.read_text())
     doc["workflows"].append(copy.deepcopy(doc["workflows"][0]))
     path.write_text(yaml.safe_dump(doc))
-    built = build_model(_bundle(tmp_path))
+    built = build_model(load_run_bundle(run))
     assert len(built.workflows) == len(doc["workflows"])
     assert built.pointers[("workflow", doc["workflows"][0]["workflowId"])][1] == "/workflows/0"
     assert (
@@ -145,8 +147,8 @@ def test_duplicate_workflow_ids_stay_distinct_in_the_list(tmp_path):
 def test_step_workflow_references_are_checked(tmp_path):
     import yaml
 
-    copy_full(tmp_path)
-    path = tmp_path / "shop.arazzo.yaml"
+    run = _run(tmp_path)
+    path = where(run, "shop.arazzo.yaml")
     doc = yaml.safe_load(path.read_text())
     doc["workflows"][3]["steps"] += [
         {"stepId": "sub", "workflowId": "nope"},
@@ -154,7 +156,7 @@ def test_step_workflow_references_are_checked(tmp_path):
         {"stepId": "rt", "workflowId": "$sourceDescriptions.other.x"},
     ]
     path.write_text(yaml.safe_dump(doc))
-    built = build_model(_bundle(tmp_path))
+    built = build_model(load_run_bundle(run))
     lines = [d for d in built.diagnostics if "steps[" in d]
     assert lines == ["shop.arazzo.yaml:$.workflows[3].steps[1].workflowId: unresolved workflow identifier 'nope'"]
     assert built.coverage.unknown_steps == (("health-probe", "probe", "getHealthz"),)
@@ -222,22 +224,22 @@ DANGLING = [
 def test_every_dangling_reference_kind_is_diagnosed(tmp_path, name, edit, expected):
     import json
 
-    copy_full(tmp_path)
-    path = tmp_path / name
+    run = _run(tmp_path)
+    path = where(run, name)
     data = json.loads(path.read_text())
     edit(data)
     path.write_text(json.dumps(data))
-    assert expected in build_model(_bundle(tmp_path)).diagnostics
+    assert expected in build_model(load_run_bundle(run)).diagnostics
 
 
 def test_arazzo_depends_on_references_are_diagnosed(tmp_path):
     import yaml
 
-    copy_full(tmp_path)
-    path = tmp_path / "shop.arazzo.yaml"
+    run = _run(tmp_path)
+    path = where(run, "shop.arazzo.yaml")
     doc = yaml.safe_load(path.read_text())
     doc["workflows"][1]["dependsOn"] = ["J1", "nope", "$sourceDescriptions.x.y"]
     path.write_text(yaml.safe_dump(doc))
-    diagnostics = build_model(_bundle(tmp_path)).diagnostics
+    diagnostics = build_model(load_run_bundle(run)).diagnostics
     assert "shop.arazzo.yaml:$.workflows[1].dependsOn[1]: unresolved workflow identifier 'nope'" in diagnostics
     assert not any("dependsOn[2]" in d for d in diagnostics)

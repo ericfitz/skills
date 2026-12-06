@@ -797,3 +797,59 @@ def test_read_project_json_rejects_non_finite_numbers(repo, constant):
     path.write_text(f'{{"run_id": "{named}", "x": {constant}}}', encoding="utf-8")
     with pytest.raises(runfiles.RunFilesError, match="not valid JSON"):
         runfiles.read_project_json(repo, "chaos-plan.json", named)
+
+
+# ---------- hostile reads: non-finite numbers, non-regular files, another run's content (Task 15) ----------
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_a_sealed_read_and_a_seal_reject_non_finite_numbers(repo, constant):
+    run = new_run(repo)
+    body = f'{{"run_id": "{run.run_id}", "x": {constant}}}'
+    runfiles.sealed_path(run, "stack.json").write_text(body, encoding="utf-8")
+    with pytest.raises(runfiles.RunFilesError, match="not valid JSON"):
+        runfiles.read_json(run, "stack.json")
+    draft = runfiles.claim_draft(run, "conventions.json")
+    draft.write_text(body, encoding="utf-8")
+    with pytest.raises(runfiles.RunFilesError, match="not valid JSON"):
+        runfiles.seal(run, "conventions.json")
+    assert draft.exists() and not runfiles.sealed_path(run, "conventions.json").exists()
+
+
+def test_publish_refuses_a_non_regular_sealed_file_without_blocking(repo):
+    run = new_run(repo)
+    os.mkfifo(runfiles.sealed_path(run, "dependencies.md"))
+
+    def _timeout(*_):
+        raise TimeoutError("publish blocked on a FIFO")
+
+    previous = signal.signal(signal.SIGALRM, _timeout)
+    signal.alarm(5)
+    try:
+        with pytest.raises(runfiles.RunFilesError, match="not a regular file"):
+            runfiles.publish(run, "dependencies.md")
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+    assert not (repo / "docs").exists()
+
+
+def test_read_project_json_refuses_a_symlink(repo, tmp_path):
+    named = "20261206T141503Z-3fa9c1"
+    path = runfiles.project_path(repo, "chaos-plan.json", named)
+    path.parent.mkdir(parents=True)
+    real = tmp_path / "real.json"
+    real.write_text(f'{{"run_id": "{named}"}}', encoding="utf-8")
+    path.symlink_to(real)
+    with pytest.raises(runfiles.RunFilesError, match="not a regular file"):
+        runfiles.read_project_json(repo, "chaos-plan.json", named)
+
+
+@pytest.mark.parametrize("key", ["conventions.json", "critique.json", "state.json", "scenarios.json"])
+def test_sealing_a_planning_contract_of_another_run_is_refused(repo, key):
+    mine, other = new_run(repo), new_run(repo)
+    runfiles.claim_draft(mine, key).write_text(json.dumps({"run_id": other.run_id}), encoding="utf-8")
+    with pytest.raises(runfiles.RunFilesError) as raised:
+        runfiles.seal(mine, key)
+    assert mine.run_id in str(raised.value) and other.run_id in str(raised.value)
+    assert not runfiles.sealed_path(mine, key).exists()

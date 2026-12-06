@@ -1,9 +1,15 @@
 """Fixture helpers for the run-report tests: the cross-linked set, schema map and an HTML parser."""
 
+import contextlib
+import json
 import shutil
+import tempfile
 from collections.abc import Iterable
 from html.parser import HTMLParser
 from pathlib import Path
+
+import runfiles
+from runfiles_fixtures import install
 
 REPO = Path(__file__).resolve().parents[1]
 FULL = REPO / "tests" / "fixtures" / "run_report" / "full"
@@ -28,29 +34,105 @@ SCHEMAS: dict[str, Path] = {
     "chaos-plan.json": _INTEGRATION / "chaos-plan.schema.json",
 }
 
-_OPENAPI = {"openapi.json", "openapi.yaml"}
-SIDE_FILES = _OPENAPI | {"summaries.json"}  # fixture files that are not report inputs
+OPENAPI_FILES = ("openapi.json", "openapi.yaml")
+SIDE_FILES = {*OPENAPI_FILES, "summaries.json"}  # fixture files that are not run contracts
+ARAZZO_FILE = "shop.arazzo.yaml"
+PLUGINS = ("discover", "test-integration", "report")
 
 
-def copy_full(dest: Path, names: Iterable[str] | None = None) -> Path:
-    """Copy the named fixture files (default: all) into dest and return dest."""
-    dest.mkdir(parents=True, exist_ok=True)
-    for name in names if names is not None else sorted(p.name for p in FULL.iterdir()):
-        shutil.copyfile(FULL / name, dest / name)
-    return dest
+def new_run(target: Path, *, records: Iterable[str] = PLUGINS) -> runfiles.Run:
+    """Open a run for ``target``; ``records`` are the plugins whose record (the schema directory) the run holds."""
+    run = runfiles.open_run(target, skill="report:project")
+    for plugin in records:
+        runfiles._record_plugin(run, REPO / plugin / "scripts" / "x.py")
+    return run
 
 
-def pairs(directory: Path, names: Iterable[str] | None = None) -> list[tuple[Path, Path | None]]:
-    """(file, producer schema or None) for each non-OpenAPI, non-summaries file present."""
-    wanted = set(names) if names is not None else None
-    result = []
-    for path in sorted(directory.iterdir()):
-        if path.name in SIDE_FILES or not path.is_file():
+def write_config(target: Path, **specs: str) -> None:
+    config = target / ".local" / "openapi" / "config.yaml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text("".join(f"{key}: {value}\n" for key, value in specs.items()), encoding="utf-8")
+
+
+def copy_full(run: runfiles.Run, names: Iterable[str] | None = None, *, openapi: str | None = None) -> runfiles.Run:
+    """Install the named fixture files (default: all) where the report finds them for ``run``.
+
+    Contracts become sealed run files, stamped with the run's id; the chaos plan becomes the run's plan in
+    ``.local/chaos/``; ``journeys.md`` becomes ``docs/journeys.md``; the Arazzo and OpenAPI files go to the target
+    and are named in ``.local/openapi/config.yaml``. ``openapi`` picks which OpenAPI file the config names.
+    """
+    wanted = list(names) if names is not None else sorted(p.name for p in FULL.iterdir())
+    # a file is written before anything derived from it (the resolver freezes a file once a derivative is sealed)
+    order = list(runfiles.TABLE)
+    wanted.sort(key=lambda name: order.index(name) if name in order else len(order))
+    specs = {}
+    for name in wanted:
+        if name == "summaries.json":
             continue
-        if wanted is not None and path.name not in wanted:
-            continue
-        result.append((path, SCHEMAS.get(path.name)))
-    return result
+        if name == "journeys.md":
+            destination = run.target / "docs" / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(FULL / name, destination)
+        elif name in OPENAPI_FILES or name == ARAZZO_FILE:
+            shutil.copyfile(FULL / name, run.target / name)
+            key = "arazzo_spec" if name == ARAZZO_FILE else "openapi_spec"
+            if key != "openapi_spec" or name == (openapi or next(n for n in OPENAPI_FILES if n in wanted)):
+                specs[key] = name
+        elif name == "chaos-plan.json":
+            runfiles.write_project_json(run, name, json.loads((FULL / name).read_text(encoding="utf-8")))
+        else:
+            install(run, name, FULL / name)
+    if specs:
+        write_config(run.target, **specs)
+    return run
+
+
+@contextlib.contextmanager
+def private_root():
+    """Point the platform temp dir at a throwaway directory, for module-level fixtures that run before any test."""
+    previous = tempfile.tempdir
+    with tempfile.TemporaryDirectory() as root:
+        tempfile.tempdir = root
+        try:
+            yield Path(root)
+        finally:
+            tempfile.tempdir = previous
+
+
+def load_fixtures(names: Iterable[str] | None = None, *, validate: bool = True, openapi: bool = True):
+    """``load`` in a root of its own: the bundle of the fixture files (``openapi.yaml`` when ``openapi``)."""
+    with private_root() as root:
+        return load(root, names, validate=validate, openapi="openapi.yaml" if openapi else None)
+
+
+def where(run: runfiles.Run, name: str) -> Path:
+    """Where ``copy_full`` put the fixture file ``name`` for ``run``."""
+    if name == "journeys.md":
+        return run.target / "docs" / name
+    if name in OPENAPI_FILES or name == ARAZZO_FILE:
+        return run.target / name
+    if name == "chaos-plan.json":
+        return runfiles.project_path(run.target, name, run.run_id)
+    return runfiles.sealed_path(run, name)
+
+
+def contract_names() -> list[str]:
+    """The fixture files that are run contracts, the chaos plan or the journeys document."""
+    return sorted(p.name for p in FULL.iterdir() if p.name not in SIDE_FILES and p.name != ARAZZO_FILE)
+
+
+def load(tmp_path: Path, names: Iterable[str] | None = None, *, validate: bool = True, openapi: str | None = None):
+    """The bundle the report builds from fixture files installed in a new run of ``tmp_path / "project"``."""
+    from runreport.runinputs import load_run_bundle
+
+    target = tmp_path / "project"
+    target.mkdir(parents=True, exist_ok=True)
+    run = new_run(target, records=PLUGINS if validate else ())
+    wanted = [p.name for p in sorted(FULL.iterdir()) if p.name not in OPENAPI_FILES] if names is None else list(names)
+    if openapi:
+        wanted.append(openapi)
+    copy_full(run, wanted, openapi=openapi)
+    return load_run_bundle(run)
 
 
 class Element:
@@ -119,19 +201,10 @@ def render(
     openapi: str | None = "openapi.json",
     title: str | None = None,
 ) -> str:
-    """Render a report from fixture files copied into tmp_path. `openapi` is a FULL-relative file name or None."""
-    from runreport.inputs import InputSpec, load_bundle
+    """Render a report from fixture files installed in a new run. `openapi` is a FULL-relative file name or None."""
     from runreport.model import build_model
     from runreport.render import render_report
     from runreport.summaries import load_summaries
 
-    wanted = list(names) if names is not None else None
-    copy_full(tmp_path, wanted if wanted is None else [n for n in wanted if (FULL / n).is_file()])
-    if openapi is not None:
-        shutil.copyfile(FULL / openapi, tmp_path / openapi)
-    bundle = load_bundle(
-        [InputSpec(path, schema) for path, schema in pairs(tmp_path, wanted)],
-        tmp_path / openapi if openapi is not None else None,
-    )
-    model = build_model(bundle)
+    model = build_model(load(tmp_path, names, openapi=openapi))
     return render_report(model, load_summaries(summaries, model), title)

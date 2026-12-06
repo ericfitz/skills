@@ -1,14 +1,15 @@
-"""The project_report.py command line: arguments, output rules, browser opening and summaries checks."""
+"""The project_report.py command line: target and run, run-found inputs, the run's report, summaries and browser."""
 
 import json
-import os
-import shutil
+import re
 import stat
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+import runfiles
 
 sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parents[1]
@@ -16,16 +17,8 @@ sys.path.insert(0, str(REPO / "report" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import project_report as cli
-from run_report_fixtures import FULL, SUMMARIES, Document, copy_full, pairs
-
-
-def args(directory, names=None):
-    out = []
-    for path, schema in pairs(directory, names):
-        out += ["--input", str(path)]
-        if schema is not None:
-            out += ["--schema", str(schema)]
-    return out
+from run_report_fixtures import FULL, SUMMARIES, Document, copy_full, new_run, write_config
+from runfiles_fixtures import foreign, install
 
 
 @pytest.fixture(autouse=True)
@@ -33,213 +26,343 @@ def _no_traceback_variable(monkeypatch):
     monkeypatch.delenv("RUN_REPORT_TRACEBACK", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def tick(monkeypatch):
+    """Each run starts one second after the last, so ids sort in the order the test opens them."""
+    clock = {"now": datetime(2026, 12, 6, 14, 0, 0, tzinfo=UTC)}
+
+    def now():
+        clock["now"] += timedelta(seconds=1)
+        return clock["now"]
+
+    monkeypatch.setattr(runfiles, "_now", now)
+
+
 @pytest.fixture
-def full(tmp_path):
-    return copy_full(tmp_path / "in")
+def target(tmp_path):
+    path = tmp_path / "project"
+    path.mkdir()
+    return path
 
 
-def test_renders_the_full_set(full, tmp_path, capsys):
-    out = tmp_path / "run-report.html"
-    assert cli.main([*args(full), "--out", str(out)]) == 0
-    stdout = capsys.readouterr().out
-    assert f"Report saved: {out.resolve()}" in stdout and "Browser: not requested" in stdout
-    assert out.read_text(encoding="utf-8").lower().startswith("<!doctype html>")
+@pytest.fixture
+def full(target):
+    return copy_full(new_run(target))
 
 
-def test_schema_pairs_with_the_preceding_input(full, tmp_path):
-    out = tmp_path / "r.html"
-    argv = ["--input", str(full / "stack.json"), "--schema", str(pairs(full, ["stack.json"])[0][1])]
-    argv += ["--input", str(full / "docs.json"), "--out", str(out)]
-    assert cli.main(argv) == 0
-    rows = {r.all("td")[0].text: r.all("td")[3].text for r in Document(out.read_text()).root.all("tr") if r.all("td")}
-    states = {v for k, v in rows.items() if "stack" in k}, {v for k, v in rows.items() if "docs" in k}
-    assert states == ({"validated"}, {"not validated"})
+def report(run, *extra):
+    return cli.main([str(run.target), "--run", run.run_id, *extra])
 
 
-@pytest.mark.parametrize(
-    "argv,needle",
-    [
-        ([], "--input"),
-        (["--schema", "s.json"], "--schema"),
-        (["--input", "a.json", "--schema", "s", "--schema", "t"], "--schema"),
-        (["--input", "a.json"], "--out"),
-    ],
-)
-def test_usage_errors_are_one_json_object(argv, needle, capsys):
-    assert cli.main(argv) == 2
+def page_of(run) -> Path:
+    return runfiles.sealed_path(run, "run-report.html")
+
+
+def error_of(capsys) -> str:
     err = capsys.readouterr().err
-    assert needle in json.loads(err)["error"] and err.count("\n") == 1
+    assert err.count("\n") == 1
+    return json.loads(err)["error"]
 
 
-@pytest.mark.parametrize(
-    "case",
-    ["malformed", "missing", "schema-invalid", "bad-schema", "bad-schema-arazzo", "bad-schema-unrecognized"],
-)
-def test_invalid_input_exits_2_and_preserves_output(full, tmp_path, case, capsys, monkeypatch):
-    opener = Mock()
-    monkeypatch.setattr(cli.webbrowser, "open", opener)
-    out = tmp_path / "existing.html"
-    out.write_bytes(b"previous report\x00")
-    argv = [*args(full, ["stack.json"]), "--out", str(out), "--open"]
-    if case == "malformed":
-        (full / "stack.json").write_text("{", encoding="utf-8")
-    elif case == "missing":
-        argv += ["--input", str(full / "absent.json")]
-    elif case == "schema-invalid":
-        data = json.loads((full / "stack.json").read_text())
-        data["primary_language"] = 5
-        (full / "stack.json").write_text(json.dumps(data), encoding="utf-8")
-    elif case == "bad-schema-arazzo":
-        argv += ["--input", str(full / "shop.arazzo.yaml"), "--schema", str(full / "nope.schema.json")]
-    elif case == "bad-schema-unrecognized":
-        (full / "extra.json").write_text('{"a": 1}', encoding="utf-8")
-        argv += ["--input", str(full / "extra.json"), "--schema", str(full / "nope.schema.json")]
-    else:
-        argv += ["--input", str(full / "docs.json"), "--schema", str(full / "nope.schema.json")]
-    assert cli.main(argv) == 2
-    opener.assert_not_called()
-    assert json.loads(capsys.readouterr().err)["error"]
-    assert out.read_bytes() == b"previous report\x00"
+def draft_summaries(run, source: Path = FULL / "summaries.json", **override) -> Path:
+    document = json.loads(source.read_text(encoding="utf-8"))
+    document.update({"run_id": run.run_id, **override})
+    path = runfiles.claim_draft(run, "summaries.json")
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path
 
 
-def test_output_rules(full, tmp_path, capsys):
-    summaries = tmp_path / "summaries.json"
-    shutil.copyfile(FULL / "summaries.json", summaries)
-    base = [*args(full, ["stack.json"]), "--openapi", str(full / "openapi.json"), "--summaries", str(summaries)]
-    schema = pairs(full, ["stack.json"])[0][1]
-    alias = tmp_path / "alias.html"
-    alias.symlink_to(summaries)
-    hard = tmp_path / "hard.html"
-    os.link(summaries, hard)
-    cases = [
-        tmp_path / "report.txt",
-        tmp_path / "absent" / "r.html",
-        full / "stack.json",
-        schema,
-        full / "openapi.json",
-        summaries,
-        alias,
-        hard,
-    ]
-    for target in cases:
-        before = target.read_bytes() if target.exists() else None
-        assert cli.main([*base, "--out", str(target)]) == 2, target
-        assert json.loads(capsys.readouterr().err)["error"]
-        assert (target.read_bytes() if target.exists() else None) == before
-    assert not (tmp_path / "absent").exists()
-    assert summaries.read_bytes() == (FULL / "summaries.json").read_bytes()
+def input_rows(run) -> dict[str, list[str]]:
+    page = Document(page_of(run).read_text(encoding="utf-8"))
+    table = next(t for t in page.root.all("table") if [th.text for th in t.all("th")][:3] == ["File", "Kind", "Run"])
+    return {r.all("td")[0].text: [td.text for td in r.all("td")] for r in table.all("tr") if r.all("td")}
 
 
-def test_atomic_write_failure_preserves_output(full, tmp_path, monkeypatch, capsys):
-    out = tmp_path / "report.html"
-    out.write_bytes(b"previous report")
-    before = set(tmp_path.iterdir())
+def test_renders_the_full_set_into_the_run(full, capsys):
+    assert report(full) == 0
+    stdout = capsys.readouterr().out
+    page = page_of(full)
+    assert page.name == f"run-report.{full.run_id}.html" and page.parent == full.directory
+    assert f"Report saved: {page}" in stdout and "Browser: not requested" in stdout
+    assert page.read_text(encoding="utf-8").lower().startswith("<!doctype html>")
 
-    def reject(source, destination):
-        assert Path(source).parent == out.parent
-        assert Path(source).read_text(encoding="utf-8").lower().startswith("<!doctype html>")
-        raise PermissionError("replacement denied")
 
-    monkeypatch.setattr("runreport.output.os.replace", reject)
-    assert cli.main([*args(full), "--out", str(out)]) == 2
-    assert "replacement denied" in capsys.readouterr().err
-    assert out.read_bytes() == b"previous report"
-    assert set(tmp_path.iterdir()) == before
+@pytest.mark.parametrize("flag", ["--input", "--schema", "--openapi", "--summaries", "--out"])
+def test_the_report_takes_only_target_and_run(full, capsys, flag):
+    assert report(full, flag, "x") == 2
+    assert "unrecognized arguments" in error_of(capsys) and not page_of(full).exists()
+
+
+def test_inputs_are_the_runs_sealed_contracts(target):
+    run = new_run(target)
+    for name in ("stack.json", "docs.json", "personas.json", "topology.json", "synthesis.json"):
+        install(run, name, FULL / name)
+    draft = runfiles.claim_draft(run, "journeys.json")  # a draft is never read
+    draft.write_text("{", encoding="utf-8")
+    (runfiles.scratch(run, "x") / "exposure.json").write_text("{", encoding="utf-8")  # nor scratch
+    assert report(run) == 0
+    assert set(input_rows(run)) == {"stack.json", "docs.json", "personas.json", "topology.json", "synthesis.json"}
+
+
+def test_a_contract_of_another_run_is_rejected(target, capsys):
+    other = copy_full(new_run(target), ["topology.json"])
+    run = copy_full(new_run(target), ["stack.json"])
+    foreign(run, other, "topology.json")
+    assert report(run) == 2
+    message = error_of(capsys)
+    assert run.run_id in message and other.run_id in message
+    assert not page_of(run).exists()
+
+
+def test_a_contract_with_no_run_id_is_rejected(target, capsys):
+    run = new_run(target)
+    runfiles.sealed_path(run, "stack.json").write_text((FULL / "stack.json").read_text(), encoding="utf-8")
+    assert report(run) == 2
+    assert "no run_id" in error_of(capsys)
+
+
+def test_schemas_come_from_plugin_records(target):
+    run = copy_full(new_run(target), ["stack.json", "scenarios.json"])
+    assert report(run) == 0
+    assert {k: v[3] for k, v in input_rows(run).items()} == {"stack.json": "validated", "scenarios.json": "validated"}
+    (run.directory / f"plugin.test-integration.{run.run_id}.json").unlink()
+    assert report(run) == 0
+    assert {k: v[3] for k, v in input_rows(run).items()} == {
+        "stack.json": "validated",
+        "scenarios.json": "not validated",
+    }
+
+
+def test_a_schema_violation_is_exit_2_and_keeps_the_old_report(target, capsys):
+    run = copy_full(new_run(target), ["stack.json"])
+    assert report(run) == 0
+    before = page_of(run).read_bytes()
+    document = json.loads(runfiles.sealed_path(run, "stack.json").read_text())
+    document["primary_language"] = 5
+    runfiles.sealed_path(run, "stack.json").write_text(json.dumps(document), encoding="utf-8")
+    assert report(run) == 2
+    assert "primary_language" in error_of(capsys)
+    assert page_of(run).read_bytes() == before
+
+
+def test_a_malformed_contract_is_exit_2(target, capsys):
+    run = copy_full(new_run(target), ["stack.json"])
+    runfiles.sealed_path(run, "stack.json").write_text("{", encoding="utf-8")
+    assert report(run) == 2
+    assert "not valid JSON" in error_of(capsys)
+
+
+def test_the_specs_come_from_local_config(target, capsys):
+    run = copy_full(new_run(target), ["stack.json", "openapi.json", "shop.arazzo.yaml"])
+    assert report(run) == 0
+    assert {"openapi.json", "shop.arazzo.yaml"} <= set(input_rows(run))
+    config = target / ".local" / "openapi" / "config.yaml"
+    config.unlink()  # absent: the report renders without the API views
+    assert report(run) == 0
+    assert not {"openapi.json", "shop.arazzo.yaml"} & set(input_rows(run))
+    write_config(target, openapi_spec="gone.json")  # naming a missing file
+    assert report(run) == 2
+    message = error_of(capsys)
+    assert "openapi_spec" in message and "gone.json" in message
+
+
+@pytest.mark.parametrize("value", ["../outside.json", "/etc/hosts"])
+def test_a_spec_outside_the_repository_is_refused(target, capsys, value):
+    run = copy_full(new_run(target), ["stack.json"])
+    write_config(target, openapi_spec=value)
+    assert report(run) == 2
+    assert "leaves the repository" in error_of(capsys)
+
+
+def test_a_missing_arazzo_file_is_a_note_not_an_error(target):
+    run = copy_full(new_run(target), ["stack.json"])
+    write_config(target, arazzo_spec="arazzo.yaml")  # init's default, before arazzo has written it
+    assert report(run) == 0
+    assert "arazzo.yaml is named in config.yaml but does not exist" in page_of(run).read_text(encoding="utf-8")
+
+
+def test_the_plan_of_this_run_is_included(target):
+    run, other = new_run(target), new_run(target)
+    copy_full(other, ["chaos-plan.json"])
+    copy_full(run, ["stack.json", "chaos-plan.json"])
+    assert report(run) == 0
+    rows = input_rows(run)
+    assert rows["chaos-plan.json"][2] == run.run_id
+    assert report(copy_full(new_run(target), ["stack.json"])) == 0  # a run without a plan of its own gets none
+
+
+def test_another_runs_plan_under_this_runs_name_is_rejected(target, capsys):
+    other = copy_full(new_run(target), ["chaos-plan.json"])
+    run = copy_full(new_run(target), ["stack.json"])
+    runfiles.project_path(target, "chaos-plan.json", run.run_id).write_bytes(
+        runfiles.project_path(target, "chaos-plan.json", other.run_id).read_bytes()
+    )
+    assert report(run) == 2
+    message = error_of(capsys)
+    assert run.run_id in message and other.run_id in message
+
+
+def test_latest_is_exempt_from_the_own_output_filter(target, capsys):
+    older = copy_full(new_run(target), ["stack.json"])
+    newest = copy_full(new_run(target), ["docs.json"])
+    assert cli.main([str(target)]) == 0
+    assert page_of(newest).is_file() and not page_of(older).exists()
+    first = page_of(newest).read_bytes()
+    capsys.readouterr()
+    assert cli.main([str(target), "--run", "latest"]) == 0  # the newest run already holds run-report.html
+    assert f"Report saved: {page_of(newest)}" in capsys.readouterr().out
+    assert page_of(newest).read_bytes() == first and not page_of(older).exists()
+
+
+def test_a_run_of_no_inputs_is_exit_2(target, capsys):
+    run = new_run(target)
+    assert report(run) == 2
+    assert "holds no sealed contract" in error_of(capsys)
+
+
+def test_the_inputs_table_prints_run_ids(full):
+    assert report(full) == 0
+    text = page_of(full).read_text(encoding="utf-8")
+    rows = input_rows(full)
+    assert rows["stack.json"][2] == full.run_id and rows["openapi.json"][2] == "none"
+    assert not re.search(r"\b[0-9a-f]{64}\b", text)
+    assert "SHA-256" not in text
+
+
+def test_summaries_are_checked_then_sealed(full, capsys):
+    path = draft_summaries(full)
+    assert cli.main([str(full.target), "--run", full.run_id, "--check-summaries"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"summaries": "valid", "unresolved_cites": []}
+    assert not path.exists() and runfiles.sealed_path(full, "summaries.json").is_file()
+    assert report(full) == 0
+    assert "Summaries were not used" not in page_of(full).read_text(encoding="utf-8")
+
+
+def test_checking_sealed_summaries_again_changes_nothing(full, capsys):
+    draft_summaries(full)
+    assert report(full, "--check-summaries") == 0
+    sealed = runfiles.sealed_path(full, "summaries.json")
+    first = sealed.read_bytes()
+    capsys.readouterr()
+    assert report(full, "--check-summaries") == 0  # a second run: nothing to claim, the sealed file is re-validated
+    assert json.loads(capsys.readouterr().out)["summaries"] == "valid"
+    assert sealed.read_bytes() == first and not runfiles.draft_path(full, "summaries.json").exists()
+
+
+def test_an_invalid_summaries_draft_stays_a_draft(full, capsys):
+    bad = draft_summaries(full, SUMMARIES / "malformed.json")
+    assert report(full, "--check-summaries") == 1
+    errors = json.loads(capsys.readouterr().err)["errors"]
+    assert errors and all(isinstance(item, str) for item in errors)
+    assert bad.is_file() and not runfiles.sealed_path(full, "summaries.json").exists()
+
+
+def test_a_summaries_draft_of_another_run_stays_a_draft(full, capsys):
+    other = new_run(full.target)
+    path = draft_summaries(full, run_id=other.run_id)
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["run_id"] = other.run_id
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert report(full, "--check-summaries") == 1
+    errors = json.loads(capsys.readouterr().err)["errors"]
+    assert full.run_id in errors[0] and other.run_id in errors[0]
+    assert path.is_file()
+
+
+def test_unresolved_cites_are_listed_and_the_draft_still_seals(full, capsys):
+    draft_summaries(full, SUMMARIES / "bad-cite.json")
+    assert report(full, "--check-summaries") == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["summaries"] == "valid" and len(result["unresolved_cites"]) == 2
+
+
+def test_check_summaries_without_a_draft_exits_1(full, capsys):
+    assert report(full, "--check-summaries") == 1
+    assert "no draft summaries" in json.loads(capsys.readouterr().err)["errors"][0]
+
+
+def test_a_draft_summaries_file_is_never_rendered(full):
+    draft_summaries(full)
+    assert report(full) == 0
+    assert "Summaries were not used" not in page_of(full).read_text(encoding="utf-8")
+    assert "summaries" not in {k.split(".")[0] for k in input_rows(full)}
+
+
+def test_sealed_summaries_of_another_run_are_rejected(full, capsys):
+    other = new_run(full.target)
+    install(other, "summaries.json", FULL / "summaries.json")
+    foreign(full, other, "summaries.json")
+    assert report(full) == 2
+    message = error_of(capsys)
+    assert full.run_id in message and other.run_id in message
+
+
+def test_malformed_sealed_summaries_still_render(full):
+    install(full, "summaries.json", SUMMARIES / "malformed.json")
+    assert report(full) == 0
+    assert "Summaries were not used" in page_of(full).read_text(encoding="utf-8")
+
+
+def test_a_run_id_that_is_a_path_is_refused(full, capsys):
+    for bad in ("../x", "/tmp/x", "", "20261206T141503Z-3FA9C1"):
+        assert cli.main([str(full.target), "--run", bad]) == 2
+        assert error_of(capsys)
+
+
+def test_a_run_of_another_target_is_refused(full, tmp_path, capsys):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    assert cli.main([str(elsewhere), "--run", full.run_id]) == 2
+    assert "belongs to" in error_of(capsys)
 
 
 @pytest.mark.parametrize("result", [True, False, RuntimeError("opener denied")])
-def test_browser_open_success_failure_and_no_open(full, tmp_path, monkeypatch, capsys, result):
-    out = tmp_path / "browser report.html"
+def test_browser_open_success_failure_and_no_open(target, monkeypatch, capsys, result):
+    run = copy_full(new_run(target), ["stack.json"])
+    out = page_of(run)
 
     def open_saved(uri):
         assert out.is_file() and "<!doctype html>" in out.read_text(encoding="utf-8").lower()
-        assert uri == out.resolve().as_uri()
+        assert uri == out.as_uri()
         if isinstance(result, Exception):
             raise result
         return result
 
     opener = Mock(side_effect=open_saved)
     monkeypatch.setattr(cli.webbrowser, "open", opener)
-    base = [*args(full, ["stack.json"]), "--out", str(out)]
-    assert cli.main(base) == 0
+    assert report(run) == 0
     opener.assert_not_called()
     capsys.readouterr()
-    out.unlink()
-    assert cli.main([*base, "--open"]) == 0
-    opener.assert_called_once_with(out.resolve().as_uri())
+    assert report(run, "--open") == 0
+    opener.assert_called_once_with(out.as_uri())
     captured = capsys.readouterr()
     assert str(out) in captured.out
     assert ("warning" in captured.err.lower()) is (result is not True)
 
 
-def test_check_summaries_valid_invalid_and_usage(full, tmp_path, capsys):
-    base = args(full)
-    assert cli.main([*base, "--summaries", str(FULL / "summaries.json"), "--check-summaries"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"summaries": "valid", "unresolved_cites": []}
-    assert cli.main([*base, "--summaries", str(SUMMARIES / "bad-cite.json"), "--check-summaries"]) == 0
-    result = json.loads(capsys.readouterr().out)
-    assert result["summaries"] == "valid" and len(result["unresolved_cites"]) == 2
-    before = set(tmp_path.rglob("*"))
-    assert cli.main([*base, "--summaries", str(SUMMARIES / "malformed.json"), "--check-summaries"]) == 1
-    errors = json.loads(capsys.readouterr().err)["errors"]
-    assert errors and all(isinstance(item, str) for item in errors)
-    assert set(tmp_path.rglob("*")) == before
-    assert cli.main([*base, "--check-summaries"]) == 2
-    assert "--summaries" in json.loads(capsys.readouterr().err)["error"]
+def test_a_failed_render_never_opens_the_browser(target, monkeypatch, capsys):
+    opener = Mock()
+    monkeypatch.setattr(cli.webbrowser, "open", opener)
+    run = copy_full(new_run(target), ["stack.json"])
+    runfiles.sealed_path(run, "stack.json").write_text("{", encoding="utf-8")
+    assert report(run, "--open") == 2
+    opener.assert_not_called()
 
 
-def test_malformed_summaries_still_render(full, tmp_path):
-    out = tmp_path / "r.html"
-    assert cli.main([*args(full), "--summaries", str(SUMMARIES / "malformed.json"), "--out", str(out)]) == 0
-    assert "Summaries were not used" in out.read_text(encoding="utf-8")
-
-
-def test_unrecognized_input_is_listed_not_fatal(full, tmp_path):
-    stray = full / "notes.txt"
-    stray.write_text("free text", encoding="utf-8")
-    out = tmp_path / "r.html"
-    assert cli.main([*args(full), "--input", str(stray), "--out", str(out)]) == 0
-    assert "notes.txt" in out.read_text(encoding="utf-8")
-
-
-@pytest.mark.parametrize(("mask", "expected"), [(0o022, 0o644), (0o077, 0o600), (0o002, 0o664)])
-def test_report_mode_follows_the_umask(full, tmp_path, mask, expected):
-    out = tmp_path / "r.html"
-    old = os.umask(mask)
-    try:
-        assert cli.main([*args(full, ["stack.json"]), "--out", str(out)]) == 0
-    finally:
-        os.umask(old)
-    assert stat.S_IMODE(out.stat().st_mode) == expected
-
-
-def test_rerun_resets_the_mode_of_an_existing_report(full, tmp_path):
-    out = tmp_path / "r.html"
-    out.write_text("old", encoding="utf-8")
-    out.chmod(0o600)
-    old = os.umask(0o022)
-    try:
-        assert cli.main([*args(full, ["stack.json"]), "--out", str(out)]) == 0
-    finally:
-        os.umask(old)
-    assert stat.S_IMODE(out.stat().st_mode) == 0o644
-
-
-def test_check_summaries_with_a_missing_file_exits_1(full, tmp_path, capsys):
-    before = set(tmp_path.iterdir())
-    argv = [*args(full, ["stack.json"]), "--summaries", str(tmp_path / "missing.json"), "--check-summaries"]
-    assert cli.main(argv) == 1
-    assert "cannot read summaries" in json.loads(capsys.readouterr().err)["errors"][0]
-    assert set(tmp_path.iterdir()) == before
+def test_the_report_is_replaced_in_place_and_owner_only(full):
+    assert report(full) == 0
+    first = page_of(full).stat().st_ino
+    assert report(full) == 0
+    assert page_of(full).is_file() and stat.S_IMODE(page_of(full).stat().st_mode) == 0o600
+    assert list(full.directory.glob("run-report.*.html")) == [page_of(full)] and first
 
 
 @pytest.mark.parametrize("flag", ["--bogus", "--no-open", "--schema-dir"])
-def test_unknown_flags_exit_2(full, tmp_path, capsys, flag):
-    out = tmp_path / "r.html"
-    assert cli.main([*args(full, ["stack.json"]), "--out", str(out), flag]) == 2
+def test_unknown_flags_exit_2(full, capsys, flag):
+    assert report(full, flag) == 2
     err = capsys.readouterr().err.strip().splitlines()
     assert len(err) == 1 and "unrecognized arguments" in json.loads(err[0])["error"]
-    assert not out.exists()
+    assert not page_of(full).exists()
 
 
 def test_help_states_exit_codes_and_the_traceback_variable(capsys):

@@ -1,13 +1,13 @@
-"""The report plugin's registration, its two skills and the discover hooks that hand over schema paths."""
+"""The report plugin's registration, its two skills and the discover skills that offer their schema path."""
 
 import json
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+import runfiles
 
 sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parents[1]
@@ -15,7 +15,7 @@ sys.path.insert(0, str(REPO / "report" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import project_report as cli
-from run_report_fixtures import SIDE_FILES, copy_full, pairs
+from run_report_fixtures import FULL, copy_full, new_run
 
 PROJECT = REPO / "report" / "skills" / "project" / "SKILL.md"
 PROFILE = REPO / "report" / "skills" / "profile" / "SKILL.md"
@@ -70,10 +70,11 @@ def test_project_flags_are_the_ones_the_parser_accepts():
     ).stdout
     accepted = set(re.findall(r"--[a-z][a-z-]*", help_text)) | {"--no-open", "--script"}
     used = set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", PROJECT.read_text(encoding="utf-8")))
-    # --run is the skill's own flag: allowed on the Usage line and in the run-resolution prose, not in a script command
-    assert used and used - {"--run"} <= accepted, used - {"--run"} - accepted
+    assert used and used <= accepted, used - accepted
+    for removed in ("--input", "--schema", "--openapi", "--summaries", "--out"):
+        assert removed not in used and removed not in help_text.split("Exit codes")[0], removed
     for command in re.findall(r"project_report\.py\"?(.*)", PROJECT.read_text(encoding="utf-8")):
-        assert "--run" not in command, command
+        assert "--run <run_id>" in command, command
 
 
 def test_project_never_searches_and_names_the_fallback():
@@ -96,67 +97,41 @@ def skill_command(heading):
     return next(line.strip() for line in body.splitlines() if "project_report.py" in line)
 
 
-GROUP = "--input <file> [--schema <schema>]..."
-
-
-def expand(command, inputs, openapi, summaries, out):
-    """Fill the skill's command line: one --input group per input, and every optional part resolved."""
-    assert GROUP in command, command
-    filled = " ".join(
-        f"--input {shlex.quote(str(path))}" + (f" --schema {shlex.quote(str(schema))}" if schema else "")
-        for path, schema in inputs
-    )
-    command = command.replace(GROUP, filled)
-    command = command.replace("[--openapi <file>]", f"--openapi {shlex.quote(str(openapi))}" if openapi else "")
-    command = command.replace("[--summaries <summaries.json>]", "--summaries <summaries.json>")
-    command = command.replace("<summaries.json>", shlex.quote(str(summaries)))
-    command = command.replace("<file.html>", shlex.quote(str(out)))
+def expand(command, run):
+    """Fill the skill's command line for ``run``: every placeholder and optional part resolved."""
+    command = command.replace("[path]", str(run.target)).replace("<run_id>", run.run_id)
     command = command.replace("[--title <text>]", "--title Example").replace("[--open]", "")
-    tokens = shlex.split(command)
-    assert tokens[:4] == ["uv", "run", "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/project_report.py"]
+    tokens = command.split()
+    assert tokens[:4] == ["uv", "run", "--script", '"${CLAUDE_PLUGIN_ROOT}/scripts/project_report.py"'], tokens
     argv = tokens[4:]
     assert not any("<" in token or "[" in token for token in argv), argv
     assert "--open" not in argv, "the Render command must write [--open] in brackets"
     return argv
 
 
-SHAPES = {
-    "one-input-with-schema": (["stack.json"], False),
-    "two-inputs-and-openapi": (["stack.json", "shop.arazzo.yaml"], True),
-    "every-input-and-openapi": (None, True),
-}
-
-
-@pytest.mark.parametrize("shape", SHAPES)
 @pytest.mark.parametrize("heading", ["## Check", "## Render"])
-def test_project_command_parses_with_the_real_parser(heading, shape, tmp_path):
-    names, with_openapi = SHAPES[shape]
-    full = copy_full(tmp_path / "in")
-    inputs = pairs(full, names)
-    if shape == "two-inputs-and-openapi":
-        inputs = [(path, schema if path.name == "stack.json" else None) for path, schema in inputs]
-    # Derived from the directory listing, not from `pairs`, so "every input" is not compared with itself.
-    expected_inputs = len(names) if names else len([p for p in full.iterdir() if p.name not in SIDE_FILES])
-    assert len(inputs) == expected_inputs
-    out = tmp_path / "run-report.html"
-    summaries = tmp_path / "summaries.json"
-    summaries.write_text((full / "summaries.json").read_text(encoding="utf-8"), encoding="utf-8")
-    openapi = full / "openapi.json" if with_openapi else None
-    argv = expand(skill_command(heading), inputs, openapi, summaries, out)
-    assert argv.count("--input") == expected_inputs
+def test_project_command_parses_with_the_real_parser(heading, tmp_path):
+    target = tmp_path / "project"
+    target.mkdir()
+    run = copy_full(new_run(target))
+    if heading == "## Check":
+        document = {**json.loads((FULL / "summaries.json").read_text(encoding="utf-8")), "run_id": run.run_id}
+        runfiles.claim_draft(run, "summaries.json").write_text(json.dumps(document), encoding="utf-8")
+    argv = expand(skill_command(heading), run)
     assert cli.main(argv) == 0
-    if heading == "## Render":
-        assert out.exists()
+    assert (heading == "## Render") is runfiles.sealed_path(run, "run-report.html").exists()
+    assert (heading == "## Check") is runfiles.sealed_path(run, "summaries.json").exists()
 
 
 def test_project_skill_states_exit_codes_and_summaries_rules():
     text = flat(PROJECT)
     inputs = text.split("## Inputs", 1)[1].split("## Output location", 1)[0]
+    assert "another run's id is an error" in inputs and ".local/openapi/config.yaml" in inputs
     summaries = text.split("## Summaries", 1)[1].split("## Check", 1)[0]
     check = text.split("## Check", 1)[1].split("## Render", 1)[0]
     render = text.split("## Render", 1)[1].split("## Reply", 1)[0]
     assert "Source notes" in inputs
-    for needle in ("nothing else", "overwrites", ".summaries.json"):
+    for needle in ("nothing else", "runfiles.py draft [path] --run <run_id> summaries.json", '"run_id": "<run_id>"'):
         assert needle in summaries, needle
     assert "Exit 1" in check and "Exit 2" in check
     assert "[--open]" in render and "RUN_REPORT_TRACEBACK" in render
@@ -166,7 +141,7 @@ def test_readme_does_not_say_schema_paths_are_saved():
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     section = readme.split("### report", 1)[1].split("\n### ", 1)[0]
     assert "and their schema paths" not in section
-    assert "schema path each skill reported" in section
+    assert "schema path" not in section
 
 
 WRAPPED = [
@@ -197,16 +172,15 @@ def test_skill_prose_lines_fit_their_wrap_width(name, width):
     assert not too_long, too_long
 
 
-def test_profile_preflights_discover_and_hands_schema_paths():
+def test_profile_preflights_discover_and_hands_only_the_run():
     text = flat(PROFILE)
     for needle in (
         "discover plugin",
-        "schema path",
         "runfiles.py open [path] --skill report:profile",
         "`report:project`",
     ):
         assert needle in text, needle
-    assert "subagent" not in text.lower()
+    assert "subagent" not in text.lower() and "schema path" not in text and "--input" not in text
     assert text.index("Install the discover plugin") < text.index("`discover:stack` with")
 
 
@@ -222,7 +196,8 @@ def test_discover_skills_offer_their_schema_path(skill, schema):
 def test_architecture_names_the_report_plugin():
     text = (REPO / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
     assert "subgraph report[" in text
-    assert 'r_profile -- "saved contracts and schema paths" --> r_project' in text
+    assert 'r_profile -- "run id" --> r_project' in text
+    assert 'o_init -. ".local/openapi/config.yaml" .-> r_project' in text
     assert "### report" in text
 
 

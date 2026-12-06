@@ -45,10 +45,9 @@ The run's files live outside the repository. The run is the run of this
 phase and of every discovery phase below.
 
 Invoke `discover:stack` for the target path, and ask it for its schema path. Hand it
-`--run <run_id>`: it seals its contract as `stack.json` in the run; the path
-`runfiles.py path [path] --run <run_id> stack.json` prints is what the Run report step
-hands on. Every other phase depends on knowing the ecosystem, and its contract
-carries the repo inventory that all later phases use.
+`--run <run_id>`: it seals its contract as `stack.json` in the run. Every other phase
+depends on knowing the ecosystem, and its contract carries the repo inventory that all
+later phases use.
 
 If its `confidence` is `low`, say so before continuing — everything downstream inherits
 that uncertainty.
@@ -76,12 +75,12 @@ When it returns, surface two things immediately:
 
 **No-subagent fallback:** If your harness cannot dispatch subagents (no Task
 tool), run the five phase discoveries yourself, sequentially, following the
-same instructions and saving the same files in the run dir.
+same instructions and sealing the same files in the run.
 
 Dispatch five subagents concurrently, one per phase, each handed the `stack` contract,
 the path of the saved `docs` contract, and `--run <run_id>`:
 
-| Subagent | Invokes | Saved in the run dir |
+| Subagent | Invokes | Sealed in the run as |
 |---|---|---|
 | topology | `discover:topology` | `topology.json` |
 | journeys | invokes `discover:personas`, then `discover:journeys`, both with `--run <run_id>` | `personas.json` and `journeys.json` |
@@ -94,12 +93,12 @@ ask each discover skill it invokes for its schema path. Each skill saves its con
 run under the file name in the table, and the subagent replies with the run id, each saved
 file's path and a short summary (the journeys subagent saves two files), never the contract
 text: the contracts are too large to pass through a conversation. The reply also carries the
-schema path each discover skill reported, and the main session keeps it for the Run report
-step. Phase 5 reads the saved `personas.json` and `journeys.json`, and Phase 6 reads the
-saved `topology.json`, `conventions.json`, `critique.json` and `state.json`: every one of
-these six from the path `runfiles.py path [path] --run <run_id> personas.json` prints for
-that file, and likewise `journeys.json` and the four Phase 6 files by their own names,
-with the file tools, in the main session. If `personas.json` or `journeys.json` is
+schema path each discover skill reported. Phase 5 reads the saved `personas.json` and
+`journeys.json`, and Phase 6 reads the saved `topology.json`, `conventions.json`,
+`critique.json` and `state.json`: every one of these six from the path
+`runfiles.py path [path] --run <run_id> personas.json` prints for that file, and
+likewise `journeys.json` and the four Phase 6 files by their own names, with the file
+tools, in the main session. If `personas.json` or `journeys.json` is
 absent, name the missing file and re-run the journeys discovery, with `--run <run_id>`,
 before going on: never rebuild a contract from a subagent's summary.
 
@@ -273,22 +272,12 @@ Work through these nine steps in order, presenting each and checking before movi
 
    This exists so an inconsistency found in passing is not lost when the session ends.
 9. **Run report.** Optional. When `report:project` is an available skill, invoke it by name,
-   handing it `--run <run_id>` and these files, each with its producer's schema path:
-   `stack.json` and `topology.json` (the paths `runfiles.py path [path] --run <run_id>
-   stack.json` and `runfiles.py path [path] --run <run_id> topology.json` print),
-   `docs.json`, `personas.json` and `journeys.json` (the paths
-   `runfiles.py path [path] --run <run_id> docs.json` prints, and likewise for the other
-   two), each with the schema path its discover skill reported in Phases 1 to 3 (a
-   file whose schema path was not reported is handed without one);
-   `scenarios.json` (the path `runfiles.py path [path] --run <run_id> scenarios.json`
-   prints) with
-   `${CLAUDE_PLUGIN_ROOT}/references/contracts/scenario.schema.json`; and the target
-   run's sealed `journeys.md` (its path from `runfiles.py path [path] --run <run_id>
-   journeys.md`) with the journeys schema path when Phase 5 sealed one. If `stack.json`,
-   `docs.json` or `topology.json` is absent, name the missing file and re-run its phase
-   (Phase 1, 2 or 3), with `--run <run_id>`, before invoking the report: never rebuild a
-   contract from a summary. Report the saved report path. When `report:project` is not an
-   available skill, say:
+   handing it `[path] --run <run_id>` and no file: it finds the run's sealed contracts and
+   their schemas, the confirmed `docs/journeys.md` and the specs in
+   `.local/openapi/config.yaml` itself. If `stack.json`, `docs.json` or `topology.json` is
+   absent, name the missing file and re-run its phase (Phase 1, 2 or 3), with
+   `--run <run_id>`, before invoking the report: never rebuild a contract from a summary.
+   Report the saved report path. When `report:project` is not an available skill, say:
    "The run report was skipped: the `report` plugin is not installed." and end as this
    skill does without it.
 

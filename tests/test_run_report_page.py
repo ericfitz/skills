@@ -32,14 +32,11 @@ def _pin(text):
 
 def _context(tmp_path, summaries=None, **kwargs):
     """A Context over the rendered fixture set, built the way render() builds it."""
-    from run_report_fixtures import copy_full, pairs
+    from run_report_fixtures import load
 
-    from runreport.inputs import InputSpec, load_bundle
     from runreport.summaries import load_summaries
 
-    copy_full(tmp_path)
-    bundle = load_bundle([InputSpec(p, s) for p, s in pairs(tmp_path)], tmp_path / "openapi.json")
-    model = build_model(bundle)
+    model = build_model(load(tmp_path, openapi="openapi.json"))
     return Context(model, load_summaries(summaries, model), RawData(), [])
 
 
@@ -140,12 +137,10 @@ def _not_covered(html):
     return Document(html).section("Not covered and not run")
 
 
-def test_not_covered_lists_absent_unrecognized_and_unvalidated(tmp_path):
-    (tmp_path / "notes.txt").parent.mkdir(parents=True, exist_ok=True)
-    (tmp_path / "notes.txt").write_text("scratch", encoding="utf-8")
-    section = _not_covered(render(tmp_path, names=["journeys.md", "notes.txt"]))
+def test_not_covered_lists_absent_and_unvalidated(tmp_path):
+    section = _not_covered(render(tmp_path, names=["journeys.md", "shop.arazzo.yaml"]))
     text = section.text
-    assert "Stack" in text and "notes.txt" in text and "not validated" in text
+    assert "Stack" in text and "not validated" in text and "Unrecognized inputs" not in text
 
 
 def test_not_covered_lists_uncovered_operations_or_surface_coverage(tmp_path):
@@ -204,31 +199,37 @@ def test_title_inference():
     assert software_name(_bundle()) == "Unknown software"
 
 
+def _anonymous(html):
+    """The page without its run ids: every run has its own, and the inputs table prints it."""
+    return re.sub(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}", "<run_id>", html)
+
+
 def test_default_and_explicit_title_and_determinism(tmp_path):
     html = render(tmp_path / "a")
     assert Document(html).root.all("title")[0].text == "Run report: orders service"
-    assert html == render(tmp_path / "b")
+    assert _anonymous(html) == _anonymous(render(tmp_path / "b"))
     assert Document(render(tmp_path / "c", title="Mine")).root.all("title")[0].text == "Mine"
 
 
 def test_uncovered_operations_collapse_when_long(tmp_path):
-    from run_report_fixtures import copy_full, pairs
+    from run_report_fixtures import copy_full, new_run, write_config
 
-    from runreport.inputs import InputSpec, load_bundle
     from runreport.render import render_report
+    from runreport.runinputs import load_run_bundle
 
     plain = Document(render(tmp_path / "plain")).by_id("uncovered-operations")
     assert "2 of 5 operations are reached by no workflow." in plain.text
     assert not plain.all("details") and len(plain.all("li")) == 2
 
-    copy_full(tmp_path / "long")
+    target = tmp_path / "long" / "project"
+    target.mkdir(parents=True)
+    run = copy_full(new_run(target), openapi="openapi.json")
     spec = json.loads((FULL / "openapi.json").read_text(encoding="utf-8"))
     for n in range(12):
         spec["paths"][f"/extra/{n}"] = {"get": {"responses": {"200": {"description": "ok"}}}}
-    spec_path = tmp_path / "long" / "big-openapi.json"
-    spec_path.write_text(json.dumps(spec), encoding="utf-8")
-    bundle = load_bundle([InputSpec(p, s) for p, s in pairs(tmp_path / "long")], spec_path)
-    model = build_model(bundle)
+    (target / "big-openapi.json").write_text(json.dumps(spec), encoding="utf-8")
+    write_config(target, openapi_spec="big-openapi.json", arazzo_spec="shop.arazzo.yaml")
+    model = build_model(load_run_bundle(run))
     page = Document(render_report(model, Prose("absent"), None))
     block = page.by_id("uncovered-operations")
     assert "14 of 17 operations are reached by no workflow." in block.text
@@ -239,14 +240,11 @@ def test_uncovered_operations_collapse_when_long(tmp_path):
 
 
 def test_templated_lede_names_only_supplied_counts(tmp_path):
+    from run_report_fixtures import load
+
     from runreport.frame import headline_and_lede
 
-    from run_report_fixtures import copy_full, pairs
-    from runreport.inputs import InputSpec, load_bundle
-
-    copy_full(tmp_path, ["journeys.md"])
-    bundle = load_bundle([InputSpec(p, s) for p, s in pairs(tmp_path, ["journeys.md"])], None)
-    ctx = Context(build_model(bundle), Prose("absent"), RawData(), [])
+    ctx = Context(build_model(load(tmp_path, ["journeys.md"])), Prose("absent"), RawData(), [])
     assert headline_and_lede(ctx)[1] == "This run produced 3 journeys, 4 personas, 2 clusters."
 
 

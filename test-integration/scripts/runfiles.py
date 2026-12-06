@@ -320,7 +320,7 @@ def plugin_of(script: str | os.PathLike | None) -> str | None:
     if not manifest.is_file():
         return None
     try:
-        name = json.loads(manifest.read_text(encoding="utf-8"))["name"]
+        name = parse_json(manifest.read_text(encoding="utf-8"))["name"]
     except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
         raise RunFilesError(f"{manifest} is not a readable plugin manifest with a name: {exc}") from exc
     if not isinstance(name, str) or re.fullmatch(PLUGIN_PATTERN, name) is None:
@@ -444,6 +444,15 @@ def _write_atomic(path: Path, data: bytes, *, mode: int = 0o600, replace: bool =
         raise
 
 
+def _refuse_constant(name: str) -> None:
+    raise ValueError(f"{name} is not a JSON number")
+
+
+def parse_json(text: str | bytes):
+    """``json.loads`` that refuses NaN, Infinity and -Infinity; the one parse behind every resolver read."""
+    return json.loads(text, parse_constant=_refuse_constant)
+
+
 def _dumps(document: dict, what: str) -> bytes:
     try:
         return (json.dumps(document, indent=2, allow_nan=False) + "\n").encode()
@@ -524,7 +533,7 @@ def _read_run(run_id: str, base: Path) -> Run:
     manifest_path = directory / _manifest_name(run_id)
     remedy = "update the plugin or start a new run"
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest = parse_json(manifest_path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise RunFilesError(f"run {run_id} has no manifest at {manifest_path}; {remedy}") from None
     except (OSError, ValueError, RecursionError) as exc:
@@ -613,7 +622,7 @@ def claim_draft(run: Run, key: str) -> Path:
 
 def check_document(run: Run, row: Row, path: Path, text: str) -> None:
     try:
-        document = json.loads(text)
+        document = parse_json(text)
     except (ValueError, RecursionError) as exc:  # RecursionError: nesting past the parser's limit
         raise RunFilesError(
             f"run {run.run_id}: {path.name} is not valid JSON ({type(exc).__name__}: {str(exc)[:80]}); "
@@ -678,7 +687,7 @@ def read_json(run: Run, key: str) -> dict:
     if not _is_json(row):
         raise RunFilesError(f"{key} is not a JSON file; use read_text")
     check_document(run, row, path, text)
-    return json.loads(text)
+    return parse_json(text)
 
 
 def read_text(run: Run, key: str) -> str:
@@ -755,7 +764,7 @@ def schema_path(run: Run, key: str) -> Path | None:
     plugin = row.owner.split(":")[0]
     record = run.directory / f"plugin.{plugin}.{run.run_id}.json"
     try:
-        contracts = Path(json.loads(record.read_text(encoding="utf-8"))["contracts_dir"])
+        contracts = Path(parse_json(record.read_text(encoding="utf-8"))["contracts_dir"])
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
     path = contracts / f"{row.schema}.schema.json"
@@ -839,7 +848,7 @@ def _manifest_of(directory: Path) -> tuple[str, dict | None]:
     """``("missing", None)``, ``("ours", manifest)``, ``("foreign", manifest)`` or ``("unparseable", None)``."""
     path = directory / _manifest_name(directory.name)
     try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest = parse_json(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return "missing", None
     except (OSError, ValueError, RecursionError):
@@ -962,10 +971,6 @@ def project_latest(target: Path, key: str) -> str:
     return max(ids)
 
 
-def _refuse_constant(name: str) -> None:
-    raise ValueError(f"{name} is not a JSON number")
-
-
 def read_project_json(target: Path, key: str, run: str) -> dict:
     """A project-data JSON file by run id (or ``latest``); its name and its content must name the same run."""
     row = _project_row(key)[0]
@@ -985,7 +990,7 @@ def read_project_json(target: Path, key: str, run: str) -> dict:
     except (OSError, UnicodeDecodeError) as exc:
         raise RunFilesError(f"{path} is unreadable ({exc})") from exc
     try:
-        document = json.loads(text, parse_constant=_refuse_constant)
+        document = parse_json(text)
     except (ValueError, RecursionError) as exc:
         raise RunFilesError(f"{path} is not valid JSON ({type(exc).__name__}: {str(exc)[:80]})") from exc
     found = document.get("run_id") if isinstance(document, dict) else None
@@ -1053,11 +1058,20 @@ def publish(run: Run, key: str) -> Path | None:
             f"{key} has no published path; only {', '.join(k for k, r in TABLE.items() if published_path(r))}"
         )
     source = sealed_path(run, key)
-    if not source.is_file():
-        raise RunFilesError(f"run {run.run_id}: {source.name} is not sealed in this run; produce it before publishing")
+    try:
+        info = os.lstat(source)
+    except FileNotFoundError:
+        raise RunFilesError(
+            f"run {run.run_id}: {source.name} is not sealed in this run; produce it before publishing"
+        ) from None
+    if not stat.S_ISREG(info.st_mode):  # a FIFO would block the read; a link or device is not a sealed file
+        raise RunFilesError(f"run {run.run_id}: {source.name} is not a regular file; start a new run")
     if run.ref is not None:
         return None
-    data = source.read_bytes()
+    try:
+        data = source.read_bytes()
+    except OSError as exc:
+        raise RunFilesError(f"run {run.run_id}: {source.name} is unreadable ({exc}); start a new run") from exc
     destination = run.target / relative
     if not _inside(Path(os.path.realpath(destination.parent)), Path(os.path.realpath(run.target))):
         raise RunFilesError(f"{destination.parent} leads outside the target {run.target}; refusing to publish there")

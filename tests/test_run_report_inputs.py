@@ -13,13 +13,31 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "report" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from run_report_fixtures import FULL, SCHEMAS, copy_full, pairs
+from run_report_fixtures import FULL, SIDE_FILES, SCHEMAS, load
 from runreport import inputs
 from runreport.inputs import InputSpec, ReportInputError, load_bundle
 from runreport.model import build_model
 
 DISCOVER = REPO / "discover" / "references" / "contracts"
 JSON_KINDS = [k for k in inputs.KINDS if k in inputs.SIGNATURES]
+
+
+def copy_full(dest, names=None):
+    """Copy loose fixture files into ``dest`` for the path loader, which still reads the journeys document and specs."""
+    dest.mkdir(parents=True, exist_ok=True)
+    for name in names if names is not None else sorted(p.name for p in FULL.iterdir()):
+        shutil.copyfile(FULL / name, dest / name)
+    return dest
+
+
+def pairs(directory, names=None):
+    """(file, producer schema or None) for each non-OpenAPI, non-summaries file present."""
+    wanted = set(names) if names is not None else None
+    return [
+        (path, SCHEMAS.get(path.name))
+        for path in sorted(directory.iterdir())
+        if path.is_file() and path.name not in SIDE_FILES and (wanted is None or path.name in wanted)
+    ]
 
 
 def _load(directory, names=None, openapi=True):
@@ -35,14 +53,15 @@ def _edit_json(path, fn):
 
 
 def test_full_set_loads_validated_with_no_diagnostics(tmp_path):
-    copy_full(tmp_path)
-    bundle = _load(tmp_path)
+    bundle = load(tmp_path, openapi="openapi.yaml")
     assert bundle.diagnostics == []
     assert bundle.unrecognized == []
     assert bundle.absent() == []
     for kind, loaded in bundle.inputs.items():
         assert loaded.validated is (kind not in ("arazzo", "openapi")), kind
-        assert len(loaded.sha256) == 64
+        # a contract and the plan carry their run's id; the journeys document and the specs belong to no run
+        assert (loaded.run_id is None) is (kind in ("arazzo", "openapi", "journeys-doc")), kind
+    assert len({loaded.run_id for loaded in bundle.inputs.values()} - {None}) == 1
     assert set(inputs.KINDS) - {"discovery"} <= set(bundle.inputs)
 
 
@@ -500,3 +519,32 @@ def test_required_keys_are_checked_even_when_the_schema_is_permissive(tmp_path):
     _edit_json(tmp_path / "stack.json", _drop("inventory"))
     with pytest.raises(ReportInputError, match=r"stack\.json:\$: missing required property 'inventory'"):
         load_bundle([InputSpec(tmp_path / "stack.json", permissive)])
+
+
+def test_a_loose_file_names_the_run_it_says_it_belongs_to(tmp_path):
+    copy_full(tmp_path, ["stack.json"])
+    named = tmp_path / "stack.20261206T141503Z-3fa9c1.json"
+    shutil.copyfile(tmp_path / "stack.json", named)
+    assert load_bundle([InputSpec(named)]).inputs["stack"].run_id == "20261206T141503Z-3fa9c1"
+    _edit_json(tmp_path / "stack.json", lambda d: d.update(run_id="20261206T141503Z-aaaaaa"))
+    assert load_bundle([InputSpec(tmp_path / "stack.json")]).inputs["stack"].run_id == "20261206T141503Z-aaaaaa"
+
+
+def test_an_input_that_is_not_a_regular_file_is_refused_without_blocking(tmp_path):
+    import os
+    import signal
+
+    fifo = tmp_path / "stack.json"
+    os.mkfifo(fifo)
+
+    def _timeout(*_):
+        raise TimeoutError("read blocked on a FIFO")
+
+    previous = signal.signal(signal.SIGALRM, _timeout)
+    signal.alarm(5)
+    try:
+        with pytest.raises(ReportInputError, match="not a regular file"):
+            load_bundle([InputSpec(fifo)])
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)

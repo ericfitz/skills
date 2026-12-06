@@ -12,10 +12,11 @@ sys.path.insert(0, str(REPO / "report" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import project_report as cli
-from run_report_fixtures import FULL, Document, copy_full, pairs
-from runreport.inputs import InputSpec, load_bundle
+import runfiles
+from run_report_fixtures import FULL, Document, copy_full, new_run, where
 from runreport.model import build_model
 from runreport.render import render_report
+from runreport.runinputs import load_run_bundle
 from runreport.summaries import load_summaries
 from stderr_json import last_error
 
@@ -27,13 +28,14 @@ def _no_traceback_variable(monkeypatch):
 
 def _render_unvalidated(tmp_path, name, edit, names=None):
     """Render with no schema handed in, after `edit(data)` mutates the parsed JSON of file `name`."""
-    copy_full(tmp_path, names)
-    path = tmp_path / name
+    target = tmp_path / "project"
+    target.mkdir()
+    run = copy_full(new_run(target, records=()), names)
+    path = where(run, name)
     data = json.loads(path.read_text(encoding="utf-8"))
     edit(data)
     path.write_text(json.dumps(data), encoding="utf-8")
-    bundle = load_bundle([InputSpec(p, None) for p, _ in pairs(tmp_path, names)], None)
-    model = build_model(bundle)
+    model = build_model(load_run_bundle(run))
     return render_report(model, load_summaries(None, model))
 
 
@@ -70,23 +72,29 @@ def test_non_mapping_synthesis_categories_does_not_crash(tmp_path, bad):
     assert _render_unvalidated(tmp_path, "synthesis.json", edit, ["synthesis.json"])
 
 
+def _stack_run(tmp_path):
+    target = tmp_path / "project"
+    target.mkdir()
+    run = copy_full(new_run(target), ["stack.json"])
+    return run, [str(target), "--run", run.run_id]
+
+
 def test_unexpected_exception_exits_2_with_one_json_object(tmp_path, monkeypatch, capsys):
-    copy_full(tmp_path / "in", ["stack.json"])
+    run, argv = _stack_run(tmp_path)
 
     def boom(*_args, **_kwargs):
         raise TypeError("unexpected")
 
     monkeypatch.setattr(cli, "build_model", boom)
-    argv = ["--input", str(tmp_path / "in" / "stack.json"), "--out", str(tmp_path / "r.html")]
     assert cli.main(argv) == 2
     err = capsys.readouterr().err.strip().splitlines()
     assert len(err) == 1 and "unexpected" in json.loads(err[0])["error"]
-    assert not (tmp_path / "r.html").exists()
+    assert not runfiles.sealed_path(run, "run-report.html").exists()
 
 
 @pytest.mark.parametrize("value", [None, "", "0", "1", "yes"])
 def test_traceback_is_printed_only_when_asked(tmp_path, monkeypatch, capsys, value):
-    copy_full(tmp_path / "in", ["stack.json"])
+    _, argv = _stack_run(tmp_path)
     if value is not None:
         monkeypatch.setenv("RUN_REPORT_TRACEBACK", value)
 
@@ -94,7 +102,6 @@ def test_traceback_is_printed_only_when_asked(tmp_path, monkeypatch, capsys, val
         raise TypeError("unexpected")
 
     monkeypatch.setattr(cli, "build_model", boom)
-    argv = ["--input", str(tmp_path / "in" / "stack.json"), "--out", str(tmp_path / "r.html")]
     assert cli.main(argv) == 2
     err = capsys.readouterr().err.strip().splitlines()
     assert "unexpected" in json.loads(err[-1])["error"]
@@ -107,28 +114,28 @@ def test_traceback_is_printed_only_when_asked(tmp_path, monkeypatch, capsys, val
 
 def test_traceback_also_covers_expected_input_errors(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("RUN_REPORT_TRACEBACK", "1")
-    assert cli.main(["--input", str(tmp_path / "x.json"), "--out", str(tmp_path / "r.html")]) == 2
+    assert cli.main([str(tmp_path), "--run", "20261206T141503Z-aaaaaa"]) == 2
     text = capsys.readouterr().err
     err = text.strip().splitlines()
     assert "Traceback" in "\n".join(err[:-1])
     assert last_error(text)["error"]
 
 
-@pytest.mark.parametrize("flag", ["--inp", "--ou", "--sum", "--check", "--op"])
+@pytest.mark.parametrize("flag", ["--ope", "--tit", "--check", "--ru"])
 def test_abbreviated_flags_exit_2(tmp_path, flag, capsys):
-    copy_full(tmp_path / "in", ["stack.json"])
-    assert cli.main([flag, str(tmp_path / "in" / "stack.json"), "--out", str(tmp_path / "r.html")]) == 2
+    run, argv = _stack_run(tmp_path)
+    assert cli.main([*argv, flag]) == 2
     last_error(capsys.readouterr().err)
-    assert not (tmp_path / "r.html").exists()
+    assert not runfiles.sealed_path(run, "run-report.html").exists()
 
 
 def test_every_loaded_input_has_a_whole_document_raw_control(tmp_path):
-    from run_report_fixtures import render
+    from run_report_fixtures import load, render
 
-    page = Document(render(tmp_path, summaries=FULL / "summaries.json"))
-    table = next(t for t in page.by_id("not-covered").all("table") if "SHA-256" in t.text)
+    page = Document(render(tmp_path / "page", summaries=FULL / "summaries.json"))
+    table = next(t for t in page.by_id("not-covered").all("table") if [th.text for th in t.all("th")][2] == "Run")
     rows = [r for r in table.all("tr") if r.all("td")]
-    bundle = load_bundle([InputSpec(p, s) for p, s in pairs(tmp_path)], tmp_path / "openapi.json")
+    bundle = load(tmp_path / "bundle")
     expected = {loaded.name for loaded in bundle.inputs.values() if loaded.kind != "openapi"}
     assert len(expected) >= 12
     seen = {}
@@ -142,6 +149,7 @@ def test_every_loaded_input_has_a_whole_document_raw_control(tmp_path):
             seen[name] = controls[0].all("pre")[0].text
     assert set(seen) == expected
     stack = json.loads((FULL / "stack.json").read_text(encoding="utf-8"))
-    assert json.loads(seen["stack.json"]) == stack
+    shown = json.loads(seen["stack.json"])
+    assert shown.pop("run_id").startswith("2026") and shown == stack  # the file as the run holds it, stamped
     # The fields that reach no other section are one click away.
     assert "sources_read" in seen["journeys.json"] and "assumptions" in seen["synthesis.json"]

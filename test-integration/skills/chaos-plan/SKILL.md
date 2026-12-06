@@ -131,13 +131,9 @@ and hyphens, never a path.
    results should be kept as a record.
 
 10. **Run report.** Optional. When `report:project` is an available skill, invoke it by name, handing it
-    `--run <run_id>` and the plan, the resilience, synthesis and exposure files this run used (the path each prints
-    for `runfiles.py path [path] --run <run_id> chaos-plan.json`, `resilience.json`, `synthesis.json` and
-    `exposure.json`; the plan is under `.local/chaos/`), each with the schema path its discover skill reported in this
-    session, or without one when none was reported; the plan's schema is
-    `${CLAUDE_PLUGIN_ROOT}/references/contracts/chaos-plan.schema.json`. Report the saved report path. When
-    `report:project` is not an available skill, say:
-    "The run report was skipped: the `report` plugin is not installed." and end as this skill does without it.
+    `[path] --run <run_id>` and no file: it finds the run's sealed contracts and their schemas, and this run's plan
+    under `.local/chaos/`, itself. Report the saved report path. When `report:project` is not an available skill,
+    say: "The run report was skipped: the `report` plugin is not installed." and end as this skill does without it.
 
 ## What the plan says
 

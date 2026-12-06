@@ -38,17 +38,12 @@ def test_hook_is_optional_and_by_name(name):
     assert "project_report.py" not in text
 
 
-def test_itest_hands_its_scenarios_with_its_own_schema():
+def test_itest_hands_the_run_and_no_file():
     step = section(HOOKS["integration-test-plan"], "9. **Run report.**", "## Rules")
-    assert "`<run_dir>/scenarios.json`" not in step
-    assert "`runfiles.py path [path] --run <run_id> scenarios.json`" in " ".join(step.split())
-    assert "scenario.schema.json" in step
-    assert "`journeys.md`" in step and "docs/journeys.md" not in step
-    for name in ("stack", "topology", "docs"):  # run files: the path comes from the resolver, never composed
-        assert f"`runfiles.py path [path] --run <run_id> {name}.json`" in " ".join(step.split()), name
-    for name in ("stack", "topology", "docs", "personas", "journeys"):
-        assert f"`<run_dir>/{name}.json`" not in step, name
-        assert f"`{name}.json`" in step, name
+    assert "`[path] --run <run_id>`" in step and "no file" in step
+    for stale in ("`<run_dir>/", "runfiles.py path", "schema path", "--input", "--schema"):
+        assert stale not in step, stale
+    assert "`journeys.md`" not in step and "docs/journeys.md" in step
     assert "these nine steps" in flat(HOOKS["integration-test-plan"])
 
 
@@ -58,7 +53,8 @@ def test_chaos_hook_has_no_foreign_flags():
         assert flag not in text
     assert re.search(r"sub-?agent", text, re.IGNORECASE) is None
     step = section(HOOKS["chaos-plan"], "10. **Run report.**", "\n## ")
-    assert "chaos-plan.schema.json" in step and "--run <run_id>" in step and "chaos-plan.json" in step
+    assert "`[path] --run <run_id>`" in step and "no file" in step and ".local/chaos/" in step
+    assert "schema" not in step.replace("their schemas", "")
 
 
 def test_arazzo_hands_the_openapi_spec_and_shortcut_is_untouched():
@@ -96,7 +92,6 @@ def test_discover_skills_are_asked_for_their_schema_path():
     assert "`discover:stack` for the target path, and ask it for its schema path" in itest
     assert "and ask it for its schema path" in itest.split("Phase 2")[1].split("Phase 3")[0]
     assert "ask each discover skill it invokes for its schema path" in itest
-    assert "Phases 1 to 3" in itest
     steps = section(HOOKS["chaos-plan"], "2. **Run and inputs.**", "4. **Environment profile.**")
     for skill in ("synthesize", "resilience", "exposure"):
         assert re.search(rf"`discover:{skill}`[^.;]{{0,80}}schema path", steps), skill

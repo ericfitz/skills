@@ -174,12 +174,12 @@ hint counts.
 ## Run report
 
 Optional. When `report:project` is an available skill, invoke it by name,
-handing it the journeys doc (with the journeys schema path only when this
-session already holds it, since no schema belongs to this plugin), the Arazzo
-file just written, and the `openapi_spec` path from `.local/openapi/config.yaml`
-as the OpenAPI spec. Report the saved report path. When `report:project` is not
-an available skill, say: "The run report was skipped: the `report` plugin is not
-installed." and end as this skill does without it.
+handing it `[path] --run latest` (this skill has no run of its own yet) and no
+file: it finds the newest run's sealed contracts, the confirmed
+`docs/journeys.md`, and the `openapi_spec` and `arazzo_spec` files that
+`.local/openapi/config.yaml` names, itself. Report the saved report path. When
+`report:project` is not an available skill, say: "The run report was skipped:
+the `report` plugin is not installed." and end as this skill does without it.
 
 ## Rules
 

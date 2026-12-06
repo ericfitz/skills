@@ -22,5 +22,14 @@
         "docs": "https://git-scm.com/downloads"
       }
     }
+  ],
+  "config": [
+    {
+      "path": ".local/openapi/config.yaml",
+      "scope": "repo",
+      "required": false,
+      "why": "project reads the openapi_spec and arazzo_spec files it names to render the API views; without it the report renders without them",
+      "remedy": "run /test-api-workflows:init in the target repo"
+    }
   ]
 }

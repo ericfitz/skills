@@ -1,4 +1,4 @@
-"""Cross-contract id index, anchors and cite resolution. Reads only the handed-in bundle."""
+"""Cross-contract id index, anchors and cite resolution. Reads only the bundle it is given."""
 
 from __future__ import annotations
 
