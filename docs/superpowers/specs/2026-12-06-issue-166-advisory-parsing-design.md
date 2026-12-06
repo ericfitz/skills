@@ -368,7 +368,7 @@ And for the `cookie-parser` recording: `cookie` `0.4.1` to `0.7.0` with `fixVia:
 - **npm, a `fixNote` advisory merged with a Dependabot alert that names a patch.** `fixed` is no longer empty, so
   rule 3 does not apply and the note is not used.
 - **pip-audit, an entry `release_key` cannot read** (for example a commit hash): ignored when choosing.
-- **gh prints an error object and exits 0.** Not observed; `parse_alerts` is not changed for it.
+- **gh prints an error object and exits 0.** Controller ruling (agent, unconfirmed): a decoded value that is not a list, or an element that is not an object, raises ValueError (Task 6 review).
 
 ## Tests (each fails before its fix)
 

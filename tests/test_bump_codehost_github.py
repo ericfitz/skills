@@ -74,6 +74,22 @@ class TestGitHubCodeHost(unittest.TestCase):
         self.assertNotIn("closed-pkg", [a.package for a in advs])
         self.assertEqual(len(advs), len(gh.parse_alerts(json.dumps(alerts))))
 
+    def test_parse_alerts_rejects_an_error_object(self):
+        with self.assertRaisesRegex(ValueError, "dict, not a list"):
+            gh.parse_alerts('{"message": "Not Found"}')
+
+    def test_parse_alerts_rejects_an_error_object_after_a_page(self):
+        with self.assertRaisesRegex(ValueError, "dict, not a list"):
+            gh.parse_alerts('[]\n{"message": "x"}')
+
+    def test_parse_alerts_rejects_a_non_object_element(self):
+        with self.assertRaisesRegex(ValueError, "str, not an object"):
+            gh.parse_alerts('["oops"]')
+
+    def test_parse_alerts_rejects_malformed_text_after_a_page(self):
+        with self.assertRaises(ValueError):
+            gh.parse_alerts("[]\nnot json")
+
     def test_parse_prs(self):
         ctx = gh.parse_prs((FIX / "dep_prs.json").read_text())
         self.assertEqual(ctx.pullRequests[0]["id"], "#42")

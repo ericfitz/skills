@@ -38,8 +38,12 @@ def parse_alerts(json_text: str) -> list:
         if pos >= len(text):
             break
         page, pos = decoder.raw_decode(text, pos)
-        if isinstance(page, list):
-            data.extend(page)
+        if not isinstance(page, list):
+            raise ValueError(f"gh api alerts page is {type(page).__name__}, not a list")
+        for item in page:
+            if not isinstance(item, dict):
+                raise ValueError(f"gh api alerts element is {type(item).__name__}, not an object")
+        data.extend(page)
     advs = []
     for a in data:
         if a.get("state") != "open":
