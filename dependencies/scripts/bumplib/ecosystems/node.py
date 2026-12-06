@@ -146,7 +146,7 @@ def parse_outdated(json_text: str, manager: str, declared: dict | None = None) -
     return recs
 
 
-def parse_audit(json_text: str, manager: str) -> list:
+def parse_audit(json_text: str, manager: str, installed: dict | None = None) -> list:
     data = json.loads(json_text or "{}")
     advs = []
     if isinstance(data.get("advisories"), dict):  # pnpm / npm-v6 bulk shape
@@ -171,29 +171,116 @@ def parse_audit(json_text: str, manager: str) -> list:
             )
         return advs
     # npm v7+ shape
-    vulns = data.get("vulnerabilities", {})
-    for name, v in vulns.items():
+    installed = installed or {}
+    for name, v in data.get("vulnerabilities", {}).items():
         if not isinstance(v, dict) or "severity" not in v:
             continue
+        vias = v.get("via") if isinstance(v.get("via"), list) else []
+        own = [x for x in vias if isinstance(x, dict) and x.get("name") == name]
         fix = v.get("fixAvailable")
-        fixed = fix.get("version", "") if isinstance(fix, dict) else ""
-        ids = []
-        for via in v.get("via", []):
-            if isinstance(via, dict) and via.get("url"):
-                ids.append(via["url"])
+        fix_own = fix.get("version", "") if isinstance(fix, dict) and fix.get("name") == name else ""
+        meta = {}
+        if isinstance(fix, dict) and fix.get("name") != name:
+            meta["fixVia"] = f"{fix.get('name', '')}@{fix.get('version', '')}"
+        current = _lowest(installed.get(n, "") for n in v.get("nodes") or [])
+        if not own:
+            # Vulnerable only through a dependency, which has its own entry: report this
+            # package only when upgrading it is npm's remedy.
+            if not fix_own:
+                continue
+            fixed = fix_own
+        else:
+            pairs = [range_fix(x.get("range", ""), current) for x in own]
+            exact = _highest(f for f, _ in pairs)
+            above = _highest(a for _, a in pairs)
+            if exact and (not above or _version(above) < _version(exact)):
+                fixed = exact
+            elif fix_own:
+                fixed = fix_own
+            else:
+                fixed = ""
+                if above:
+                    meta["fixNote"] = f"fix exists above {above}; npm audit does not name the version"
+                elif fix:
+                    meta["fixNote"] = "fix available; npm audit does not name the version"
         advs.append(
             c.Advisory(
                 package=name,
                 ecosystem="node",
                 severity=v.get("severity", "").upper(),
-                current="",
+                current=current,
                 fixed=fixed,
-                ids=ids,
+                ids=[x["url"] for x in own if x.get("url")],
                 summary=v.get("range", ""),
                 source="audit",
+                meta=meta,
             )
         )
     return advs
+
+
+def _lowest(versions) -> str:
+    known = [x for x in versions if isinstance(x, str) and _version(x)]
+    return min(known, key=_version, default="")
+
+
+def _highest(versions) -> str:
+    known = [x for x in versions if x and _version(x)]
+    return max(known, key=_version, default="")
+
+
+_COMPARATOR = re.compile(r"^(<=|>=|<|>|=)?(v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$")
+
+
+def _holds(current: tuple, op: str, bound: tuple) -> bool:
+    return {"<": current < bound, "<=": current <= bound, ">": current > bound, ">=": current >= bound}.get(
+        op, current == bound
+    )
+
+
+def _comparators(alternative: str):
+    """[(op, version)] for one `||` alternative, or None if any token is unrecognized."""
+    out = []
+    for tok in alternative.split():
+        m = _COMPARATOR.match(tok)
+        if not m:
+            return None
+        out.append((m[1] or "=", m[2]))
+    return out or None
+
+
+def range_fix(rng: str, current: str) -> tuple:
+    """(fixed, above) for one npm vulnerable range: `<X` gives (X, ""), `<=X` gives
+    ("", X), anything else ("", ""). The alternative is the one holding `current`, or the
+    only one when `current` is unknown."""
+    alts = [_comparators(a) for a in (rng or "").split("||")]
+    cur = _version(current)
+    if cur is None:
+        picked = alts if len(alts) == 1 else []
+    else:
+        picked = [a for a in alts if a and all(_holds(cur, op, _version(v)) for op, v in a)]
+    if len(picked) != 1 or picked[0] is None:
+        return "", ""
+    for op, v in picked[0]:
+        if op == "<":
+            return v, ""
+        if op == "<=":
+            return "", v
+    return "", ""
+
+
+def lock_versions(lock_text: str) -> dict:
+    """{package path: version} from a package-lock.json `packages` map, without the root
+    entry; {} when the text is unreadable or has no `packages` object."""
+    try:
+        packages = json.loads(lock_text).get("packages")
+    except (ValueError, AttributeError):
+        return {}
+    if not isinstance(packages, dict):
+        return {}
+    return {
+        k: e["version"] for k, e in packages.items() if k and isinstance(e, dict) and isinstance(e.get("version"), str)
+    }
 
 
 def split_spec(spec: str) -> tuple:
@@ -482,7 +569,14 @@ def handle(verb, argv):
         if shutil.which(mgr) is None:
             return []
         out = _run(["pnpm", "audit", "--json"] if mgr == "pnpm" else ["npm", "audit", "--json"])
-        return parse_audit(out.stdout, mgr)
+        installed = None
+        if mgr != "pnpm":
+            try:
+                lock_text = (root / "package-lock.json").read_text()
+            except OSError:
+                lock_text = ""
+            installed = lock_versions(lock_text)
+        return parse_audit(out.stdout, mgr, installed)
     if verb == "apply":
         declared = dep_index(root)
         lock = "pnpm-lock.yaml" if mgr == "pnpm" else "package-lock.json"

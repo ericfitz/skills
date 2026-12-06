@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from bumplib import categorize as cat
 from bumplib.ecosystems import node
 
 BASE = Path(__file__).resolve().parents[1]
@@ -713,3 +714,184 @@ class TestNodeProjects(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _v7(stem):
+    return (FIX / f"{stem}.json").read_text(), (FIX / f"{stem}.lock.json").read_text()
+
+
+class TestNpmAuditV7(unittest.TestCase):
+    EXPRESS = "npm_audit_v7_express_lodash"
+    PARSER = "npm_audit_v7_cookie_parser"
+
+    def _advs(self, stem):
+        audit, lock = _v7(stem)
+        return {a.package: a for a in node.parse_audit(audit, "npm", node.lock_versions(lock))}
+
+    def _alone(self, adv):
+        return cat.categorize([], [adv], [], {}, set())
+
+    def test_each_package_gets_its_own_fix_and_installed_version(self):
+        got = {n: (a.current, a.fixed) for n, a in self._advs(self.EXPRESS).items()}
+        self.assertEqual(
+            got,
+            {
+                "body-parser": ("1.19.0", "1.20.9"),
+                "cookie": ("0.4.0", "0.7.0"),
+                "express": ("4.17.1", "4.20.0"),
+                "lodash": ("4.17.15", ""),
+                "path-to-regexp": ("0.1.7", "0.1.13"),
+                "qs": ("6.7.0", ""),
+                "send": ("0.17.1", "0.19.0"),
+                "serve-static": ("1.14.1", "1.16.0"),
+            },
+        )
+
+    def test_a_fix_in_another_package_is_never_this_packages_fixed(self):
+        advs = self._advs(self.EXPRESS)
+        self.assertFalse([a for a in advs.values() if a.fixed == "4.22.3"])
+        for n in ("qs", "cookie", "send", "body-parser", "path-to-regexp", "serve-static"):
+            self.assertEqual(advs[n].meta["fixVia"], "express@4.22.3", n)
+        for n in ("express", "lodash"):
+            self.assertNotIn("fixVia", advs[n].meta, n)
+
+    def test_fix_available_true_is_not_no_fix(self):
+        advs = self._advs(self.EXPRESS)
+        note = "fix exists above 4.17.23; npm audit does not name the version"
+        self.assertEqual(advs["lodash"].meta["fixNote"], note)
+        out = self._alone(advs["lodash"])
+        self.assertEqual(len(out.needsPlan), 1)
+        self.assertEqual(out.needsPlan[0]["reason"], note)
+        self.assertIn("6.16.0", advs["qs"].meta["fixNote"])
+
+    def test_a_transitive_package_with_an_exact_fix_is_a_security_fix(self):
+        out = self._alone(self._advs(self.EXPRESS)["cookie"])
+        self.assertEqual(len(out.securityFixes), 1)
+        item = out.securityFixes[0]
+        self.assertEqual((item["current"], item["latest"], item["bump"]), ("0.4.0", "0.7.0", "minor"))
+
+    def test_a_package_vulnerable_only_through_a_dependency(self):
+        advs = self._advs(self.PARSER)
+        self.assertEqual((advs["cookie"].current, advs["cookie"].fixed), ("0.4.1", "0.7.0"))
+        self.assertEqual(advs["cookie"].meta["fixVia"], "cookie-parser@1.4.7")
+        self.assertEqual((advs["cookie-parser"].current, advs["cookie-parser"].fixed), ("1.4.6", "1.4.7"))
+        self.assertEqual(advs["cookie-parser"].ids, [])
+        audit, lock = _v7(self.PARSER)
+        data = json.loads(audit)
+        data["vulnerabilities"]["cookie-parser"]["fixAvailable"] = True
+        out = node.parse_audit(json.dumps(data), "npm", node.lock_versions(lock))
+        self.assertNotIn("cookie-parser", [a.package for a in out])
+
+    def test_without_a_lockfile_current_is_unknown_and_single_ranges_still_resolve(self):
+        audit, _ = _v7(self.EXPRESS)
+        advs = {a.package: a for a in node.parse_audit(audit, "npm", None)}
+        self.assertEqual({a.current for a in advs.values()}, {""})
+        self.assertEqual(advs["cookie"].fixed, "0.7.0")
+        self.assertEqual(advs["send"].fixed, "0.19.0")
+
+    def test_fix_available_false_with_no_bound_is_the_real_no_fix(self):
+        audit, lock = _v7(self.PARSER)
+        data = json.loads(audit)
+        entry = data["vulnerabilities"]["cookie"]
+        entry["fixAvailable"] = False
+        entry["via"][0]["range"] = ">=0.1.0"
+        data["vulnerabilities"] = {"cookie": entry}
+        (adv,) = node.parse_audit(json.dumps(data), "npm", node.lock_versions(lock))
+        self.assertEqual(adv.fixed, "")
+        self.assertNotIn("fixNote", adv.meta)
+
+    def test_fix_available_true_with_no_bound_says_a_fix_is_available(self):
+        audit, lock = _v7(self.PARSER)
+        data = json.loads(audit)
+        entry = data["vulnerabilities"]["cookie"]
+        entry["fixAvailable"] = True
+        entry["via"][0]["range"] = ">=0.1.0"
+        data["vulnerabilities"] = {"cookie": entry}
+        (adv,) = node.parse_audit(json.dumps(data), "npm", node.lock_versions(lock))
+        self.assertEqual(adv.meta["fixNote"], "fix available; npm audit does not name the version")
+
+    def test_a_package_with_no_advisory_of_its_own_and_a_fix_elsewhere_is_not_emitted(self):
+        advs = self._advs(self.PARSER)
+        audit, lock = _v7(self.PARSER)
+        data = json.loads(audit)
+        data["vulnerabilities"]["cookie-parser"]["fixAvailable"] = {"name": "other", "version": "9.9.9"}
+        out = node.parse_audit(json.dumps(data), "npm", node.lock_versions(lock))
+        self.assertNotIn("cookie-parser", [a.package for a in out])
+        self.assertIn("cookie-parser", advs)
+
+
+class TestRangeFix(unittest.TestCase):
+    def test_cases(self):
+        cases = [
+            ("<4.17.21", "4.17.15", ("4.17.21", "")),
+            (">=3.7.0 <4.17.19", "4.17.15", ("4.17.19", "")),
+            (">=4.0.0 <=4.17.23", "4.17.15", ("", "4.17.23")),
+            (">=5.0.0 <5.0.1", "4.17.1", ("", "")),
+            ("<4.19.2 || >=5.0.0 <5.0.1", "4.17.1", ("4.19.2", "")),
+            ("<4.19.2 || >=5.0.0 <5.0.1", "", ("", "")),
+            ("<0.7.0", "", ("0.7.0", "")),
+            ("1.0.1 - 1.4.6", "1.4.6", ("", "")),
+            ("", "1.0.0", ("", "")),
+            (">=1.0.0", "1.2.0", ("", "")),
+            ("<5.0.0-beta.3", "4.17.1", ("5.0.0-beta.3", "")),
+        ]
+        for rng, current, want in cases:
+            with self.subTest(rng=rng, current=current):
+                self.assertEqual(node.range_fix(rng, current), want)
+
+    def test_an_unrecognized_token_makes_the_alternative_unrecognized(self):
+        for rng in ("^1.0.0", "<1.x", ">= 1.0.0 <2.0.0", "<~1.0.0"):
+            with self.subTest(rng=rng):
+                self.assertEqual(node.range_fix(rng, "1.0.5"), ("", ""))
+
+
+class TestLockVersions(unittest.TestCase):
+    def test_recorded_lock(self):
+        got = node.lock_versions((FIX / "npm_audit_v7_express_lodash.lock.json").read_text())
+        self.assertEqual(got["node_modules/qs"], "6.7.0")
+        self.assertNotIn("", got)
+
+    def test_unreadable_shapes_give_nothing(self):
+        for text in ('{"lockfileVersion": 1, "dependencies": {}}', "not json", "[]", '{"packages": []}'):
+            with self.subTest(text=text):
+                self.assertEqual(node.lock_versions(text), {})
+
+    def test_entries_without_a_string_version_are_dropped(self):
+        text = json.dumps(
+            {
+                "packages": {
+                    "": {"version": "1.0.0"},
+                    "node_modules/a": {},
+                    "node_modules/b": {"version": 2},
+                    "node_modules/c": {"version": "3.0.0"},
+                }
+            }
+        )
+        self.assertEqual(node.lock_versions(text), {"node_modules/c": "3.0.0"})
+
+
+class TestNpmAuditVerbReadsTheLockfile(unittest.TestCase):
+    def test_npm_audit_reads_the_lockfile(self):
+        audit, lock = _v7("npm_audit_v7_express_lodash")
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            _write(root / "package.json", {"name": "fixture"})
+            (root / "package-lock.json").write_text(lock)
+            old = os.getcwd()
+            os.chdir(root)
+            try:
+                with (
+                    mock.patch("bumplib.ecosystems.node.shutil.which", return_value="/bin/npm"),
+                    mock.patch(
+                        "bumplib.ecosystems.node._run",
+                        return_value=subprocess.CompletedProcess([], 1, audit, ""),
+                    ),
+                ):
+                    advs = {a.package: a for a in node.handle("audit", [])}
+                    self.assertEqual(advs["qs"].current, "6.7.0")
+                    (root / "package-lock.json").unlink()
+                    advs = {a.package: a for a in node.handle("audit", [])}
+                    self.assertEqual(advs["qs"].current, "")
+            finally:
+                os.chdir(old)
