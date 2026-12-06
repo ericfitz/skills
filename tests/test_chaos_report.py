@@ -408,7 +408,13 @@ def mutate(value, node, path, visit, *, enums):
             return value
         return visit(path, value)
     if isinstance(value, dict):
-        return {k: mutate(v, node["properties"][k], f"{path}.{k}", visit, enums=enums) for k, v in value.items()}
+        # the plan's run_id (#156) names the run, not content; the page does not render it
+        return {
+            k: v
+            if (path, k) == ("$", "run_id")
+            else mutate(v, node["properties"][k], f"{path}.{k}", visit, enums=enums)
+            for k, v in value.items()
+        }
     if isinstance(value, list):
         return [mutate(v, node["items"], f"{path}[]", visit, enums=enums) for v in value]
     return value
@@ -456,7 +462,7 @@ def test_the_walker_covers_every_free_text_field():
         return old
 
     mutate(saturated_plan(), _schema(), "$", visit, enums=False)
-    expected = {path for path, is_enum in schema_string_paths(_schema()) if not is_enum}
+    expected = {path for path, is_enum in schema_string_paths(_schema()) if not is_enum} - {"$.run_id"}
     assert paths == expected
     assert len(paths) >= 40
 

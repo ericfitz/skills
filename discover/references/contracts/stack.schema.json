@@ -4,6 +4,7 @@
   "type": "object",
   "required": ["contract_version", "primary_language", "languages", "confidence", "inventory"],
   "properties": {
+    "run_id": { "type": "string" },
     "contract_version": { "type": "string" },
     "primary_language": { "type": ["string", "null"] },
     "languages": {

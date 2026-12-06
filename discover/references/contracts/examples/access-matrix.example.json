@@ -1,5 +1,6 @@
 {
   "contract_version": "1.0.0",
+  "run_id": "20261206T141503Z-3fa9c1",
   "cells": [
     { "persona_id": "P1", "journey_id": "J1", "access": "allowed", "condition": null, "basis": "code",
       "evidence": ["internal/http/routes.go:40", "internal/authz/policy.go:21"], "doc_evidence": [],

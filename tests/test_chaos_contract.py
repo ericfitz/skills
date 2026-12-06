@@ -60,7 +60,9 @@ class TestChaosPlanSchema(unittest.TestCase):
             if "properties" in node:
                 count += 1
                 self.assertIs(node["additionalProperties"], False)
-                self.assertEqual(sorted(node["required"]), sorted(node["properties"]))
+                # the plan's run_id (#156) is the one optional property, declared at the top level only
+                optional = {"run_id"} if node is SCHEMA else set()
+                self.assertEqual(sorted(node["required"]), sorted(set(node["properties"]) - optional))
         self.assertGreater(count, 10)
 
     def test_result_object_is_closed_and_fully_required_too(self):

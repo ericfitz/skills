@@ -5,6 +5,7 @@
   "required": ["contract_version", "sources_available", "unavailable_sources",
                "corpus", "requirements", "coverage_confidence"],
   "properties": {
+    "run_id": { "type": "string" },
     "contract_version": { "type": "string" },
     "sources_available": {
       "type": "array",

@@ -1,5 +1,6 @@
 {
   "contract_version": "1.0.0",
+  "run_id": "20261206T141503Z-3fa9c1",
   "shape": "service-with-dependencies",
   "components": [
     { "name": "api", "role": "HTTP service", "evidence": ["cmd/api/main.go:1"] }

@@ -1,5 +1,6 @@
 {
   "contract_version": "1.0.0",
+  "run_id": "20261206T141503Z-3fa9c1",
   "frameworks": [
     { "name": "go-test", "language": "go", "scope": "all tests",
       "evidence": ["internal/http/handler_test.go:1"] }

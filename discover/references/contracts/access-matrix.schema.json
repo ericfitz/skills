@@ -4,6 +4,7 @@
   "type": "object",
   "required": ["contract_version", "cells", "assumptions", "sources_read"],
   "properties": {
+    "run_id": { "type": "string" },
     "contract_version": { "type": "string" },
     "cells": {
       "type": "array",

@@ -4,6 +4,7 @@
   "type": "object",
   "required": ["contract_version", "shape", "components", "assumptions"],
   "properties": {
+    "run_id": { "type": "string" },
     "contract_version": { "type": "string" },
     "shape": {
       "enum": ["monolith", "service-with-dependencies", "multi-service",

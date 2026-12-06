@@ -10,6 +10,8 @@ from pathlib import Path
 
 import yaml
 
+from runfiles import key_of
+
 from . import contractrefs
 from .schema import validate
 
@@ -338,7 +340,7 @@ def _load_one(spec: InputSpec) -> LoadedInput | Path:
     resolved, raw, text = _read(path)
     digest = hashlib.sha256(raw).hexdigest()
     if suffix == ".md":
-        if name == "journeys.md":
+        if key_of(name)[0] == "journeys.md":
             data = _last_json_block(text, name)
         else:
             try:
@@ -364,7 +366,7 @@ def _load_one(spec: InputSpec) -> LoadedInput | Path:
             return LoadedInput("arazzo", name, resolved, digest, data, False)
         return path
     data = _parse_json(text, name)
-    kind = FILE_NAMES.get(name)
+    kind = FILE_NAMES.get(key_of(name)[0])
     if kind is None:
         kind = _by_keys(data)
     if kind is None:

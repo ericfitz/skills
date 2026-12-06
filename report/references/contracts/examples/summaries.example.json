@@ -1,5 +1,6 @@
 {
   "contract_version": "1.0.0",
+  "run_id": "20261206T141503Z-3fa9c1",
   "headline": "Order placement is covered; settlement is not.",
   "lede": "Three journeys were kept and two have tests. Journey J4 has no scenario, and the cancellation rule in the requirements disagrees with the code.",
   "sections": {

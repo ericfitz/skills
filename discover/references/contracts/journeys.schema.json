@@ -4,6 +4,7 @@
   "type": "object",
   "required": ["contract_version", "candidates", "sources_read"],
   "properties": {
+    "run_id": { "type": "string" },
     "contract_version": { "type": "string", "description": "1.1.0 for documents written now. 1.1.0 added the optional cluster and trim fields (#140); a 1.0.0 document lacks them and stays valid." },
     "candidates": {
       "type": "array",

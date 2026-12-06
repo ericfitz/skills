@@ -4,6 +4,7 @@
   "type": "object",
   "required": ["contract_version", "frameworks", "runner_commands", "integration_separation", "house_style"],
   "properties": {
+    "run_id": { "type": "string" },
     "contract_version": { "type": "string" },
     "frameworks": {
       "type": "array",

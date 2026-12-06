@@ -4,6 +4,7 @@
   "type": "object",
   "required": ["contract_version", "assessed", "systemic_issues"],
   "properties": {
+    "run_id": { "type": "string" },
     "contract_version": { "type": "string" },
     "assessed": {
       "type": "array",

@@ -1,6 +1,7 @@
 import copy
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -497,7 +498,9 @@ def test_example_is_the_generator_output(tmp_path):
         out,
     )
     assert proc.returncode == 0, proc.stderr
-    assert out.read_bytes() == PLAN_EXAMPLE.read_bytes()
+    # the generator writes no run_id yet (#156); the example carries the one example id on a line of its own
+    example = re.sub(rb'  "run_id": "[^"]*",\n', b"", PLAN_EXAMPLE.read_bytes(), count=1)
+    assert out.read_bytes() == example
     assert run("check", PLAN_EXAMPLE).returncode == 0
 
 

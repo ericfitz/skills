@@ -1,5 +1,6 @@
 {
   "contract_version": "1.0.0",
+  "run_id": "20261206T141503Z-3fa9c1",
   "target": "/abs/path/to/repo",
   "journey_source": "confirmed",
   "engine": {

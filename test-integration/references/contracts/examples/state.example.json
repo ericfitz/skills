@@ -1,5 +1,6 @@
 {
   "contract_version": "1.0.0",
+  "run_id": "20261206T141503Z-3fa9c1",
   "writable_stores": [
     { "name": "postgres", "direct_write_possible": true,
       "how": "database/sql connection using DATABASE_URL, same credentials as the service",

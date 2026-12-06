@@ -18,6 +18,7 @@
   ],
   "additionalProperties": false,
   "properties": {
+    "run_id": { "type": "string" },
     "contract_version": {
       "type": "string"
     },
