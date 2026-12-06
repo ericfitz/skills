@@ -171,6 +171,7 @@ def test_readme_does_not_say_schema_paths_are_saved():
 
 WRAPPED = [
     ("discover/skills/dependency-model/SKILL.md", 92),
+    ("discover/skills/resilience/SKILL.md", 80),
     ("report/skills/profile/SKILL.md", 80),
     ("test-integration/skills/integration-test-plan/SKILL.md", 92),
     ("test-integration/skills/chaos-plan/SKILL.md", 120),

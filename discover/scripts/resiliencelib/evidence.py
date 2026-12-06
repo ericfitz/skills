@@ -10,6 +10,7 @@ through the resolver, which refuses a file of another run.
 
 import copy
 import hashlib
+import json
 import re
 
 import runfiles
@@ -246,13 +247,23 @@ def load_run_inputs(run) -> tuple[dict, dict, dict | None, str]:
     input when the run has sealed it. The digest is of `synthesis.json`'s bytes, which is what the chaos plan
     compares (#154).
     """
-    synthesis = runfiles.read_json(run, "synthesis.json")
+    path = runfiles.sealed_path(run, "synthesis.json")
+    try:
+        raw = path.read_bytes()
+        text = raw.decode("utf-8")
+    except FileNotFoundError:
+        raise runfiles.RunFilesError(
+            f"run {run.run_id}: {path.name} is not sealed in this run; produce it or start a new run"
+        ) from None
+    except (OSError, UnicodeDecodeError) as exc:
+        raise runfiles.RunFilesError(f"run {run.run_id}: {path.name} is unreadable ({exc}); start a new run") from exc
+    runfiles.check_document(run, runfiles.TABLE["synthesis.json"], path, text)  # refuses another run's file
+    synthesis = json.loads(text)
     scan = runfiles.read_json(run, "depscan.json")
     exposure = None
     if runfiles.sealed_path(run, "synthesis.exposure.json").exists():
         exposure = runfiles.read_json(run, "synthesis.exposure.json")
-    digest = hashlib.sha256(runfiles.sealed_path(run, "synthesis.json").read_bytes()).hexdigest()
-    return synthesis, scan, exposure, digest
+    return synthesis, scan, exposure, hashlib.sha256(raw).hexdigest()
 
 
 def build_worklist(

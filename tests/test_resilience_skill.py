@@ -74,7 +74,7 @@ class TestSkillProse(unittest.TestCase):
                 self.assertNotIn(removed, text)
 
     def test_worklist_is_written_by_the_script_into_the_scratch_dir(self):
-        text = SKILL.read_text(encoding="utf-8")
+        text = " ".join(SKILL.read_text(encoding="utf-8").split())
         self.assertIn("runfiles.py scratch [path] --run <run_id> --skill discover:resilience", text)
         self.assertNotRegex(text, r"resilience_evidence\.py [^\n]*\s>\s")
 
@@ -140,7 +140,7 @@ class TestSkillProse(unittest.TestCase):
                 self.assertTrue((REPO / "discover" / ref.lstrip("/")).exists(), ref)
 
     def test_every_script_step_shows_the_full_command(self):
-        text = SKILL.read_text(encoding="utf-8")
+        text = " ".join(SKILL.read_text(encoding="utf-8").split())
         for script in ("depscan.py", "resilience_evidence.py", "resilience_check.py", "resilience_report.py"):
             self.assertIn(f"uv run --script ${{CLAUDE_PLUGIN_ROOT}}/scripts/{script} ", text, script)
 

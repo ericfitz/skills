@@ -13,7 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import resilience_fixtures as fixtures
 import runfiles
 from pipeline_fixtures import script
-from resilience_run import digest, world
+from depscanlib.report import build_scan
+from depscanlib.run import prepare
+from resilience_run import World, digest, world
 from runfiles_fixtures import foreign, install, new_run
 
 REPO = Path(__file__).resolve().parents[1]
@@ -246,19 +248,32 @@ def test_no_report_is_written_into_the_target(tmp_path):
 
 def test_the_scan_carries_no_path(tmp_path):
     w = world(tmp_path)
-    scan = json.loads(w.sealed("depscan.json").read_text(encoding="utf-8"))
-    done = w.call("depscan.py", "--run", w.run_id, "--force")
-    assert done.returncode in (0, 2), done.stderr
     fresh = script("discover", "depscan.py", w.root, cwd=w.cwd)
     assert fresh.returncode == 0, fresh.stderr
-    for document in (scan, json.loads(fresh.stdout)):
-        assert "run_dir" not in document and "scan_root" not in document
+    assert "run_dir" not in json.loads(fresh.stdout) and "scan_root" not in json.loads(fresh.stdout)
     run_scan = new_run(w.root, skill="discover:resilience")
     done = script("discover", "depscan.py", "--run", run_scan.run_id, cwd=w.cwd)
     assert done.returncode == 0, done.stderr
     written = json.loads(Path(done.stdout.strip()).read_text(encoding="utf-8"))
     assert "run_dir" not in written and "scan_root" not in written
     assert written["run_id"] == run_scan.run_id
+
+
+def test_a_ref_run_reads_its_snapshot_not_the_target(tmp_path):
+    """The scan root is the run's (the commit's snapshot); the target's working tree is never consulted."""
+    w = world(tmp_path)
+    ref_run = new_run(w.root, skill="discover:resilience", ref="HEAD")
+    assert ref_run.scan_root != w.root
+    install(ref_run, "depscan.json", build_scan(prepare(ref_run).scan_root, target=ref_run.target, ref=ref_run.ref))
+    install(ref_run, "synthesis.json", fixtures.synthesis(w.root))
+    other = World(ref_run, w.root, w.cwd)
+    contract = other.contract()
+    contract["ref"] = ref_run.ref
+    other.claim(contract)
+    (w.root / "internal" / "db" / "pool.go").write_text("package db\n", encoding="utf-8")  # dirty the working tree
+    done = other.check()
+    assert (done.returncode, done.stderr) == (0, ""), done.stdout
+    assert done.stdout.strip() == str(other.sealed("resilience.json"))
 
 
 def test_a_scan_that_still_names_a_path_is_not_needed_by_any_script(tmp_path):

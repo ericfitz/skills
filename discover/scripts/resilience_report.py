@@ -15,11 +15,12 @@ written into the target. Exit 0 on success, 2 on any failure, reported as one {"
 stderr; an existing report is then left untouched.
 """
 
+import hashlib
 import json
 import sys
 import webbrowser
 
-from reportlib.inputs import ReportInputError, read_artifact
+from reportlib.inputs import Artifact, ReportInputError
 from validate import CONTRACTS, validate
 
 import runfiles
@@ -46,8 +47,12 @@ def main(argv: list[str] | None = None) -> int:
                 f"run {run.run_id}: {CONTRACT_KEY} is not sealed; check it first with "
                 f"`resilience_check.py --run {run.run_id}`"
             )
-        data = runfiles.read_json(run, CONTRACT_KEY)
-        artifact = read_artifact(runfiles.sealed_path(run, CONTRACT_KEY), "application/json")
+        path = runfiles.sealed_path(run, CONTRACT_KEY)
+        raw = path.read_bytes()
+        text = raw.decode("utf-8")
+        runfiles.check_document(run, runfiles.TABLE[CONTRACT_KEY], path, text)  # refuses another run's file
+        data = json.loads(text)
+        artifact = Artifact(path.name, path, hashlib.sha256(raw).hexdigest(), "application/json", text, data)
         schema = json.loads((CONTRACTS / "resilience.schema.json").read_text(encoding="utf-8"))
         errors = validate(data, schema, base_dir=CONTRACTS)
         if errors:
