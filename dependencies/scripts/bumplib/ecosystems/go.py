@@ -113,40 +113,78 @@ def pinned_names(gomod_text: str) -> set:
     return out
 
 
-def parse_vuln(json_text: str) -> list:
-    """Parse govulncheck -json output: a stream of concatenated JSON objects.
-    Emit one Advisory per OSV record (dedup by id)."""
-    advs, seen = [], set()
+# govulncheck reports the standard library and the go command as modules. Neither is
+# raised with `go get <module>@<version>`; the remedy is a newer Go toolchain.
+_TOOLCHAIN_MODULES = ("stdlib", "toolchain")
+_LEVELS = {"module": 1, "package": 2, "symbol": 3}
+
+
+def _json_stream(json_text: str):
+    """Yield each object of a stream of concatenated JSON values; stop at the first
+    undecodable one."""
     dec = json.JSONDecoder()
     idx, n = 0, len(json_text)
     while idx < n:
         while idx < n and json_text[idx].isspace():
             idx += 1
         if idx >= n:
-            break
+            return
         try:
-            obj, end = dec.raw_decode(json_text, idx)
+            obj, idx = dec.raw_decode(json_text, idx)
         except ValueError:
-            break
-        idx = end
-        osv = obj.get("osv") if isinstance(obj, dict) else None
-        if isinstance(osv, dict) and osv.get("id") and osv["id"] not in seen:
-            seen.add(osv["id"])
-            affected = osv.get("affected") or [{}]
-            pkg = affected[0].get("package", {}).get("name", "") if affected else ""
-            severity = osv.get("database_specific", {}).get("severity", "")
-            advs.append(
-                c.Advisory(
-                    package=pkg,
-                    ecosystem="go",
-                    severity=severity,
-                    current="",
-                    fixed="",
-                    ids=[osv["id"]],
-                    summary=osv.get("summary", ""),
-                    source="govulncheck",
-                )
+            return
+        yield obj
+
+
+def parse_vuln(json_text: str) -> list:
+    """Parse govulncheck -json output: a stream of concatenated JSON objects.
+
+    An `osv` message is a catalog entry, not a verdict: govulncheck emits every
+    database record of every module in the build, whatever version is in use. A
+    `finding` message is the verdict: the OSV id, the module and version it was found
+    in (the first trace frame) and the version that fixes it (absent when none does).
+    Emit one Advisory per (module, OSV id) that has a finding; the `osv` record only
+    supplies its summary and severity. A finding that names no module raises."""
+    osvs, found, module_level = {}, {}, {}
+    for obj in _json_stream(json_text):
+        if not isinstance(obj, dict):
+            continue
+        osv, finding = obj.get("osv"), obj.get("finding")
+        if isinstance(osv, dict) and osv.get("id"):
+            osvs.setdefault(osv["id"], osv)
+        if not isinstance(finding, dict):
+            continue
+        osv_id = finding.get("osv", "")
+        trace = finding.get("trace")
+        frame = trace[0] if isinstance(trace, list) and trace and isinstance(trace[0], dict) else {}
+        module = frame.get("module", "")
+        if not osv_id or not module:
+            raise ValueError(f"govulncheck finding without a module: {osv_id or '(no id)'}")
+        level = "symbol" if frame.get("function") else "package" if frame.get("package") else "module"
+        if _LEVELS[level] > _LEVELS.get(module_level.get(module), 0):
+            module_level[module] = level
+        entry = found.setdefault((module, osv_id), {"current": "", "fixed": ""})
+        entry["current"] = entry["current"] or frame.get("version", "")
+        entry["fixed"] = entry["fixed"] or finding.get("fixed_version", "")
+    advs = []
+    for (module, osv_id), f in found.items():
+        osv = osvs.get(osv_id, {})
+        meta = {"level": module_level[module]}
+        if module in _TOOLCHAIN_MODULES:
+            meta["needsPlan"] = "Go toolchain advisory; raise the go or toolchain directive"
+        advs.append(
+            c.Advisory(
+                package=module,
+                ecosystem="go",
+                severity=osv.get("database_specific", {}).get("severity", ""),
+                current=f["current"],
+                fixed=f["fixed"],
+                ids=[osv_id],
+                summary=osv.get("summary", ""),
+                source="govulncheck",
+                meta=meta,
             )
+        )
     return advs
 
 

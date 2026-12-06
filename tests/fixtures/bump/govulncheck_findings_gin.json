@@ -1,0 +1,1107 @@
+{
+  "config": {
+    "protocol_version": "v1.0.0",
+    "scanner_name": "govulncheck",
+    "scanner_version": "v1.9.0",
+    "db": "https://vuln.go.dev",
+    "db_last_modified": "2026-12-04T21:12:45Z",
+    "go_version": "go1.27.4",
+    "scan_level": "symbol",
+    "scan_mode": "source"
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2020-0001",
+    "modified": "2024-05-20T16:03:47Z",
+    "published": "2021-04-14T20:04:52Z",
+    "aliases": [
+      "CVE-2020-36567",
+      "GHSA-6vm3-jj99-7229"
+    ],
+    "summary": "Arbitrary log line injection in github.com/gin-gonic/gin",
+    "details": "The default Formatter for the Logger middleware (LoggerConfig.Formatter), which is included in the Default engine, allows attackers to inject arbitrary log entries by manipulating the request path.",
+    "affected": [
+      {
+        "package": {
+          "name": "github.com/gin-gonic/gin",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "1.6.0"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "github.com/gin-gonic/gin",
+              "symbols": [
+                "Default",
+                "Logger",
+                "LoggerWithConfig",
+                "LoggerWithFormatter",
+                "LoggerWithWriter"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "FIX",
+        "url": "https://github.com/gin-gonic/gin/pull/2237"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/gin-gonic/gin/commit/a71af9c144f9579f6dbe945341c1df37aaf09c0d"
+      }
+    ],
+    "credits": [
+      {
+        "name": "@thinkerou <thinkerou@gmail.com>"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2020-0001",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2021-0052",
+    "modified": "2024-05-20T16:03:47Z",
+    "published": "2021-04-14T20:04:52Z",
+    "aliases": [
+      "CVE-2020-28483",
+      "GHSA-h395-qcrw-5vmq"
+    ],
+    "summary": "Inconsistent interpretation of HTTP Requests in github.com/gin-gonic/gin",
+    "details": "Due to improper HTTP header sanitization, a malicious user can spoof their source IP address by setting the X-Forwarded-For header. This may allow a user to bypass IP based restrictions, or obfuscate their true source.",
+    "affected": [
+      {
+        "package": {
+          "name": "github.com/gin-gonic/gin",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "1.7.7"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "github.com/gin-gonic/gin",
+              "symbols": [
+                "Context.ClientIP",
+                "Context.Next",
+                "Context.RemoteIP",
+                "Engine.HandleContext",
+                "Engine.Run",
+                "Engine.RunFd",
+                "Engine.RunListener",
+                "Engine.RunTLS",
+                "Engine.RunUnix",
+                "Engine.ServeHTTP"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "REPORT",
+        "url": "https://github.com/gin-gonic/gin/issues/2862"
+      },
+      {
+        "type": "REPORT",
+        "url": "https://github.com/gin-gonic/gin/issues/2473"
+      },
+      {
+        "type": "REPORT",
+        "url": "https://github.com/gin-gonic/gin/issues/2232"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/gin-gonic/gin/pull/2844"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/gin-gonic/gin/commit/5929d521715610c9dd14898ebbe1d188d5de8937"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/gin-gonic/gin/pull/2632"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/gin-gonic/gin/commit/bfc8ca285eb46dad60e037d57c545cd260636711"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/gin-gonic/gin/pull/2675"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/gin-gonic/gin/commit/03e5e05ae089bc989f1ca41841f05504d29e3fd9"
+      },
+      {
+        "type": "WEB",
+        "url": "https://github.com/gin-gonic/gin/pull/2474"
+      }
+    ],
+    "credits": [
+      {
+        "name": "@sorenisanerd"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2021-0052",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2023-1737",
+    "modified": "2024-05-20T16:03:47Z",
+    "published": "2023-05-11T18:59:56Z",
+    "aliases": [
+      "CVE-2023-29401",
+      "GHSA-2c4m-59x9-fr2g"
+    ],
+    "summary": "Improper handling of filenames in Content-Disposition HTTP header in github.com/gin-gonic/gin",
+    "details": "The filename parameter of the Context.FileAttachment function is not properly sanitized. A maliciously crafted filename can cause the Content-Disposition header to be sent with an unexpected filename value or otherwise modify the Content-Disposition header. For example, a filename of \"setup.bat&quot;;x=.txt\" will be sent as a file named \"setup.bat\".\n\nIf the FileAttachment function is called with names provided by an untrusted source, this may permit an attacker to cause a file to be served with a name different than provided. Maliciously crafted attachment file name can modify the Content-Disposition header.",
+    "affected": [
+      {
+        "package": {
+          "name": "github.com/gin-gonic/gin",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "1.3.1-0.20190301021747-ccb9e902956d"
+              },
+              {
+                "fixed": "1.9.1"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "github.com/gin-gonic/gin",
+              "symbols": [
+                "Context.FileAttachment"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "REPORT",
+        "url": "https://github.com/gin-gonic/gin/issues/3555"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/gin-gonic/gin/pull/3556"
+      },
+      {
+        "type": "WEB",
+        "url": "https://github.com/gin-gonic/gin/releases/tag/v1.9.1"
+      }
+    ],
+    "credits": [
+      {
+        "name": "motoyasu-saburi"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2023-1737",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2022-0493",
+    "modified": "2024-05-20T16:03:47Z",
+    "published": "2022-07-15T23:30:12Z",
+    "aliases": [
+      "CVE-2022-29526",
+      "GHSA-p782-xgp4-8hr8"
+    ],
+    "summary": "Incorrect privilege reporting in syscall and golang.org/x/sys/unix",
+    "details": "When called with a non-zero flags parameter, the Faccessat function can incorrectly report that a file is accessible.",
+    "affected": [
+      {
+        "package": {
+          "name": "stdlib",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "1.17.10"
+              },
+              {
+                "introduced": "1.18.0-0"
+              },
+              {
+                "fixed": "1.18.2"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "syscall",
+              "symbols": [
+                "Faccessat"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "package": {
+          "name": "golang.org/x/sys",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "0.0.0-20220412211240-33da011f77ad"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "golang.org/x/sys/unix",
+              "symbols": [
+                "Faccessat"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "FIX",
+        "url": "https://go.dev/cl/399539"
+      },
+      {
+        "type": "REPORT",
+        "url": "https://go.dev/issue/52313"
+      },
+      {
+        "type": "FIX",
+        "url": "https://go.dev/cl/400074"
+      },
+      {
+        "type": "WEB",
+        "url": "https://groups.google.com/g/golang-announce/c/Y5qrqw_lWdU"
+      }
+    ],
+    "credits": [
+      {
+        "name": "Jo\u00ebl G\u00e4hwiler (@256dpi)"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2022-0493",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2026-4918",
+    "modified": "2026-05-07T19:21:40Z",
+    "published": "2026-05-07T19:21:40Z",
+    "aliases": [
+      "CVE-2026-33814"
+    ],
+    "summary": "Infinite loop in HTTP/2 transport when given bad SETTINGS_MAX_FRAME_SIZE in net/http/internal/http2 in golang.org/x/net",
+    "details": "When processing HTTP/2 SETTINGS frames, transport will enter an infinite loop of writing CONTINUATION frames if it receives a SETTINGS_MAX_FRAME_SIZE with a value of 0.",
+    "affected": [
+      {
+        "package": {
+          "name": "golang.org/x/net",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "0.53.0"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "golang.org/x/net/http2",
+              "symbols": [
+                "Transport.NewClientConn",
+                "Transport.RoundTrip",
+                "Transport.RoundTripOpt",
+                "clientConnPool.GetClientConn",
+                "clientConnReadLoop.processSettingsNoWrite",
+                "noDialClientConnPool.GetClientConn",
+                "noDialH2RoundTripper.NewClientConn",
+                "noDialH2RoundTripper.RoundTrip",
+                "unencryptedTransport.RoundTrip"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "package": {
+          "name": "stdlib",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "1.25.10"
+              },
+              {
+                "introduced": "1.26.0-0"
+              },
+              {
+                "fixed": "1.26.3"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "net/http",
+              "symbols": [
+                "Client.CloseIdleConnections",
+                "Client.Do",
+                "Client.Get",
+                "Client.Head",
+                "Client.Post",
+                "Client.PostForm",
+                "ClientConn.Close",
+                "ClientConn.RoundTrip",
+                "Get",
+                "Head",
+                "Post",
+                "PostForm",
+                "Transport.CloseIdleConnections",
+                "Transport.NewClientConn",
+                "Transport.RoundTrip",
+                "http1ClientConn.Close",
+                "http1ClientConn.RoundTrip",
+                "http2Transport.NewClientConn",
+                "http2Transport.RoundTrip",
+                "http2Transport.RoundTripOpt",
+                "http2clientConnPool.GetClientConn",
+                "http2clientConnReadLoop.processSettingsNoWrite",
+                "http2noDialClientConnPool.GetClientConn",
+                "http2noDialH2RoundTripper.NewClientConn",
+                "http2noDialH2RoundTripper.RoundTrip",
+                "http2unencryptedTransport.RoundTrip"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "FIX",
+        "url": "https://go.dev/cl/761581"
+      },
+      {
+        "type": "FIX",
+        "url": "https://go.dev/cl/761640"
+      },
+      {
+        "type": "REPORT",
+        "url": "https://go.dev/issue/78476"
+      },
+      {
+        "type": "WEB",
+        "url": "https://groups.google.com/g/golang-announce/c/qcCIEXso47M"
+      }
+    ],
+    "credits": [
+      {
+        "name": "Marwan Atia (marwansamir688@gmail.com)"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2026-4918",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2020-0036",
+    "modified": "2024-05-20T16:03:47Z",
+    "published": "2021-04-14T20:04:52Z",
+    "aliases": [
+      "CVE-2019-11254",
+      "GHSA-wxc4-f4m6-wwqv"
+    ],
+    "summary": "Excessive resource consumption in YAML parsing in gopkg.in/yaml.v2",
+    "details": "Due to unbounded aliasing, a crafted YAML file can cause consumption of significant system resources. If parsing user supplied input, this may be used as a denial of service vector.",
+    "affected": [
+      {
+        "package": {
+          "name": "gopkg.in/yaml.v2",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "2.2.8"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "gopkg.in/yaml.v2",
+              "symbols": [
+                "Decoder.Decode",
+                "Unmarshal",
+                "UnmarshalStrict",
+                "yaml_parser_decrease_flow_level",
+                "yaml_parser_fetch_more_tokens",
+                "yaml_parser_fetch_stream_start",
+                "yaml_parser_fetch_value",
+                "yaml_parser_remove_simple_key",
+                "yaml_parser_save_simple_key"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "package": {
+          "name": "github.com/go-yaml/yaml",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "github.com/go-yaml/yaml",
+              "symbols": [
+                "Decoder.Decode",
+                "Unmarshal",
+                "UnmarshalStrict",
+                "yaml_parser_decrease_flow_level",
+                "yaml_parser_fetch_more_tokens",
+                "yaml_parser_fetch_stream_start",
+                "yaml_parser_fetch_value",
+                "yaml_parser_remove_simple_key",
+                "yaml_parser_save_simple_key"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "FIX",
+        "url": "https://github.com/go-yaml/yaml/pull/555"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/go-yaml/yaml/commit/53403b58ad1b561927d19068c655246f2db79d48"
+      },
+      {
+        "type": "WEB",
+        "url": "https://bugs.chromium.org/p/oss-fuzz/issues/detail?id=18496"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2020-0036",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2021-0061",
+    "modified": "2024-05-20T16:03:47Z",
+    "published": "2021-04-14T20:04:52Z",
+    "aliases": [
+      "CVE-2021-4235",
+      "GHSA-r88r-gmrh-7j83"
+    ],
+    "summary": "Denial of service in gopkg.in/yaml.v2",
+    "details": "Due to unbounded alias chasing, a maliciously crafted YAML file can cause the system to consume significant system resources. If parsing user input, this may be used as a denial of service vector.",
+    "affected": [
+      {
+        "package": {
+          "name": "gopkg.in/yaml.v2",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "2.2.3"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "gopkg.in/yaml.v2",
+              "symbols": [
+                "Decoder.Decode",
+                "Unmarshal",
+                "UnmarshalStrict",
+                "decoder.unmarshal"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "package": {
+          "name": "github.com/go-yaml/yaml",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "github.com/go-yaml/yaml",
+              "symbols": [
+                "Decoder.Decode",
+                "Unmarshal",
+                "UnmarshalStrict",
+                "decoder.unmarshal"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "FIX",
+        "url": "https://github.com/go-yaml/yaml/pull/375"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/go-yaml/yaml/commit/bb4e33bf68bf89cad44d386192cbed201f35b241"
+      }
+    ],
+    "credits": [
+      {
+        "name": "@simonferquel"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2021-0061",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2022-0956",
+    "modified": "2024-05-20T16:03:47Z",
+    "published": "2022-08-29T22:15:46Z",
+    "aliases": [
+      "CVE-2022-3064",
+      "GHSA-6q6q-88xp-6f2r"
+    ],
+    "summary": "Excessive resource consumption in gopkg.in/yaml.v2",
+    "details": "Parsing malicious or large YAML documents can consume excessive amounts of CPU or memory.",
+    "affected": [
+      {
+        "package": {
+          "name": "gopkg.in/yaml.v2",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "2.2.4"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "gopkg.in/yaml.v2",
+              "symbols": [
+                "Decoder.Decode",
+                "Unmarshal",
+                "UnmarshalStrict",
+                "decoder.unmarshal",
+                "yaml_parser_increase_flow_level",
+                "yaml_parser_roll_indent"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "FIX",
+        "url": "https://github.com/go-yaml/yaml/commit/f221b8435cfb71e54062f6c6e99e9ade30b124d5"
+      },
+      {
+        "type": "WEB",
+        "url": "https://github.com/go-yaml/yaml/releases/tag/v2.2.4"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2022-0956",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2026-5024",
+    "modified": "2026-05-22T18:28:47Z",
+    "published": "2026-05-22T18:28:47Z",
+    "aliases": [
+      "CVE-2026-39824"
+    ],
+    "summary": "Invoking integer overflow in NewNTUnicodeString in golang.org/x/sys/windows",
+    "details": "NewNTUnicodeString does not check for string length overflow. When provided with a string that overflows the maximum size of a NTUnicodeString (a 16-bit number of bytes), it returns a truncated string rather than an error.",
+    "affected": [
+      {
+        "package": {
+          "name": "golang.org/x/sys",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "0.44.0"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "golang.org/x/sys/windows",
+              "goos": [
+                "windows"
+              ],
+              "symbols": [
+                "NewNTUnicodeString"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "REPORT",
+        "url": "https://go.dev/issue/78916"
+      },
+      {
+        "type": "FIX",
+        "url": "https://go.dev/cl/770080"
+      },
+      {
+        "type": "WEB",
+        "url": "https://groups.google.com/g/golang-announce/c/6MMI8Lj-Atg"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2026-5024",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2021-0052",
+    "fixed_version": "v1.7.7",
+    "trace": [
+      {
+        "module": "github.com/gin-gonic/gin",
+        "version": "v1.6.3"
+      }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2023-1737",
+    "fixed_version": "v1.9.1",
+    "trace": [
+      {
+        "module": "github.com/gin-gonic/gin",
+        "version": "v1.6.3"
+      }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2022-0493",
+    "fixed_version": "v0.0.0-20220412211240-33da011f77ad",
+    "trace": [
+      {
+        "module": "golang.org/x/sys",
+        "version": "v0.0.0-20200116001909-b77594299b42"
+      }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2026-5024",
+    "fixed_version": "v0.44.0",
+    "trace": [
+      {
+        "module": "golang.org/x/sys",
+        "version": "v0.0.0-20200116001909-b77594299b42"
+      }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2021-0052",
+    "fixed_version": "v1.7.7",
+    "trace": [
+      {
+        "module": "github.com/gin-gonic/gin",
+        "version": "v1.6.3",
+        "package": "github.com/gin-gonic/gin"
+      }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2023-1737",
+    "fixed_version": "v1.9.1",
+    "trace": [
+      {
+        "module": "github.com/gin-gonic/gin",
+        "version": "v1.6.3",
+        "package": "github.com/gin-gonic/gin"
+      }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2022-0493",
+    "fixed_version": "v0.0.0-20220412211240-33da011f77ad",
+    "trace": [
+      {
+        "module": "golang.org/x/sys",
+        "version": "v0.0.0-20200116001909-b77594299b42",
+        "package": "golang.org/x/sys/unix"
+      }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2023-1737",
+    "fixed_version": "v1.9.1",
+    "trace": [
+      {
+        "module": "github.com/gin-gonic/gin",
+        "version": "v1.6.3",
+        "package": "github.com/gin-gonic/gin",
+        "function": "FileAttachment",
+        "receiver": "*Context",
+        "position": {
+          "filename": "context.go",
+          "offset": 30763,
+          "line": 965,
+          "column": 19
+        }
+      },
+      {
+        "module": "example.com/ginmod",
+        "package": "example.com/ginmod",
+        "function": "main$1",
+        "position": {
+          "filename": "main.go",
+          "offset": 155,
+          "line": 12,
+          "column": 19
+        }
+      },
+      {
+        "module": "github.com/gin-gonic/gin",
+        "version": "v1.6.3",
+        "package": "github.com/gin-gonic/gin",
+        "function": "Next",
+        "receiver": "*Context",
+        "position": {
+          "filename": "context.go",
+          "offset": 4386,
+          "line": 161,
+          "column": 22
+        }
+      },
+      {
+        "module": "github.com/gin-gonic/gin",
+        "version": "v1.6.3",
+        "package": "github.com/gin-gonic/gin",
+        "function": "handleHTTPRequest",
+        "receiver": "*Engine",
+        "position": {
+          "filename": "gin.go",
+          "offset": 13162,
+          "line": 409,
+          "column": 10
+        }
+      },
+      {
+        "module": "github.com/gin-gonic/gin",
+        "version": "v1.6.3",
+        "package": "github.com/gin-gonic/gin",
+        "function": "ServeHTTP",
+        "receiver": "*Engine",
+        "position": {
+          "filename": "gin.go",
+          "offset": 12079,
+          "line": 367,
+          "column": 26
+        }
+      },
+      {
+        "module": "stdlib",
+        "version": "v1.27.4",
+        "package": "net/http",
+        "function": "ServeHTTP",
+        "receiver": "serverHandler",
+        "position": {
+          "filename": "src/net/http/server.go",
+          "offset": 114447,
+          "line": 3440,
+          "column": 19
+        }
+      },
+      {
+        "module": "stdlib",
+        "version": "v1.27.4",
+        "package": "net/http",
+        "function": "serve",
+        "receiver": "*conn",
+        "position": {
+          "filename": "src/net/http/server.go",
+          "offset": 68750,
+          "line": 2161,
+          "column": 36
+        }
+      },
+      {
+        "module": "stdlib",
+        "version": "v1.27.4",
+        "package": "net/http",
+        "function": "Serve",
+        "receiver": "*Server",
+        "position": {
+          "filename": "src/net/http/server.go",
+          "offset": 119943,
+          "line": 3608,
+          "column": 3
+        }
+      },
+      {
+        "module": "stdlib",
+        "version": "v1.27.4",
+        "package": "net/http",
+        "function": "ListenAndServe",
+        "receiver": "*Server",
+        "position": {
+          "filename": "src/net/http/server.go",
+          "offset": 115991,
+          "line": 3489,
+          "column": 16
+        }
+      },
+      {
+        "module": "stdlib",
+        "version": "v1.27.4",
+        "package": "net/http",
+        "function": "ListenAndServe",
+        "position": {
+          "filename": "src/net/http/server.go",
+          "offset": 126896,
+          "line": 3840,
+          "column": 30
+        }
+      },
+      {
+        "module": "github.com/gin-gonic/gin",
+        "version": "v1.6.3",
+        "package": "github.com/gin-gonic/gin",
+        "function": "Run",
+        "receiver": "*Engine",
+        "position": {
+          "filename": "gin.go",
+          "offset": 9758,
+          "line": 301,
+          "column": 27
+        }
+      },
+      {
+        "module": "example.com/ginmod",
+        "package": "example.com/ginmod",
+        "function": "main",
+        "position": {
+          "filename": "main.go",
+          "offset": 237,
+          "line": 15,
+          "column": 11
+        }
+      }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2021-0052",
+    "fixed_version": "v1.7.7",
+    "trace": [
+      {
+        "module": "github.com/gin-gonic/gin",
+        "version": "v1.6.3",
+        "package": "github.com/gin-gonic/gin",
+        "function": "Run",
+        "receiver": "*Engine",
+        "position": {
+          "filename": "gin.go",
+          "offset": 9564,
+          "line": 296,
+          "column": 23
+        }
+      },
+      {
+        "module": "example.com/ginmod",
+        "package": "example.com/ginmod",
+        "function": "main",
+        "position": {
+          "filename": "main.go",
+          "offset": 237,
+          "line": 15,
+          "column": 11
+        }
+      }
+    ]
+  }
+}

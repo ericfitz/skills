@@ -1,0 +1,990 @@
+{
+  "config": {
+    "protocol_version": "v1.0.0",
+    "scanner_name": "govulncheck",
+    "scanner_version": "v1.9.0",
+    "db": "https://vuln.go.dev",
+    "db_last_modified": "2026-12-04T21:12:45Z",
+    "go_version": "go1.27.4",
+    "scan_level": "symbol",
+    "scan_mode": "source"
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2024-2631",
+    "modified": "2024-05-20T16:03:47Z",
+    "published": "2024-03-15T18:16:11Z",
+    "aliases": [
+      "CVE-2024-28180",
+      "GHSA-c5q2-7r4c-mv6g"
+    ],
+    "summary": "Decompression bomb vulnerability in github.com/go-jose/go-jose",
+    "details": "An attacker could send a JWE containing compressed data that used large amounts of memory and CPU when decompressed by Decrypt or DecryptMulti.",
+    "affected": [
+      {
+        "package": {
+          "name": "github.com/go-jose/go-jose/v4",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "4.0.1"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "github.com/go-jose/go-jose/v4",
+              "symbols": [
+                "JSONWebEncryption.Decrypt",
+                "JSONWebEncryption.DecryptMulti",
+                "inflate"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "package": {
+          "name": "github.com/go-jose/go-jose/v3",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "3.0.3"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "github.com/go-jose/go-jose/v3",
+              "symbols": [
+                "JSONWebEncryption.Decrypt",
+                "JSONWebEncryption.DecryptMulti",
+                "inflate"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "package": {
+          "name": "gopkg.in/go-jose/go-jose.v2",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "2.6.3"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "gopkg.in/go-jose/go-jose.v2",
+              "symbols": [
+                "JSONWebEncryption.Decrypt",
+                "JSONWebEncryption.DecryptMulti",
+                "inflate"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "package": {
+          "name": "gopkg.in/square/go-jose.v2",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "gopkg.in/square/go-jose.v2",
+              "symbols": [
+                "JSONWebEncryption.Decrypt",
+                "JSONWebEncryption.DecryptMulti",
+                "inflate"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "ADVISORY",
+        "url": "https://github.com/go-jose/go-jose/security/advisories/GHSA-c5q2-7r4c-mv6g"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/go-jose/go-jose/commit/0dd4dd541c665fb292d664f77604ba694726f298"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/go-jose/go-jose/commit/add6a284ea0f844fd6628cba637be5451fe4b28a"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/go-jose/go-jose/commit/f4c051a0653d78199a053892f7619ebf96339502"
+      }
+    ],
+    "credits": [
+      {
+        "name": "zer0yu"
+      },
+      {
+        "name": "chenjj"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2024-2631",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2025-3485",
+    "modified": "2025-03-03T16:11:01Z",
+    "published": "2025-03-03T16:11:01Z",
+    "aliases": [
+      "CVE-2025-27144",
+      "GHSA-c6gw-w398-hv78"
+    ],
+    "summary": "DoS in go-jose Parsing in github.com/go-jose/go-jose",
+    "details": "DoS in go-jose Parsing in github.com/go-jose/go-jose",
+    "affected": [
+      {
+        "package": {
+          "name": "github.com/go-jose/go-jose",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {}
+      },
+      {
+        "package": {
+          "name": "github.com/go-jose/go-jose/v3",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "3.0.4"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "github.com/go-jose/go-jose/v3",
+              "symbols": [
+                "ParseDetached",
+                "ParseEncrypted",
+                "ParseSigned",
+                "rawJSONWebEncryption.sanitized",
+                "rawJSONWebSignature.sanitized"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "package": {
+          "name": "github.com/go-jose/go-jose/v4",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "4.0.5"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "github.com/go-jose/go-jose/v4",
+              "symbols": [
+                "ParseEncrypted",
+                "ParseEncryptedCompact",
+                "ParseSignedCompact"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "package": {
+          "name": "github.com/square/go-jose",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {}
+      }
+    ],
+    "references": [
+      {
+        "type": "ADVISORY",
+        "url": "https://github.com/go-jose/go-jose/security/advisories/GHSA-c6gw-w398-hv78"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/go-jose/go-jose/commit/99b346cec4e86d102284642c5dcbe9bb0cacfc22"
+      },
+      {
+        "type": "WEB",
+        "url": "https://github.com/go-jose/go-jose/releases/tag/v4.0.5"
+      },
+      {
+        "type": "WEB",
+        "url": "https://go.dev/issue/71490"
+      },
+      {
+        "type": "WEB",
+        "url": "https://go.dev/issue/71490"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2025-3485",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2026-4945",
+    "modified": "2026-05-26T22:49:18Z",
+    "published": "2026-05-26T22:49:18Z",
+    "aliases": [
+      "CVE-2026-34986",
+      "GHSA-78h2-9frx-2jm8"
+    ],
+    "summary": "Go JOSE Panics in JWE decryption in github.com/go-jose/go-jose",
+    "details": "The go-jose package is subject to a panic when decrypting certain JSON Web Encryption (JWE) tokens. This occurs when an attacker can provide a maliciously crafted JWE token that triggers an unhandled exception during the decryption process, leading to a denial-of-service.",
+    "affected": [
+      {
+        "package": {
+          "name": "github.com/go-jose/go-jose/v3",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "3.0.5"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "github.com/go-jose/go-jose/v3"
+            }
+          ]
+        }
+      },
+      {
+        "package": {
+          "name": "github.com/go-jose/go-jose/v4",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "4.1.4"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "github.com/go-jose/go-jose/v4"
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "ADVISORY",
+        "url": "https://github.com/go-jose/go-jose/security/advisories/GHSA-78h2-9frx-2jm8"
+      },
+      {
+        "type": "WEB",
+        "url": "https://pkg.go.dev/github.com/go-jose/go-jose/v4#pkg-constants"
+      }
+    ],
+    "credits": [
+      {
+        "name": "Datadog's Security team"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2026-4945",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2021-0058",
+    "modified": "2024-05-20T16:03:47Z",
+    "published": "2021-04-14T20:04:52Z",
+    "aliases": [
+      "CVE-2020-27846",
+      "GHSA-4hq8-gmxx-h6w9"
+    ],
+    "summary": "Signature validation bypass due to XML processing error in github.com/crewjam/saml",
+    "details": "Due to the behavior of encoding/xml, a crafted XML document may cause XML Digital Signature validation to be entirely bypassed, causing an unsigned document to appear signed.",
+    "affected": [
+      {
+        "package": {
+          "name": "github.com/crewjam/saml",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "0.4.3"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "github.com/crewjam/saml",
+              "symbols": [
+                "IdentityProvider.ServeSSO",
+                "IdpAuthnRequest.Validate",
+                "ServiceProvider.ParseResponse",
+                "ServiceProvider.ParseXMLResponse",
+                "ServiceProvider.ValidateLogoutResponseForm",
+                "ServiceProvider.ValidateLogoutResponseRedirect",
+                "ServiceProvider.ValidateLogoutResponseRequest"
+              ]
+            },
+            {
+              "path": "github.com/crewjam/saml/samlidp",
+              "symbols": [
+                "Server.HandlePutService",
+                "getSPMetadata"
+              ]
+            },
+            {
+              "path": "github.com/crewjam/saml/samlsp",
+              "symbols": [
+                "FetchMetadata",
+                "Middleware.ServeHTTP",
+                "New",
+                "ParseMetadata"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "FIX",
+        "url": "https://github.com/crewjam/saml/commit/da4f1a0612c0a8dd0452cf8b3c7a6518f6b4d053"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2021-0058",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2022-1129",
+    "modified": "2024-05-20T16:03:47Z",
+    "published": "2022-11-29T18:03:21Z",
+    "aliases": [
+      "CVE-2022-41912",
+      "GHSA-j2jp-wvqg-wc2g"
+    ],
+    "summary": "Authentication bypass in github.com/crewjam/saml",
+    "details": "Authentication bypass is possible when processing SAML responses containing multiple Assertion elements.",
+    "affected": [
+      {
+        "package": {
+          "name": "github.com/crewjam/saml",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "0.4.9"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "github.com/crewjam/saml",
+              "symbols": [
+                "ServiceProvider.ParseResponse",
+                "ServiceProvider.ParseXMLArtifactResponse",
+                "ServiceProvider.ParseXMLResponse",
+                "ServiceProvider.ValidateLogoutResponseForm",
+                "ServiceProvider.ValidateLogoutResponseRedirect",
+                "ServiceProvider.ValidateLogoutResponseRequest",
+                "ServiceProvider.validateSignature",
+                "findChild"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "ADVISORY",
+        "url": "https://github.com/prometheus/exporter-toolkit/security/advisories/GHSA-7rg2-cxvp-9p7p"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/crewjam/saml/commit/aee3fb1edeeaf1088fcb458727e0fd863d277f8b"
+      }
+    ],
+    "credits": [
+      {
+        "name": "Felix Wilhelm from Google Project Zero"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2022-1129",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2023-1664",
+    "modified": "2024-05-20T16:03:47Z",
+    "published": "2023-08-23T14:38:10Z",
+    "aliases": [
+      "CVE-2023-28119",
+      "GHSA-5mqj-xc49-246p"
+    ],
+    "summary": "Denial of service via deflate compression bomb in github.com/crewjam/saml",
+    "details": "Denial of service via deflate compression bomb in github.com/crewjam/saml",
+    "affected": [
+      {
+        "package": {
+          "name": "github.com/crewjam/saml",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "0.4.13"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "github.com/crewjam/saml",
+              "symbols": [
+                "IdentityProvider.ServeSSO",
+                "NewIdpAuthnRequest",
+                "ServiceProvider.ValidateLogoutResponseRedirect",
+                "ServiceProvider.ValidateLogoutResponseRequest"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "ADVISORY",
+        "url": "https://github.com/crewjam/saml/security/advisories/GHSA-5mqj-xc49-246p"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/crewjam/saml/commit/8e9236867d176ad6338c870a84e2039aef8a5021"
+      }
+    ],
+    "credits": [
+      {
+        "name": "@nszetei"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2023-1664",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2023-2114",
+    "modified": "2024-05-20T16:03:47Z",
+    "published": "2023-10-24T16:45:15Z",
+    "aliases": [
+      "CVE-2023-45683",
+      "GHSA-267v-3v32-g6q5"
+    ],
+    "summary": "Cross-site scripting via missing binding syntax validation in github.com/crewjam/saml",
+    "details": "The package does not validate the ACS Location URI according to the SAML binding being parsed. If abused, this flaw allows attackers to register malicious Service Providers at the IdP and inject Javascript in the ACS endpoint definition, achieving Cross-Site-Scripting (XSS) in the IdP context during the redirection at the end of a SAML SSO Flow. Consequently, an attacker may perform any authenticated action as the victim once the victim's browser loads the SAML IdP initiated SSO link for the malicious service provider.",
+    "affected": [
+      {
+        "package": {
+          "name": "github.com/crewjam/saml",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "0.4.14"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "github.com/crewjam/saml"
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "ADVISORY",
+        "url": "https://github.com/crewjam/saml/security/advisories/GHSA-267v-3v32-g6q5"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/crewjam/saml/commit/b07b16cf83c4171d16da4d85608cb827f183cd79"
+      }
+    ],
+    "credits": [
+      {
+        "name": "Francesco Lacerenza from Doyensec"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2023-2114",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2026-6909",
+    "modified": "2026-11-23T20:03:32Z",
+    "published": "2026-11-05T22:55:15Z",
+    "summary": "Nil-pointer panic in validateAssertion and namespace-blind Subject.NameID in github.com/crewjam/saml",
+    "details": "github.com/crewjam/saml before v0.5.2 contains two vulnerabilities in SAML assertion processing:\n\n1. ServiceProvider.validateAssertion dereferences assertion.Subject, assertion.Conditions, and SubjectConfirmationData without nil checks. A signed SAML assertion that omits any of these optional elements causes a nil-pointer dereference panic after signature verification.\n\n2. Subject uses the bare XML struct tag xml:\"NameID\", which matches <NameID> elements in any XML namespace. When a signed assertion omits <saml:NameID> and includes a <NameID> element in a foreign namespace inside <saml:Subject>, encoding/xml populates Subject.NameID from the foreign element, allowing an authenticated principal to spoof Subject.NameID.Value.",
+    "affected": [
+      {
+        "package": {
+          "name": "github.com/crewjam/saml",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "0.5.2"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "github.com/crewjam/saml",
+              "symbols": [
+                "ServiceProvider.ParseResponse",
+                "ServiceProvider.ParseXMLArtifactResponse",
+                "ServiceProvider.ParseXMLResponse",
+                "ServiceProvider.validateAssertion"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "FIX",
+        "url": "https://github.com/crewjam/saml/commit/2a4c1a630a7d53ff99a1fa2216308d6cef61ad78"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/crewjam/saml/commit/e05a6f148c4eda7b5f6b3b2737085cf72b680456"
+      },
+      {
+        "type": "REPORT",
+        "url": "https://github.com/golang/vulndb/issues/6909"
+      }
+    ],
+    "credits": [
+      {
+        "name": "Andrei Beshkov (aibeshkov)"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2026-6909",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2020-0001",
+    "modified": "2024-05-20T16:03:47Z",
+    "published": "2021-04-14T20:04:52Z",
+    "aliases": [
+      "CVE-2020-36567",
+      "GHSA-6vm3-jj99-7229"
+    ],
+    "summary": "Arbitrary log line injection in github.com/gin-gonic/gin",
+    "details": "The default Formatter for the Logger middleware (LoggerConfig.Formatter), which is included in the Default engine, allows attackers to inject arbitrary log entries by manipulating the request path.",
+    "affected": [
+      {
+        "package": {
+          "name": "github.com/gin-gonic/gin",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "1.6.0"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "github.com/gin-gonic/gin",
+              "symbols": [
+                "Default",
+                "Logger",
+                "LoggerWithConfig",
+                "LoggerWithFormatter",
+                "LoggerWithWriter"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "FIX",
+        "url": "https://github.com/gin-gonic/gin/pull/2237"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/gin-gonic/gin/commit/a71af9c144f9579f6dbe945341c1df37aaf09c0d"
+      }
+    ],
+    "credits": [
+      {
+        "name": "@thinkerou <thinkerou@gmail.com>"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2020-0001",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2021-0052",
+    "modified": "2024-05-20T16:03:47Z",
+    "published": "2021-04-14T20:04:52Z",
+    "aliases": [
+      "CVE-2020-28483",
+      "GHSA-h395-qcrw-5vmq"
+    ],
+    "summary": "Inconsistent interpretation of HTTP Requests in github.com/gin-gonic/gin",
+    "details": "Due to improper HTTP header sanitization, a malicious user can spoof their source IP address by setting the X-Forwarded-For header. This may allow a user to bypass IP based restrictions, or obfuscate their true source.",
+    "affected": [
+      {
+        "package": {
+          "name": "github.com/gin-gonic/gin",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "1.7.7"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "github.com/gin-gonic/gin",
+              "symbols": [
+                "Context.ClientIP",
+                "Context.Next",
+                "Context.RemoteIP",
+                "Engine.HandleContext",
+                "Engine.Run",
+                "Engine.RunFd",
+                "Engine.RunListener",
+                "Engine.RunTLS",
+                "Engine.RunUnix",
+                "Engine.ServeHTTP"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "REPORT",
+        "url": "https://github.com/gin-gonic/gin/issues/2862"
+      },
+      {
+        "type": "REPORT",
+        "url": "https://github.com/gin-gonic/gin/issues/2473"
+      },
+      {
+        "type": "REPORT",
+        "url": "https://github.com/gin-gonic/gin/issues/2232"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/gin-gonic/gin/pull/2844"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/gin-gonic/gin/commit/5929d521715610c9dd14898ebbe1d188d5de8937"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/gin-gonic/gin/pull/2632"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/gin-gonic/gin/commit/bfc8ca285eb46dad60e037d57c545cd260636711"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/gin-gonic/gin/pull/2675"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/gin-gonic/gin/commit/03e5e05ae089bc989f1ca41841f05504d29e3fd9"
+      },
+      {
+        "type": "WEB",
+        "url": "https://github.com/gin-gonic/gin/pull/2474"
+      }
+    ],
+    "credits": [
+      {
+        "name": "@sorenisanerd"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2021-0052",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2023-1737",
+    "modified": "2024-05-20T16:03:47Z",
+    "published": "2023-05-11T18:59:56Z",
+    "aliases": [
+      "CVE-2023-29401",
+      "GHSA-2c4m-59x9-fr2g"
+    ],
+    "summary": "Improper handling of filenames in Content-Disposition HTTP header in github.com/gin-gonic/gin",
+    "details": "The filename parameter of the Context.FileAttachment function is not properly sanitized. A maliciously crafted filename can cause the Content-Disposition header to be sent with an unexpected filename value or otherwise modify the Content-Disposition header. For example, a filename of \"setup.bat&quot;;x=.txt\" will be sent as a file named \"setup.bat\".\n\nIf the FileAttachment function is called with names provided by an untrusted source, this may permit an attacker to cause a file to be served with a name different than provided. Maliciously crafted attachment file name can modify the Content-Disposition header.",
+    "affected": [
+      {
+        "package": {
+          "name": "github.com/gin-gonic/gin",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "1.3.1-0.20190301021747-ccb9e902956d"
+              },
+              {
+                "fixed": "1.9.1"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "github.com/gin-gonic/gin",
+              "symbols": [
+                "Context.FileAttachment"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "REPORT",
+        "url": "https://github.com/gin-gonic/gin/issues/3555"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/gin-gonic/gin/pull/3556"
+      },
+      {
+        "type": "WEB",
+        "url": "https://github.com/gin-gonic/gin/releases/tag/v1.9.1"
+      }
+    ],
+    "credits": [
+      {
+        "name": "motoyasu-saburi"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2023-1737",
+      "review_status": "REVIEWED"
+    }
+  }
+}

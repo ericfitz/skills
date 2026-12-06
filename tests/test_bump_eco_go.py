@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from bumplib import categorize as cat
 from bumplib.ecosystems import go
 
 BASE = Path(__file__).resolve().parents[1]
@@ -89,13 +90,145 @@ class TestGoOutdated(unittest.TestCase):
             self.assertEqual([root / "go.mod", root / "go.mod", root / "svc" / "go.mod"], mods)
 
 
+NO_FIX_REASON = "security advisory with no fixed version"
+GIN = "github.com/gin-gonic/gin"
+
+
+def _cat(advs):
+    return cat.categorize([], advs, [], {}, set())
+
+
+def _names(items):
+    return sorted(i["name"] for i in items)
+
+
+def _fx(name):
+    return go.parse_vuln((FIX / name).read_text())
+
+
 class TestGoParseVuln(unittest.TestCase):
-    def test_parse_vuln(self):
-        text = (FIX / "govulncheck.json").read_text()
-        advs = go.parse_vuln(text)
+    def test_catalog_records_without_a_finding_are_not_advisories(self):
+        # Trimmed from a real run: 11 `osv` records, no `finding`.
+        advs = _fx("govulncheck_osv_only_no_findings.json")
+        self.assertEqual(advs, [])
+        out = _cat(advs)
+        self.assertEqual(out.needsPlan, [])
+        self.assertEqual(out.securityFixes, [])
+
+    def test_a_finding_supplies_module_current_and_fixed(self):
+        advs = _fx("govulncheck_findings_gin.json")
+        got = {(a.package, a.ids[0]): (a.current, a.fixed) for a in advs}
+        self.assertEqual(
+            got,
+            {
+                (GIN, "GO-2021-0052"): ("v1.6.3", "v1.7.7"),
+                (GIN, "GO-2023-1737"): ("v1.6.3", "v1.9.1"),
+                ("golang.org/x/sys", "GO-2022-0493"): (
+                    "v0.0.0-20200116001909-b77594299b42",
+                    "v0.0.0-20220412211240-33da011f77ad",
+                ),
+                ("golang.org/x/sys", "GO-2026-5024"): ("v0.0.0-20200116001909-b77594299b42", "v0.44.0"),
+            },
+        )
+        for a in advs:
+            self.assertEqual((a.source, a.ecosystem), ("govulncheck", "go"))
+            self.assertTrue(a.summary)
+
+    def test_real_findings_are_security_fixes(self):
+        out = _cat(_fx("govulncheck_findings_gin.json"))
+        self.assertEqual([i for i in out.needsPlan if i["reason"] == NO_FIX_REASON], [])
+        self.assertEqual(_names(out.securityFixes), [GIN, "golang.org/x/sys"])
+        gin = next(i for i in out.securityFixes if i["name"] == GIN)
+        self.assertEqual((gin["current"], gin["latest"], gin["bump"]), ("v1.6.3", "v1.9.1", "minor"))
+        self.assertEqual(gin["advisory"]["ids"], ["GO-2021-0052", "GO-2023-1737"])
+
+    def test_a_finding_without_a_fixed_version_is_the_no_fix_plan(self):
+        advs = _fx("govulncheck_finding_no_fix.json")
+        self.assertEqual(
+            [(a.package, a.current, a.fixed, a.ids) for a in advs],
+            [("gopkg.in/square/go-jose.v2", "v2.6.0", "", ["GO-2024-2631"])],
+        )
+        out = _cat(advs)
+        self.assertEqual(
+            [(i["name"], i["reason"]) for i in out.needsPlan], [("gopkg.in/square/go-jose.v2", NO_FIX_REASON)]
+        )
+
+    def test_a_stdlib_finding_is_planned_never_applied(self):
+        advs = _fx("govulncheck_findings_stdlib.json")
+        self.assertEqual({a.package for a in advs}, {"stdlib"})
+        self.assertEqual({a.current for a in advs}, {"v1.26.4"})
+        for a in advs:
+            self.assertTrue(a.meta["needsPlan"].startswith("Go toolchain advisory"))
+        out = _cat(advs)
+        self.assertEqual(out.securityFixes, [])
+        self.assertEqual(out.safe, [])
+        self.assertEqual(len(out.needsPlan), 1)
+        item = out.needsPlan[0]
+        self.assertEqual((item["current"], item["latest"]), ("v1.26.4", "v1.26.6"))
+        self.assertEqual(
+            item["reason"],
+            "Go toolchain advisory; raise the go or toolchain directive (v1.26.4 -> v1.26.6)",
+        )
+
+    def test_a_pseudo_version_fix_is_not_reported_as_already_fixed(self):
+        advs = [a for a in _fx("govulncheck_findings_gin.json") if a.ids == ["GO-2022-0493"]]
         self.assertEqual(len(advs), 1)
-        self.assertEqual(advs[0].ids, ["GO-2024-1234"])
-        self.assertEqual(advs[0].package, "github.com/foo/bar")
+        out = _cat(advs)
+        self.assertEqual(out.skipped, [])
+        self.assertEqual(_names(out.needsPlan), ["golang.org/x/sys"])
+        self.assertTrue(out.needsPlan[0]["reason"].startswith("cannot order"))
+
+    def test_level_is_the_highest_reported_for_the_module(self):
+        for a in _fx("govulncheck_findings_gin.json"):
+            self.assertEqual(a.meta["level"], "symbol" if a.package == GIN else "package")
+        for a in _fx("govulncheck_findings_stdlib.json"):
+            self.assertEqual(a.meta["level"], "symbol")
+
+    def test_a_module_level_finding_takes_the_modules_highest_level(self):
+        def msg(osv, trace):
+            return json.dumps({"finding": {"osv": osv, "fixed_version": "v2", "trace": [trace]}})
+
+        text = "\n".join(
+            [
+                msg("GO-A", {"module": "m", "version": "v1"}),
+                msg("GO-B", {"module": "m", "version": "v1", "package": "m/p", "function": "F"}),
+            ]
+        )
+        self.assertEqual([a.meta["level"] for a in go.parse_vuln(text)], ["symbol", "symbol"])
+        text = msg("GO-C", {"module": "n", "version": "v1", "package": "n/p"})
+        self.assertEqual(go.parse_vuln(text)[0].meta["level"], "package")
+        text = msg("GO-D", {"module": "o", "version": "v1"})
+        self.assertEqual(go.parse_vuln(text)[0].meta["level"], "module")
+
+    def test_a_finding_before_its_osv_record_still_joins(self):
+        text = (FIX / "govulncheck_finding_no_fix.json").read_text()
+        objs = list(go._json_stream(text))
+        base = go.parse_vuln(text)
+        self.assertTrue(base[0].summary)
+        rev = "\n".join(json.dumps(o) for o in reversed(objs))
+        self.assertEqual(go.parse_vuln(rev), base)
+        no_osv = "\n".join(json.dumps(o) for o in objs if "osv" not in o)
+        got = go.parse_vuln(no_osv)
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0].summary, "")
+
+    def test_a_finding_without_a_module_is_an_error(self):
+        for text in ('{"finding": {"osv": "GO-1", "trace": [{}]}}', '{"finding": {"osv": "GO-1"}}'):
+            with self.assertRaisesRegex(ValueError, "GO-1"):
+                go.parse_vuln(text)
+
+    def test_toolchain_module_is_routed_like_stdlib(self):
+        # Hand-written: no recording has a toolchain finding.
+        text = json.dumps(
+            {
+                "finding": {
+                    "osv": "GO-2",
+                    "fixed_version": "v1.26.6",
+                    "trace": [{"module": "toolchain", "version": "v1.26.4"}],
+                }
+            }
+        )
+        self.assertTrue(go.parse_vuln(text)[0].meta["needsPlan"])
 
     def test_audit_returns_empty_when_govulncheck_missing(self):
         with mock.patch.object(go.shutil, "which", return_value=None):

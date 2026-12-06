@@ -1,0 +1,525 @@
+{
+  "config": {
+    "protocol_version": "v1.0.0",
+    "scanner_name": "govulncheck",
+    "scanner_version": "v1.9.0",
+    "db": "https://vuln.go.dev",
+    "db_last_modified": "2026-12-04T21:12:45Z",
+    "go_version": "go1.26.4",
+    "scan_level": "symbol",
+    "scan_mode": "source"
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2026-4970",
+    "modified": "2026-07-07T21:34:47Z",
+    "published": "2026-07-07T21:34:47Z",
+    "aliases": [
+      "CVE-2026-39822"
+    ],
+    "summary": "Root escape via symlink plus trailing slash in os",
+    "details": "On Unix systems, opening a file in an os.Root improperly follows symlinks to locations outside of the Root when the final path component of the a path is a symbolic link and the path ends in /.\n\nFor example, 'root.Open(\"symlink/\")' will open \"symlink\" even when \"symlink\" is a symbolic link pointing outside of the root.",
+    "affected": [
+      {
+        "package": {
+          "name": "stdlib",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "1.25.12"
+              },
+              {
+                "introduced": "1.26.0-0"
+              },
+              {
+                "fixed": "1.26.5"
+              },
+              {
+                "introduced": "1.27.0-0"
+              },
+              {
+                "fixed": "1.27.0-rc.2"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "os",
+              "symbols": [
+                "OpenInRoot",
+                "Root.Create",
+                "Root.Open",
+                "Root.OpenFile",
+                "Root.OpenRoot",
+                "Root.ReadFile",
+                "Root.WriteFile",
+                "openRootInRoot",
+                "rootFS.Open",
+                "rootFS.ReadDir",
+                "rootFS.ReadFile",
+                "rootOpenFileNolog"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "REPORT",
+        "url": "https://go.dev/issue/79005"
+      },
+      {
+        "type": "WEB",
+        "url": "https://groups.google.com/g/golang-announce/c/OrmQE_Yp5Sc"
+      },
+      {
+        "type": "FIX",
+        "url": "https://go.dev/cl/797880"
+      }
+    ],
+    "credits": [
+      {
+        "name": "Mundur (https://github.com/M0nd0R)"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2026-4970",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2026-5026",
+    "modified": "2026-11-23T20:03:04Z",
+    "published": "2026-05-22T02:46:43Z",
+    "aliases": [
+      "CVE-2026-39821"
+    ],
+    "summary": "Invoking failure to reject ASCII-only Punycode-encoded labels in golang.org/x/net/idna",
+    "details": "The ToASCII and ToUnicode functions incorrectly accept Punycode-encoded labels that decode to an ASCII-only label. For example, ToUnicode(\"xn--example-.com\") incorrectly returns the name \"example.com\" rather than an error.\n\nThis behavior can lead to privilege escalation in programs using the idna package. For example, a program which performs privilege checks on the ASCII hostname may reject \"example.com\" but permit \"xn--example-.com\". If that program subsequently converts the ASCII hostname to Unicode, it will inadvertently permits access to the Unicode name \"example.com\".",
+    "affected": [
+      {
+        "package": {
+          "name": "stdlib",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "1.25.13"
+              },
+              {
+                "introduced": "1.26.0-0"
+              },
+              {
+                "fixed": "1.26.6"
+              },
+              {
+                "introduced": "1.27.0-0"
+              },
+              {
+                "fixed": "1.27.0-rc.3"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "net/http",
+              "symbols": [
+                "Client.CloseIdleConnections",
+                "Client.Do",
+                "Client.Get",
+                "Client.Head",
+                "Client.Post",
+                "Client.PostForm",
+                "ClientConn.Close",
+                "ClientConn.RoundTrip",
+                "Get",
+                "Head",
+                "Post",
+                "PostForm",
+                "Transport.CloseIdleConnections",
+                "Transport.NewClientConn",
+                "Transport.RoundTrip",
+                "http1ClientConn.Close",
+                "http1ClientConn.RoundTrip",
+                "http2ClientConn.RoundTrip",
+                "http2RoundTripper.RoundTrip",
+                "idnaASCII"
+              ]
+            },
+            {
+              "path": "net/http/internal/http2",
+              "symbols": [
+                "Transport.AddConn",
+                "Transport.RoundTrip",
+                "Transport.RoundTripOpt",
+                "authorityAddr"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "package": {
+          "name": "golang.org/x/net",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "0.57.0"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "golang.org/x/net/idna",
+              "symbols": [
+                "Profile.ToASCII",
+                "Profile.ToUnicode",
+                "Profile.process",
+                "ToASCII",
+                "ToUnicode"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "FIX",
+        "url": "https://go.dev/cl/767220"
+      },
+      {
+        "type": "FIX",
+        "url": "https://go.dev/cl/796421"
+      },
+      {
+        "type": "REPORT",
+        "url": "https://go.dev/issue/78760"
+      },
+      {
+        "type": "WEB",
+        "url": "https://groups.google.com/g/golang-announce/c/iI-mYSI0lu8"
+      },
+      {
+        "type": "WEB",
+        "url": "https://groups.google.com/g/golang-announce/c/94pEornpRlI"
+      }
+    ],
+    "credits": [
+      {
+        "name": "KC1zs4 (https://github.com/KC1zs4)"
+      },
+      {
+        "name": "Longwei Wang (https://github.com/gn00295120)"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2026-5026",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "osv": {
+    "schema_version": "1.3.1",
+    "id": "GO-2026-5856",
+    "modified": "2026-07-07T21:34:47Z",
+    "published": "2026-07-07T21:34:47Z",
+    "aliases": [
+      "CVE-2026-42505"
+    ],
+    "summary": "Invoking Encrypted Client Hello privacy leak in crypto/tls",
+    "details": "Handshakes which used Encrypted Client Hello could be de-anonymized by a passive network observer due to a disclosure of pre-shared key identities in the unencrypted client hello.",
+    "affected": [
+      {
+        "package": {
+          "name": "stdlib",
+          "ecosystem": "Go"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "1.25.12"
+              },
+              {
+                "introduced": "1.26.0-0"
+              },
+              {
+                "fixed": "1.26.5"
+              },
+              {
+                "introduced": "1.27.0-0"
+              },
+              {
+                "fixed": "1.27.0-rc.2"
+              }
+            ]
+          }
+        ],
+        "ecosystem_specific": {
+          "imports": [
+            {
+              "path": "crypto/tls",
+              "symbols": [
+                "Conn.Handshake",
+                "Conn.HandshakeContext",
+                "Conn.Read",
+                "Conn.Write",
+                "Dial",
+                "DialWithDialer",
+                "Dialer.Dial",
+                "Dialer.DialContext",
+                "QUICConn.HandleData",
+                "QUICConn.SendSessionTicket",
+                "QUICConn.Start",
+                "clientHelloMsg.marshalMsg"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "references": [
+      {
+        "type": "FIX",
+        "url": "https://go.dev/cl/775960"
+      },
+      {
+        "type": "REPORT",
+        "url": "https://go.dev/issue/79282"
+      },
+      {
+        "type": "WEB",
+        "url": "https://groups.google.com/g/golang-announce/c/OrmQE_Yp5Sc"
+      }
+    ],
+    "credits": [
+      {
+        "name": "Coia Prant (github.com/rbqvq)"
+      }
+    ],
+    "database_specific": {
+      "url": "https://pkg.go.dev/vuln/GO-2026-5856",
+      "review_status": "REVIEWED"
+    }
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2026-4970",
+    "fixed_version": "v1.26.5",
+    "trace": [
+      {
+        "module": "stdlib",
+        "version": "v1.26.4"
+      }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2026-5026",
+    "fixed_version": "v1.26.6",
+    "trace": [
+      {
+        "module": "stdlib",
+        "version": "v1.26.4"
+      }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2026-5856",
+    "fixed_version": "v1.26.5",
+    "trace": [
+      {
+        "module": "stdlib",
+        "version": "v1.26.4"
+      }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2026-4970",
+    "fixed_version": "v1.26.5",
+    "trace": [
+      {
+        "module": "stdlib",
+        "version": "v1.26.4",
+        "package": "os"
+      }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2026-5026",
+    "fixed_version": "v1.26.6",
+    "trace": [
+      {
+        "module": "stdlib",
+        "version": "v1.26.4",
+        "package": "net/http"
+      }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2026-5856",
+    "fixed_version": "v1.26.5",
+    "trace": [
+      {
+        "module": "stdlib",
+        "version": "v1.26.4",
+        "package": "crypto/tls"
+      }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2026-5856",
+    "fixed_version": "v1.26.5",
+    "trace": [
+      {
+        "module": "stdlib",
+        "version": "v1.26.4",
+        "package": "crypto/tls",
+        "function": "Write",
+        "receiver": "*Conn",
+        "position": {
+          "filename": "src/crypto/tls/conn.go",
+          "offset": 38821,
+          "line": 1202,
+          "column": 16
+        }
+      },
+      {
+        "module": "stdlib",
+        "version": "v1.26.4",
+        "package": "net/http",
+        "function": "http2writeWithByteTimeout",
+        "position": {
+          "filename": "src/net/http/h2_bundle.go",
+          "offset": 133529,
+          "line": 3771,
+          "column": 20
+        }
+      },
+      {
+        "module": "stdlib",
+        "version": "v1.26.4",
+        "package": "net/http",
+        "function": "Write",
+        "receiver": "*http2bufferedWriterTimeoutWriter",
+        "position": {
+          "filename": "src/net/http/h2_bundle.go",
+          "offset": 133219,
+          "line": 3763,
+          "column": 34
+        }
+      },
+      {
+        "module": "stdlib",
+        "version": "v1.26.4",
+        "package": "bufio",
+        "function": "Write",
+        "receiver": "*Writer",
+        "position": {
+          "filename": "src/bufio/bufio.go",
+          "offset": 19028,
+          "line": 682,
+          "column": 25
+        }
+      },
+      {
+        "module": "stdlib",
+        "version": "v1.26.4",
+        "package": "fmt",
+        "function": "Fprintf",
+        "position": {
+          "filename": "src/fmt/print.go",
+          "offset": 6683,
+          "line": 225,
+          "column": 18
+        }
+      },
+      {
+        "module": "github.com/gin-gonic/gin",
+        "version": "v1.6.3",
+        "package": "github.com/gin-gonic/gin",
+        "function": "debugPrint",
+        "position": {
+          "filename": "debug.go",
+          "offset": 1501,
+          "line": 55,
+          "column": 14
+        }
+      },
+      {
+        "module": "github.com/gin-gonic/gin",
+        "version": "v1.6.3",
+        "package": "github.com/gin-gonic/gin",
+        "function": "Run",
+        "receiver": "*Engine",
+        "position": {
+          "filename": "gin.go",
+          "offset": 9684,
+          "line": 300,
+          "column": 12
+        }
+      },
+      {
+        "module": "example.com/ginmod",
+        "package": "example.com/ginmod",
+        "function": "main",
+        "position": {
+          "filename": "main.go",
+          "offset": 237,
+          "line": 15,
+          "column": 11
+        }
+      }
+    ]
+  }
+}
