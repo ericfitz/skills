@@ -1,7 +1,7 @@
 """Agnostic categorizer: semver comparison + glob exclusion, no provider knowledge."""
 
 import re
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 from . import contracts as c
 from . import projects as proj
@@ -171,7 +171,10 @@ def categorize(updates, advisories, exclude, holds, replace_targets, projects=No
         project = proj.resolve(rec.location, projects) or proj.parent_of(rec.location)
         adv = adv_index.get((rec.name, project))
         if rec.bump == c.BUMP_NONE and rec.name not in replace_targets and adv is not None:
-            # An advisory on an up-to-date record is placed by `_place_advisory` below.
+            # An advisory on an up-to-date record is placed by `_place_advisory` below,
+            # with the record's version standing in for a `current` the advisory lacks.
+            if not adv.current:
+                merged[(rec.name, project, "")] = replace(adv, current=rec.current)
             continue
         recorded.add((rec.name, project))
         if rec.name in replace_targets or rec.bump == c.BUMP_NONE:

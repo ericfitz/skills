@@ -401,10 +401,6 @@ class TestRenamed(unittest.TestCase):
         self.assertEqual(out.skipped[0]["reason"], "up to date")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestAdvisoryMeta(unittest.TestCase):
     """`meta` notes route an advisory; versions that cannot be ordered are planned."""
 
@@ -485,9 +481,30 @@ class TestAdvisoryMeta(unittest.TestCase):
         out = cat.categorize([rec("p", "1.2.3", "1.2.3")], [adv("p", "1.2.3", "1.2.3")], [], {}, set())
         [item] = out.skipped
         self.assertTrue(item["reason"].startswith("advisory already fixed"))
+        self.assertEqual(out.needsPlan + out.securityFixes + out.safe, [])
         out = cat.categorize([rec("p", "1.2.3", "1.2.3")], [], [], {}, set())
         self.assertEqual(out.skipped[0]["reason"], "up to date")
         out = cat.categorize([rec("p", "1.2.3", "1.2.3")], [adv("p", "1.2.3", "1.2.4")], [], {}, {"p"})
         [item] = out.skipped
         self.assertEqual(item["reason"], "replace directive")
         self.assertEqual(out.needsPlan + out.securityFixes, [])
+
+    def test_an_up_to_date_record_lends_its_version_to_its_advisory(self):
+        """Dependabot alerts carry no current version; the record knows it."""
+        out = cat.categorize([rec("p", "1.2.3", "1.2.3")], [adv("p", "", "1.2.0")], [], {}, set())
+        [item] = out.skipped
+        self.assertTrue(item["reason"].startswith("advisory already fixed"))
+        self.assertEqual(out.needsPlan + out.securityFixes + out.safe, [])
+
+    def test_a_placed_up_to_date_advisory_item_shape(self):
+        out = cat.categorize([rec("p", "1.2.3", "1.2.3")], [adv("p", "", "1.2.0", ids=["GHSA-1"])], [], {}, set())
+        [item] = out.skipped
+        self.assertEqual((item["name"], item["current"], item["latest"]), ("p", "1.2.3", "1.2.0"))
+        self.assertEqual(item["kind"], "transitive")
+        self.assertEqual(item["advisory"]["current"], "1.2.3")
+        self.assertEqual(item["advisory"]["ids"], ["GHSA-1"])
+        self.assertEqual(item["reason"], "advisory already fixed (1.2.3 >= 1.2.0)")
+
+
+if __name__ == "__main__":
+    unittest.main()
