@@ -418,3 +418,57 @@ def test_a_resilience_of_another_run_stops_the_chain_at_chaos_plan(tmp_path):
     message = json.loads(done.stderr)["error"]
     assert mine["run_id"] in message and theirs["run_id"] in message
     assert not (repo / ".local").exists()
+
+
+ITEST_EXAMPLES = REPO / "test-integration" / "references" / "contracts" / "examples"
+
+
+def _itest_seal(repo, cwd, run_id, key, text):
+    """The test-integration copy of the resolver: draft ``key``, write ``text`` to the draft, seal it."""
+    done = script("test-integration", "runfiles.py", "draft", repo, "--run", run_id, key, cwd=cwd)
+    assert done.returncode == 0, done.stderr
+    Path(done.stdout.strip()).write_text(text, encoding="utf-8")
+    sealed = script("test-integration", "runfiles.py", "seal", repo, "--run", run_id, key, cwd=cwd)
+    assert sealed.returncode == 0, sealed.stderr
+    return Path(sealed.stdout.strip())
+
+
+def _itest_contract(repo, cwd, run_id, stem):
+    name = "scenario" if stem == "scenarios" else stem
+    document = json.loads((ITEST_EXAMPLES / f"{name}.example.json").read_text(encoding="utf-8"))
+    return _itest_seal(repo, cwd, run_id, f"{stem}.json", json.dumps({**document, "run_id": run_id}))
+
+
+def _journeys_document(run_id):
+    return f"# Journeys\n\nRun {run_id}. Generated against commit abc1234.\n\n## Personas\n\n- operator\n"
+
+
+def test_stage_test_plan(tmp_path):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    before = listing(repo)
+    run = open_run(repo, cwd, skill="test-integration:integration-test-plan")
+    run_id, directory = run["run_id"], Path(run["directory"])
+    for stem in ("conventions", "critique", "state", "scenarios"):
+        sealed = _itest_contract(repo, cwd, run_id, stem)
+        assert sealed == directory / f"{stem}.{run_id}.json"
+        found = script("test-integration", "runfiles.py", "path", repo, "--run", run_id, f"{stem}.json", cwd=cwd)
+        assert found.stdout.strip() == str(sealed)
+    _itest_seal(repo, cwd, run_id, "journeys.md", _journeys_document(run_id))
+    assert not (repo / "docs" / "journeys.md").exists()  # sealing publishes nothing
+    done = script("test-integration", "runfiles.py", "publish", repo, "--run", run_id, "journeys.md", cwd=cwd)
+    assert done.returncode == 0, done.stderr
+    published = repo / "docs" / "journeys.md"
+    assert published.read_text(encoding="utf-8") == _journeys_document(run_id)
+    mtime = published.stat().st_mtime_ns
+    # a second run whose document differs only in its run id leaves the published file untouched
+    again = open_run(repo, cwd, skill="test-integration:integration-test-plan")
+    _itest_seal(repo, cwd, again["run_id"], "journeys.md", _journeys_document(again["run_id"]))
+    second = script(
+        "test-integration", "runfiles.py", "publish", repo, "--run", again["run_id"], "journeys.md", cwd=cwd
+    )
+    assert second.returncode == 0, second.stderr
+    assert second.stdout.strip() == ""
+    assert published.read_text(encoding="utf-8") == _journeys_document(run_id)
+    assert published.stat().st_mtime_ns == mtime
+    assert listing(cwd) == []
+    assert sorted(set(listing(repo)) - set(before)) == ["docs", "docs/journeys.md"]

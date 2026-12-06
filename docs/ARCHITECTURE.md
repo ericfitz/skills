@@ -189,7 +189,7 @@ from its contract rather than re-reading the documents. `docs` deep-reads 150 do
 `localization:backfill` and `discover:synthesize` each orchestrate only within their own plugin. It runs
 the two gates in sequence, fans the remaining five phases out concurrently, holds a
 human confirmation gate, and emits the `scenario` contract. It always saves the `scenario` contract as `scenarios.json` in its run; its durable side effect in the repository is
-`docs/journeys.md` — the confirmed personas and clustered journeys, with the `discover:journeys` contract (and the confirmed `personas` contract under its `personas` key) in
+`docs/journeys.md`, which it seals as `journeys.md` in its run (the run id in its header) and copies out with `runfiles.py publish` — the confirmed personas and clustered journeys, with the `discover:journeys` contract (and the confirmed `personas` contract under its `personas` key) in
 a fenced JSON block at the end. Its confirmation gate confirms personas together with the journeys. That file is the handoff to `test-api-workflows:arazzo`, which is
 why the arazzo skill can skip discovery entirely.
 
@@ -255,10 +255,10 @@ published, so the checked-out tree is never touched, and no flag names another f
 
 | Skill | Value produced | Outputs | Consumes |
 |---|---|---|---|
-| `integration-test-plan` | A prioritized integration-test scenario plan, with a chosen boundary, a gap map, and recorded doc/code conflicts | `scenario` contract (always saved as `scenarios.json` in the run directory), printed plan, `docs/journeys.md` (confirmed personas and clustered journeys) | orchestrates the five project skills (`stack`, `docs`, `topology`, `personas`, `journeys`) and the three below; optionally hands its run to `report:project` at the end |
-| `conventions` | How tests are written and run here — frameworks, runner commands, unit/integration separation, house style | `conventions` contract | `stack`; `docs` optional |
-| `critique` | Which existing tests mislead — over-mocking, implementation-detail assertions, non-determinism; keep/repair/replace/delete per test | `critique` contract | `stack`; `docs` optional |
-| `state` | How test state can be established and torn down — writable stores, factories, seeds, test-only endpoints | `state` contract | `stack`; `docs` optional |
+| `integration-test-plan` | A prioritized integration-test scenario plan, with a chosen boundary, a gap map, and recorded doc/code conflicts | `scenario` contract (always drafted and sealed as `scenarios.json` in the run), printed plan, `journeys.md` sealed in the run and published to `docs/journeys.md` (confirmed personas and clustered journeys) | orchestrates the five project skills (`stack`, `docs`, `topology`, `personas`, `journeys`) and the three below; optionally hands its run to `report:project` at the end |
+| `conventions` | How tests are written and run here — frameworks, runner commands, unit/integration separation, house style | `conventions` contract as the run file `conventions.json` | `stack`; `docs` optional |
+| `critique` | Which existing tests mislead — over-mocking, implementation-detail assertions, non-determinism; keep/repair/replace/delete per test | `critique` contract as the run file `critique.json` | `stack`; `docs` optional |
+| `state` | How test state can be established and torn down — writable stores, factories, seeds, test-only endpoints | `state` contract as the run file `state.json` | `stack`; `docs` optional |
 | `chaos-plan` | A chaos test plan with one scenario per dependency and failure mode, ordered by the journeys that reach each dependency, and an embedded run protocol; it executes nothing | `chaos-plan` contract and `chaos-plan.html`, written to `.local/chaos/` in the project root as `chaos-plan.<run_id>.json` and `.html`; `check` and `scripts/chaos_report.py` need only the plan, by target and run id (default the newest) | `resilience` and `synthesis` contracts, `exposure` optional, all sealed in its run; an environment profile named from `.local/chaos/profiles/`; optionally hands its run to `report:project` at the end |
 
 ### test-api-workflows

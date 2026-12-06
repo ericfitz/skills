@@ -19,7 +19,7 @@ Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/critique.example.j
 
 Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
 and `scan_root` it prints; otherwise run `runfiles.py open [path] --skill test-integration:critique` and use
-the same. `<run_dir>` below is that `directory`; read the target at `scan_root`.
+the same. Read the target at `scan_root`.
 
 ## Input
 
@@ -41,8 +41,11 @@ reports the disagreement rather than resolving it silently.
 
 ## Output location
 
-Save the contract as `<run_dir>/critique.json` and reply with the run id, the path and the
-summary. Never write into the target repo. A second run replaces the file.
+Claim the draft with `runfiles.py draft [path] --run <run_id> critique.json`, which prints its path, and write
+the contract there with `run_id` set to the run's id. Then seal it with `runfiles.py seal [path] --run
+<run_id> critique.json`, which prints the sealed path. Reply with the run id, the sealed path and the
+summary, not the JSON. Never write into the target repo. A run holds one `critique.json`; a second run needs a
+new run.
 
 ## Procedure
 

@@ -17,7 +17,9 @@ PROFILE_SKILLS = [REPO / "discover" / "skills" / name / "SKILL.md" for name in P
 class TestCrossPluginCoupling(unittest.TestCase):
     def test_design_saves_the_scenario_set_with_conflicts_and_gaps(self):
         flat = " ".join(PLAN.read_text(encoding="utf-8").split())
-        self.assertIn("`<run_dir>/scenarios.json`", flat)
+        self.assertIn("`runfiles.py draft [path] --run <run_id> scenarios.json`", flat)
+        self.assertIn("`runfiles.py seal [path] --run <run_id> scenarios.json`", flat)
+        self.assertNotIn("<run_dir>", flat)
         self.assertIn("`coverage_gaps[]`", flat)
         self.assertIn('`contract_version` `"1.1.0"`', flat)
 
@@ -110,20 +112,55 @@ class TestCrossPluginCoupling(unittest.TestCase):
         intro = " ".join(intro.split())
         for name in ("conventions", "critique", "state"):
             with self.subTest(phase=6, name=name):
-                self.assertIn(f"`<run_dir>/{name}.json`", intro)
+                self.assertIn(f"`{name}.json`", intro)
+                self.assertNotIn(f"`<run_dir>/{name}.json`", intro)
+        self.assertIn("`runfiles.py path [path] --run <run_id> conventions.json` prints, and likewise", intro)
         # topology.json is a run file: its path comes from the resolver, never composed
         self.assertIn("`runfiles.py path [path] --run <run_id> topology.json`", intro)
         self.assertNotIn("`<run_dir>/topology.json`", intro)
         self.assertIn("with the file tools", intro)
 
-    def test_itest_discovery_skills_save_to_the_run(self):
+    def test_each_contract_skill_drafts_and_seals(self):
         for name in ("conventions", "critique", "state"):
             with self.subTest(skill=name):
                 path = REPO / "test-integration" / "skills" / name / "SKILL.md"
                 text = " ".join(path.read_text(encoding="utf-8").split())
-                self.assertIn(f"Save the contract as `<run_dir>/{name}.json`", text)
+                self.assertIn(f"`runfiles.py draft [path] --run <run_id> {name}.json`", text)
+                self.assertIn(f"`runfiles.py seal [path] --run <run_id> {name}.json`", text)
+                self.assertIn("`run_id` set to the run's id", text)
                 self.assertIn("Never write into the target repo", text)
+                self.assertNotIn("<run_dir>", text)
                 self.assertLess(text.index("## Output location"), text.index("## Procedure"))
+        plan = " ".join(PLAN.read_text(encoding="utf-8").split())
+        for key in ("scenarios.json", "journeys.md"):
+            with self.subTest(skill="integration-test-plan", key=key):
+                self.assertIn(f"`runfiles.py draft [path] --run <run_id> {key}`", plan)
+                self.assertIn(f"`runfiles.py seal [path] --run <run_id> {key}`", plan)
+
+    def test_the_plan_publishes_journeys_through_the_resolver(self):
+        text = " ".join(PLAN.read_text(encoding="utf-8").split())
+        phase5 = text[text.index("## Phase 5") : text.index("## Phase 6")]
+        self.assertIn("`runfiles.py publish [path] --run <run_id> journeys.md`", phase5)
+        self.assertLess(phase5.index("`runfiles.py seal [path] --run <run_id> journeys.md`"), phase5.index("publish"))
+        self.assertNotIn("write it to `docs/journeys.md`", text)
+        self.assertNotIn("write the document to `docs/journeys.md`", text)
+        self.assertIn("`Run <run_id>`", phase5)
+
+    def test_absent_file_clauses_name_keys(self):
+        text = " ".join(PLAN.read_text(encoding="utf-8").split())
+        phase3 = text[text.index("## Phase 3") : text.index("## Phase 4")]
+        phase6 = text[text.index("## Phase 6") : text.index("1. **Boundary selection.**")]
+        report = text[text.index("9. **Run report.**") :]
+        for where, clause in (("phase 5", phase3), ("phase 6", phase6)):
+            with self.subTest(where=where):
+                self.assertIn("is absent, name the missing", clause)
+                self.assertIn("re-run", clause)
+        self.assertIn("`personas.json` or `journeys.json` is absent", phase3)
+        self.assertIn("If one of the four is absent", phase6)
+        for key in ("topology.json", "conventions.json", "critique.json", "state.json"):
+            self.assertIn(f"`{key}`", phase6 + " " + phase3)
+        self.assertIn("If `stack.json`, `docs.json` or `topology.json` is absent", report)
+        self.assertIn("re-run its phase (Phase 1, 2 or 3)", report)
 
     def test_critique_emits_an_empty_assessed_list_as_output_location_says(self):
         raw = (REPO / "test-integration" / "skills" / "critique" / "SKILL.md").read_text(encoding="utf-8")

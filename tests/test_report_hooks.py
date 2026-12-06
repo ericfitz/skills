@@ -40,9 +40,10 @@ def test_hook_is_optional_and_by_name(name):
 
 def test_itest_hands_its_scenarios_with_its_own_schema():
     step = section(HOOKS["integration-test-plan"], "9. **Run report.**", "## Rules")
-    assert "`<run_dir>/scenarios.json`" in step
+    assert "`<run_dir>/scenarios.json`" not in step
+    assert "`runfiles.py path [path] --run <run_id> scenarios.json`" in " ".join(step.split())
     assert "scenario.schema.json" in step
-    assert "docs/journeys.md" in step
+    assert "`journeys.md`" in step and "docs/journeys.md" not in step
     for name in ("stack", "topology", "docs"):  # run files: the path comes from the resolver, never composed
         assert f"`runfiles.py path [path] --run <run_id> {name}.json`" in " ".join(step.split()), name
     for name in ("stack", "topology", "docs", "personas", "journeys"):

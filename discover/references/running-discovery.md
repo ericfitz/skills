@@ -71,9 +71,9 @@ everyone else), `journeys.json` (saved by `discover:journeys`), the files
 `graphify-out/`, `exposure.review.json`, `exposure.html`, `synthesis.exposure.json`; `exposure.py`
 and `exposure_report.py` take only `--run` and read and write all of them through the run),
 `dependencies.md` (sealed by `dependency-report`, which publishes it to `docs/dependencies.md` unless the run is a `--ref` run), `resilience.html`
-(`discover:resilience`, always in the run, never in the target) and, when
-`test-integration:chaos-plan` uses the run dir as its work dir, `chaos-plan.json`,
-`chaos-plan.html` and `profile.json`.
+(`discover:resilience`, always in the run, never in the target) and `profile.json`
+(`test-integration:chaos-plan`). The chaos plan itself, `chaos-plan.<run_id>.json` and its `.html`, lives in
+the project's `.local/chaos/`, not in the run dir.
 
 ## Filtering findings by path class
 

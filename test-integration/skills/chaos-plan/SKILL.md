@@ -95,7 +95,8 @@ and hyphens, never a path.
    `.local/chaos/chaos-plan.<run_id>.json` in the project root. It prints one JSON summary line (`plan`,
    `scenarios`, `by_status`, `journey_ordering`, `skipped_proposed`, `unresolved_targets`, `no_injection_method`). An
    existing plan of this run is refused (exit 2, naming `--force`): confirm with the user that it may be replaced,
-   because it can hold results an agent filled in, then add `--force`. When `.local/` is not ignored by git, the
+   because it can hold results an agent filled in, then add `--force` and drop `--profile` (the run
+   holds `profile.json` by then). When `.local/` is not ignored by git, the
    generator says so on stderr and changes nothing; pass that on to the user.
 
 6. **Proposed modes.** Show the summary's `skipped_proposed` to the user. Only for mode names the user
@@ -112,7 +113,7 @@ and hyphens, never a path.
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py check [path] --run <run_id>
 
    It must exit 0. The generator already ran these checks. Never edit the plan by hand to make it pass:
-   fix the inputs and re-run step 5 with `--force`.
+   fix the inputs and re-run step 5 with `--force` and without `--profile`.
 
 8. **Report.** Run (add `--force` after a re-run, or to refresh the report after results were filled in):
 

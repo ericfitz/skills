@@ -962,6 +962,10 @@ def project_latest(target: Path, key: str) -> str:
     return max(ids)
 
 
+def _refuse_constant(name: str) -> None:
+    raise ValueError(f"{name} is not a JSON number")
+
+
 def read_project_json(target: Path, key: str, run: str) -> dict:
     """A project-data JSON file by run id (or ``latest``); its name and its content must name the same run."""
     row = _project_row(key)[0]
@@ -972,13 +976,16 @@ def read_project_json(target: Path, key: str, run: str) -> dict:
     run_id = project_latest(target, key) if run == "latest" else _check_run_id(run)
     path = project_path(target, key, run_id)
     try:
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode):  # a FIFO or device would block the read; a symlink is not ours
+            raise RunFilesError(f"{path} is not a regular file; remove it or name another run id")
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         raise RunFilesError(f"{path.name} does not exist in {path.parent}; name another run id") from None
     except (OSError, UnicodeDecodeError) as exc:
         raise RunFilesError(f"{path} is unreadable ({exc})") from exc
     try:
-        document = json.loads(text)
+        document = json.loads(text, parse_constant=_refuse_constant)
     except (ValueError, RecursionError) as exc:
         raise RunFilesError(f"{path} is not valid JSON ({type(exc).__name__}: {str(exc)[:80]})") from exc
     found = document.get("run_id") if isinstance(document, dict) else None

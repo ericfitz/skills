@@ -41,7 +41,7 @@ documentation phase's batch readers and the Phase 3 subagents cannot ask anythin
 Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
 and `scan_root` it prints; otherwise run
 `runfiles.py open [path] --skill test-integration:integration-test-plan` and use the same.
-`<run_dir>` below is that `directory`, outside the repository. The run is the run of this
+The run's files live outside the repository. The run is the run of this
 phase and of every discovery phase below.
 
 Invoke `discover:stack` for the target path, and ask it for its schema path. Hand it
@@ -155,12 +155,18 @@ user before writing:
   `status: "kept"`.
 
 **Persist the confirmed journeys and personas.** Once the user has confirmed the set,
-write it to `docs/journeys.md` in the target repo, from the main conversation (not a
-subagent). If the file already exists, summarize what would change and ask before
-overwriting; an older file is upgraded by that overwrite, never edited in place. The doc
-contains:
+write the document from the main conversation (not a subagent). Claim the draft with
+`runfiles.py draft [path] --run <run_id> journeys.md`, which prints its path, and write
+the document there. Seal it with
+`runfiles.py seal [path] --run <run_id> journeys.md`, then publish it with
+`runfiles.py publish [path] --run <run_id> journeys.md`, which copies it to
+`docs/journeys.md` in the target repo. When `docs/journeys.md` already exists and the new
+document differs from it by more than the run id, summarize what would change and ask
+before publishing; publishing replaces the file (an older file is upgraded by that
+overwrite, never edited in place), and leaves it alone when only the run id differs. The
+document contains:
 
-- a generation header: date, repo, and the commit sha discovery ran against;
+- a generation header: date, repo, the commit sha discovery ran against, and `Run <run_id>`;
 - a "Personas" section: one entry per confirmed persona with its kind, description and
   use cases — personas added at the gate without code evidence are marked
   "(user-supplied)";
@@ -183,11 +189,12 @@ discovery.
 ## Phase 6 — Synthesis
 
 Before step 1, read `topology.json` (the path `runfiles.py path [path] --run <run_id>
-topology.json` prints), `<run_dir>/conventions.json`, `<run_dir>/critique.json` and
-`<run_dir>/state.json` with the file tools, in the main session. If one of the four is
-absent, name the missing file and re-run that Phase 3 discovery, with `--run <run_id>`,
-before going on: never rebuild a contract from a subagent's summary, and never start step
-1 without all four. `standup_notes` is in the topology contract, `integration_separation`
+topology.json` prints), `conventions.json`, `critique.json` and `state.json` (the paths
+`runfiles.py path [path] --run <run_id> conventions.json` prints, and likewise for the
+other two) with the file tools, in the main session. If one of the four is absent, name
+the missing file and re-run that Phase 3 discovery, with `--run <run_id>`, before going
+on: never rebuild a contract from a subagent's summary, and never start step 1 without
+all four. `standup_notes` is in the topology contract, `integration_separation`
 in the conventions contract, the state affordances in the state contract, and the verdicts
 the gap map uses in the critique contract.
 
@@ -248,7 +255,10 @@ Work through these nine steps in order, presenting each and checking before movi
    worth. Only conflicts touching a scenario go here; this is not a documentation audit.
 7. **Emission.** Produce the scenario set conforming to the handoff contract. The set
    carries `contract_version` `"1.1.0"`, `doc_code_conflicts[]` and `coverage_gaps[]`,
-   and is always saved as `<run_dir>/scenarios.json` before the plan is printed. Print
+   and is always saved before the plan is printed: claim the draft with
+   `runfiles.py draft [path] --run <run_id> scenarios.json`, write the set there with
+   `run_id` set to the run's id, and seal it with
+   `runfiles.py seal [path] --run <run_id> scenarios.json`. Print
    the whole plan as one markdown document, then ask whether to save it and where; that
    question covers only the markdown plan.
 8. **Conflict disposition.** If `doc_code_conflicts[]` is non-empty, offer — never
@@ -270,9 +280,11 @@ Work through these nine steps in order, presenting each and checking before movi
    `runfiles.py path [path] --run <run_id> docs.json` prints, and likewise for the other
    two), each with the schema path its discover skill reported in Phases 1 to 3 (a
    file whose schema path was not reported is handed without one);
-   `<run_dir>/scenarios.json` with
+   `scenarios.json` (the path `runfiles.py path [path] --run <run_id> scenarios.json`
+   prints) with
    `${CLAUDE_PLUGIN_ROOT}/references/contracts/scenario.schema.json`; and the target
-   repository's `docs/journeys.md` with the journeys schema path when held. If `stack.json`,
+   run's sealed `journeys.md` (its path from `runfiles.py path [path] --run <run_id>
+   journeys.md`) with the journeys schema path when Phase 5 sealed one. If `stack.json`,
    `docs.json` or `topology.json` is absent, name the missing file and re-run its phase
    (Phase 1, 2 or 3), with `--run <run_id>`, before invoking the report: never rebuild a
    contract from a summary. Report the saved report path. When `report:project` is not an

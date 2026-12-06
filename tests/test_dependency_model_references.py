@@ -254,8 +254,8 @@ class TestRunningDiscovery(unittest.TestCase):
             "`exposure.review.json`",
             "`exposure.html`",
             "`resilience.html`",
-            "`chaos-plan.json`",
-            "`chaos-plan.html`",
+            "`profile.json`",
+            "lives in the project's `.local/chaos/`, not in the run dir",
             "`journeys.json` (saved by `discover:journeys`)",
         ):
             with self.subTest(needle=needle):

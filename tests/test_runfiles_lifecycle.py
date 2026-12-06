@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -763,3 +764,36 @@ def test_a_document_too_deep_to_serialize_is_a_resolver_error(repo):
         current = current["a"]
     with pytest.raises(runfiles.RunFilesError, match="cannot be written"):
         runfiles.write_json(run, "stack.json", nested)
+
+
+@pytest.mark.parametrize("kind", ["fifo", "directory"])
+def test_read_project_json_refuses_a_non_regular_file_without_blocking(repo, kind):
+    named = "20261206T141503Z-3fa9c1"
+    path = runfiles.project_path(repo, "chaos-plan.json", named)
+    path.parent.mkdir(parents=True)
+    if kind == "fifo":
+        os.mkfifo(path)
+    else:
+        path.mkdir()
+
+    def _timeout(*_):
+        raise TimeoutError("read blocked on a non-regular file")
+
+    previous = signal.signal(signal.SIGALRM, _timeout)
+    signal.alarm(5)  # a read that blocks on the FIFO fails the test instead of hanging the suite
+    try:
+        with pytest.raises(runfiles.RunFilesError, match="not a regular file"):
+            runfiles.read_project_json(repo, "chaos-plan.json", named)
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_read_project_json_rejects_non_finite_numbers(repo, constant):
+    named = "20261206T141503Z-3fa9c1"
+    path = runfiles.project_path(repo, "chaos-plan.json", named)
+    path.parent.mkdir(parents=True)
+    path.write_text(f'{{"run_id": "{named}", "x": {constant}}}', encoding="utf-8")
+    with pytest.raises(runfiles.RunFilesError, match="not valid JSON"):
+        runfiles.read_project_json(repo, "chaos-plan.json", named)
