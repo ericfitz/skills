@@ -464,6 +464,9 @@ def cmd_classify(args: argparse.Namespace) -> None:
     if args.draft and not args.dry_run:
         print("--draft needs --dry-run (a draft rule is only ever previewed, never written).", file=sys.stderr)
         sys.exit(2)
+    if args.draft and sys.stdin.isatty():
+        print("--draft reads the rules from standard input; pipe the draft rules in (a YAML list).", file=sys.stderr)
+        sys.exit(2)
     config = load()
     _run_id, db_path = results.resolve(config.repo_root, args.run)
     # --draft reads one or more draft rules (a YAML list) from standard input and classifies against the
@@ -474,7 +477,7 @@ def cmd_classify(args: argparse.Namespace) -> None:
     result = classify_db(db_path, rules, allow_5xx=config.allow_suppressing_5xx, dry_run=args.dry_run)
 
     if args.dry_run:
-        print(f"(dry run: {db_path} was opened read-only; nothing was written)\n")
+        print(f"(dry run: {db_path} was opened read-only; the database was not modified)\n")
 
     print(f"flagged: {result.flagged} / {result.total}")
 

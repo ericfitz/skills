@@ -17,7 +17,9 @@ from runfiles_structure import (
     ARGUMENTS,
     CLASSES,
     CODE,
+    CONVERTED,
     LANDING_1,
+    LANDING_2,
     PLUGINS,
     PROSE,
     ROOT,
@@ -36,7 +38,8 @@ from runfiles_structure import (
 def test_the_plugin_list_comes_from_the_marketplace():
     assert len(PLUGINS) == 11
     assert all((ROOT / name).is_dir() for name in PLUGINS)
-    assert set(LANDING_1) <= set(PLUGINS)
+    assert set(CONVERTED) <= set(PLUGINS)
+    assert set(LANDING_2) == {"test-api-fuzzing"}
 
 
 def test_every_argument_is_classified():
@@ -145,23 +148,23 @@ def test_the_file_scan_sees_untracked_files_and_survives_a_plain_rm(tmp_path):
     assert _tracked("*.py", root=tmp_path) == ["fresh.py", "kept.py"]
 
 
-LATER_PLUGINS = ("test-api-fuzzing", "localization", "environment", "dependencies", "issues", "session")
+LATER_PLUGINS = ("localization", "environment", "dependencies", "issues", "session")
 
 
 def _plugin_of(path: str) -> str:
     return path.split("/", 1)[0]
 
 
-def test_landing_1_plugins_hold_no_pending_entry():
+def test_converted_plugins_hold_no_pending_entry():
     pending = [
         (path, name)
         for path, rows in ARGUMENTS.items()
         for name, cls in rows
-        if cls in ("generated", "target-cwd") and _plugin_of(path) in LANDING_1
+        if cls in ("generated", "target-cwd") and _plugin_of(path) in CONVERTED
     ]
-    assert not pending, f"landing 1 plugins still pass a generated file or read the cwd: {pending}"
+    assert not pending, f"converted plugins still pass a generated file or read the cwd: {pending}"
     for table in (CODE, PROSE):
-        assert not [p for p in table if _plugin_of(p) in LANDING_1], table
+        assert not [p for p in table if _plugin_of(p) in CONVERTED], table
     remaining = {_plugin_of(p) for p in CODE} | {_plugin_of(p) for p in PROSE}
     remaining |= {
         _plugin_of(p) for p, rows in ARGUMENTS.items() if any(c in ("generated", "target-cwd") for _, c in rows)
@@ -169,10 +172,10 @@ def test_landing_1_plugins_hold_no_pending_entry():
     assert remaining <= set(LATER_PLUGINS), remaining
 
 
-def test_no_landing_1_script_imports_tempfile_or_reads_the_cwd():
+def test_no_converted_script_imports_tempfile_or_reads_the_cwd():
     offenders = []
     for path in plugin_scripts():
-        if _plugin_of(path) not in LANDING_1 or not path.endswith(".py") or Path(path).name == "runfiles.py":
+        if _plugin_of(path) not in CONVERTED or not path.endswith(".py") or Path(path).name == "runfiles.py":
             continue
         for node in ast.walk(ast.parse((ROOT / path).read_text(encoding="utf-8"), filename=path)):
             if isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names):
@@ -204,4 +207,28 @@ def test_no_old_name_is_left_in_prose():
             before = text[max(0, hit.start() - 120) : hit.start()]
             if "runfiles.py" not in before and "sealed in the run" not in before:  # the key form only
                 problems.append(f"{path}: depscan.json without a run-id form")
+    assert not problems, problems
+
+
+def test_no_old_name_is_left_in_fuzzing_prose():
+    files = [p for p in skill_files() if _plugin_of(p) in LANDING_2]
+    files.append("test-api-fuzzing/agents/cats-run.md")
+    assert len(files) == 7
+    banned = (
+        "--db",
+        "--results-dir",
+        "results_dir",
+        "test/results/cats",
+        "--report",
+        "report-<run_id>",
+        "cats-results-<run_id>",
+        "scratch file",
+        "scratch rules",
+        "throwaway copy",
+        "temporary file",
+    )
+    problems = []
+    for path in files:
+        text = " ".join((ROOT / path).read_text(encoding="utf-8").split())
+        problems += [f"{path}: {token}" for token in banned if token in text]
     assert not problems, problems

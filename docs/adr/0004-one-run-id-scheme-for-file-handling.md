@@ -117,3 +117,26 @@ files under the boundary (`cats_tool.py init --spec --rules`, the localization s
 - Run directories live in the system temp dir: a reboot, or a later session with a different `TMPDIR`, makes earlier
   runs unreachable, and the skill starts a new run. Chaos plans, fuzzing results and published documents are not
   affected.
+
+## Landing 2 addendum (2026-12-06)
+
+Calls made by the planning agent under the no-questions rule; not yet confirmed by Eric
+
+1. The flag is `--run <id>|latest` on every reader, not `--db`.
+2. Two table rows are added: `cats-report.html` (the rendering `report` writes) and `cats-report.raw` (the raw CATS
+   report directory).
+3. The raw CATS report stays in `.local/cats/results/`, tied to its database through `keep_runs`, not in run scratch.
+4. `parse --run <id>` is a new run with a new id and database; it never writes into the source run.
+5. `classify --dry-run` opens the database read-only instead of copying it into the temp dir.
+6. `classify --rules <file>` is replaced by `classify --dry-run --draft`, which reads draft rules from standard input.
+7. The config is found by the resolver's rule (the git top level, else the main checkout's `.local/`), not by walking
+   up from the cwd.
+8. A leftover `results_dir` is rejected with the one-time move command; nothing is moved for the user.
+9. Legacy databases (`cats-results-<timestamp>.db`) stay usable: `--run`, `latest.db`, `report` and pruning.
+10. A database's completion marker stays `run_meta.finished_at` plus `latest.db`.
+11. A database's `run_meta.run_id` must equal the id in its file name.
+12. `init` no longer offers to edit `.gitignore`; `init` and `run` print a note when the results directory is not
+    ignored.
+
+Flags that left this plugin beyond the list under "Removed": `--db` became `--run <id>|latest`; `parse --report`
+became `parse --run <id>`; `classify --rules` became `--draft` on standard input.

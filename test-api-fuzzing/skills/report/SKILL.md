@@ -268,7 +268,7 @@ uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py report [--run <id>|latest] [--
 
 `--run latest` is the default — it can be omitted. The report is written
 beside its database as `.local/cats/results/cats-report.<run_id>.html`
-(`report-<run_id>.html` for a run from before this change), replacing an
+(`report-<id>.html` for a run from before this change), replacing an
 earlier one of the same run, and its path is printed. `--open` opens it in the
 default browser afterward. The report is a single self-contained HTML file
 (inline CSS, no external requests): run provenance, result mix, false

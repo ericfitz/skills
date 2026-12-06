@@ -275,10 +275,10 @@ published, so the checked-out tree is never touched, and no flag names another f
 | Skill | Value produced | Outputs | Consumes |
 |---|---|---|---|
 | `init` | Per-repo fuzzing setup, validated by a doctor check | `.local/cats/config.yaml`, committed false-positive rules file | — |
-| `run` | An executed fuzzing campaign, parsed and classified | run database, `latest.db` symlink | config, false-positive rules |
-| `report` | Answers from the results database; also *is* the schema reference | queries and rendered reports | `latest.db` |
+| `run` | An executed fuzzing campaign, parsed and classified | run database `.local/cats/results/cats-results.<run_id>.db`, the `latest.db` pointer to the last complete run | config, false-positive rules |
+| `report` | Answers from the results database; also *is* the schema reference | queries and `cats-report.<run_id>.html` beside the database, found by run id | `latest.db` or a run id |
 | `analyze` | Triage of true positives into real bug / spec gap / false-positive candidate, evidence-backed | remediation plan | `latest.db` |
-| `fp` | Declarative false-positive rules, added only after a mandatory dry run | committed rules file | `latest.db` for the dry run |
+| `fp` | Declarative false-positive rules, added only after a mandatory dry run | committed rules file (a draft rule is read from standard input, so no scratch file) | `latest.db` or a run id for the dry run |
 | `api-fuzz` | Shortcut: a whole fuzzing pass, running `init` when `.local/cats/config.yaml` is missing, then `run`, `report` and `analyze` (user-invoked only) | run database, reports, remediation plan | — (runs the skills it chains) |
 
 ### report
@@ -326,8 +326,10 @@ One resolver, `scripts/runfiles.py` (standard library only), decides where every
 | Home | Where | Lifetime |
 |---|---|---|
 | `run` | `<tempfile.gettempdir()>/estack-<uid>/runs/<run_id>/` | Retention: the five newest runs per target, nothing changed within 24 hours is deleted; a run directory without a parseable manifest is pruned too (a parseable manifest of another layout never is) |
-| `project:<area>` | `<project>/.local/<area>/` (the git top level; in a linked worktree, the main checkout's `.local/` when the worktree has none) | Never pruned |
+| `project:<area>` | `<project>/.local/<area>/` (the git top level; in a linked worktree, the main checkout's `.local/` when the worktree has none) | The resolver never prunes it; fuzzing results keep `keep_runs` databases, pruned by `test-api-fuzzing:run` and `prune`, not by the resolver |
 | `published:<path>` | A fixed path in the target, such as `docs/journeys.md`, copied from a sealed run file by `publish` | Owned by the project |
+
+`test-api-fuzzing:run` and `parse` open a run only for its id and scratch; the database, the raw report and the HTML report are project files under `.local/cats/results/`, and `latest` there means `latest.db`, the pointer to the last complete, valid run, not the resolver's newest id.
 
 **Root layout.** `estack-<uid>/` and `runs/` are mode 0700 and refused when a symlink or reachable by others. `snapshots/<commit>/` is where the checkout of a run opened with `--ref` lives (the resolver names the path; `depscan.py --run` extracts it once per commit into a staging directory and renames it into place, so two runs of one commit share one read-only tree, the unsafe links it left out are recorded in its `.git/refused.json`, which no scan walks, and a lost race uses the winner's tree); it is deleted when no remaining run's manifest names the commit and nothing in it changed within 24 hours. A run directory holds:
 

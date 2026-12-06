@@ -21,6 +21,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 LANDING_1 = ("discover", "test-integration", "report", "test-api-workflows")
+LANDING_2 = ("test-api-fuzzing",)
+CONVERTED = LANDING_1 + LANDING_2
 
 CLASSES = ("value", "run", "target", "project-file", "generated", "target-cwd")
 

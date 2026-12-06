@@ -139,7 +139,8 @@ This changes how you use them:
 - **api-fuzz** — Shortcut: `/api-fuzz` (Claude Code, when no other command has that name) or `/test-api-fuzzing:api-fuzz`; Codex: namespaced form only. Runs `init` when `.local/cats/config.yaml` is missing, then `run`, `report` and `analyze`.
 - **fp** — Add, review, and reclassify declarative false-positive rules (a committed YAML file).
 
-Portable across repos: setup is gitignored and repo-local; false-positive
+Results live in `.local/cats/results/` and are found by run id
+(`--run <id>|latest`), never by path. Portable across repos: setup is gitignored and repo-local; false-positive
 rules are committed.
 
 ### discover — project and dependency discovery

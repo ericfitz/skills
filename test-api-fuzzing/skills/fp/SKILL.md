@@ -79,11 +79,13 @@ it can never match; use `{path: {in: [a, b]}}`.
 
 `classify --dry-run --draft` classifies a run's database against the
 configured rules plus draft rules read from standard input, for that
-invocation only: `--dry-run` opens the database read-only and writes nothing,
-and the committed rules file is only read. That's what makes it possible to
-fully validate a draft rule with **zero writes** until it has actually passed:
-no revert-on-failure branch to get wrong, because nothing was ever written to
-revert. `--draft` without `--dry-run` is refused.
+invocation only: `--dry-run` opens the database read-only and does not
+modify it (SQLite may leave empty `-wal`/`-shm` sidecars beside a WAL
+database), and the committed rules file is only read. That's what makes it
+possible to fully validate a draft rule without changing the database or the
+rules file until it has actually passed: no revert-on-failure branch to get
+wrong, because nothing was changed that would need reverting. `--draft` without
+`--dry-run` is refused.
 
 1. **Draft the rule.** Write the YAML block above, with a real `why`.
 

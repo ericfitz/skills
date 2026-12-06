@@ -236,7 +236,7 @@ class TestClassifyDryRun(unittest.TestCase):
         code, out, err = self._call(config, ["classify", "--run", self.ID, "--dry-run"])
         self.assertEqual(code, 0, err)
         self.assertIn("flagged: 1 / 1", out)
-        self.assertIn(f"(dry run: {db} was opened read-only; nothing was written)", out)
+        self.assertIn(f"(dry run: {db} was opened read-only; the database was not modified)", out)
         self.assertEqual(db.read_bytes(), before)
         self.assertEqual(self._snapshot(config), entries)
 
@@ -287,6 +287,28 @@ class TestClassifyDryRun(unittest.TestCase):
         code, _out, err = self._call(config, ["classify", "--draft"], "- id: X\n")
         self.assertEqual(code, 2)
         self.assertIn("--draft needs --dry-run", err)
+
+    def test_draft_refuses_a_terminal_stdin(self):
+        config = make_config(self)
+        make_db(self, config)
+
+        class Tty(io.StringIO):
+            def isatty(self):
+                return True
+
+        argv = ["cats_tool.py", "classify", "--run", self.ID, "--dry-run", "--draft"]
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(CT, "load", return_value=config),
+            mock.patch.object(sys, "stdin", Tty("")),
+            mock.patch.object(sys, "argv", argv),
+            redirect_stdout(out),
+            redirect_stderr(err),
+            self.assertRaises(SystemExit) as ctx,
+        ):
+            CT.main()
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("pipe the draft rules", err.getvalue())
 
     def test_a_bad_draft_names_stdin(self):
         config = make_config(self)
