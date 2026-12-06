@@ -43,7 +43,7 @@ uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py parse --run <run_id>
 
 `--run` is the id of the run whose raw report to read (`latest` is not
 accepted: it names a database, not a raw report). The parse is a **new run**:
-it reads `cats-report.<run_id>.raw/` (or `report-<run_id>/` for a run from
+it reads `cats-report.<run_id>.raw/` (or `report-<YYYYMMDDTHHMMSSZ>/` for a run from
 before this change) and writes a fresh `cats-results.<new_run_id>.db`,
 leaving the source report untouched. It prints `run_id:`, `db:`,
 `parsed from:` and the three counts.

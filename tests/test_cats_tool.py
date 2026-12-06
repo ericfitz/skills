@@ -734,11 +734,13 @@ class TestCmdParse(unittest.TestCase):
                 self._raw(config, f"cats-report.{self.SOURCE}.raw")
                 results_before = sorted(p.name for p in config.results_dir.iterdir())
                 temp_before = sorted(p.name for p in Path(tempfile.gettempdir()).iterdir())
+                self.assertEqual(list(Path(tempfile.gettempdir()).glob("estack-*/runs/*")), [])
                 code, _out, err = self._parse(config, value)
                 self.assertEqual(code, 2)
                 self.assertTrue(err.strip())
                 self.assertEqual(sorted(p.name for p in config.results_dir.iterdir()), results_before)
                 self.assertEqual(sorted(p.name for p in Path(tempfile.gettempdir()).iterdir()), temp_before)
+                self.assertEqual(list(Path(tempfile.gettempdir()).glob("estack-*/runs/*")), [])
 
     def test_parse_names_a_missing_raw_report(self):
         config = make_config(self)

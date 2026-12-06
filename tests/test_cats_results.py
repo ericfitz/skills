@@ -40,6 +40,9 @@ def test_run_value_is_validated_before_any_path_is_built(value, monkeypatch):
     monkeypatch.setattr(runfiles, "project_path", fail)
     with pytest.raises(results.ResultsError):
         results.check_run_arg(value)
+    for build in (results.db_path, results.raw_dir):
+        with pytest.raises(results.ResultsError):
+            build(Path("repo"), value)
 
 
 def test_paths_in_both_forms(root):

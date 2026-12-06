@@ -317,7 +317,9 @@ def write_headers_file(directory: Path, header: str, value: str, extra: dict[str
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         try:
-            os.write(fd, data)
+            view = memoryview(data)
+            while view:  # os.write may write less than asked
+                view = view[os.write(fd, view) :]
         finally:
             os.close(fd)
     except BaseException:
@@ -715,6 +717,8 @@ def execute(
     """
     started_at = datetime.now(UTC)
     preflight(config, allow_port_forward=allow_port_forward or config.allow_port_forward)
+    # An unknown identity is refused before a run is opened or a directory created.
+    identity = config.identity(identity_name)
 
     # The resolver's run gives the id that names every file of this campaign; opened only after preflight, so a
     # campaign that cannot start leaves no run behind.
@@ -726,7 +730,6 @@ def execute(
     report_dir = runfiles.sealed_path(run, results.RAW_KEY)
     config.results_dir.mkdir(parents=True, exist_ok=True)
 
-    identity = config.identity(identity_name)
     hook_env = _hook_env(config, report_dir=report_dir, run_id=run_id, identity=identity)
 
     # pre_run before seed, not after (#595). pre_run is where a repo resets

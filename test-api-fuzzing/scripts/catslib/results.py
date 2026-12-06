@@ -20,8 +20,9 @@ RAW_KEY = "cats-report.raw"  # a directory
 REPORT_KEY = "cats-report.html"
 LATEST = "latest.db"
 
-_LEGACY_ID = re.compile(r"\d{8}T\d{6}Z", re.ASCII)
-_LEGACY_DB = re.compile(r"cats-results-(\d{8}T\d{6}Z)\.db", re.ASCII)
+_LEGACY_PATTERN = r"\d{8}T\d{6}Z"
+_LEGACY_ID = re.compile(_LEGACY_PATTERN, re.ASCII)
+_LEGACY_DB = re.compile(rf"cats-results-({_LEGACY_PATTERN})\.db", re.ASCII)
 
 
 class ResultsError(Exception):

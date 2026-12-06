@@ -213,6 +213,17 @@ class TestMixedForms(unittest.TestCase):
         self.assertTrue((self.root / "cats-report.20990101T000000Z-ffffff.raw").is_dir())
         self.assertTrue((self.root / f"cats-report.{old}.raw.keep").is_dir())
 
+    def test_a_legacy_and_a_new_id_in_the_same_second_prune_the_legacy_one_first(self):
+        legacy = "20261101T000000Z"
+        new = "20261101T000000Z-aaaaaa"
+        _mk_db(self.root, legacy)
+        self._new_db(new)
+
+        deleted = run.prune_run_dbs(self.root, keep=1)
+
+        self.assertEqual([p.name for p in deleted], [f"cats-results-{legacy}.db"])
+        self.assertTrue((self.root / f"cats-results.{new}.db").exists())
+
     def test_latest_target_is_protected_in_either_form(self):
         for target in (f"cats-results-{self.LEGACY_IDS[0]}.db", f"cats-results.{self.NEW_IDS[0]}.db"):
             with self.subTest(target=target):

@@ -14,6 +14,7 @@ import yaml
 from cats_fixtures import CONFIG, make_config, step_clock
 from catslib import runner as run
 from catslib.classify import ClassifyError
+from catslib.config import ConfigError
 
 
 class TestRedact(unittest.TestCase):
@@ -449,6 +450,20 @@ class TestExecute(unittest.TestCase):
         self._path_patch.start()
         self.addCleanup(self._path_patch.stop)
 
+    def _assert_scratch_has_no_headers_file(self, run_id):
+        pattern = f"estack-*/runs/{run_id or '*'}/work/run"
+        scratch = list(Path(tempfile.gettempdir()).glob(pattern))
+        self.assertEqual(len(scratch), 1, "the run's scratch directory must exist, or this check is vacuous")
+        self.assertEqual(list(scratch[0].glob("cats-headers*")), [])
+
+    def test_an_unknown_identity_opens_no_run_and_creates_no_results_directory(self):
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+        c = self._config()
+        with self.assertRaises(ConfigError):
+            run.execute(c, identity_name="nobody")
+        self.assertEqual(list(Path(tempfile.gettempdir()).glob("estack-*/runs/*")), [])
+        self.assertFalse((c.repo_root / ".local" / "cats" / "results").exists())
+
     def _config(self, body=CONFIG):
         body = body.replace("http://localhost:8080", self.server.url)
         return make_config(self, body)
@@ -479,8 +494,7 @@ class TestExecute(unittest.TestCase):
         self.assertEqual(os.readlink(latest), result.db_path.name)
 
         # the headers file must not survive the run
-        leftover = list(c.results_dir.glob("cats-headers*"))
-        self.assertEqual(leftover, [])
+        self._assert_scratch_has_no_headers_file(result.run_id)
 
         # raw report is removed by default (retain_raw_report defaults to False)
         self.assertFalse(result.report_dir.exists())
@@ -518,7 +532,7 @@ class TestExecute(unittest.TestCase):
         # `finally` ordering so a future refactor that moves the try below
         # write_headers_file (or drops the finally) fails a test, not just
         # a review.
-        self.assertEqual(list(c.results_dir.glob("cats-headers*")), [])
+        self._assert_scratch_has_no_headers_file(None)
 
     def test_seed_hook_failure_aborts_before_any_db_is_written(self):
         _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
