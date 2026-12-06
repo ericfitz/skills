@@ -217,6 +217,32 @@ class TestGoParseVuln(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "GO-1"):
                 go.parse_vuln(text)
 
+    def test_a_null_fixed_version_is_an_empty_string(self):
+        # Constructed: no recording has a null fixed_version.
+        text = json.dumps(
+            {"finding": {"osv": "GO-3", "fixed_version": None, "trace": [{"module": "m", "version": "v1"}]}}
+        )
+        self.assertEqual(go.parse_vuln(text)[0].fixed, "")
+
+    def test_a_finding_that_is_not_an_object_is_an_error(self):
+        # Constructed: malformed streams.
+        for text in ('{"finding": []}', '{"finding": null}', '{"finding": "GO-1"}'):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "not an object"):
+                go.parse_vuln(text)
+
+    def test_a_finding_osv_that_is_not_a_string_is_an_error(self):
+        for text in ('{"finding": {"osv": ["GO-1"], "trace": [{"module": "m"}]}}', '{"finding": {"osv": 7}}'):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "osv id is not a string"):
+                go.parse_vuln(text)
+
+    def test_a_finding_without_an_osv_id_is_an_error(self):
+        for text in (
+            '{"finding": {"trace": [{"module": "m"}]}}',
+            '{"finding": {"osv": "", "trace": [{"module": "m"}]}}',
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, r"\(no id\)"):
+                go.parse_vuln(text)
+
     def test_toolchain_module_is_routed_like_stdlib(self):
         # Hand-written: no recording has a toolchain finding.
         text = json.dumps(

@@ -152,9 +152,13 @@ def parse_vuln(json_text: str) -> list:
         osv, finding = obj.get("osv"), obj.get("finding")
         if isinstance(osv, dict) and osv.get("id"):
             osvs.setdefault(osv["id"], osv)
-        if not isinstance(finding, dict):
+        if "finding" in obj and not isinstance(finding, dict):
+            raise ValueError("govulncheck finding is not an object")
+        if finding is None:
             continue
         osv_id = finding.get("osv", "")
+        if not isinstance(osv_id, str):
+            raise ValueError("govulncheck finding osv id is not a string")
         trace = finding.get("trace")
         frame = trace[0] if isinstance(trace, list) and trace and isinstance(trace[0], dict) else {}
         module = frame.get("module", "")
@@ -165,7 +169,7 @@ def parse_vuln(json_text: str) -> list:
             module_level[module] = level
         entry = found.setdefault((module, osv_id), {"current": "", "fixed": ""})
         entry["current"] = entry["current"] or frame.get("version", "")
-        entry["fixed"] = entry["fixed"] or finding.get("fixed_version", "")
+        entry["fixed"] = entry["fixed"] or finding.get("fixed_version") or ""
     advs = []
     for (module, osv_id), f in found.items():
         osv = osvs.get(osv_id, {})
