@@ -178,10 +178,15 @@ def parse_audit(json_text: str, manager: str, installed: dict | None = None) -> 
         vias = v.get("via") if isinstance(v.get("via"), list) else []
         own = [x for x in vias if isinstance(x, dict) and x.get("name") == name]
         fix = v.get("fixAvailable")
-        fix_own = fix.get("version", "") if isinstance(fix, dict) and fix.get("name") == name else ""
+        if fix is not True and not isinstance(fix, dict):
+            fix = None  # false, absent or any other value: no fix is on offer
+        fix_name = fix.get("name") if isinstance(fix, dict) else None
+        fix_version = fix.get("version") if isinstance(fix, dict) else None
+        named = isinstance(fix_name, str) and fix_name and isinstance(fix_version, str) and fix_version
+        fix_own = fix_version if named and fix_name == name else ""
         meta = {}
-        if isinstance(fix, dict) and fix.get("name") != name:
-            meta["fixVia"] = f"{fix.get('name', '')}@{fix.get('version', '')}"
+        if named and fix_name != name:
+            meta["fixVia"] = f"{fix_name}@{fix_version}"
         current = _lowest(installed.get(n, "") for n in v.get("nodes") or [])
         if not own:
             # Vulnerable only through a dependency, which has its own entry: report this
@@ -245,7 +250,7 @@ def _comparators(alternative: str):
         m = _COMPARATOR.match(tok)
         if not m:
             return None
-        out.append((m[1] or "=", m[2]))
+        out.append((m[1] or "=", m[2].removeprefix("v")))
     return out or None
 
 
@@ -253,7 +258,9 @@ def range_fix(rng: str, current: str) -> tuple:
     """(fixed, above) for one npm vulnerable range: `<X` gives (X, ""), `<=X` gives
     ("", X), anything else ("", ""). The alternative is the one holding `current`, or the
     only one when `current` is unknown."""
-    alts = [_comparators(a) for a in (rng or "").split("||")]
+    if not isinstance(rng, str):
+        return "", ""
+    alts = [_comparators(a) for a in rng.split("||")]
     cur = _version(current)
     if cur is None:
         picked = alts if len(alts) == 1 else []
@@ -573,7 +580,7 @@ def handle(verb, argv):
         if mgr != "pnpm":
             try:
                 lock_text = (root / "package-lock.json").read_text()
-            except OSError:
+            except (OSError, ValueError):  # unreadable or not UTF-8: current stays unknown
                 lock_text = ""
             installed = lock_versions(lock_text)
         return parse_audit(out.stdout, mgr, installed)

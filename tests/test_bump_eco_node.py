@@ -712,10 +712,6 @@ class TestNodeProjects(unittest.TestCase):
         self.assertIn(["npm", "update", "eslint"], [c.args[0] for c in run.call_args_list])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def _v7(stem):
     return (FIX / f"{stem}.json").read_text(), (FIX / f"{stem}.lock.json").read_text()
 
@@ -810,6 +806,30 @@ class TestNpmAuditV7(unittest.TestCase):
         (adv,) = node.parse_audit(json.dumps(data), "npm", node.lock_versions(lock))
         self.assertEqual(adv.meta["fixNote"], "fix available; npm audit does not name the version")
 
+    def test_fix_available_other_than_true_or_an_object_is_absent(self):
+        audit, lock = _v7(self.PARSER)
+        for odd in ("yes", 1, [], None):
+            data = json.loads(audit)
+            entry = data["vulnerabilities"]["cookie"]
+            entry["fixAvailable"] = odd
+            entry["via"][0]["range"] = "<=0.7.0"
+            data["vulnerabilities"] = {"cookie": entry}
+            with self.subTest(odd=odd):
+                (adv,) = node.parse_audit(json.dumps(data), "npm", node.lock_versions(lock))
+                self.assertEqual(adv.meta["fixNote"], "fix exists above 0.7.0; npm audit does not name the version")
+                entry["via"][0]["range"] = ">=0.1.0"
+                (adv,) = node.parse_audit(json.dumps(data), "npm", node.lock_versions(lock))
+                self.assertEqual(adv.meta, {})
+
+    def test_fix_via_needs_a_name_and_a_version(self):
+        audit, lock = _v7(self.PARSER)
+        for odd in ({"name": "x"}, {"version": "1.0.0"}, {"name": 5, "version": "1"}, {"name": "x", "version": ""}):
+            data = json.loads(audit)
+            data["vulnerabilities"]["cookie"]["fixAvailable"] = odd
+            with self.subTest(odd=odd):
+                advs = {a.package: a for a in node.parse_audit(json.dumps(data), "npm", node.lock_versions(lock))}
+                self.assertNotIn("fixVia", advs["cookie"].meta)
+
     def test_a_package_with_no_advisory_of_its_own_and_a_fix_elsewhere_is_not_emitted(self):
         advs = self._advs(self.PARSER)
         audit, lock = _v7(self.PARSER)
@@ -834,10 +854,18 @@ class TestRangeFix(unittest.TestCase):
             ("", "1.0.0", ("", "")),
             (">=1.0.0", "1.2.0", ("", "")),
             ("<5.0.0-beta.3", "4.17.1", ("5.0.0-beta.3", "")),
+            ("<v1.2.3", "1.0.0", ("1.2.3", "")),
+            (">=v1.0.0 <=v1.2.3", "1.0.0", ("", "1.2.3")),
         ]
         for rng, current, want in cases:
             with self.subTest(rng=rng, current=current):
                 self.assertEqual(node.range_fix(rng, current), want)
+
+    def test_a_non_string_range_is_unrecognized(self):
+        for rng in (5, ["<1.0.0"], {"a": 1}, None):
+            with self.subTest(rng=rng):
+                self.assertEqual(node.range_fix(rng, "0.5.0"), ("", ""))
+                self.assertEqual(node.range_fix(rng, ""), ("", ""))
 
     def test_an_unrecognized_token_makes_the_alternative_unrecognized(self):
         for rng in ("^1.0.0", "<1.x", ">= 1.0.0 <2.0.0", "<~1.0.0"):
@@ -893,5 +921,13 @@ class TestNpmAuditVerbReadsTheLockfile(unittest.TestCase):
                     (root / "package-lock.json").unlink()
                     advs = {a.package: a for a in node.handle("audit", [])}
                     self.assertEqual(advs["qs"].current, "")
+                    for bad in (b"\xff\xfe{", b"{not json"):
+                        (root / "package-lock.json").write_bytes(bad)
+                        advs = {a.package: a for a in node.handle("audit", [])}
+                        self.assertEqual(advs["qs"].current, "")
             finally:
                 os.chdir(old)
+
+
+if __name__ == "__main__":
+    unittest.main()
