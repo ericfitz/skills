@@ -1,6 +1,5 @@
 # tests/test_resilience_evidence.py
 import copy
-import hashlib
 import json
 import sys
 import tempfile
@@ -63,10 +62,10 @@ class TestWorklist(unittest.TestCase):
     def worklist(self, synth=None, scan=None, exposure=None):
         return build_worklist(synth or self.synth, scan or self.scan, MODES, exposure)
 
-    def test_inputs_carry_the_synthesis_digest_only_when_given(self):
+    def test_inputs_carry_no_synthesis_digest(self):
         self.assertNotIn("synthesis_sha256", self.worklist()["inputs"])
-        w = build_worklist(self.synth, self.scan, MODES, synthesis_sha256="ab" * 32)
-        self.assertEqual(w["inputs"]["synthesis_sha256"], "ab" * 32)
+        with self.assertRaises(TypeError):
+            build_worklist(self.synth, self.scan, MODES, synthesis_sha256="ab" * 32)
 
     def test_constants(self):
         self.assertEqual((SWEEP_FILES_PER_DEPENDENCY, SWEEP_FILES_TOTAL), (20, 200))
@@ -327,12 +326,12 @@ class TestCli(unittest.TestCase):
         self.assertEqual({i["id"] for i in json.loads(text)["items"]}, EIGHT)
         self.assertEqual(text, self.written(self.run_cli()))
 
-    def test_cli_records_the_sha256_of_the_synthesis_file_bytes(self):
+    def test_cli_worklist_carries_no_digest_however_the_synthesis_file_is_written(self):
         path = self.w.sealed("synthesis.json")
         path.chmod(0o600)
         path.write_bytes(json.dumps({**self.synth, "run_id": self.w.run_id}, indent=3).encode() + b"\r\n")
         first = self.written(self.run_cli())
-        self.assertEqual(json.loads(first)["inputs"]["synthesis_sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertNotIn("synthesis_sha256", json.loads(first)["inputs"])
         self.assertEqual(first, self.written(self.run_cli()))
 
     def test_stale_index_exits_2(self):

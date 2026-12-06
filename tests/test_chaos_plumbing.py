@@ -1,7 +1,5 @@
 # tests/test_chaos_plumbing.py
 import copy
-import errno
-import hashlib
 import json
 import os
 import re
@@ -17,17 +15,15 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "test-integration" / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 
+import runfiles
 import schema_check
 from stderr_json import last_error
 from chaoslib import schema
 from chaoslib.cli import (
     ChaosError,
     JsonErrorParser,
-    destination,
     read_json_object,
-    read_json_object_with_sha256,
     run_guarded,
-    write_text_exclusive,
 )
 
 EXAMPLE = REPO / "test-integration" / "references" / "contracts" / "examples" / "chaos-plan.example.json"
@@ -152,203 +148,6 @@ def test_read_json_object_accepts_an_object(tmp_path):
     path = tmp_path / "in.json"
     path.write_text('{"a": 1}', encoding="utf-8")
     assert read_json_object(path, "resilience") == {"a": 1}
-
-
-def _repo(tmp_path):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    return repo
-
-
-def _dest(out, repo, inputs=()):
-    return destination(out, suffixes=(".json",), target=str(repo), inputs=list(inputs))
-
-
-def test_destination_accepts_an_outside_path(tmp_path):
-    repo = _repo(tmp_path)
-    out = tmp_path / "plan.json"
-    assert _dest(out, repo) == out.resolve()
-
-
-def test_destination_rejects_inside_target(tmp_path):
-    repo = _repo(tmp_path)
-    with pytest.raises(ChaosError, match="inside"):
-        _dest(repo / "plan.json", repo)
-
-
-def test_destination_rejects_through_a_symlink_into_target(tmp_path):
-    repo = _repo(tmp_path)
-    link = tmp_path / "link"
-    link.symlink_to(repo, target_is_directory=True)
-    with pytest.raises(ChaosError, match="inside"):
-        _dest(link / "plan.json", repo)
-    file_link = tmp_path / "plan.json"
-    file_link.symlink_to(repo / "plan.json")
-    with pytest.raises(ChaosError, match="inside"):
-        _dest(file_link, repo)
-
-
-def test_destination_rejects_relative_target(tmp_path):
-    with pytest.raises(ChaosError, match="absolute"):
-        destination(tmp_path / "plan.json", suffixes=(".json",), target="repo", inputs=[])
-
-
-def test_destination_rejects_bad_suffix_missing_parent_directory_and_input_collision(tmp_path):
-    repo = _repo(tmp_path)
-
-    def message(out, **kwargs) -> str:
-        with pytest.raises(ChaosError) as caught:
-            _dest(out, repo, **kwargs)
-        assert "NUL" not in str(caught.value)  # never re-wrapped as an invalid-character error
-        return str(caught.value)
-
-    bad = tmp_path / "plan.txt"
-    assert message(bad).startswith(f"{bad}: output must end in .json")
-    missing = tmp_path / "nope" / "plan.json"
-    assert message(missing).startswith(f"{missing}: parent directory does not exist")
-    folder = _make_dir(tmp_path / "d.json")
-    assert message(folder).startswith(f"{folder}: is a directory")
-    source = tmp_path / "in.json"
-    source.write_text("{}", encoding="utf-8")
-    assert message(source, inputs=[source]).startswith(f"{source}: output would overwrite input {source}")
-
-
-def _make_dir(path):
-    path.mkdir()
-    return path
-
-
-def _temps(directory):
-    return list(directory.glob("*.tmp"))
-
-
-def test_write_creates_a_new_file(tmp_path):
-    path = tmp_path / "chaos-plan.json"
-    write_text_exclusive(path, "new", force=False)
-    assert path.read_text(encoding="utf-8") == "new"
-    assert not _temps(tmp_path)
-
-
-def test_write_refuses_existing_without_force(tmp_path):
-    path = tmp_path / "chaos-plan.json"
-    path.write_text("original", encoding="utf-8")
-    with pytest.raises(ChaosError, match="--force"):
-        write_text_exclusive(path, "new", force=False)
-    assert path.read_text(encoding="utf-8") == "original"
-    assert not _temps(tmp_path)
-
-
-def test_write_replaces_with_force(tmp_path):
-    path = tmp_path / "chaos-plan.json"
-    path.write_text("original", encoding="utf-8")
-    write_text_exclusive(path, "new", force=True)
-    assert path.read_text(encoding="utf-8") == "new"
-    assert not _temps(tmp_path)
-
-
-def test_write_reports_an_os_error_as_chaos_error_and_leaves_nothing(tmp_path, monkeypatch):
-    def boom(*_args, **_kwargs):
-        raise OSError(errno.ENOSPC, "No space left on device")
-
-    monkeypatch.setattr(os, "link", boom)
-    path = tmp_path / "chaos-plan.json"
-    with pytest.raises(ChaosError) as info:
-        write_text_exclusive(path, "new", force=False)
-    assert str(info.value) == f"{path}: cannot write (No space left on device)"
-    assert not _temps(tmp_path)
-    assert not path.exists()
-
-
-def test_write_reports_a_replace_error_as_chaos_error(tmp_path, monkeypatch):
-    def boom(*_args, **_kwargs):
-        raise OSError(errno.EACCES, "Permission denied")
-
-    monkeypatch.setattr(os, "replace", boom)
-    path = tmp_path / "chaos-plan.json"
-    with pytest.raises(ChaosError, match="cannot write"):
-        write_text_exclusive(path, "new", force=True)
-    assert not _temps(tmp_path)
-
-
-@pytest.mark.parametrize("code", [errno.EPERM, errno.ENOTSUP, errno.EXDEV])
-def test_write_falls_back_to_exclusive_create_when_hard_links_are_unsupported(tmp_path, monkeypatch, code):
-    def no_links(*_args, **_kwargs):
-        raise OSError(code, "no hard links here")
-
-    monkeypatch.setattr(os, "link", no_links)
-    path = tmp_path / "chaos-plan.json"
-    write_text_exclusive(path, "new", force=False)
-    assert path.read_text(encoding="utf-8") == "new"
-    assert not _temps(tmp_path)
-    with pytest.raises(ChaosError, match="--force"):
-        write_text_exclusive(path, "other", force=False)
-    assert path.read_text(encoding="utf-8") == "new"
-    assert not _temps(tmp_path)
-
-
-def test_stale_temp_files_from_a_killed_run_do_not_block_or_get_clobbered(tmp_path):
-    stale = [
-        ".chaos-plan.json.dead.tmp",
-        ".chaos-plan.json.tmp",
-        ".chaos-plan.json.tmp.tmp",
-        "chaos-plan.json.tmp",
-        ".chaos-plan.json",
-    ]
-    for name in stale:
-        (tmp_path / name).write_text("junk", encoding="utf-8")
-    path = tmp_path / "chaos-plan.json"
-    write_text_exclusive(path, "new", force=False)
-    assert path.read_text(encoding="utf-8") == "new"
-    for name in stale:
-        assert (tmp_path / name).read_text(encoding="utf-8") == "junk"
-
-
-def test_each_write_uses_a_fresh_temp_name(tmp_path, monkeypatch):
-    names = []
-    real_link = os.link
-
-    def spy(src, dst, *args, **kwargs):
-        names.append(Path(src).name)
-        return real_link(src, dst, *args, **kwargs)
-
-    monkeypatch.setattr(os, "link", spy)
-    for index in range(3):
-        write_text_exclusive(tmp_path / f"plan{index}.json", "x", force=False)
-    assert len(names) == 3
-    assert len({n.split(".", 2)[2] for n in names}) == 3
-    assert all(n.startswith(".plan") and n.endswith(".tmp") for n in names)
-
-
-def test_write_is_byte_identical_for_newlines(tmp_path):
-    path = tmp_path / "chaos-plan.json"
-    write_text_exclusive(path, "a\nb\r\n", force=False)
-    assert path.read_bytes() == b"a\nb\r\n"
-
-
-def test_concurrent_writers_without_force_have_exactly_one_winner(tmp_path):
-    path = tmp_path / "chaos-plan.json"
-    barrier = threading.Barrier(8)
-    outcomes = [None] * 8
-
-    def worker(index):
-        barrier.wait()
-        try:
-            write_text_exclusive(path, f"writer-{index}", force=False)
-            outcomes[index] = "ok"
-        except ChaosError as exc:
-            outcomes[index] = str(exc)
-
-    threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(30)
-    assert outcomes.count("ok") == 1
-    assert sum("--force" in str(o) for o in outcomes) == 7
-    winner = outcomes.index("ok")
-    assert path.read_text(encoding="utf-8") == f"writer-{winner}"
-    assert not _temps(tmp_path)
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["chaos-plan.json"]
 
 
 def test_run_guarded_returns_the_exit_status_of_main():
@@ -511,58 +310,15 @@ def test_read_json_object_refuses_a_fifo_without_hanging(tmp_path):
     assert result and result[0].startswith(f"resilience: {fifo}: ") and "regular file" in result[0]
 
 
-# --- destination hardening ---
-
-
-def test_destination_rejects_a_case_flipped_target(tmp_path):
-    repo = _repo(tmp_path)
-    flipped = Path(str(repo).swapcase())
-    if flipped == repo or not flipped.exists():
-        pytest.skip("case-sensitive filesystem")
-    with pytest.raises(ChaosError, match="inside"):
-        _dest(repo / "plan.json", flipped)
-
-
-def test_destination_rejects_inside_a_symlinked_target(tmp_path):
-    repo = _repo(tmp_path)
-    link = tmp_path / "repo-link"
-    link.symlink_to(repo, target_is_directory=True)
-    with pytest.raises(ChaosError, match="inside"):
-        _dest(repo / "plan.json", link)
-    with pytest.raises(ChaosError, match="inside"):
-        _dest(link / "plan.json", repo)
-
-
-def test_destination_rechecks_the_suffix_on_the_resolved_output(tmp_path):
-    repo = _repo(tmp_path)
-    notes = tmp_path / "notes.txt"
-    notes.write_text("keep", encoding="utf-8")
-    alias = tmp_path / "alias.json"
-    alias.symlink_to(notes)
-    with pytest.raises(ChaosError, match=r"\.json"):
-        _dest(alias, repo)
-    assert notes.read_text(encoding="utf-8") == "keep"
-
-
-@pytest.mark.parametrize("which", ["out", "target"])
-def test_destination_names_a_nul_in_a_path(tmp_path, which):
-    repo = _repo(tmp_path)
-    out, target = tmp_path / "plan.json", str(repo)
-    if which == "out":
-        out = Path(str(tmp_path / "pl") + "\0an.json")
-    else:
-        target = str(repo) + "\0x"
-    with pytest.raises(ChaosError, match="NUL"):
-        destination(out, suffixes=(".json",), target=target, inputs=[])
-
-
 def test_chaoslib_modules_use_absolute_imports():
     for path in sorted((REPO / "test-integration" / "scripts" / "chaoslib").glob("*.py")):
         assert not re.search(r"^from \.", path.read_text(encoding="utf-8"), re.MULTILINE), path.name
 
 
-def test_read_json_object_with_sha256_hashes_the_bytes_it_parsed(tmp_path):
-    path = tmp_path / "in.json"
-    raw = b'{"a": 1}\r\n'
-    path.write_bytes(raw)
-    assert read_json_object_with_sha256(path, "synthesis") == ({"a": 1}, hashlib.sha256(raw).hexdigest())
+def test_run_guarded_reports_a_resolver_error_as_one_json_line(capsys):
+    def main(argv):
+        raise runfiles.RunFilesError("run 20261206T141503Z-3fa9c1: resilience.json is not sealed")
+
+    assert run_guarded(main) == 2
+    body = json.loads(capsys.readouterr().err)
+    assert body == {"error": "run 20261206T141503Z-3fa9c1: resilience.json is not sealed"}

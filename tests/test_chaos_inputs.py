@@ -34,7 +34,6 @@ from chaoslib.inputs import (
     read_profile,
     read_resilience,
     read_synthesis,
-    require_same_analysis,
 )
 
 
@@ -107,7 +106,7 @@ def test_reads_the_published_resilience_example():
     assert result["ref"] is None
     assert result["contract_version"] == "1.0.0"
     assert result["assumptions"][0]["finding_ids"] == ["network:postgres-5432/high_latency"]
-    assert result["synthesis_sha256"] == resilience_doc()["inputs"]["synthesis_sha256"]
+    assert "synthesis_sha256" not in result
 
 
 def test_remediation_signals_are_extracted():
@@ -218,40 +217,6 @@ def test_profile_defaults_and_unknown_key():
 def test_profile_do_not_touch_reason_may_be_absent():
     result = read_profile({"do_not_touch": [{"resource": "db"}]})
     assert result["do_not_touch"] == [{"resource": "db", "reason": None}]
-
-
-def _same(res, syn, exp, digest=None):
-    require_same_analysis(
-        res,
-        syn,
-        exp,
-        synthesis_sha256=res["synthesis_sha256"] if digest is None else digest,
-        resilience_file=Path("/work/resilience.json"),
-        synthesis_file=Path("/work/synthesis.json"),
-    )
-
-
-def test_same_analysis_accepts_the_examples_and_rejects_mismatches():
-    res, syn, exp = read_resilience(resilience_doc()), read_synthesis(synthesis_doc()), read_exposure(exposure_doc())
-    _same(res, syn, exp)
-    _same(res, syn, None)
-
-    other = dict(syn, target="/other/repo")
-    with pytest.raises(ChaosError, match=r"/abs/path/to/repo.*/other/repo|/other/repo.*/abs/path/to/repo"):
-        _same(res, other, None)
-    with pytest.raises(ChaosError, match="/other/repo"):
-        _same(res, syn, dict(exp, target="/other/repo"))
-
-    ref_main = {"name": "main", "commit": "abc"}
-    with pytest.raises(ChaosError, match="abc"):
-        _same(res, dict(syn, ref=ref_main), None)
-    with pytest.raises(ChaosError, match="abc"):
-        _same(dict(res, ref=ref_main), syn, None)
-    _same(dict(res, ref=ref_main), dict(syn, ref=dict(ref_main)), None)
-    with pytest.raises(ChaosError, match=r"abc.*def|def.*abc"):
-        _same(dict(res, ref=ref_main), dict(syn, ref={"name": "main", "commit": "def"}), None)
-    with pytest.raises(ChaosError, match="exposure"):
-        _same(res, syn, dict(exp, ref=ref_main))
 
 
 def test_irreversible_table_fixture_loads_and_reports_the_irreversible_method(tmp_path):
@@ -713,30 +678,6 @@ def test_an_unexpected_internal_error_still_surfaces_as_chaos_error(monkeypatch,
         reader(factory())
 
 
-def test_target_mismatch_names_both_long_targets_in_full():
-    head = "/Users/someone/Projects/skills/.worktrees/feature-chaos-"
-    a, b = head + "a", head + "b"
-    assert len(a) > 50
-    res = dict(read_resilience(resilience_doc()), target=a)
-    syn = dict(read_synthesis(synthesis_doc()), target=b)
-    with pytest.raises(ChaosError) as caught:
-        _same(res, syn, None)
-    assert f"resilience {a!r} vs synthesis {b!r}" in str(caught.value)
-    exp = dict(read_exposure(exposure_doc()), target=b)
-    with pytest.raises(ChaosError) as caught:
-        _same(dict(res, target=a), dict(syn, target=a), exp)
-    assert f"resilience {a!r} vs exposure {b!r}" in str(caught.value)
-
-
-def test_ref_mismatch_names_both_64_char_commits_in_full():
-    one, two = "a" * 63 + "1", "a" * 63 + "2"
-    res = dict(read_resilience(resilience_doc()), ref={"name": "main", "commit": one})
-    syn = dict(read_synthesis(synthesis_doc()), ref={"name": "main", "commit": two})
-    with pytest.raises(ChaosError) as caught:
-        _same(res, syn, None)
-    assert f"commit {one!r} vs synthesis commit {two!r}" in str(caught.value)
-
-
 @pytest.mark.parametrize("target", ["/a/../b", "/a/./b", "/a/b/..", "/./a"])
 @pytest.mark.parametrize(
     "reader, doc",
@@ -776,32 +717,7 @@ def test_descriptor_whitelist_names_exist_in_the_discover_schemas_as_strings():
             assert string_list or nullable_string or string_enum, (category, field, spec)
 
 
-def test_digest_mismatch_names_both_files_and_both_digests():
-    res, syn = read_resilience(resilience_doc()), read_synthesis(synthesis_doc())
-    with pytest.raises(ChaosError) as caught:
-        _same(res, syn, None, digest="f" * 64)
-    text = str(caught.value)
-    assert "inputs: synthesis differs" in text
-    assert "/work/resilience.json" in text and "/work/synthesis.json" in text
-    assert res["synthesis_sha256"] in text and "f" * 64 in text
-    with pytest.raises(ChaosError, match="target differs"):
-        _same(res, dict(syn, target="/other/repo"), None, digest="f" * 64)
-
-
-@pytest.mark.parametrize("value", [7, "", "a" * 63, "A" * 64, "g" * 64, ["a" * 64]])
-def test_resilience_digest_must_be_64_lowercase_hex(value):
-    doc = resilience_doc()
-    doc["inputs"]["synthesis_sha256"] = value
-    with pytest.raises(ChaosError, match=r"^resilience: \$\.inputs\.synthesis_sha256: expected 64 lowercase hex"):
-        read_resilience(doc)
-
-
-def test_resilience_without_inputs_or_digest_is_refused():
-    popped_inputs = resilience_doc()
-    del popped_inputs["inputs"]
-    popped_digest = resilience_doc()
-    del popped_digest["inputs"]["synthesis_sha256"]
-    listed = dict(resilience_doc(), inputs=[])
-    for doc in (popped_inputs, popped_digest, listed):
-        with pytest.raises(ChaosError, match=r"^resilience: \$(\.inputs(\.synthesis_sha256)?)?: "):
-            read_resilience(doc)
+def test_profile_accepts_the_run_files_stamp_and_types_it():
+    assert read_profile({"run_id": "20261206T141503Z-3fa9c1", "name": "x"})["name"] == "x"
+    with pytest.raises(ChaosError, match=r"^profile: \$\.run_id: "):
+        read_profile({"run_id": 7})

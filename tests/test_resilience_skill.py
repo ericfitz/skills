@@ -151,9 +151,8 @@ class TestSkillProse(unittest.TestCase):
         self.assertIn("Exit 2 is not a contract error", flat)
         self.assertIn("stop and report the checker's lines", flat)
 
-    def test_synthesis_digest_is_stated(self):
-        flat = " ".join(SKILL.read_text(encoding="utf-8").split())
-        self.assertIn("`inputs.synthesis_sha256` is the SHA-256 of the run's `synthesis.json` file's bytes", flat)
+    def test_no_synthesis_digest_is_stated(self):
+        self.assertNotIn("synthesis_sha256", _text())
 
     def test_never_says_subagent(self):
         self.assertNotIn("subagent", _text())

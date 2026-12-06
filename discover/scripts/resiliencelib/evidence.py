@@ -9,8 +9,6 @@ through the resolver, which refuses a file of another run.
 """
 
 import copy
-import hashlib
-import json
 import re
 
 import runfiles
@@ -239,31 +237,19 @@ def _item(dep, category, mode, anchors, sites, correlated, journeys) -> dict:
     }
 
 
-def load_run_inputs(run) -> tuple[dict, dict, dict | None, str]:
-    """The run's synthesis, scan and (when sealed) enriched synthesis, and the SHA-256 of the synthesis file.
+def load_run_inputs(run) -> tuple[dict, dict, dict | None]:
+    """The run's synthesis, scan and (when sealed) enriched synthesis.
 
     Each file is read through the resolver, so one that carries another run's id (or none) raises
     `runfiles.RunFilesError` naming both ids. The enriched `synthesis.exposure.json` is the worklist's `exposure`
-    input when the run has sealed it. The digest is of `synthesis.json`'s bytes, which is what the chaos plan
-    compares (#154).
+    input when the run has sealed it.
     """
-    path = runfiles.sealed_path(run, "synthesis.json")
-    try:
-        raw = path.read_bytes()
-        text = raw.decode("utf-8")
-    except FileNotFoundError:
-        raise runfiles.RunFilesError(
-            f"run {run.run_id}: {path.name} is not sealed in this run; produce it or start a new run"
-        ) from None
-    except (OSError, UnicodeDecodeError) as exc:
-        raise runfiles.RunFilesError(f"run {run.run_id}: {path.name} is unreadable ({exc}); start a new run") from exc
-    runfiles.check_document(run, runfiles.TABLE["synthesis.json"], path, text)  # refuses another run's file
-    synthesis = json.loads(text)
+    synthesis = runfiles.read_json(run, "synthesis.json")
     scan = runfiles.read_json(run, "depscan.json")
     exposure = None
     if runfiles.sealed_path(run, "synthesis.exposure.json").exists():
         exposure = runfiles.read_json(run, "synthesis.exposure.json")
-    return synthesis, scan, exposure, hashlib.sha256(raw).hexdigest()
+    return synthesis, scan, exposure
 
 
 def build_worklist(
@@ -271,13 +257,8 @@ def build_worklist(
     scan: dict,
     modes: list[dict],
     exposure: dict | None = None,
-    *,
-    synthesis_sha256: str | None = None,
 ) -> dict:
-    """Return the worklist; raise EvidenceError for a stale, mismatched or malformed input.
-
-    synthesis_sha256 is the digest of the synthesis file's bytes; None (a caller holding no file) omits it.
-    """
+    """Return the worklist; raise EvidenceError for a stale, mismatched or malformed input."""
     _check_inputs(synthesis, scan, exposure)
     coverage = _coverage(synthesis, scan)
     health = synthesis["health"]
@@ -320,8 +301,6 @@ def build_worklist(
         "scan": {"scan_version": scan["scan_version"], "confidence": scan["coverage"]["confidence"]},
         "exposure": exposure is not None,
     }
-    if synthesis_sha256 is not None:
-        inputs["synthesis_sha256"] = synthesis_sha256
     return {
         "target": synthesis["target"],
         "ref": scan.get("ref"),

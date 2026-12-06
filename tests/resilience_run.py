@@ -64,8 +64,8 @@ class World:
         return json.loads(Path(done.stdout.strip()).read_text(encoding="utf-8"))
 
     def contract(self) -> dict:
-        """The example contract for this run's synthesis file, digest included."""
-        return fixtures.contract(self.root, self.sealed("synthesis.json"))
+        """The example contract for this run's synthesis file."""
+        return fixtures.contract(self.root)
 
     def claim(self, document: dict) -> Path:
         """Claim the draft ``resilience.json`` and write ``document`` (stamped with the run's id) into it."""

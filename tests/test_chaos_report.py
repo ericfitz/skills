@@ -4,6 +4,7 @@ import copy
 import json
 import subprocess
 import sys
+import tempfile
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -12,6 +13,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test-integration" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import runfiles
+from chaos_run import target_repo
 from stderr_json import last_error
 from chaos_fixtures import (
     PLAN_SCHEMA,
@@ -36,6 +39,7 @@ REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "test-integration" / "scripts" / "chaos_report.py"
 RENDER_SOURCE = REPO / "test-integration" / "scripts" / "chaoslib" / "render.py"
 SVC = "service:postgres-primary"
+EXAMPLE_ID = runfiles.EXAMPLE_RUN_ID
 NO_EXPOSURE_REASON = "No exposure contract was supplied; scenarios are ordered by status alone."
 VOID = {"meta", "link", "br", "hr", "input", "img", "wbr"}
 
@@ -570,7 +574,9 @@ def test_non_object_plan_raises():
 
 
 def run(*args) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], capture_output=True, text=True)
+    """``chaos_report.py`` with ``args``, from a working directory unrelated to any target."""
+    cwd = Path(tempfile.mkdtemp(prefix="elsewhere-"))
+    return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], capture_output=True, text=True, cwd=cwd)
 
 
 def error_of(proc):
@@ -582,71 +588,64 @@ def error_of(proc):
     return body["error"]
 
 
-def write_plan(tmp_path, plan_doc=None, name="plan.json"):
-    path = tmp_path / name
-    path.write_text(json.dumps(plan_doc if plan_doc is not None else plan_example()), encoding="utf-8")
-    return path
+def write_plan(tmp_path, plan_doc=None, run_id=None):
+    """A committed target whose ``.local/chaos`` holds the plan; returns the target."""
+    root = target_repo(tmp_path)
+    document = plan_doc if plan_doc is not None else plan_example()
+    path = runfiles.project_path(root, "chaos-plan.json", run_id or document["run_id"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return root
 
 
-def test_cli_writes_the_report(tmp_path):
-    path = write_plan(tmp_path)
-    proc = run(path, "--out", tmp_path / "r.html")
+def report_path(root, run_id=EXAMPLE_ID):
+    return runfiles.project_path(root, "chaos-plan.html", run_id)
+
+
+def test_cli_writes_the_report_beside_the_plan(tmp_path):
+    root = write_plan(tmp_path)
+    proc = run(root)
     assert proc.returncode == 0, proc.stderr
     assert proc.stderr == ""
-    assert proc.stdout.startswith("Report saved: ")
-    assert (tmp_path / "r.html").read_text(encoding="utf-8").startswith("<!doctype html>")
+    assert proc.stdout == f"Report saved: {report_path(root)}\n"
+    assert report_path(root).read_text(encoding="utf-8").startswith("<!doctype html>")
+    assert report_path(root).parent == runfiles.project_path(root, "chaos-plan.json", EXAMPLE_ID).parent
 
 
-def test_cli_default_output_is_beside_the_plan(tmp_path):
-    path = write_plan(tmp_path)
-    assert run(path).returncode == 0
-    assert (tmp_path / "chaos-plan.html").is_file()
+def test_cli_a_named_run_selects_its_plan_and_latest_the_newest(tmp_path):
+    root = write_plan(tmp_path)
+    newer = "20261206T141599Z-abcdef"
+    path = runfiles.project_path(root, "chaos-plan.json", newer)
+    path.write_text(json.dumps({**plan_example(), "run_id": newer}), encoding="utf-8")
+    assert run(root, "--run", EXAMPLE_ID).returncode == 0
+    assert report_path(root).is_file() and not report_path(root, newer).exists()
+    assert run(root).returncode == 0
+    assert report_path(root, newer).is_file()
 
 
-def test_cli_accepts_htm_and_a_title(tmp_path):
-    path = write_plan(tmp_path)
-    out = tmp_path / "r.htm"
-    assert run(path, "--out", out, "--title", "My plan").returncode == 0
-    assert "<title>My plan</title>" in out.read_text(encoding="utf-8")
+def test_cli_accepts_a_title(tmp_path):
+    root = write_plan(tmp_path)
+    assert run(root, "--title", "My plan").returncode == 0
+    assert "<title>My plan</title>" in report_path(root).read_text(encoding="utf-8")
 
 
 def test_cli_refuses_existing_without_force(tmp_path):
-    path = write_plan(tmp_path)
-    out = tmp_path / "r.html"
+    root = write_plan(tmp_path)
+    out = report_path(root)
     out.write_text("keep", encoding="utf-8")
-    assert "--force" in error_of(run(path, "--out", out))
+    assert "--force" in error_of(run(root))
     assert out.read_text(encoding="utf-8") == "keep"
-    assert run(path, "--out", out, "--force").returncode == 0
+    assert run(root, "--force").returncode == 0
     assert out.read_text(encoding="utf-8").startswith("<!doctype html>")
-    assert list(tmp_path.glob(".*.tmp")) == []
+    assert not [p for p in out.parent.iterdir() if p.name.startswith(".")]
 
 
 def test_cli_second_run_is_byte_identical(tmp_path):
-    path = write_plan(tmp_path)
-    run(path, "--out", tmp_path / "a.html")
-    run(path, "--out", tmp_path / "b.html")
-    assert (tmp_path / "a.html").read_bytes() == (tmp_path / "b.html").read_bytes()
-
-
-def test_cli_refuses_out_inside_target(tmp_path):
-    target = tmp_path / "repo"
-    target.mkdir()
-    doc = plan_example()
-    doc["target"] = str(target)
-    path = write_plan(tmp_path, doc)
-    assert "inside the target" in error_of(run(path, "--out", target / "r.html"))
-    assert not (target / "r.html").exists()
-
-
-def test_cli_refuses_out_over_the_plan(tmp_path):
-    path = write_plan(tmp_path)
-    assert "html" in error_of(run(path, "--out", tmp_path / "plan.json"))
-
-
-def test_cli_refuses_out_over_the_plan_itself(tmp_path):
-    path = write_plan(tmp_path, name="plan.html")
-    assert "overwrite input" in error_of(run(path, "--out", path))
-    assert json.loads(path.read_text(encoding="utf-8"))["target"]
+    root = write_plan(tmp_path)
+    assert run(root).returncode == 0
+    first = report_path(root).read_bytes()
+    assert run(root, "--force").returncode == 0
+    assert report_path(root).read_bytes() == first
 
 
 def test_cli_maps_a_render_failure_to_a_chaos_error(tmp_path, monkeypatch):
@@ -657,74 +656,92 @@ def test_cli_maps_a_render_failure_to_a_chaos_error(tmp_path, monkeypatch):
         raise ValueError("boom")
 
     monkeypatch.setattr(chaos_report, "render_plan", boom)
+    root = write_plan(tmp_path)
     with pytest.raises(ChaosError, match="boom"):
-        chaos_report.main([str(write_plan(tmp_path)), "--out", str(tmp_path / "r.html")])
-    assert not (tmp_path / "r.html").exists()
-
-
-def test_cli_refuses_a_bad_suffix(tmp_path):
-    path = write_plan(tmp_path)
-    assert ".html" in error_of(run(path, "--out", tmp_path / "r.txt"))
+        chaos_report.main([str(root)])
+    assert not report_path(root).exists()
 
 
 def test_cli_refuses_an_invalid_plan(tmp_path):
     doc = plan_example()
     doc["scenarios"][0]["pass_criterion"]["basis"] = "target"
-    path = write_plan(tmp_path, doc)
-    assert "basis" in error_of(run(path, "--out", tmp_path / "r.html"))
-    assert not (tmp_path / "r.html").exists()
+    root = write_plan(tmp_path, doc)
+    assert "basis" in error_of(run(root))
+    assert not report_path(root).exists()
 
 
 def test_cli_refuses_a_plan_with_an_unknown_enum(tmp_path):
     doc = plan_example()
     doc["scenarios"][0]["status"] = "bogus"
-    path = write_plan(tmp_path, doc)
-    error_of(run(path, "--out", tmp_path / "r.html"))
-    assert not (tmp_path / "r.html").exists()
+    root = write_plan(tmp_path, doc)
+    error_of(run(root))
+    assert not report_path(root).exists()
 
 
 def test_cli_error_lists_five_problems_and_counts_the_rest(tmp_path):
     doc = plan_example()
     for sc in doc["scenarios"]:
         sc["priority"]["rank"] = 99
-    path = write_plan(tmp_path, doc)
-    message = error_of(run(path, "--out", tmp_path / "r.html"))
+    message = error_of(run(write_plan(tmp_path, doc)))
     shown, _, rest = message.partition("the plan failed its check: ")[2].rpartition(" (+")
     assert shown.count("; ") == 4
     assert rest.endswith(" more)") and int(rest.split()[0]) >= 1
 
 
 def test_cli_rejects_an_empty_title(tmp_path):
-    path = write_plan(tmp_path)
-    assert "title" in error_of(run(path, "--title", "  "))
+    assert "title" in error_of(run(write_plan(tmp_path), "--title", "  "))
 
 
 def test_cli_unknown_flag_is_a_json_error(tmp_path):
     error_of(run(write_plan(tmp_path), "--nope"))
 
 
-def test_cli_missing_argument_is_a_json_error():
+@pytest.mark.parametrize("flag", ["--out", "--plan", "--resilience"])
+def test_cli_takes_no_path_flags(tmp_path, flag):
+    root = write_plan(tmp_path)
+    error_of(run(root, flag, "x.html"))
+    assert not report_path(root).exists()
+
+
+def test_cli_a_plan_path_is_not_a_target(tmp_path):
+    root = write_plan(tmp_path)
+    error_of(run(runfiles.project_path(root, "chaos-plan.json", EXAMPLE_ID)))
+
+
+def test_cli_without_a_plan_is_a_json_error(tmp_path):
+    error_of(run(target_repo(tmp_path)))
     error_of(run())
 
 
-@pytest.mark.parametrize("content", [None, b"", b"{", b"[]", b"[" * 100000 + b"]" * 100000, b"{}"])
+@pytest.mark.parametrize("content", [b"", b"{", b"[]", b"[" * 100000 + b"]" * 100000, b"{}"])
 def test_cli_hostile_plan_is_one_json_error(tmp_path, content):
-    path = tmp_path / "plan.json"
-    if content is not None:
-        path.write_bytes(content)
-    error_of(run(path, "--out", tmp_path / "r.html"))
-    assert not (tmp_path / "r.html").exists()
+    root = write_plan(tmp_path)
+    runfiles.project_path(root, "chaos-plan.json", EXAMPLE_ID).write_bytes(content)
+    error_of(run(root))
+    assert not report_path(root).exists()
 
 
 @pytest.mark.parametrize("content", [b"\xff\xfe", b'{"a": NaN}', b"1" * 5000, b'"text"'])
 def test_cli_more_hostile_plans_are_one_json_error(tmp_path, content):
-    path = tmp_path / "plan.json"
-    path.write_bytes(content)
-    error_of(run(path, "--out", tmp_path / "r.html"))
+    root = write_plan(tmp_path)
+    runfiles.project_path(root, "chaos-plan.json", EXAMPLE_ID).write_bytes(content)
+    error_of(run(root))
 
 
 def test_cli_directory_as_plan_is_one_json_error(tmp_path):
-    error_of(run(tmp_path, "--out", tmp_path / "r.html"))
+    root = write_plan(tmp_path)
+    path = runfiles.project_path(root, "chaos-plan.json", EXAMPLE_ID)
+    path.unlink()
+    path.mkdir()
+    error_of(run(root))
+
+
+def test_cli_a_plan_named_for_another_run_is_refused(tmp_path):
+    other = "20261206T141599Z-abcdef"
+    root = write_plan(tmp_path, plan_example(), run_id=other)
+    message = error_of(run(root, "--run", other))
+    assert other in message and EXAMPLE_ID in message
+    assert not report_path(root, other).exists()
 
 
 # ---- meaning of the values shown ----------------------------------------------------------------------------
@@ -913,65 +930,6 @@ def test_unresolved_text_is_marked_bad(plan):
     assert unresolved and "bad" in unresolved[0].attrs["class"].split()
 
 
-# ---- the shared output guard: the plan holding results must never be replaced --------------------------------
-
-
-def case_insensitive(tmp_path):
-    (tmp_path / "CaseProbe").write_text("x", encoding="utf-8")
-    return (tmp_path / "caseprobe").exists()
-
-
-def snapshot(path):
-    return path.read_bytes()
-
-
-@pytest.mark.parametrize("force", [False, True])
-def test_cli_refuses_a_case_flipped_output_over_the_plan(tmp_path, force):
-    if not case_insensitive(tmp_path):
-        pytest.skip("case-sensitive filesystem")
-    path = write_plan(tmp_path, name="p.html")
-    before = snapshot(path)
-    args = [path, "--out", tmp_path / "P.html"] + (["--force"] if force else [])
-    assert "overwrite input" in error_of(run(*args))
-    assert snapshot(path) == before
-
-
-@pytest.mark.parametrize("force", [False, True])
-def test_cli_refuses_a_symlink_to_the_plan(tmp_path, force):
-    path = write_plan(tmp_path, name="p.html")
-    (tmp_path / "link.html").symlink_to(path)
-    before = snapshot(path)
-    args = [path, "--out", tmp_path / "link.html"] + (["--force"] if force else [])
-    assert "overwrite input" in error_of(run(*args))
-    assert snapshot(path) == before
-    assert (tmp_path / "link.html").is_symlink()
-
-
-@pytest.mark.parametrize("force", [False, True])
-def test_cli_refuses_a_hard_link_to_the_plan(tmp_path, force):
-    path = write_plan(tmp_path, name="p.html")
-    (tmp_path / "hard.html").hardlink_to(path)
-    before = snapshot(path)
-    args = [path, "--out", tmp_path / "hard.html"] + (["--force"] if force else [])
-    assert "overwrite input" in error_of(run(*args))
-    assert snapshot(path) == before
-
-
-def test_destination_guard_uses_the_filesystem_not_strings(tmp_path):
-    from chaoslib.cli import destination
-
-    (tmp_path / "in.json").write_text("{}", encoding="utf-8")
-    (tmp_path / "alias.json").hardlink_to(tmp_path / "in.json")
-    with pytest.raises(ChaosError, match="overwrite input"):
-        destination(
-            tmp_path / "alias.json", suffixes=(".json",), target=str(tmp_path / "repo"), inputs=[tmp_path / "in.json"]
-        )
-    fresh = destination(
-        tmp_path / "new.json", suffixes=(".json",), target=str(tmp_path / "repo"), inputs=[tmp_path / "in.json"]
-    )
-    assert fresh == (tmp_path / "new.json").resolve()
-
-
 def _filled(plan_doc):
     plan_doc["scenarios"][0]["result"] = {"outcome": "fail", "observed_signals": []}
     return plan_doc
@@ -1022,24 +980,19 @@ def test_a_restore_record_counts_as_execution_for_the_generated_note(plan):
     assert "Nothing was executed" not in doc_of(plan).root.text
 
 
-def _plan_from_before_the_change(tmp_path):
+def test_a_plan_from_before_the_contract_change_is_refused_by_the_report(tmp_path):
     plan = plan_example()
     for scenario in plan["scenarios"]:
         del scenario["journey_baseline"], scenario["restore_state"]
         scenario["findings"] = [scenario.pop("finding")]
-    old = tmp_path / "old.json"
-    old.write_text(json.dumps(plan), encoding="utf-8")
-    return old
-
-
-def test_a_plan_from_before_the_contract_change_is_refused_by_the_report(tmp_path):
-    proc = run(_plan_from_before_the_change(tmp_path), "--out", tmp_path / "old.html")
+    root = write_plan(tmp_path, plan)
+    proc = run(root)
     assert (
         proc.returncode == 2
         and list(last_error(proc.stderr, only=True)) == ["error"]
         and "Traceback" not in proc.stderr
     )
-    assert not (tmp_path / "old.html").exists()
+    assert not report_path(root).exists()
 
 
 def test_zero_journeys_with_ordering_available_is_not_labelled_as_unavailable():
@@ -1068,17 +1021,16 @@ def test_zero_scenarios_with_a_skipped_proposed_finding_points_at_the_banner():
 def test_cli_a_lone_surrogate_is_a_named_error_not_an_internal_one(tmp_path):
     doc = plan_example()
     doc["scenarios"][0]["dependency_name"] = "bad \ud800 text"  # valid JSON once escaped, not encodable
-    path = write_plan(tmp_path, doc)
-    message = error_of(run(path, "--out", tmp_path / "r.html"))
+    root = write_plan(tmp_path, doc)
+    message = error_of(run(root))
     assert "internal error" not in message and "UTF-8" in message
-    assert not (tmp_path / "r.html").exists() and not list(tmp_path.glob(".*.tmp"))
+    assert not report_path(root).exists() and not list(report_path(root).parent.glob(".*"))
 
 
 def test_cli_bounds_a_hostile_enum_value_in_its_error(tmp_path):
     doc = plan_example()
     doc["scenarios"][0]["status"] = "z" * 2_000_000
-    path = write_plan(tmp_path, doc)
-    proc = run(path, "--out", tmp_path / "r.html")
+    proc = run(write_plan(tmp_path, doc))
     assert len(proc.stderr) < 10_000
     error_of(proc)
 

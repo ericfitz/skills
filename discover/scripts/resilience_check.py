@@ -72,16 +72,8 @@ def main(argv=None):
     try:
         run = runfiles.load_run(args.run, script=__file__)
         contract, sealed = _contract(run)
-        synthesis, scan, exposure, digest = load_run_inputs(run)
-        errors = check_documents(
-            contract,
-            synthesis,
-            scan,
-            load_modes(),
-            exposure,
-            scan_root=run.scan_root,
-            synthesis_sha256=digest,
-        )
+        synthesis, scan, exposure = load_run_inputs(run)
+        errors = check_documents(contract, synthesis, scan, load_modes(), exposure, scan_root=run.scan_root)
         if not errors and not sealed:
             print(runfiles.seal(run, KEY, validated_by=VALIDATOR))
     except (runfiles.RunFilesError, ScanRootMissing, EvidenceError) as exc:

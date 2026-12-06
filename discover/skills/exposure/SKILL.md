@@ -180,7 +180,7 @@ There is no path flag: every file the skill reads or writes is a file of the run
    synthesis in which `health[].conditions[].required_for[]` also carries
    `journey:<id>` for every reachable link. `synthesis.json` is never touched. The copy
    is checked against the `synthesis` schema before it is written. It is what
-   `discover:resilience` reads it when it is sealed in the run.
+   `discover:resilience` reads when it is sealed in the run.
 
 10. Validate the contract; it must exit 0. On exit 1, read the printed errors, fix
     the file they name (re-run the step that wrote it, never hand-edit around

@@ -307,6 +307,11 @@ def resolve_target(path: str | None, cwd: Path) -> Path:
     return resolved
 
 
+def cli_target(path: str | None) -> Path:
+    """``resolve_target`` for a command line: a relative ``path``, or none, comes from the working directory."""
+    return resolve_target(path, Path.cwd())
+
+
 def plugin_of(script: str | os.PathLike | None) -> str | None:
     """The plugin owning ``script``: ``<script's directory>/../.claude-plugin/plugin.json`` names it; else None."""
     if script is None:
@@ -962,6 +967,8 @@ def read_project_json(target: Path, key: str, run: str) -> dict:
     row = _project_row(key)[0]
     if not _is_json(row):
         raise RunFilesError(f"{key} is not a JSON file")
+    if row.pairing != "provenance":
+        raise RunFilesError(f"{key} is paired by run, not by provenance; read it with read_json in its run")
     run_id = project_latest(target, key) if run == "latest" else _check_run_id(run)
     path = project_path(target, key, run_id)
     try:
@@ -991,6 +998,25 @@ def write_project_json(run: Run, key: str, document: dict, *, force: bool = Fals
 def write_project_text(run: Run, key: str, text: str, *, force: bool = False) -> Path:
     _project_row(key)
     return write_text(run, key, text, force=force)
+
+
+def write_project_text_for(target: Path, key: str, run_id: str, text: str, *, force: bool = False) -> Path:
+    """Write the project-data text file ``key`` that run ``run_id`` produced, for a run that may no longer exist.
+
+    The executor of a chaos plan refreshes its report long after the temporary run was pruned, so the path comes
+    from the target and the id alone. A rendering is replaced in place; any other row refuses an existing file
+    unless ``force``.
+    """
+    row, _ = _project_row(key)
+    if _is_json(row) and row.kind != "tool":
+        raise RunFilesError(f"{key} is a JSON contract; it is written through its run so its run_id is stamped")
+    path = project_path(target, key, run_id)
+    _mkdirs(path.parent)
+    try:
+        _write_atomic(path, text.encode(), mode=0o644, replace=force or row.kind == "rendering")
+    except FileExistsError:
+        raise RunFilesError(f"{path} already exists; pass force to replace it") from None
+    return path
 
 
 def profile_path(target: Path, name: str) -> Path:

@@ -59,11 +59,9 @@ def main(argv: list[str] | None = None) -> int:
             shown = "; ".join(errors[:5]) + (f"; and {len(errors) - 5} more" if len(errors) > 5 else "")
             raise ReportInputError(f"{CONTRACT_KEY}: does not match the resilience schema: {shown}")
         modes = load_modes()
-        synthesis, scan, exposure, digest = load_run_inputs(run)
+        synthesis, scan, exposure = load_run_inputs(run)
         try:
-            problems = check_documents(
-                data, synthesis, scan, modes, exposure, scan_root=run.scan_root, synthesis_sha256=digest
-            )
+            problems = check_documents(data, synthesis, scan, modes, exposure, scan_root=run.scan_root)
         except (ScanRootMissing, EvidenceError) as exc:
             raise ReportInputError(f"{CONTRACT_KEY}: cannot be checked: {exc}") from exc
         except (KeyError, TypeError, AttributeError) as exc:

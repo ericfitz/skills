@@ -250,12 +250,6 @@ def _header(contract, worklist, errors):
 
 def _coverage(contract, worklist, scan_root, errors):
     mine_inputs, want_inputs = dict(contract["inputs"]), dict(worklist["inputs"])
-    mine_digest, want_digest = mine_inputs.pop("synthesis_sha256", None), want_inputs.pop("synthesis_sha256", None)
-    if mine_digest != want_digest:
-        errors.append(
-            f"$: coverage: inputs.synthesis_sha256 {mine_digest!r} is not the SHA-256 of the synthesis file "
-            f"checked against ({want_digest!r}); copy inputs from the worklist built from that file"
-        )
     if mine_inputs != want_inputs:
         errors.append("$: coverage: inputs differ from the worklist's")
     mine, want = dict(contract["coverage"]), dict(worklist["coverage"])
@@ -353,14 +347,13 @@ def check_documents(
     exposure: dict | None = None,
     *,
     scan_root: Path,
-    synthesis_sha256: str | None = None,
 ) -> list[str]:
     """Rebuild the worklist and run check_contract against the files under ``scan_root``.
 
     ``scan_root`` is the run's (the manifest's), never a field of the scan. Raises EvidenceError (stale or
     malformed input) or ScanRootMissing.
     """
-    worklist = build_worklist(synthesis, scan, modes, exposure, synthesis_sha256=synthesis_sha256)
+    worklist = build_worklist(synthesis, scan, modes, exposure)
     scan_root = Path(scan_root)
     if not scan_root.is_dir():
         raise ScanRootMissing(

@@ -4,7 +4,6 @@
   "target": "/abs/path/to/repo",
   "inputs": {
     "synthesis_contract_version": "1.1.0",
-    "synthesis_sha256": "3503ee8465764a485ee069757205ba9c6a5267e519df7fc77263f9a6fadf71d7",
     "scan": {
       "scan_version": "1.4.0",
       "confidence": "partial"

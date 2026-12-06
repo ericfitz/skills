@@ -135,12 +135,12 @@ may also be exposed). Otherwise they read `synthesis.json`.
    condition text when the source is `condition`). Never copy `baseline` itself;
    it is not a schema key. The top level also needs `contract_version`
    (`1.0.0`), and `target` and `ref` (the worklist's `target` and `ref`; the
-   checker rejects any other value). `inputs.synthesis_sha256` is the SHA-256 of
-   the run's `synthesis.json` file's bytes, which the worklist records: never
-   edit the value or the file. Claim the draft with `runfiles.py draft [path]
-   --run <run_id> resilience.json`, write the contract into the path it prints,
-   and run `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_check.py
-   --run <run_id>`. It validates the draft and seals it as `resilience.json` in
+   checker rejects any other value). Never edit the synthesis file the worklist
+   was built from: the contract is paired with the run, not with a digest.
+   Claim the draft with `runfiles.py draft [path] --run <run_id>
+   resilience.json`, write the contract into the path it prints, and run `uv run
+   --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_check.py --run <run_id>`.
+   It validates the draft and seals it as `resilience.json` in
    the run, printing the sealed path; a contract that fails stays a draft, with
    one error per line. Fix the document and run it again (a sealed contract is
    re-checked in place). Never change a status only to satisfy the checker

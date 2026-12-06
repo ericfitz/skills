@@ -50,8 +50,8 @@ def main(argv=None):
         run = runfiles.load_run(args.run, script=__file__)
         path = runfiles.scratch(run, "resilience") / WORKLIST
         path.unlink(missing_ok=True)  # a failure below must not leave an earlier worklist to be mistaken for this one
-        synthesis, scan, exposure, digest = load_run_inputs(run)
-        result = build_worklist(synthesis, scan, load_modes(), exposure, synthesis_sha256=digest)
+        synthesis, scan, exposure = load_run_inputs(run)
+        result = build_worklist(synthesis, scan, load_modes(), exposure)
         indent = args.indent if args.indent > 0 else None
         temporary = path.with_name(f".{WORKLIST}.{os.getpid()}.tmp")
         try:

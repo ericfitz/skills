@@ -14,7 +14,9 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test-integration" / "scripts"))
 
+import runfiles
 from chaos_fixtures import EXAMPLES
+from chaos_run import world
 from stderr_json import last_error
 from chaoslib.check import check_plan
 from chaoslib.generate import basis_for
@@ -137,12 +139,12 @@ PHRASES = (
     "Only for mode names the user explicitly accepts",
     "Never accept one on the user's behalf",
     "A profile never replaces the user's explicit statement that this is a test environment",
-    "take the `exposure.json` path it reports and pass that file as `--exposure`",
-    "omit `--exposure` and say journey ordering is unavailable",
+    "seals `exposure.json` in the run, which `generate` then reads",
+    "say journey ordering is unavailable",
     "`coverage.categories[*].status`",
     "`by_status.not_assessable` count in the generator's summary line (step 5), not a field of the plan",
-    "The result is filled in place in `chaos-plan.json`",
-    "the report needs `--force` to be refreshed",
+    "The result is filled in place in the plan file",
+    "refreshes the report",
     "zero-based index into expected_signals",
     "`not_observed` needs at least one `observed: false`",
     "--force",
@@ -208,30 +210,26 @@ def test_profile_keys_in_the_skill_match_the_reader():
 
 def test_flags_in_the_skill_are_the_ones_the_parsers_accept():
     generate = parser_flags(PLAN_SCRIPT, "generate")
+    check = parser_flags(PLAN_SCRIPT, "check")
     report = parser_flags(REPORT_SCRIPT)
-    assert {
-        "--resilience",
-        "--synthesis",
-        "--exposure",
-        "--profile",
-        "--accept-proposed",
-        "--out",
-        "--force",
-    } <= generate
-    assert {"--out", "--force"} <= report
+    assert generate == {"--run", "--profile", "--accept-proposed", "--force"}
+    assert check == {"--run"}
+    assert report == {"--run", "--title", "--force"}
     usage = re.search(r"^## Usage\n(.*?)^## ", raw(), re.MULTILINE | re.DOTALL).group(1)
     skill_flags = set(FLAG.findall(usage))
-    # --ref belongs to the skill (it is forwarded to the discover skills), every other flag is the generator's
-    assert {"--ref", "--run"} <= skill_flags and not {"--ref", "--run"} & (generate | report)
-    assert skill_flags - {"--ref", "--run", "--skill"} <= generate
+    # --ref belongs to the skill (it is forwarded to `runfiles.py open`), every other flag is the generator's
+    assert "--ref" in skill_flags and "--ref" not in generate | check | report
+    assert skill_flags - {"--ref", "--skill"} <= generate
     for command in commands():
         used = set(FLAG.findall(command)) - {"--script"}
         script = re.search(r"scripts/(\w+\.py)", command).group(1)
-        allowed = report if script == "chaos_report.py" else generate if " generate " in command else set()
+        allowed = report if script == "chaos_report.py" else generate if " generate " in command else check
         assert used <= allowed, (command, used - allowed)
-        assert not {"--ref", "--run", "--skill"} & set(FLAG.findall(command))
-    every = set(FLAG.findall(raw())) - {"--script", "--ref", "--run", "--skill"}
-    assert every <= generate | report | {"--synthesis"}, every - (generate | report)
+        assert "--ref" not in used and "--skill" not in used
+    every = set(FLAG.findall(raw())) - {"--script", "--ref", "--skill"}
+    assert every <= generate | check | report, every - (generate | check | report)
+    for gone in ("--resilience", "--synthesis", "--exposure", "--out"):
+        assert gone not in raw(), gone
     assert re.search(r"--accept-proposed <mode>\[,<mode>\.\.\.\]", raw())
 
 
@@ -315,17 +313,10 @@ def test_exposure_statuses_never_read_as_safe():
 # --- the real commands ---------------------------------------------------------------------------------------------
 
 
-def _expand(command: str, work: Path) -> list[str]:
+def _expand(command: str, w) -> list[str]:
+    """The documented command with its placeholders filled from the world ``w`` (a run, its target, a profile)."""
     command = command.replace("[,<mode>...]", "").replace("<mode>", "replica_lag")
-    for placeholder, value in (
-        ("<resilience.json>", EXAMPLES / "resilience.example.json"),
-        ("<synthesis.json>", EXAMPLES / "synthesis.example.json"),
-        ("<exposure.json>", EXAMPLES / "exposure.example.json"),
-        ("<profile_file>", work / "profile.json"),
-        ("<plan_path>", work / "chaos-plan.json"),
-        ("<plan_dir>", work),
-        ("<work_dir>", work),
-    ):
+    for placeholder, value in (("[path]", w.root), ("<run_id>", w.run_id), ("<name>", "staging")):
         command = command.replace(placeholder, str(value))
     command = command.replace("[", "").replace("]", "")
     command = command.replace("${CLAUDE_PLUGIN_ROOT}", str(PLUGIN))
@@ -334,18 +325,8 @@ def _expand(command: str, work: Path) -> list[str]:
     return [sys.executable, *argv[3:]]
 
 
-def _documented_profile(work: Path) -> None:
-    (work / "profile.json").write_text(
-        json.dumps(
-            {
-                "name": "staging-chaos",
-                "cloud": "aws",
-                "addressing": [{"name": "region", "value": "us-east-1"}],
-                "do_not_touch": [{"resource": "billing database", "reason": None}],
-            }
-        ),
-        encoding="utf-8",
-    )
+def _call(command: str, w) -> subprocess.CompletedProcess:
+    return subprocess.run(_expand(command, w), capture_output=True, text=True, cwd=w.cwd)
 
 
 KINDS = [
@@ -360,120 +341,97 @@ def test_commands_in_the_skill_parse_with_the_real_parsers(tmp_path):
     from chaos_plan import _parser as plan_parser
     from chaos_report import _parser as report_parser
 
+    w = world(tmp_path)
     found = commands()
     assert [re.search(r"scripts/(\w+\.py)( generate| check)?", c).groups() for c in found] == KINDS
     for command in found:
-        argv = _expand(command, tmp_path)[2:]
+        argv = _expand(command, w)[2:]
         if "chaos_report.py" in command:
-            args = report_parser().parse_args(argv[0:])
-            assert args.plan == str(tmp_path / "chaos-plan.json")
-            assert args.out == str(tmp_path / "chaos-plan.html")
+            args = report_parser().parse_args(argv)
+            assert (args.target, args.run) == (str(w.root), w.run_id)
         else:
             args = plan_parser().parse_args(argv)
+            assert (args.target, args.run) == (str(w.root), w.run_id)
             if args.command == "generate":
-                assert args.out == str(tmp_path / "chaos-plan.json") and args.profile and args.exposure
                 assert (args.accept_proposed == ["replica_lag"]) == ("--accept-proposed" in command)
                 assert args.force == ("--force" in command)
-            else:
-                assert args.plan == str(tmp_path / "chaos-plan.json")
+                assert args.profile == ("staging" if "--profile" in command else None)
 
 
 def test_commands_in_the_skill_run_end_to_end(tmp_path):
+    w = world(tmp_path)
+    w.write_profile("staging")
     found = commands()
     assert [re.search(r"scripts/(\w+\.py)( generate| check)?", c).groups() for c in found] == KINDS
-    assert "`<work_dir>` below is that `directory`" in text()
-    for command in found:
-        if "generate" in command:
-            assert "--out <plan_path>" in command, command
-        if "chaos_report" in command:
-            assert "--out <plan_dir>/chaos-plan.html" in command, command
-    # the proposed-modes command replaces the plan, so it carries --force; the first generate does not
+    assert "Handed `--run <id>`, run `runfiles.py join [path] --run <id>`" in text()
+    # the proposed-modes command replaces the plan, so it carries --force and no --profile; the first generate neither
     assert ["--force" in c for c in found[:2]] == [False, True]
-    _documented_profile(tmp_path)
+    assert ["--profile" in c for c in found[:2]] == [True, False]
     for command in found:
-        argv = _expand(command, tmp_path)
-        proc = subprocess.run(argv, capture_output=True, text=True)
+        proc = _call(command, w)
         assert proc.returncode == 0, (command, proc.stdout, proc.stderr)
-    assert (tmp_path / "chaos-plan.json").is_file() and (tmp_path / "chaos-plan.html").is_file()
-    plan = json.loads((tmp_path / "chaos-plan.json").read_text(encoding="utf-8"))
+    html = w.chaos_dir / f"chaos-plan.{w.run_id}.html"
+    assert w.plan.is_file() and html.is_file()
+    plan = json.loads(w.plan.read_text(encoding="utf-8"))
     assert any(s["proposed"] and s["no_injection_method"] for s in plan["scenarios"])  # the accepted mode
-    refused = subprocess.run(_expand(found[0], tmp_path), capture_output=True, text=True)
+    assert plan["environment_profile"]["supplied"] is True  # the second generate used the run's profile.json
+    refused = _call(found[1].replace(" --force", ""), w)
     assert refused.returncode == 2 and "--force" in refused.stderr
-    forced = subprocess.run(_expand(found[0] + " --force", tmp_path), capture_output=True, text=True)
-    assert forced.returncode == 0, forced.stderr
-    refused = subprocess.run(_expand(found[3], tmp_path), capture_output=True, text=True)
+    refused = _call(found[3], w)
     assert refused.returncode == 2 and "--force" in refused.stderr
-    forced = subprocess.run(_expand(found[3] + " --force", tmp_path), capture_output=True, text=True)
+    forced = _call(found[3] + " --force", w)
     assert forced.returncode == 0, forced.stderr
 
 
 def test_documented_omission_variant_runs(tmp_path):
-    """Step 5: without an exposure file and without a profile, drop those two optional arguments."""
+    """Step 5: without a profile, drop the optional argument; without an exposure contract the plan has no ordering."""
+    w = world(tmp_path, exposure=False)
     command = commands()[0]
-    for optional in ("[--exposure <exposure.json>] ", "[--profile <profile_file>] "):
-        assert optional in command
-        command = command.replace(optional, "")
-    proc = subprocess.run(_expand(command, tmp_path), capture_output=True, text=True)
+    assert "[--profile <name>]" in command
+    proc = _call(command.replace(" [--profile <name>]", ""), w)
     assert proc.returncode == 0, proc.stderr
-    summary = json.loads(proc.stdout)
-    assert summary["journey_ordering"] is False
-    plan = json.loads((tmp_path / "chaos-plan.json").read_text(encoding="utf-8"))
+    assert json.loads(proc.stdout)["journey_ordering"] is False
+    plan = json.loads(w.plan.read_text(encoding="utf-8"))
     assert plan["environment_profile"]["supplied"] is False
-    assert run(PLAN_SCRIPT, "check", tmp_path / "chaos-plan.json").returncode == 0
-    assert run(REPORT_SCRIPT, tmp_path / "chaos-plan.json", "--out", tmp_path / "chaos-plan.html").returncode == 0
+    assert w.check().returncode == 0
+    assert w.report().returncode == 0
 
 
 class TestPipeline:
-    def _generate(self, work: Path, *extra):
-        _documented_profile(work)
-        return run(
-            PLAN_SCRIPT,
-            "generate",
-            "--resilience",
-            EXAMPLES / "resilience.example.json",
-            "--synthesis",
-            EXAMPLES / "synthesis.example.json",
-            "--exposure",
-            EXAMPLES / "exposure.example.json",
-            "--profile",
-            work / "profile.json",
-            "--out",
-            work / "chaos-plan.json",
-            *extra,
-        )
-
     def test_generate_check_report_and_a_hand_edit_caught(self, tmp_path):
-        proc = self._generate(tmp_path)
+        w = world(tmp_path)
+        w.write_profile("staging")
+        proc = w.generate("--profile", "staging")
         assert proc.returncode == 0, proc.stderr
         summary = json.loads(proc.stdout)
-        assert summary["plan"] == str(tmp_path.resolve() / "chaos-plan.json")
+        assert summary["plan"] == str(w.plan)
         assert summary["journey_ordering"] is True and summary["scenarios"] == 8
-        plan_path = tmp_path / "chaos-plan.json"
-        assert run(PLAN_SCRIPT, "check", plan_path).returncode == 0
-        report = run(REPORT_SCRIPT, plan_path, "--out", tmp_path / "chaos-plan.html")
+        assert w.check().returncode == 0
+        report = w.report()
         assert report.returncode == 0, report.stderr
-        html = (tmp_path / "chaos-plan.html").read_text(encoding="utf-8")
+        html = (w.chaos_dir / f"chaos-plan.{w.run_id}.html").read_text(encoding="utf-8")
         assert "service:postgres-primary/error_response" in html
         # a second generate never replaces a plan that may hold results
-        refused = self._generate(tmp_path)
+        refused = w.generate()
         assert refused.returncode == 2 and "--force" in last_error(refused.stderr, only=True)["error"]
         # a hand edit that breaks a rule is caught by check (exit 1, one error per line) and by the report
-        plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        plan = json.loads(w.plan.read_text(encoding="utf-8"))
         plan["scenarios"][_two_signal_index(plan)]["result"] = {
             "outcome": "pass",
             "observed_signals": [{"signal": 0, "observed": True, "note": None}],
         }
-        plan_path.write_text(json.dumps(plan), encoding="utf-8")
-        broken = run(PLAN_SCRIPT, "check", plan_path)
+        w.plan.write_text(json.dumps(plan), encoding="utf-8")
+        broken = w.check()
         assert broken.returncode == 1 and broken.stderr == ""
         assert broken.stdout.strip() and "pass needs exactly one entry per expected signal" in broken.stdout
-        assert run(REPORT_SCRIPT, plan_path, "--out", tmp_path / "other.html").returncode == 2
+        assert w.report("--force").returncode == 2
 
     def test_accept_proposed_and_failures_are_one_json_error(self, tmp_path):
-        bad = self._generate(tmp_path, "--accept-proposed", "not_a_mode")
+        w = world(tmp_path)
+        bad = w.generate("--accept-proposed", "not_a_mode")
         assert bad.returncode == 2 and bad.stdout == ""
         assert list(last_error(bad.stderr, only=True)) == ["error"]
-        missing = run(PLAN_SCRIPT, "generate", "--resilience", tmp_path / "nope.json", "--synthesis", tmp_path / "x")
+        missing = w.call("chaos_plan.py", "generate", w.root, "--run", "20261206T141599Z-ffffff")
         assert missing.returncode == 2 and last_error(missing.stderr, only=True)
         assert "Traceback" not in missing.stderr
 
@@ -533,22 +491,24 @@ def test_exposure_argument_is_never_the_synthesis_copy():
     for match in re.finditer(r"synthesis\.exposure\.json", raw()):
         assert raw()[: match.start()].endswith("not `"), raw()[match.start() - 60 : match.end()]
     step3 = squash(re.search(r"3\. \*\*Exposure\.\*\*(.*?)4\. \*\*Environment", raw(), re.DOTALL).group(1))
-    assert "the exposure contract `exposure.json`, not `synthesis.exposure.json`" in step3
+    assert "`exposure.json` is the exposure contract, not `synthesis.exposure.json`" in step3
 
 
 def test_check_exit_codes_in_the_skill_are_the_real_ones(tmp_path):
     flat = text()
     assert "`check` exits 1 with one error per line on stdout; exit 0 means the plan is valid." in flat
     assert re.search(r"on stderr and exits 2: fix the cause", flat)
-    plan = tmp_path / "plan.json"
+    w = world(tmp_path)
     doc = json.loads(PLAN_EXAMPLE.read_text(encoding="utf-8"))
-    plan.write_text(json.dumps(doc), encoding="utf-8")
-    assert run(PLAN_SCRIPT, "check", plan).returncode == 0
+    path = runfiles.project_path(w.root, "chaos-plan.json", doc["run_id"])
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    assert w.check().returncode == 0
     doc["scenarios"][0]["priority"]["rank"] = 7
-    plan.write_text(json.dumps(doc), encoding="utf-8")
-    broken = run(PLAN_SCRIPT, "check", plan)
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    broken = w.check()
     assert broken.returncode == 1 and broken.stdout.strip() and broken.stderr == ""
-    assert run(PLAN_SCRIPT, "check", tmp_path / "missing.json").returncode == 2
+    assert w.check("--run", "20261206T141599Z-ffffff").returncode == 2
 
 
 def test_result_record_rules_in_the_skill_match_the_checker():
@@ -587,9 +547,9 @@ def test_protocol_ids_in_the_skill_are_the_plan_ids():
 
 def test_profile_file_never_replaces_the_test_environment_statement():
     step4 = squash(re.search(r"4\. \*\*Environment profile\.\*\*(.*?)5\. \*\*Generate", raw(), re.DOTALL).group(1))
-    assert "start from that file" in step4 and "still ask the questions the file leaves empty" in step4
+    assert "read `.local/chaos/profiles/<name>.json`" in step4 and "still ask the questions it leaves empty" in step4
     assert "never replaces the user's explicit statement that this is a test environment" in step4
-    assert "never change the user's file" in step4
+    assert "Never change the user's file" in step4
 
 
 # --- registration, requirements, docs ----------------------------------------------------------------------------
@@ -654,6 +614,7 @@ def test_docs_claims_match_source():
     _, bullet, architecture, rows, entry = _doc_lines()
     claimed = "\n".join([bullet, *rows, *entry])
     accepted = parser_flags(PLAN_SCRIPT, "generate") | parser_flags(REPORT_SCRIPT) | {"--ref"}
+    accepted |= parser_flags(PLAN_SCRIPT, "check")
     for flag in set(FLAG.findall(claimed)):
         assert flag in accepted, flag
     produced = {"chaos-plan.json", "chaos-plan.html", "resilience.json", "exposure.json", "synthesis.json"}
@@ -666,24 +627,17 @@ def test_docs_claims_match_source():
     for line in (bullet, *rows, *entry):
         assert re.search(r"discover/(scripts|references|skills)", line) is None, line
     assert "synthesis.exposure.json" not in "".join(rows)
-    assert ".local" not in claimed
-    # the generator's default output name is the one the docs state
-    from chaos_plan import DEFAULT_NAME as plan_name
-    from chaos_report import DEFAULT_NAME as report_name
-
-    assert (plan_name, report_name) == ("chaos-plan.json", "chaos-plan.html")
-    assert "beside the resilience file" in squash(architecture)
+    assert ".local/chaos/" in claimed
+    assert "beside the resilience file" not in squash(architecture)
 
 
-def test_profile_file_is_the_merged_profile_when_step_four_wrote_one():
-    flat = text()
-    definition = re.search(r"`<profile_file>` is the profile that step 4 ends with: (.*?)\. ", flat).group(1)
-    # the merged <work_dir>/profile.json wins over the --profile value
-    assert definition.index("`<work_dir>/profile.json` when step 4 wrote one") < definition.index(
-        "the `--profile` value"
-    )
+def test_a_merged_profile_is_sealed_in_the_run_and_never_passed_to_the_generator():
     step4 = squash(re.search(r"4\. \*\*Environment profile\.\*\*(.*?)5\. \*\*Generate", raw(), re.DOTALL).group(1))
-    assert "`<profile_file>` is then that new file, and the user's original is not passed to the generator" in step4
+    assert "write a new `profile.json` in the run" in step4
+    assert "runfiles.py draft [path] --run <run_id> profile.json" in step4
+    assert "runfiles.py seal [path] --run <run_id> profile.json" in step4
+    assert "do not pass `--profile` to the generator then: it refuses a run that already holds a profile" in step4
+    assert "pass `--profile <name>` and the generator copies the file into the run" in step4
 
 
 def test_no_injection_method_scenarios_need_a_proposed_method_and_confirmation():
@@ -719,27 +673,28 @@ def test_unresolved_means_an_end_could_not_be_found_in_the_graph():
     assert "could not be queried" not in flat
 
 
-def test_architecture_does_not_claim_the_output_is_always_beside_the_resilience_file():
+def test_architecture_says_the_plan_is_project_data_under_dot_local_chaos():
     row = next(
         line for line in ARCHITECTURE.read_text(encoding="utf-8").splitlines() if line.startswith("| `chaos-plan`")
     )
     flat = squash(row)
-    assert "written to the run's directory, which the skill reports" in flat
-    assert "beside the resilience file only" not in flat and "`mktemp -d`" not in flat
-    assert "written beside the resilience file |" not in flat
+    assert "written to `.local/chaos/` in the project root" in flat
+    assert "beside the resilience file" not in flat and "`mktemp -d`" not in flat
+    assert "written to the run's directory" not in flat
 
 
-def test_step_two_takes_the_synthesis_path_that_synthesize_reports():
-    step2 = text().split("2. **Work dir and inputs.**", 1)[1].split("3. **Exposure.**", 1)[0]
+def test_step_two_obtains_a_missing_input_into_the_run():
+    step2 = text().split("2. **Run and inputs.**", 1)[1].split("3. **Exposure.**", 1)[0]
     for phrase in (
-        "when none was given, invoke `discover:synthesize` by name",
-        "it seals its contract as `synthesis.json` in the run and replies with the run id, that path and a summary",
-        "take the path it reports as the synthesis file and never rewrite the contract from the reply",
-        "with `--run <run_id>` and the target, and take the `resilience.json` path it reports",
+        "`runfiles.py path [path] --run <run_id> synthesis.json` prints the sealed file's path and exits 2",
+        "invoke `discover:synthesize` by name with `--run <run_id>` and the same target",
+        "It seals its contract in the run, so never rewrite the contract from the reply",
+        "invoke `discover:resilience` by name with `--run <run_id>` and the target",
+        "it analyzes that run's sealed `synthesis.json`",
     ):
         assert phrase in step2, phrase
     assert "file-writing tool" not in step2
-    assert "<work_dir>/synthesis.json" not in raw()
+    assert "<work_dir>" not in raw()
     step3 = text().split("3. **Exposure.**", 1)[1].split("4. **Environment profile.**", 1)[0]
     assert (
         "hand it `--run <run_id>`: it reads that run's sealed `synthesis.json`, so that it does not run `discover:synthesize` again"
@@ -747,28 +702,16 @@ def test_step_two_takes_the_synthesis_path_that_synthesize_reports():
     )
 
 
-def test_step_two_says_the_pair_is_checked_by_digest():
-    step2 = text().split("2. **Work dir and inputs.**", 1)[1].split("3. **Exposure.**", 1)[0]
+def test_step_two_says_the_inputs_are_paired_by_run_not_by_digest():
+    step2 = squash(text().split("2. **Run and inputs.**", 1)[1].split("3. **Exposure.**", 1)[0])
     for phrase in (
-        "The pair is checked by digest, not by location",
-        "`inputs.synthesis_sha256`",
-        "never edit the digest",
-        "ask the user for the synthesis.json that `discover:resilience` analyzed",
-        "Only if the user agrees",
+        "The inputs are paired by run, not by digest",
+        "`generate` exits 2, naming both ids, for a file that carries another run's id or none",
+        "Never copy a file in from another run and never edit a sealed file's `run_id`",
     ):
-        assert phrase in squash(step2), phrase
-    flat = squash(step2)
-    assert "the fresh file" in flat
-    assert (
-        "When no `--resilience` was given, first get the synthesis file: use the one given with `--synthesis`" in flat
-    )
-    assert "stop without generating a plan and say why" in flat
-    # Order: lookup clauses come before the digest sentence.
-    assert flat.index("is looked for in the run as its sealed `synthesis.json`") < flat.index(
-        "The pair is checked by digest"
-    )
-    # With --resilience and no synthesis file, synthesize is not the fallback.
-    assert "When the synthesis file is still missing, invoke `discover:synthesize`" not in flat
-    assert "`chaos-plan` refuses a pair whose synthesis file is not that file" in squash(
-        ARCHITECTURE.read_text(encoding="utf-8")
-    )
+        assert phrase in step2, phrase
+    assert "inputs.synthesis_sha256" not in raw() and "never edit the digest" not in raw()
+    assert "ask the user for the synthesis" not in raw()
+    architecture = squash(ARCHITECTURE.read_text(encoding="utf-8"))
+    assert "chaos-plan` refuses a pair whose synthesis file is not that file" not in architecture
+    assert "synthesis_sha256" not in architecture

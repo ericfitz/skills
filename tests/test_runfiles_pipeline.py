@@ -363,3 +363,58 @@ def test_a_synthesis_of_another_run_stops_the_chain_at_resilience(tmp_path):
     message = json.loads(done.stderr)["error"]
     assert mine["run_id"] in message and theirs["run_id"] in message
     assert not (Path(mine["directory"]) / "work" / "resilience" / "worklist.json").exists()
+
+
+def _chaos_inputs(repo, cwd, run):
+    """A synthesized run whose resilience contract is sealed: chaos-plan reads both, nothing else."""
+    run_id = run["run_id"]
+    directory = _synthesize(repo, cwd, run)
+    _, worklist = _worklist(repo, cwd, run_id)
+    recorded = {**example("resilience"), "target": worklist["target"], "ref": worklist["ref"]}
+    recorded["inputs"] = worklist["inputs"]
+    draft_as(repo, cwd, run_id, "resilience.json", recorded)
+    check = script("discover", "resilience_check.py", "--run", run_id, cwd=cwd)
+    assert check.returncode == 0, check.stdout + check.stderr
+    return directory
+
+
+def test_stage_chaos(tmp_path):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    before = listing(repo)
+    run = open_run(repo, cwd, skill="test-integration:chaos-plan")
+    run_id = run["run_id"]
+    _chaos_inputs(repo, cwd, run)
+    generated = script("test-integration", "chaos_plan.py", "generate", repo, "--run", run_id, cwd=cwd)
+    assert generated.returncode == 0, generated.stderr
+    plan = repo / ".local" / "chaos" / f"chaos-plan.{run_id}.json"
+    assert json.loads(generated.stdout)["plan"] == str(plan)
+    assert json.loads(plan.read_text(encoding="utf-8"))["run_id"] == run_id
+    assert script("test-integration", "chaos_plan.py", "check", repo, cwd=cwd).returncode == 0
+    report = script("test-integration", "chaos_report.py", repo, cwd=cwd)
+    assert report.returncode == 0, report.stderr
+    page = repo / ".local" / "chaos" / f"chaos-plan.{run_id}.html"
+    assert report.stdout.strip() == f"Report saved: {page}"
+    assert page.read_text(encoding="utf-8").startswith("<!doctype html>")
+    assert listing(cwd) == []
+    assert sorted(set(listing(repo)) - set(before)) == [
+        ".local",
+        ".local/chaos",
+        f".local/chaos/chaos-plan.{run_id}.html",
+        f".local/chaos/chaos-plan.{run_id}.json",
+    ]
+
+
+def test_a_resilience_of_another_run_stops_the_chain_at_chaos_plan(tmp_path):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    mine = open_run(repo, cwd, skill="test-integration:chaos-plan")
+    theirs = open_run(repo, cwd, skill="test-integration:chaos-plan")
+    _chaos_inputs(repo, cwd, theirs)
+    _chaos_inputs(repo, cwd, mine)
+    planted = Path(mine["directory"]) / f"resilience.{mine['run_id']}.json"
+    planted.chmod(0o600)
+    shutil.copyfile(Path(theirs["directory"]) / f"resilience.{theirs['run_id']}.json", planted)
+    done = script("test-integration", "chaos_plan.py", "generate", repo, "--run", mine["run_id"], cwd=cwd)
+    assert done.returncode == 2, done.stderr
+    message = json.loads(done.stderr)["error"]
+    assert mine["run_id"] in message and theirs["run_id"] in message
+    assert not (repo / ".local").exists()

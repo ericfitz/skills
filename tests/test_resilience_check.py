@@ -104,9 +104,9 @@ class Base(unittest.TestCase):
 
 
 class TestRules(Base):
-    def test_a_recorded_digest_is_an_error_when_the_checker_was_given_none(self):
+    def test_a_recorded_synthesis_digest_is_a_schema_error(self):
         self.w.contract["inputs"]["synthesis_sha256"] = "0" * 64
-        self.assert_rule(self.w.check(), "coverage", "inputs.synthesis_sha256")
+        self.assert_rule(self.w.check(), "schema", "synthesis_sha256")
 
     def test_the_worked_example_passes(self):
         self.assertEqual(self.w.check(), [])
@@ -551,19 +551,6 @@ class TestCli(unittest.TestCase):
             self.assertRegex(line, r"^\S+: [a-z-]+: ")
         self.assertTrue(self.run.draft("resilience.json").is_file())
         self.assertFalse(self.run.sealed("resilience.json").exists())
-
-    def test_a_digest_that_is_not_the_synthesis_files_exits_1_naming_the_field(self):
-        own = self.contract["inputs"]["synthesis_sha256"]
-        for label, value in (("zeros", "0" * 64), ("upper-cased", own.upper()), ("absent", None)):
-            with self.subTest(label):
-                contract = copy.deepcopy(self.contract)
-                if value is None:
-                    del contract["inputs"]["synthesis_sha256"]
-                else:
-                    contract["inputs"]["synthesis_sha256"] = value
-                proc = self.run_cli(contract)
-                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-                self.assertIn("$: coverage: inputs.synthesis_sha256", proc.stdout)
 
     def test_schema_error_exits_1(self):
         del self.contract["findings"][0]["status"]

@@ -1,9 +1,7 @@
 import copy
-import hashlib
 import json
 import re
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -11,19 +9,20 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import chaos_run
+import runfiles
 from chaos_fixtures import EXAMPLES, PROFILE
+from chaos_run import example, sibling, target_repo, world
+from pipeline_fixtures import elsewhere, script
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "test-integration" / "scripts" / "chaos_plan.py"
 PLAN_EXAMPLE = REPO / "test-integration" / "references" / "contracts" / "examples" / "chaos-plan.example.json"
 SVC = "service:postgres-primary"
+OTHER_ID = "20261206T141504Z-bbbbbb"
 
 
-def run(*args) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], capture_output=True, text=True)
-
-
-def assert_json_error(proc: subprocess.CompletedProcess) -> str:
+def assert_json_error(proc) -> str:
     assert proc.returncode == 2, (proc.returncode, proc.stderr[-300:])
     assert proc.stdout == ""
     lines = proc.stderr.splitlines()
@@ -34,68 +33,54 @@ def assert_json_error(proc: subprocess.CompletedProcess) -> str:
     return body["error"]
 
 
-def inputs(tmp_path: Path, *, target: str | None = None) -> dict[str, Path]:
-    """The published examples copied into tmp_path (optionally retargeted), plus a profile file."""
-    paths = {}
-    for key, name in (
-        ("synthesis", "synthesis.example.json"),
-        ("resilience", "resilience.example.json"),
-        ("exposure", "exposure.example.json"),
-    ):
-        doc = json.loads((EXAMPLES / name).read_text(encoding="utf-8"))
-        if target is not None:
-            doc["target"] = target
-        if key == "resilience":
-            digest = hashlib.sha256(paths["synthesis"].read_bytes()).hexdigest()
-            doc["inputs"]["synthesis_sha256"] = digest
-        paths[key] = tmp_path / f"{key}.json"
-        paths[key].write_text(json.dumps(doc), encoding="utf-8")
-    paths["profile"] = tmp_path / "profile.json"
-    paths["profile"].write_text(json.dumps(PROFILE), encoding="utf-8")
-    return paths
+def put_plan(root: Path, document: dict, run_id: str | None = None) -> Path:
+    """Place ``document`` in the target's .local/chaos under the name of ``run_id`` (default: its own)."""
+    path = runfiles.project_path(root, "chaos-plan.json", run_id or document["run_id"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path
 
 
-def _plan_from_before_the_change(tmp_path):
-    plan = json.loads(PLAN_EXAMPLE.read_text(encoding="utf-8"))
-    for scenario in plan["scenarios"]:
-        del scenario["journey_baseline"], scenario["restore_state"]
-        scenario["findings"] = [scenario.pop("finding")]
-    old = tmp_path / "old.json"
-    old.write_text(json.dumps(plan), encoding="utf-8")
-    return old
+def plan_example() -> dict:
+    return json.loads(PLAN_EXAMPLE.read_text(encoding="utf-8"))
+
+
+def checked(tmp_path, document: dict, *extra):
+    """``chaos_plan.py check`` on a target whose .local/chaos holds ``document``."""
+    root = target_repo(tmp_path)
+    put_plan(root, document)
+    return script("test-integration", "chaos_plan.py", "check", root, *extra, cwd=elsewhere(tmp_path))
+
+
+def listing(path: Path) -> set[str]:
+    return {str(p.relative_to(path)) for p in path.rglob("*") if ".git" not in p.relative_to(path).parts}
+
+
+def prune(run: runfiles.Run) -> None:
+    """Delete the run's directory as retention would."""
+    for path in run.directory.rglob("*"):
+        path.chmod(0o700)
+    shutil.rmtree(run.directory)
 
 
 def test_a_plan_from_before_the_contract_change_fails_check_by_name(tmp_path):
-    proc = run("check", _plan_from_before_the_change(tmp_path))
+    plan = plan_example()
+    for scenario in plan["scenarios"]:
+        del scenario["journey_baseline"], scenario["restore_state"]
+        scenario["findings"] = [scenario.pop("finding")]
+    proc = checked(tmp_path, plan)
     assert proc.returncode == 1
     for name in ("journey_baseline", "restore_state", "finding"):
         assert f"missing required property '{name}'" in proc.stdout, name
 
 
-def generate(paths: dict, out: Path | None, *extra) -> subprocess.CompletedProcess:
-    args = ["generate"]
-    for key in ("resilience", "synthesis", "exposure", "profile"):
-        if key in paths:
-            args += [f"--{key}", paths[key]]
-    if out is not None:
-        args += ["--out", out]
-    return run(*args, *extra)
-
-
-def outdir(tmp_path: Path) -> Path:
-    path = tmp_path / "out"
-    path.mkdir(exist_ok=True)
-    return path
-
-
 def test_generate_writes_the_plan_and_prints_a_summary(tmp_path):
-    paths = inputs(tmp_path)
-    out = outdir(tmp_path) / "plan.json"
-    proc = generate(paths, out)
+    w = world(tmp_path)
+    proc = w.generate()
     assert proc.returncode == 0, proc.stderr
     assert proc.stderr == ""
     assert json.loads(proc.stdout) == {
-        "plan": str(out.resolve()),
+        "plan": str(w.plan),
         "scenarios": 8,
         "by_status": {"gap": 3, "partial": 3, "not_assessable": 0, "covered": 2},
         "journey_ordering": True,
@@ -104,19 +89,18 @@ def test_generate_writes_the_plan_and_prints_a_summary(tmp_path):
         "no_injection_method": 0,
     }
     assert len(proc.stdout.splitlines()) == 1
-    plan = json.loads(out.read_text(encoding="utf-8"))
+    plan = json.loads(w.plan.read_text(encoding="utf-8"))
     assert plan["target"] == "/abs/path/to/repo"
-    assert out.read_text(encoding="utf-8").endswith("}\n")
+    assert plan["run_id"] == w.run_id
+    assert w.plan.read_text(encoding="utf-8").endswith("}\n")
 
 
 def test_summary_without_exposure_or_profile(tmp_path):
-    paths = inputs(tmp_path)
-    del paths["exposure"], paths["profile"]
-    proc = generate(paths, outdir(tmp_path) / "plan.json")
+    w = world(tmp_path, exposure=False)
+    proc = w.generate()
     assert proc.returncode == 0, proc.stderr
-    summary = json.loads(proc.stdout)
-    assert summary["journey_ordering"] is False
-    plan = json.loads((outdir(tmp_path) / "plan.json").read_text(encoding="utf-8"))
+    assert json.loads(proc.stdout)["journey_ordering"] is False
+    plan = json.loads(w.plan.read_text(encoding="utf-8"))
     assert plan["environment_profile"] == {
         "supplied": False,
         "name": None,
@@ -126,125 +110,320 @@ def test_summary_without_exposure_or_profile(tmp_path):
     }
 
 
-def test_default_out_is_beside_the_resilience_file(tmp_path):
-    paths = inputs(tmp_path)
-    proc = generate(paths, None)
+def test_generate_without_a_target_uses_the_runs_own(tmp_path):
+    w = world(tmp_path)
+    proc = w.generate(with_target=False)
     assert proc.returncode == 0, proc.stderr
-    expected = tmp_path.resolve() / "chaos-plan.json"
-    assert json.loads(proc.stdout)["plan"] == str(expected)
-    assert expected.is_file()
+    assert json.loads(proc.stdout)["plan"] == str(w.plan)
 
 
-def test_generate_twice_is_byte_identical(tmp_path):
-    paths = inputs(tmp_path)
-    a, b = outdir(tmp_path) / "a.json", outdir(tmp_path) / "b.json"
-    assert generate(paths, a).returncode == 0
-    assert generate(paths, b).returncode == 0
-    assert a.read_bytes() == b.read_bytes()
+def test_a_target_other_than_the_runs_is_refused(tmp_path):
+    w = world(tmp_path)
+    other = elsewhere(tmp_path)
+    proc = w.call("chaos_plan.py", "generate", other, "--run", w.run_id)
+    message = assert_json_error(proc)
+    assert w.run_id in message and str(w.root) in message
+    assert not w.plan.exists()
+
+
+@pytest.mark.parametrize(
+    "flag", ["--resilience", "--synthesis", "--exposure", "--out", "--profile-file", "--ref", "--indent"]
+)
+def test_generate_takes_only_target_run_and_profile_name(tmp_path, flag):
+    w = world(tmp_path)
+    assert_json_error(w.generate(flag, "x.json"))
+    assert not w.plan.exists()
+
+
+@pytest.mark.parametrize("flag", ["--resilience", "--out", "--synthesis"])
+def test_check_and_report_take_no_path_flags(tmp_path, flag):
+    w = world(tmp_path)
+    assert w.generate().returncode == 0
+    assert_json_error(w.check(flag, "x.json"))
+    assert_json_error(w.report(flag, "x.html"))
+
+
+def test_generate_needs_a_run_and_check_takes_no_plan_path(tmp_path):
+    w = world(tmp_path)
+    assert_json_error(w.call("chaos_plan.py", "generate", w.root))
+    assert w.generate().returncode == 0
+    assert_json_error(w.call("chaos_plan.py", "check", w.plan))  # a file, not a target directory
+    assert_json_error(w.call("chaos_report.py", w.plan))
+
+
+@pytest.mark.parametrize("value", ["../x", "/abs/path", "", "latest", "20261206T141503Z-3FA9C1", "x\n"])
+def test_a_run_value_that_is_a_path_in_disguise_is_refused(tmp_path, value):
+    w = world(tmp_path)
+    assert_json_error(w.call("chaos_plan.py", "generate", w.root, "--run", value))
+    if value != "latest":
+        assert_json_error(w.call("chaos_plan.py", "check", w.root, "--run", value))
+        assert_json_error(w.call("chaos_report.py", w.root, "--run", value))
+
+
+def test_a_resilience_of_another_run_is_rejected(tmp_path):
+    """Regression for the digest: run B's resilience copied into run A used to generate a plan."""
+    w = world(tmp_path)
+    other = sibling(w)
+    w.plant(other, "resilience.json")
+    message = assert_json_error(w.generate())
+    assert w.run_id in message and other.run_id in message
+    assert not w.plan.exists()
+
+
+def test_a_synthesis_of_another_run_is_rejected(tmp_path):
+    w = world(tmp_path)
+    other = sibling(w)
+    w.plant(other, "synthesis.json")
+    message = assert_json_error(w.generate())
+    assert w.run_id in message and other.run_id in message
+    assert not w.plan.exists()
+
+
+def test_an_exposure_of_another_run_is_rejected(tmp_path):
+    w = world(tmp_path)
+    other = sibling(w)
+    w.plant(other, "exposure.json")
+    message = assert_json_error(w.generate())
+    assert w.run_id in message and other.run_id in message
+    assert not w.plan.exists()
+
+
+def test_a_byte_identical_synthesis_from_another_run_is_rejected(tmp_path):
+    """The digest rule accepted an identical copy; the run rule does not."""
+    w = world(tmp_path)
+    other = sibling(w)
+
+    def without_id(path):
+        return {k: v for k, v in json.loads(path.read_text(encoding="utf-8")).items() if k != "run_id"}
+
+    w.plant(other, "synthesis.json")
+    assert without_id(w.sealed("synthesis.json")) == without_id(runfiles.sealed_path(w.run, "synthesis.json"))
+    assert json.loads(w.sealed("synthesis.json").read_text(encoding="utf-8"))["run_id"] == other.run_id
+    message = assert_json_error(w.generate())
+    assert w.run_id in message and other.run_id in message
+
+
+def test_a_file_without_a_run_id_is_rejected(tmp_path):
+    w = world(tmp_path)
+    document = example("resilience.example.json")
+    document.pop("run_id", None)
+    w.replace_bytes("resilience.json", json.dumps(document).encode())
+    message = assert_json_error(w.generate())
+    assert "run_id" in message and w.run_id in message
+
+
+def test_a_missing_input_is_named(tmp_path):
+    w = world(tmp_path)
+    w.sealed("resilience.json").unlink()
+    message = assert_json_error(w.generate())
+    assert "resilience" in message and w.run_id in message
+
+
+def test_the_plan_is_written_under_dot_local_chaos(tmp_path):
+    w = world(tmp_path)
+    before = listing(w.root)
+    proc = w.generate()
+    assert proc.returncode == 0, proc.stderr
+    added = listing(w.root) - before
+    assert added == {".local", ".local/chaos", f".local/chaos/chaos-plan.{w.run_id}.json"}
+    assert before <= listing(w.root)
+    assert json.loads(w.plan.read_text(encoding="utf-8"))["run_id"] == w.run_id
+    assert listing(w.cwd) == set()
+
+
+def test_dot_local_not_ignored_is_said_not_fixed(tmp_path):
+    w = world(tmp_path, ignore=False)
+    assert not (w.root / ".gitignore").exists()
+    proc = w.generate()
+    assert proc.returncode == 0, proc.stderr
+    assert ".local" in proc.stderr and "not ignored" in proc.stderr
+    assert json.loads(proc.stdout)["plan"] == str(w.plan)
+    assert not (w.root / ".gitignore").exists()
+    ignored = world(tmp_path / "second")
+    assert ignored.generate().stderr == ""
+
+
+def test_check_and_report_work_after_the_run_is_pruned(tmp_path):
+    w = world(tmp_path)
+    assert w.generate().returncode == 0
+    prune(w.run)
+    assert not w.run.directory.exists()
+    assert w.check().returncode == 0
+    assert w.check("--run", w.run_id).returncode == 0
+    done = w.report()
+    assert done.returncode == 0, done.stderr
+    assert (w.chaos_dir / f"chaos-plan.{w.run_id}.html").is_file()
+
+
+def test_latest_is_the_newest_plan(tmp_path):
+    root = target_repo(tmp_path)
+    ids = ["20261206T141503Z-aaaaaa", OTHER_ID, "20261206T141505Z-cccccc"]
+    good, bad = plan_example(), plan_example()
+    bad["target"] = "repo"
+    for index, run_id in enumerate(ids):
+        put_plan(root, {**(good if index == 2 else bad), "run_id": run_id})
+    cwd = elsewhere(tmp_path)
+    assert script("test-integration", "chaos_plan.py", "check", root, cwd=cwd).returncode == 0
+    assert script("test-integration", "chaos_plan.py", "check", root, "--run", ids[0], cwd=cwd).returncode == 1
+    put_plan(root, {**bad, "run_id": "20261206T141506Z-dddddd"})
+    assert script("test-integration", "chaos_plan.py", "check", root, cwd=cwd).returncode == 1
+
+
+def test_a_plan_named_for_one_run_and_carrying_another_is_refused(tmp_path):
+    root = target_repo(tmp_path)
+    put_plan(root, plan_example(), run_id=OTHER_ID)
+    proc = script("test-integration", "chaos_plan.py", "check", root, "--run", OTHER_ID, cwd=elsewhere(tmp_path))
+    message = assert_json_error(proc)
+    assert OTHER_ID in message and runfiles.EXAMPLE_RUN_ID in message
+
+
+def test_the_executor_edits_survive_a_report_refresh(tmp_path):
+    w = world(tmp_path)
+    assert w.generate().returncode == 0
+    assert w.report().returncode == 0
+    plan = json.loads(w.plan.read_text(encoding="utf-8"))
+    scenario = next(s for s in plan["scenarios"] if s["id"] == "service:postgres-primary/high_latency")
+    scenario["restore_state"] = {"method": scenario["injection_methods"][0]["class"], "return_to_baseline": "pool 10"}
+    scenario["result"] = {
+        "outcome": "pass",
+        "observed_signals": [
+            {"signal": i, "observed": True, "note": "executor-saw-it"} for i in range(len(scenario["expected_signals"]))
+        ],
+    }
+    w.plan.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+    edited = w.plan.read_bytes()
+    assert w.check().returncode == 0
+    assert w.report().returncode == 2  # an existing report needs --force
+    done = w.report("--force")
+    assert done.returncode == 0, done.stderr
+    assert "executor-saw-it" in (w.chaos_dir / f"chaos-plan.{w.run_id}.html").read_text(encoding="utf-8")
+    assert w.plan.read_bytes() == edited
+
+
+@pytest.mark.parametrize("name", ["../x", "/abs.json", "x/y", "X", "", "a.json", "a b", "-x", "x\n"])
+def test_a_profile_name_is_never_a_path(tmp_path, name):
+    w = world(tmp_path)
+    w.write_profile("staging")
+    message = assert_json_error(w.generate("--profile", name))
+    assert "profile name" in message or name.startswith("-")
+    assert not w.plan.exists() and not w.sealed("profile.json").exists()
+
+
+def test_a_named_profile_becomes_the_runs_profile(tmp_path):
+    w = world(tmp_path)
+    w.write_profile("staging")
+    proc = w.generate("--profile", "staging")
+    assert proc.returncode == 0, proc.stderr
+    sealed = json.loads(w.sealed("profile.json").read_text(encoding="utf-8"))
+    assert w.sealed("profile.json").name == f"profile.{w.run_id}.json"
+    assert sealed == {**PROFILE, "run_id": w.run_id}
+    assert json.loads(w.plan.read_text(encoding="utf-8"))["environment_profile"] == {"supplied": True, **PROFILE}
+    again = w.generate("--profile", "staging", "--force")  # the run holds a profile now
+    message = assert_json_error(again)
+    assert "profile.json" in message and "--profile" in message
+
+
+def test_the_profile_the_agent_merged_is_used(tmp_path):
+    w = world(tmp_path)
+    w.install("profile.json", {**PROFILE, "name": "merged"})
+    proc = w.generate()
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(w.plan.read_text(encoding="utf-8"))["environment_profile"]["name"] == "merged"
+    w.write_profile("staging")
+    assert_json_error(w.generate("--profile", "staging", "--force"))
+
+
+def test_an_unknown_profile_is_named(tmp_path):
+    w = world(tmp_path)
+    message = assert_json_error(w.generate("--profile", "nowhere"))
+    assert "profile" in message and "nowhere.json" in message
+    assert not w.plan.exists() and not w.sealed("profile.json").exists()
+
+
+def test_a_rerun_in_one_run_is_byte_identical_and_needs_force(tmp_path):
+    w = world(tmp_path)
+    assert w.generate().returncode == 0
+    first = w.plan.read_bytes()
+    assert "--force" in assert_json_error(w.generate())
+    assert w.plan.read_bytes() == first
+    proc = w.generate("--force")
+    assert proc.returncode == 0, proc.stderr
+    assert w.plan.read_bytes() == first
 
 
 def test_existing_plan_is_refused_without_force_and_results_survive(tmp_path):
-    paths = inputs(tmp_path)
-    out = outdir(tmp_path) / "plan.json"
-    assert generate(paths, out).returncode == 0
-    plan = json.loads(out.read_text(encoding="utf-8"))
+    w = world(tmp_path)
+    assert w.generate().returncode == 0
+    plan = json.loads(w.plan.read_text(encoding="utf-8"))
     plan["scenarios"][0]["result"] = {
         "outcome": "fail",
         "observed_signals": [{"signal": 0, "observed": False, "note": "agent note"}],
     }
-    out.write_text(json.dumps(plan, indent=2), encoding="utf-8")
-    before = out.read_bytes()
-    message = assert_json_error(generate(paths, out))
-    assert "--force" in message
-    assert out.read_bytes() == before
-    assert not list(out.parent.glob(".*.tmp"))
+    w.plan.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+    before = w.plan.read_bytes()
+    assert "--force" in assert_json_error(w.generate())
+    assert w.plan.read_bytes() == before
+    assert not [p for p in w.chaos_dir.iterdir() if p.name.startswith(".")]
 
 
 def test_force_replaces(tmp_path):
-    paths = inputs(tmp_path)
-    out = outdir(tmp_path) / "plan.json"
-    assert generate(paths, out).returncode == 0
-    first = out.read_bytes()
-    out.write_text("stale", encoding="utf-8")
-    proc = generate(paths, out, "--force")
+    w = world(tmp_path)
+    assert w.generate().returncode == 0
+    first = w.plan.read_bytes()
+    w.plan.write_text("stale", encoding="utf-8")
+    proc = w.generate("--force")
     assert proc.returncode == 0, proc.stderr
-    assert out.read_bytes() == first
-    assert not list(out.parent.glob(".*.tmp"))
+    assert w.plan.read_bytes() == first
 
 
-def test_out_inside_target_is_refused(tmp_path):
-    repo = tmp_path / "repo"
-    (repo / "docs").mkdir(parents=True)
-    paths = inputs(tmp_path, target=str(repo))
-    out = repo / "docs" / "plan.json"
-    message = assert_json_error(generate(paths, out))
-    assert "inside the target" in message
-    assert list(repo.rglob("*")) == [repo / "docs"]
+def test_no_temp_files_remain(tmp_path):
+    w = world(tmp_path)
+    assert w.generate().returncode == 0
+    assert w.generate().returncode == 2
+    assert w.generate("--force").returncode == 0
+    assert w.report().returncode == 0
+    assert sorted(p.name for p in w.chaos_dir.iterdir()) == [
+        f"chaos-plan.{w.run_id}.html",
+        f"chaos-plan.{w.run_id}.json",
+    ]
 
 
-def test_out_inside_target_through_a_symlink_is_refused(tmp_path):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    link = tmp_path / "link"
-    link.symlink_to(repo, target_is_directory=True)
-    paths = inputs(tmp_path, target=str(repo))
-    assert_json_error(generate(paths, link / "plan.json"))
-    assert list(repo.iterdir()) == []
+def test_a_stale_temp_file_from_a_killed_run_is_ignored(tmp_path):
+    w = world(tmp_path)
+    w.chaos_dir.mkdir(parents=True)
+    stale = w.chaos_dir / ".tmp-dead.part"
+    stale.write_text("{partial", encoding="utf-8")
+    assert w.generate().returncode == 0
+    assert stale.read_text(encoding="utf-8") == "{partial"
+    assert w.check().returncode == 0
 
 
-def test_out_must_not_overwrite_an_input(tmp_path):
-    paths = inputs(tmp_path)
-    before = paths["resilience"].read_bytes()
-    message = assert_json_error(generate(paths, paths["resilience"], "--force"))
-    assert message.startswith(f"{paths['resilience'].resolve()}: output would overwrite input")
-    assert "NUL" not in message
-    assert paths["resilience"].read_bytes() == before
-
-
-def test_out_must_be_json_and_parent_must_exist(tmp_path):
-    paths = inputs(tmp_path)
-    bad = outdir(tmp_path) / "plan.txt"
-    message = assert_json_error(generate(paths, bad))
-    assert message.startswith(f"{bad}: output must end in .json") and "NUL" not in message
-    missing = tmp_path / "missing" / "plan.json"
-    message = assert_json_error(generate(paths, missing))
-    assert message.startswith(f"{missing}: parent directory does not exist") and "NUL" not in message
-    message = assert_json_error(generate(paths, outdir(tmp_path)))
-    assert "NUL" not in message and "output must end in .json" in message
-    assert not list(tmp_path.rglob("*.tmp"))
-
-
-def test_mismatched_inputs_are_refused_and_nothing_is_written(tmp_path):
-    paths = inputs(tmp_path)
-    doc = json.loads(paths["synthesis"].read_text(encoding="utf-8"))
-    doc["target"] = "/some/other/repo"
-    paths["synthesis"].write_text(json.dumps(doc), encoding="utf-8")
-    out = outdir(tmp_path) / "plan.json"
-    message = assert_json_error(generate(paths, out))
-    assert "target differs" in message
-    assert list(outdir(tmp_path).iterdir()) == []
+def test_inputs_are_never_modified(tmp_path):
+    w = world(tmp_path)
+    profile = w.write_profile("staging")
+    keys = ("resilience.json", "synthesis.json", "exposure.json")
+    before = {key: w.sealed(key).read_bytes() for key in keys} | {"profile": profile.read_bytes()}
+    assert w.generate("--profile", "staging").returncode == 0
+    assert {key: w.sealed(key).read_bytes() for key in keys} | {"profile": profile.read_bytes()} == before
 
 
 def test_accept_proposed_forms(tmp_path):
-    paths = inputs(tmp_path)
-    resilience = json.loads(paths["resilience"].read_text(encoding="utf-8"))
-    extra = copy.deepcopy(resilience["findings"][0])
-    extra.update(failure_mode="clock_skew", id=f"{extra['dependency_id']}/clock_skew", proposed=True)
-    extra["proposed_reason"] = "skew matters"
-    extra["status"] = "gap"
-    extra["handling"] = []
-    resilience["findings"].append(extra)
-    paths["resilience"].write_text(json.dumps(resilience), encoding="utf-8")
+    w = world(tmp_path)
+
+    def add_clock_skew(doc):
+        extra = copy.deepcopy(doc["findings"][0])
+        extra.update(failure_mode="clock_skew", id=f"{extra['dependency_id']}/clock_skew", proposed=True)
+        extra.update(proposed_reason="skew matters", status="gap", handling=[])
+        doc["findings"].append(extra)
+
+    w.edit("resilience.json", add_clock_skew)
 
     def accepted(*flags) -> list[str]:
-        out = outdir(tmp_path) / "plan.json"
-        out.unlink(missing_ok=True)
-        proc = generate(paths, out, *flags)
+        proc = w.generate("--force", *flags)
         assert proc.returncode == 0, proc.stderr
-        assert json.loads(proc.stdout)["no_injection_method"] == len(
-            [s for s in json.loads(out.read_text(encoding="utf-8"))["scenarios"] if s["proposed"]]
-        )
-        return json.loads(out.read_text(encoding="utf-8"))["inputs"]["accepted_proposed"]
+        plan = json.loads(w.plan.read_text(encoding="utf-8"))
+        assert json.loads(proc.stdout)["no_injection_method"] == len([s for s in plan["scenarios"] if s["proposed"]])
+        return plan["inputs"]["accepted_proposed"]
 
     assert accepted() == []
     assert accepted("--accept-proposed", "replica_lag") == ["replica_lag"]
@@ -253,86 +432,80 @@ def test_accept_proposed_forms(tmp_path):
         "clock_skew",
         "replica_lag",
     ]
-    out = outdir(tmp_path) / "plan.json"
-    out.unlink()
+    w.plan.unlink()
     for bad in ("nonexistent_mode", "unavailable", "", "replica_lag,", ",", " "):
-        assert_json_error(generate(paths, out, "--accept-proposed", bad))
-    assert not out.exists()
+        assert_json_error(w.generate("--accept-proposed", bad))
+    assert not w.plan.exists()
 
 
 def test_wrong_exposure_document_is_named(tmp_path):
-    paths = inputs(tmp_path)
-    paths["exposure"] = EXAMPLES / "synthesis.example.json"
-    out = outdir(tmp_path) / "plan.json"
-    message = assert_json_error(generate(paths, out))
+    w = world(tmp_path)
+    w.install("exposure.json", example("synthesis.example.json"))
+    message = assert_json_error(w.generate())
     assert "synthesis.exposure.json" in message
-    assert not out.exists()
+    assert not w.plan.exists()
 
 
-@pytest.mark.parametrize("argument", ["--resilience", "--synthesis", "--exposure", "--profile"])
-@pytest.mark.parametrize(
-    "content",
-    [
-        None,
-        b"",
-        b"{",
-        b"\xff\xfe",
-        b"[]",
-        b"null",
-        b'"x"',
-        b"[" * 100000 + b"]" * 100000,
-        b'{"findings": ' + b"9" * 5000 + b"}",
-        b"{}",
-    ],
-    ids=["missing", "empty", "truncated", "non-utf8", "array", "null", "string", "deep", "huge-int", "empty-object"],
-)
-def test_hostile_input_is_one_json_error(tmp_path, argument, content):
-    if argument == "--profile" and content == b"{}":
-        pytest.skip("an empty profile is valid; see test_empty_profile_is_valid")
-    paths = inputs(tmp_path)
-    key = argument[2:]
-    if content is None:
-        paths[key] = tmp_path / "does-not-exist.json"
-    else:
-        paths[key].write_bytes(content)
-    out = outdir(tmp_path) / "plan.json"
-    assert_json_error(generate(paths, out))
-    assert not out.exists()
-    assert list(tmp_path.rglob("*.tmp")) == []
+HOSTILE = [
+    (b"", "empty"),
+    (b"{", "truncated"),
+    (b"\xff\xfe", "non-utf8"),
+    (b"[]", "array"),
+    (b"null", "null"),
+    (b'"x"', "string"),
+    (b"[" * 100000 + b"]" * 100000, "deep"),
+    (b'{"findings": ' + b"9" * 5000 + b"}", "huge-int"),
+    (b"{}", "empty-object"),
+]
 
 
-def test_a_directory_where_a_file_is_expected_is_one_json_error(tmp_path):
-    paths = inputs(tmp_path)
-    paths["profile"] = tmp_path
-    assert_json_error(generate(paths, outdir(tmp_path) / "plan.json"))
+@pytest.mark.parametrize("key", ["resilience.json", "synthesis.json", "exposure.json"])
+@pytest.mark.parametrize(("content", "label"), HOSTILE, ids=[label for _, label in HOSTILE])
+def test_hostile_input_is_one_json_error(tmp_path, key, content, label):
+    w = world(tmp_path)
+    w.replace_bytes(key, content)
+    assert_json_error(w.generate())
+    assert not w.plan.exists()
+    assert not [p for p in w.chaos_dir.rglob("*") if p.is_file()]
+
+
+@pytest.mark.parametrize(("content", "label"), [h for h in HOSTILE if h[1] != "empty-object"])
+def test_a_hostile_profile_is_one_json_error(tmp_path, content, label):
+    w = world(tmp_path)
+    w.write_profile("bad").write_bytes(content)
+    assert_json_error(w.generate("--profile", "bad"))
+    assert not w.plan.exists() and not w.sealed("profile.json").exists()
+
+
+def test_a_directory_where_a_profile_is_expected_is_one_json_error(tmp_path):
+    w = world(tmp_path)
+    (w.chaos_dir / "profiles" / "dir.json").mkdir(parents=True)
+    assert_json_error(w.generate("--profile", "dir"))
 
 
 def test_empty_profile_is_valid(tmp_path):
-    paths = inputs(tmp_path)
-    paths["profile"].write_text("{}", encoding="utf-8")
-    out = outdir(tmp_path) / "plan.json"
-    proc = generate(paths, out)
+    w = world(tmp_path)
+    w.write_profile("empty", {})
+    proc = w.generate("--profile", "empty")
     assert proc.returncode == 0, proc.stderr
-    profile = json.loads(out.read_text(encoding="utf-8"))["environment_profile"]
+    profile = json.loads(w.plan.read_text(encoding="utf-8"))["environment_profile"]
     assert profile == {"supplied": True, "name": None, "cloud": None, "addressing": [], "do_not_touch": []}
 
 
 def test_profile_is_carried_as_given_and_never_guessed(tmp_path):
-    paths = inputs(tmp_path)
-    out = outdir(tmp_path) / "plan.json"
-    assert generate(paths, out).returncode == 0
-    profile = json.loads(out.read_text(encoding="utf-8"))["environment_profile"]
-    assert profile == {"supplied": True, **PROFILE}
-    del paths["profile"]
-    out2 = outdir(tmp_path) / "plan2.json"
-    assert generate(paths, out2).returncode == 0
-    assert json.loads(out2.read_text(encoding="utf-8"))["environment_profile"]["supplied"] is False
+    w = world(tmp_path)
+    w.write_profile("staging")
+    assert w.generate("--profile", "staging").returncode == 0
+    assert json.loads(w.plan.read_text(encoding="utf-8"))["environment_profile"] == {"supplied": True, **PROFILE}
+    second = world(tmp_path / "second")
+    assert second.generate().returncode == 0
+    assert json.loads(second.plan.read_text(encoding="utf-8"))["environment_profile"]["supplied"] is False
 
 
 def test_profile_with_unknown_keys_is_refused(tmp_path):
-    paths = inputs(tmp_path)
-    paths["profile"].write_text(json.dumps({"password": "hunter2"}), encoding="utf-8")
-    message = assert_json_error(generate(paths, outdir(tmp_path) / "plan.json"))
+    w = world(tmp_path)
+    w.write_profile("bad", {"password": "hunter2"})
+    message = assert_json_error(w.generate("--profile", "bad"))
     assert "hunter2" not in message
 
 
@@ -362,190 +535,125 @@ def _bad_convention_evidence(doc):
     [_id_mismatch, _mode_with_slash, _covered_without_handling, _bad_handling_evidence, _bad_convention_evidence],
 )
 def test_contract_violations_in_inputs_are_input_errors(tmp_path, mutate):
-    paths = inputs(tmp_path)
-    doc = json.loads(paths["resilience"].read_text(encoding="utf-8"))
-    mutate(doc)
-    index = 1 if mutate is _bad_convention_evidence else 0
-    finding_id = doc["findings"][index]["id"]
-    paths["resilience"].write_text(json.dumps(doc), encoding="utf-8")
-    out = outdir(tmp_path) / "plan.json"
-    message = assert_json_error(generate(paths, out))
+    w = world(tmp_path)
+    w.edit("resilience.json", mutate)
+    document = json.loads(w.sealed("resilience.json").read_text(encoding="utf-8"))
+    finding_id = document["findings"][1 if mutate is _bad_convention_evidence else 0]["id"]
+    message = assert_json_error(w.generate())
     assert message.startswith("resilience: ")
     assert finding_id in message
     assert "internal error" not in message
-    assert not out.exists()
+    assert not w.plan.exists()
 
 
 def test_usage_errors_are_json(tmp_path):
-    assert "usage" in assert_json_error(run())
-    assert_json_error(run("generate", "--unknown-flag"))
-    assert_json_error(run("frobnicate"))
-    assert_json_error(run("generate"))
-    assert_json_error(run("check"))
-    assert_json_error(run("check", "a.json", "b.json"))
+    cwd = elsewhere(tmp_path)
+
+    def bare(*args):
+        return script("test-integration", "chaos_plan.py", *args, cwd=cwd)
+
+    assert "usage" in assert_json_error(bare())
+    assert_json_error(bare("generate", "--unknown-flag"))
+    assert_json_error(bare("frobnicate"))
+    assert_json_error(bare("generate"))
+    assert_json_error(bare("check", "a", "b"))
+    assert "no chaos-plan.json" in assert_json_error(bare("check"))
 
 
 def test_check_exit_codes(tmp_path):
-    good = run("check", PLAN_EXAMPLE)
+    good = checked(tmp_path / "good", plan_example())
     assert (good.returncode, good.stdout, good.stderr) == (0, "", "")
-    plan = json.loads(PLAN_EXAMPLE.read_text(encoding="utf-8"))
+    plan = plan_example()
     plan["scenarios"][0]["pass_criterion"]["basis"] = "target"  # a gap scenario with a target basis
-    bad = tmp_path / "bad.json"
-    bad.write_text(json.dumps(plan), encoding="utf-8")
-    proc = run("check", bad)
+    proc = checked(tmp_path / "bad", plan)
     assert proc.returncode == 1
     assert proc.stderr == ""
     assert ": basis: " in proc.stdout
     assert all(line for line in proc.stdout.splitlines())
-    assert_json_error(run("check", tmp_path / "missing.json"))
-    notjson = tmp_path / "x.json"
-    notjson.write_text("[1]", encoding="utf-8")
-    assert_json_error(run("check", notjson))
-    notjson.write_bytes(b"[" * 100000)
-    assert_json_error(run("check", notjson))
+    root = target_repo(tmp_path / "other")
+    cwd = elsewhere(tmp_path / "other")
+    missing = script("test-integration", "chaos_plan.py", "check", root, "--run", OTHER_ID, cwd=cwd)
+    assert OTHER_ID in assert_json_error(missing)
+    path = runfiles.project_path(root, "chaos-plan.json", OTHER_ID)
+    path.parent.mkdir(parents=True)
+    for content in (b"[1]", b"[" * 100000):
+        path.write_bytes(content)
+        assert_json_error(script("test-integration", "chaos_plan.py", "check", root, "--run", OTHER_ID, cwd=cwd))
 
 
 def test_check_lists_every_violation_one_per_line(tmp_path):
-    plan = json.loads(PLAN_EXAMPLE.read_text(encoding="utf-8"))
+    plan = plan_example()
     plan["target"] = "repo"
     plan["contract_version"] = "9.9.9"
     plan["run_protocol"][0]["instruction"] = "x"
-    bad = tmp_path / "bad.json"
-    bad.write_text(json.dumps(plan), encoding="utf-8")
-    proc = run("check", bad)
+    proc = checked(tmp_path, plan)
     assert proc.returncode == 1
     rules = [line.split(": ")[1] for line in proc.stdout.splitlines()]
     assert {"target", "version", "protocol"} <= set(rules)
 
 
 def test_check_validates_a_generated_plan_after_a_hand_edit(tmp_path):
-    paths = inputs(tmp_path)
-    out = outdir(tmp_path) / "plan.json"
-    assert generate(paths, out).returncode == 0
-    assert run("check", out).returncode == 0
-    plan = json.loads(out.read_text(encoding="utf-8"))
+    w = world(tmp_path)
+    assert w.generate().returncode == 0
+    assert w.check().returncode == 0
+    plan = json.loads(w.plan.read_text(encoding="utf-8"))
     plan["scenarios"][0]["result"] = {"outcome": "pass", "observed_signals": []}
-    out.write_text(json.dumps(plan), encoding="utf-8")
-    proc = run("check", out)
+    w.plan.write_text(json.dumps(plan), encoding="utf-8")
+    proc = w.check()
     assert proc.returncode == 1 and ": result: " in proc.stdout
 
 
-def test_no_temp_files_remain(tmp_path):
-    paths = inputs(tmp_path)
-    out = outdir(tmp_path) / "plan.json"
-    assert generate(paths, out).returncode == 0
-    assert generate(paths, out).returncode == 2
-    assert generate(paths, out, "--force").returncode == 0
-    assert [p.name for p in outdir(tmp_path).iterdir()] == ["plan.json"]
-
-
-def test_a_stale_temp_file_from_a_killed_run_is_ignored(tmp_path):
-    paths = inputs(tmp_path)
-    out = outdir(tmp_path) / "plan.json"
-    stale = outdir(tmp_path) / ".plan.json.deadbeef0000.tmp"
-    stale.write_text("{partial", encoding="utf-8")
-    assert generate(paths, out).returncode == 0
-    assert stale.read_text(encoding="utf-8") == "{partial"
-    assert run("check", out).returncode == 0
-
-
-def test_inputs_are_never_modified(tmp_path):
-    paths = inputs(tmp_path)
-    before = {key: path.read_bytes() for key, path in paths.items()}
-    assert generate(paths, outdir(tmp_path) / "plan.json").returncode == 0
-    assert {key: path.read_bytes() for key, path in paths.items()} == before
-
-
-def test_relative_input_paths_store_absolute_paths(tmp_path, monkeypatch):
-    paths = inputs(tmp_path)
-    proc = subprocess.run(
-        [
-            sys.executable,
-            str(SCRIPT),
-            "generate",
-            "--resilience",
-            "resilience.json",
-            "--synthesis",
-            "synthesis.json",
-            "--out",
-            "plan.json",
-        ],
-        capture_output=True,
-        text=True,
-        cwd=tmp_path,
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert json.loads(proc.stdout)["plan"] == str(tmp_path.resolve() / "plan.json")
-    assert json.loads((tmp_path / "plan.json").read_text(encoding="utf-8"))["target"] == "/abs/path/to/repo"
-    assert paths["resilience"].exists()
-
-
 def test_example_is_the_generator_output(tmp_path):
-    profile = tmp_path / "profile.json"
-    profile.write_text(json.dumps(PROFILE), encoding="utf-8")
-    out = outdir(tmp_path) / "plan.json"
-    proc = run(
-        "generate",
-        "--resilience",
-        EXAMPLES / "resilience.example.json",
-        "--synthesis",
-        EXAMPLES / "synthesis.example.json",
-        "--exposure",
-        EXAMPLES / "exposure.example.json",
-        "--profile",
-        profile,
-        "--out",
-        out,
-    )
+    w = world(tmp_path)
+    w.write_profile("staging")
+    proc = w.generate("--profile", "staging")
     assert proc.returncode == 0, proc.stderr
-    # the generator writes no run_id yet (#156); the example carries the one example id on a line of its own
-    example = re.sub(rb'  "run_id": "[^"]*",\n', b"", PLAN_EXAMPLE.read_bytes(), count=1)
-    assert out.read_bytes() == example
-    assert run("check", PLAN_EXAMPLE).returncode == 0
+    generated = json.loads(w.plan.read_text(encoding="utf-8"))
+    assert generated.pop("run_id") == w.run_id
+    expected = plan_example()
+    assert expected.pop("run_id") == runfiles.EXAMPLE_RUN_ID
+    assert generated == expected
+    assert checked(tmp_path / "example", plan_example()).returncode == 0
 
 
 def test_a_finding_in_a_not_applicable_category_is_a_named_input_error(tmp_path):
-    paths = inputs(tmp_path)
-    doc = json.loads(paths["resilience"].read_text(encoding="utf-8"))
-    doc["coverage"]["categories"]["service"] = {"status": "not-applicable", "confidence": None}
-    paths["resilience"].write_text(json.dumps(doc), encoding="utf-8")
-    out = outdir(tmp_path) / "plan.json"
-    message = assert_json_error(generate(paths, out))
+    w = world(tmp_path)
+    w.edit(
+        "resilience.json",
+        lambda doc: doc["coverage"]["categories"].update(service={"status": "not-applicable", "confidence": None}),
+    )
+    message = assert_json_error(w.generate())
     assert "internal error" not in message
     assert "service:postgres-primary/" in message
     assert "'service'" in message and "'not-applicable'" in message
-    assert not out.exists()
+    assert not w.plan.exists()
 
 
 def test_a_non_normalized_target_is_an_input_error(tmp_path):
-    paths = inputs(tmp_path, target="/a/../b")
-    message = assert_json_error(generate(paths, outdir(tmp_path) / "plan.json"))
+    w = world(tmp_path, target="/a/../b")
+    message = assert_json_error(w.generate())
     assert "internal error" not in message and "normalized" in message
 
 
 def test_the_script_is_executable():
     assert SCRIPT.stat().st_mode & 0o111 == 0o111
+    assert (SCRIPT.parent / "chaos_report.py").stat().st_mode & 0o111 == 0o111
 
 
 @pytest.mark.parametrize("value", ["", "   "])
 def test_a_blank_dependency_name_is_a_named_input_error_not_an_internal_one(tmp_path, value):
-    paths = inputs(tmp_path)
-    doc = json.loads(paths["resilience"].read_text(encoding="utf-8"))
-    doc["findings"][0]["dependency_name"] = value
-    paths["resilience"].write_text(json.dumps(doc), encoding="utf-8")
-    out = outdir(tmp_path) / "plan.json"
-    message = assert_json_error(generate(paths, out))
+    w = world(tmp_path)
+    w.edit("resilience.json", lambda doc: doc["findings"][0].update(dependency_name=value))
+    message = assert_json_error(w.generate())
     assert message.startswith("resilience: $.findings[0].dependency_name")
-    assert "internal error" not in message and not out.exists()
+    assert "internal error" not in message and not w.plan.exists()
 
 
 def test_a_long_id_is_named_in_full_by_the_cli(tmp_path):
-    paths = inputs(tmp_path)
+    w = world(tmp_path)
     long_id = "service:postgres-primary-with-a-long-name/authentication_failed"
-    doc = json.loads(paths["resilience"].read_text(encoding="utf-8"))
-    doc["findings"][0].update(id=long_id, category="network")  # prefix is service: a generator input error
-    paths["resilience"].write_text(json.dumps(doc), encoding="utf-8")
-    message = assert_json_error(generate(paths, outdir(tmp_path) / "plan.json"))
+    w.edit("resilience.json", lambda doc: doc["findings"][0].update(id=long_id, category="network"))
+    message = assert_json_error(w.generate())
     assert repr(long_id) in message and "..." not in message
 
 
@@ -555,70 +663,17 @@ def test_the_generators_own_check_failure_is_an_internal_error_that_writes_nothi
     import chaos_plan
     from chaoslib.cli import ChaosError
 
-    monkeypatch.setattr(chaos_plan, "check_plan", lambda plan, table: ["$: made up: $.x: not valid"])
-    paths = inputs(tmp_path)
-    out = outdir(tmp_path) / "plan.json"
-    with pytest.raises(ChaosError, match=r"internal error: the generated plan failed its own check: .*not valid"):
-        chaos_plan.main(
-            [
-                "generate",
-                "--resilience",
-                str(paths["resilience"]),
-                "--synthesis",
-                str(paths["synthesis"]),
-                "--out",
-                str(out),
-            ]
-        )
-    assert not out.exists()
-    monkeypatch.undo()
-    assert (
-        chaos_plan.main(
-            [
-                "generate",
-                "--resilience",
-                str(paths["resilience"]),
-                "--synthesis",
-                str(paths["synthesis"]),
-                "--out",
-                str(out),
-            ]
-        )
-        == 0
-    )
-    assert out.exists()
+    w = world(tmp_path)
+    argv = ["generate", str(w.root), "--run", w.run_id]
+    with monkeypatch.context() as patched:
+        patched.setattr(chaos_plan, "check_plan", lambda plan, table: ["$: made up: $.x: not valid"])
+        with pytest.raises(ChaosError, match=r"internal error: the generated plan failed its own check: .*not valid"):
+            chaos_plan.main(argv)
+    assert not w.plan.exists()
+    assert chaos_plan.main(argv) == 0
+    assert w.plan.exists()
 
 
-def test_a_synthesis_other_than_the_one_resilience_analyzed_is_refused(tmp_path):
-    """#154: same target, both working-tree, but not the file resilience read."""
-    paths = inputs(tmp_path)
-    doc = json.loads(paths["synthesis"].read_text(encoding="utf-8"))
-    doc["inventory"]["categories"]["service"]["dependencies"].pop()
-    paths["synthesis"].write_text(json.dumps(doc), encoding="utf-8")
-    message = assert_json_error(generate(paths, outdir(tmp_path) / "plan.json"))
-    assert "synthesis differs" in message
-    assert str(paths["resilience"]) in message and str(paths["synthesis"]) in message
-    assert list(outdir(tmp_path).iterdir()) == []
-
-
-def test_a_resilience_file_without_the_synthesis_digest_is_refused(tmp_path):
-    paths = inputs(tmp_path)
-    doc = json.loads(paths["resilience"].read_text(encoding="utf-8"))
-    del doc["inputs"]["synthesis_sha256"]
-    paths["resilience"].write_text(json.dumps(doc), encoding="utf-8")
-    message = assert_json_error(generate(paths, outdir(tmp_path) / "plan.json"))
-    assert "$.inputs.synthesis_sha256" in message and "re-run discover:resilience" in message
-    assert list(outdir(tmp_path).iterdir()) == []
-
-
-def test_a_byte_identical_copy_of_the_synthesis_is_accepted_and_a_reserialized_one_is_not(tmp_path):
-    paths = inputs(tmp_path)
-    copies = tmp_path / "elsewhere"
-    copies.mkdir()
-    copied = copies / "synthesis.json"
-    shutil.copyfile(paths["synthesis"], copied)
-    proc = generate(dict(paths, synthesis=copied), outdir(tmp_path) / "plan.json")
-    assert proc.returncode == 0, proc.stderr[-300:]
-    doc = json.loads(copied.read_text(encoding="utf-8"))
-    copied.write_text(json.dumps(doc, indent=2), encoding="utf-8")
-    assert_json_error(generate(dict(paths, synthesis=copied), outdir(tmp_path) / "plan2.json"))
+def test_the_examples_directory_still_holds_the_inputs():
+    assert {name for _, name in chaos_run.INPUTS} <= {p.name for p in EXAMPLES.iterdir()}
+    assert re.fullmatch(runfiles.RUN_ID_PATTERN, runfiles.EXAMPLE_RUN_ID)

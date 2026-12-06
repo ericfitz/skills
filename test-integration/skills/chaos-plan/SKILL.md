@@ -1,7 +1,7 @@
 ---
 name: chaos-plan
 description: "Plan chaos tests for a system's run-time dependencies: one scenario per dependency and failure mode, with targets, injection methods, expected signals, pass criteria, journey-based priority and an embedded run protocol. Read-only: it generates a plan and runs nothing. Use when failure testing needs to be planned from the resilience and synthesis contracts, optionally ordered by the exposure contract. Emits the test-integration:chaos-plan contract and an HTML report."
-argument-hint: "[path] [--ref <branch>] [--run <id>] [--resilience <resilience.json>] [--synthesis <synthesis.json>] [--exposure <exposure.json>] [--profile <profile.json>] [--accept-proposed <mode>[,<mode>...]] [--out <chaos-plan.json>]"
+argument-hint: "[path] [--ref <branch>] [--run <id>] [--profile <name>] [--accept-proposed <mode>[,<mode>...]]"
 ---
 
 # chaos-plan
@@ -9,8 +9,10 @@ argument-hint: "[path] [--ref <branch>] [--run <id>] [--resilience <resilience.j
 Turn the `resilience` and `synthesis` contracts (and, optionally, the `exposure` contract) into a
 chaos test plan: for every dependency and failure mode, what to break, how, what an operator should
 see, and in what order to test. **This skill generates a plan and executes nothing.** No fault is
-started, no environment is contacted, and nothing is written inside the repository. The run
-protocol embedded in the plan is what a later, separate executing agent follows.
+started, no environment is contacted, and it writes only under `.local/chaos/` in the project root: the plan
+and its report live there as project data, because a later, separate executing agent edits the plan and
+refreshes the report long after this run is pruned. The run protocol embedded in the plan is what that agent
+follows.
 
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/chaos-plan.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/chaos-plan.example.json`
@@ -23,22 +25,20 @@ Any failure prints one `{"error": ...}` JSON object on stderr and exits 2: fix t
 
 ## Usage
 
-    /test-integration:chaos-plan [path] [--ref <branch>] [--run <id>] [--resilience <resilience.json>] [--synthesis <synthesis.json>] [--exposure <exposure.json>] [--profile <profile.json>] [--accept-proposed <mode>[,<mode>...]] [--out <chaos-plan.json>]
+    /test-integration:chaos-plan [path] [--ref <branch>] [--run <id>] [--profile <name>] [--accept-proposed <mode>[,<mode>...]]
 
-Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory` and `scan_root` it prints;
-otherwise run `runfiles.py open [path] [--ref <branch>] --skill test-integration:chaos-plan` and use the same.
-`<work_dir>` below is that `directory`. `--ref` belongs to `open`, and a joined run keeps the ref it was opened with;
-the scripts do not take it.
-`--exposure` is the exposure contract `exposure.json`, not `synthesis.exposure.json`.
-Define two names used below: `<plan_path>` is the `--out` value when given, else `<work_dir>/chaos-plan.json`;
-`<plan_dir>` is the directory of `<plan_path>`. `<profile_file>` is the profile that step 4 ends with:
-`<work_dir>/profile.json` when step 4 wrote one (a new profile, or the `--profile` file merged with the answers
-collected), else the `--profile` value when given.
+Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory` it prints; otherwise run
+`runfiles.py open [path] [--ref <branch>] --skill test-integration:chaos-plan` and use the same. `--ref` belongs to
+`open`, and a joined run keeps the ref it was opened with; the scripts do not take it.
+There is no path flag. The inputs are files of the run, named by key and read by the script: `resilience.json`,
+`synthesis.json` and, when sealed, `exposure.json` (the exposure contract, not `synthesis.exposure.json`).
+`--profile <name>` names an environment profile in `.local/chaos/profiles/<name>.json`: lower case letters, digits
+and hyphens, never a path.
 
 ## Procedure
 
-1. **Preflight.** When `--resilience` and `--synthesis` are not both given, check that `discover:synthesize`
-   and `discover:resilience` are available skills. If either is missing, stop and tell the user:
+1. **Preflight.** When the run does not hold both `resilience.json` and `synthesis.json`, check that
+   `discover:synthesize` and `discover:resilience` are available skills. If either is missing, stop and tell the user:
 
    > This skill needs the `discover` plugin, which is not installed. Install it from the `estack`
    > marketplace and run `/test-integration:chaos-plan` again.
@@ -46,102 +46,96 @@ collected), else the `--profile` value when given.
    Consume other plugins' output by contract file or by name. Never reach into another plugin's directory
    and never run another plugin's scripts.
 
-2. **Work dir and inputs.** `<work_dir>` is the run's `directory`, which Usage fixed and which you report to the user.
-   Nothing is ever written inside the repository.
+2. **Run and inputs.** The run holds every input, so no path is passed. `runfiles.py path [path] --run <run_id>
+   synthesis.json` prints the sealed file's path and exits 2 when the run lacks it; ask the same for
+   `resilience.json`. A missing `synthesis.json`: invoke `discover:synthesize` by name with `--run <run_id>` and the
+   same target, asking it for its schema path. It seals its contract in the run, so never rewrite the contract from
+   the reply. A missing `resilience.json`: invoke `discover:resilience` by name with `--run <run_id>` and the target,
+   asking it for its schema path; it analyzes that run's sealed `synthesis.json`.
 
-   Then the inputs: use the files given, else those of the run. A missing synthesis file is looked for in the
-   run as its sealed `synthesis.json`, the path `runfiles.py path [path] --run <run_id> synthesis.json` prints (that is
-   what `<synthesis.json>` means below). The pair is checked by digest, not by location: `resilience.json`
-   records the SHA-256 of the synthesis file it analyzed (`inputs.synthesis_sha256`), and step 5's `generate` exits 2
-   when the synthesis file is not that file, the one found in the run included, or when the resilience
-   file records no digest. Use the synthesis file `discover:resilience` analyzed, or invoke `discover:resilience` again
-   with `--run <run_id>` and the target (it analyzes that run's sealed `synthesis.json`); never edit the digest.
+   The inputs are paired by run, not by digest: `generate` exits 2, naming both ids, for a file that carries another
+   run's id or none. Never copy a file in from another run and never edit a sealed file's `run_id`; to plan from an
+   earlier analysis, run this skill in that run.
 
-   When `--resilience` was given and no synthesis file is given or found in the run, do not invoke `discover:synthesize`
-   and use the fresh file: it can never match the recorded digest. Stop and ask the user for the synthesis.json that
-   `discover:resilience` analyzed. Only if the user agrees, invoke `discover:synthesize` by name (with `--run <run_id>`
-   and the same target, asking it for its schema path), take the path it reports as the synthesis file, then invoke
-   `discover:resilience` again by name with `--run <run_id>` and the target, and use both new files. If the user
-   declines, stop without generating a plan and say why: the resilience file's synthesis file is not available.
+3. **Exposure.** `exposure.json` is the exposure contract, not `synthesis.exposure.json`. When the run has not sealed
+   it (`runfiles.py path [path] --run <run_id> exposure.json` exits 2), ask the user once whether to run
+   `discover:exposure` (by name with `--run <run_id>` and the target, asking it for its schema path; it needs
+   `graphify`) or to continue without
+   journey ordering. If the user says to run it, first check that `discover:exposure` is an available skill; if it is
+   not, say journey ordering is unavailable. When it runs, hand it `--run <run_id>`: it reads that run's sealed
+   `synthesis.json`, so that it does not run `discover:synthesize` again, and seals `exposure.json` in the run, which
+   `generate` then reads. Without an exposure contract, say in the summary that scenarios are ordered by status alone.
 
-   When no `--resilience` was given, first get the synthesis file: use the one given with `--synthesis`; when none was
-   given, invoke `discover:synthesize` by name with `--run <run_id>` and the same target and ask it for its schema path:
-   it seals its contract as `synthesis.json` in the run and replies with the run id, that path and a summary, so take
-   the path it reports as the synthesis file and never rewrite the contract from the reply. Then invoke
-   `discover:resilience` by name, asking it for its schema path, with `--run <run_id>` and the target, and take the
-   `resilience.json` path it reports. The plan and report still go to `<work_dir>`.
-
-3. **Exposure.** `--exposure` is the exposure contract `exposure.json`, not `synthesis.exposure.json`. Use the file
-   given. When none is given, ask the user once whether to run `discover:exposure` (by name with `--run <run_id>`,
-   asking it for its schema path; it needs `graphify`) or to continue without journey ordering. If the user says to run
-   it, first check that `discover:exposure` is an available skill; if it is not, omit `--exposure` and say journey
-   ordering is unavailable. When it runs, hand it `--run <run_id>`: it reads that run's sealed `synthesis.json`,
-   so that it does not run `discover:synthesize` again, then take the `exposure.json` path it reports and pass that
-   file as `--exposure`. Without an exposure file,
-   omit `--exposure` and say in the summary that scenarios are ordered by status alone.
-
-4. **Environment profile.** When the user gave `--profile <file>`, start from that file, still ask
-   the questions the file leaves empty, and, if any answer is added, write a new `<work_dir>/profile.json`
-   holding the file's contents plus the answers (never change the user's file); `<profile_file>` is then that
-   new file, and the user's original is not passed to the generator. With no answer added, `<profile_file>` is
-   the user's file. A profile never replaces the
+4. **Environment profile.** When the user gave `--profile <name>`, read `.local/chaos/profiles/<name>.json`, still ask
+   the questions it leaves empty, and, if any answer is added, write a new `profile.json` in the run holding the
+   file's contents plus the answers and `"run_id": "<run_id>"`: claim it with `runfiles.py draft [path] --run
+   <run_id> profile.json`, write it into the path printed, then `runfiles.py seal [path] --run <run_id> profile.json`.
+   Never change the user's file, and do not pass `--profile` to the generator then: it refuses a run that already
+   holds a profile. With no answer added, pass `--profile <name>` and the generator copies the file into the run. A
+   profile never replaces the
    user's explicit statement that this is a test environment, which the executing agent still obtains.
    Without `--profile`, ask the user (the dev owner) for: a name for the environment, the cloud, how it is
    addressed (for example account alias, region, cluster or context, namespace), and the resources that must
-   not be touched. Write `<work_dir>/profile.json` with exactly these keys, omitting what the user did not
-   state:
+   not be touched. Write `profile.json` in the run the same way (draft, then seal) with exactly these keys and
+   `"run_id": "<run_id>"`, omitting what the user did not state:
    - `name` (string)
    - `cloud` (string)
    - `addressing` (list of `{"name": ..., "value": ...}`)
    - `do_not_touch` (list of `{"resource": ..., "reason": ...}`; `reason` may be null)
 
    Do not guess: never fill a field from the repository, and never write a secret value; write only the name
-   of the secret that holds it. With no file and no answers, omit `--profile`; the executing agent asks at run
+   of the secret that holds it. With no file and no answers, pass no profile; the executing agent asks at run
    time.
 
-5. **Generate.** Include `--exposure` only when step 3 produced an exposure file and `--profile` only when step 4
-   produced `<profile_file>`. Run:
+5. **Generate.** Pass `--profile <name>` only when step 4 left a named profile to copy. Run:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py generate --resilience <resilience.json> --synthesis <synthesis.json> [--exposure <exposure.json>] [--profile <profile_file>] --out <plan_path>
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py generate [path] --run <run_id> [--profile <name>]
 
-   It prints one JSON summary line (`plan`, `scenarios`, `by_status`, `journey_ordering`, `skipped_proposed`,
-   `unresolved_targets`, `no_injection_method`). An existing output is refused (exit 2, naming `--force`):
-   confirm with the user that it may be replaced, because it can hold results an agent filled in, then add
-   `--force`.
+   It reads the run's sealed inputs and `profile.json` when the run holds one, and writes the plan to
+   `.local/chaos/chaos-plan.<run_id>.json` in the project root. It prints one JSON summary line (`plan`,
+   `scenarios`, `by_status`, `journey_ordering`, `skipped_proposed`, `unresolved_targets`, `no_injection_method`). An
+   existing plan of this run is refused (exit 2, naming `--force`): confirm with the user that it may be replaced,
+   because it can hold results an agent filled in, then add `--force`. When `.local/` is not ignored by git, the
+   generator says so on stderr and changes nothing; pass that on to the user.
 
 6. **Proposed modes.** Show the summary's `skipped_proposed` to the user. Only for mode names the user
-   explicitly accepts, re-run step 5 with `--accept-proposed <mode>[,<mode>...] --force` added, so the plan is
-   replaced:
+   explicitly accepts, re-run step 5 with `--accept-proposed <mode>[,<mode>...] --force` added, and without
+   `--profile` (the run holds the profile by then), so the plan is replaced:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py generate --resilience <resilience.json> --synthesis <synthesis.json> [--exposure <exposure.json>] [--profile <profile_file>] --out <plan_path> --accept-proposed <mode>[,<mode>...] --force
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py generate [path] --run <run_id> --accept-proposed <mode>[,<mode>...] --force
 
    Never accept one on the user's behalf. An accepted proposed mode has no injection method in the table and its
    scenario says so. With nothing accepted, skip this step.
 
 7. **Check.** Run:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py check <plan_path>
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py check [path] --run <run_id>
 
    It must exit 0. The generator already ran these checks. Never edit the plan by hand to make it pass:
    fix the inputs and re-run step 5 with `--force`.
 
 8. **Report.** Run (add `--force` after a re-run, or to refresh the report after results were filled in):
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_report.py <plan_path> --out <plan_dir>/chaos-plan.html
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_report.py [path] --run <run_id>
 
-9. **Emit** the contract (the contents of `chaos-plan.json`) and a short summary: scenario counts by status,
+   It writes `.local/chaos/chaos-plan.<run_id>.html` in the same directory as the plan and prints the path.
+
+9. **Emit** the contract (the contents of the plan file) and a short summary: scenario counts by status,
    whether journey ordering was available, skipped proposed modes, limited scenarios, scenarios with no
    injection method, unresolved targets, categories with no scenarios because discovery failed or did not run
    (read `coverage.categories[*].status` in the plan: `failed` and `not-run` are reported as such, never as
-   nothing to test), whether a profile was supplied, and both paths. Limited scenarios are the
-   `by_status.not_assessable` count in the generator's summary line (step 5), not a field of the plan.
+   nothing to test), whether a profile was supplied, the run id and both paths. Limited scenarios are the
+   `by_status.not_assessable` count in the generator's summary line (step 5), not a field of the plan. Tell the user
+   that the plan and the report are kept under `.local/chaos/` after the run is pruned, and that a plan holding
+   results should be kept as a record.
 
 10. **Run report.** Optional. When `report:project` is an available skill, invoke it by name, handing it
-    `--run <run_id>`, `<plan_path>` with
-    `${CLAUDE_PLUGIN_ROOT}/references/contracts/chaos-plan.schema.json`, and the resilience, synthesis and
-    exposure files this run used, each with the schema path its discover skill reported in this session, or
-    without one when none was reported. Report the saved report path. When `report:project` is not an
-    available skill, say:
+    `--run <run_id>` and the plan, the resilience, synthesis and exposure files this run used (the path each prints
+    for `runfiles.py path [path] --run <run_id> chaos-plan.json`, `resilience.json`, `synthesis.json` and
+    `exposure.json`; the plan is under `.local/chaos/`), each with the schema path its discover skill reported in this
+    session, or without one when none was reported; the plan's schema is
+    `${CLAUDE_PLUGIN_ROOT}/references/contracts/chaos-plan.schema.json`. Report the saved report path. When
+    `report:project` is not an available skill, say:
     "The run report was skipped: the `report` plugin is not installed." and end as this skill does without it.
 
 ## What the plan says
@@ -227,9 +221,10 @@ Filling a result: set the scenario's `result` to `{"outcome": ..., "observed_sig
 `{"signal": <zero-based index into expected_signals>, "observed": <true or false>, "note": <string or null>}` entry per
 expected signal. A result needs the restore record: fill in `restore_state` first. A scenario that was never injected
 (skipped, a signal not quiet, the user declined) keeps `result` null. `pass` needs every signal observed and one entry
-for each; `not_observed` needs at least one `observed: false`. The result is filled in place in `chaos-plan.json`
-(`<plan_path>`). Then run `check` again; it must exit 0, and the report needs `--force` to be refreshed. Never write a
-secret value into a note.
+for each; `not_observed` needs at least one `observed: false`. The result is filled in place in the plan file
+`chaos-plan.<run_id>.json` under `.local/chaos/`. Then run `chaos_plan.py check [path] [--run <id>]` again; it must
+exit 0, and `chaos_report.py [path] [--run <id>] --force` refreshes the report (`--run` defaults to the newest plan).
+Both need only the plan, so they work after the run that generated it is gone. Never write a secret value into a note.
 
 ## Rules
 

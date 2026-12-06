@@ -395,16 +395,6 @@ def test_the_report_states_it_passed_the_checker(cli, run):
     assert CHECKED_LINE in Document(page(run).read_text(encoding="utf-8")).root.text
 
 
-def test_the_report_refuses_a_synthesis_other_than_the_one_analyzed(cli, run, capsys):
-    synthesis = json.loads(run.sealed("synthesis.json").read_text(encoding="utf-8"))
-    path = run.sealed("synthesis.json")
-    path.chmod(0o600)
-    path.write_text(json.dumps(synthesis, indent=2), encoding="utf-8")
-    assert main(cli, run) == 2
-    assert "inputs.synthesis_sha256" in json.loads(capsys.readouterr().err)["error"]
-    assert not page(run).exists()
-
-
 def _stale_index(run):
     scan = json.loads(run.sealed("depscan.json").read_text(encoding="utf-8"))
     del scan["findings"]["alarm_defs"]

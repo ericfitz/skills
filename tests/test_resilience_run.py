@@ -62,7 +62,7 @@ def test_the_worklist_is_written_to_the_skills_scratch_and_its_path_printed(tmp_
     worklist = json.loads(expected.read_text(encoding="utf-8"))
     assert "scan_root" not in worklist
     assert {i["id"] for i in worklist["items"]}
-    assert worklist["inputs"]["synthesis_sha256"] == digest(w.sealed("synthesis.json"))
+    assert "synthesis_sha256" not in worklist["inputs"]
     again = w.evidence("--indent", "0")  # a second run in the run replaces the scratch file
     assert again.returncode == 0, again.stderr
     assert json.loads(expected.read_text(encoding="utf-8")) == worklist
@@ -165,17 +165,6 @@ def test_check_rejects_a_draft_of_another_run(tmp_path):
     assert path.is_file()
 
 
-def test_a_sealed_contract_with_a_stale_synthesis_digest_fails_in_place(tmp_path):
-    w = world(tmp_path)
-    w.claim(w.contract())
-    assert w.check().returncode == 0
-    seal = w.sealed("synthesis.json")
-    seal.chmod(0o600)
-    seal.write_text(json.dumps(json.loads(seal.read_text(encoding="utf-8"))), encoding="utf-8")
-    done = w.check()
-    assert done.returncode == 1 and "inputs.synthesis_sha256" in done.stdout
-
-
 def test_the_enriched_synthesis_is_used_when_sealed(tmp_path):
     w = world(tmp_path)
     plain = w.worklist()
@@ -189,8 +178,7 @@ def test_the_enriched_synthesis_is_used_when_sealed(tmp_path):
     with_it = w.worklist()
     assert with_it["inputs"]["exposure"] is True
     assert any(i["journeys"] == ["journey:J1"] for i in with_it["items"])
-    # the digest stays the plain synthesis file's, which chaos-plan still compares
-    assert with_it["inputs"]["synthesis_sha256"] == digest(w.sealed("synthesis.json"))
+    assert "synthesis_sha256" not in with_it["inputs"]
 
 
 def test_the_report_prints_the_run_id_and_no_file_digest(tmp_path):
@@ -318,3 +306,19 @@ def test_every_example_still_validates_through_the_library(stem):
     document = json.loads((EXAMPLES / f"{stem}.example.json").read_text(encoding="utf-8"))
     schema = json.loads(schema_file.read_text(encoding="utf-8"))
     assert validate.validate(document, schema, base_dir=validate.CONTRACTS) == []
+
+
+def test_no_digest_remains(tmp_path):
+    """The SHA-256 pairing of the synthesis file (#154) is gone: schema, example, a fresh worklist and every plugin."""
+    schema = (REPO / "discover" / "references" / "contracts" / "resilience.schema.json").read_text(encoding="utf-8")
+    assert "synthesis_sha256" not in schema
+    assert "synthesis_sha256" not in (EXAMPLES / "resilience.example.json").read_text(encoding="utf-8")
+    assert "synthesis_sha256" not in json.dumps(world(tmp_path).worklist())
+    offenders = []
+    for plugin in ("discover", "test-integration", "report", "test-api-workflows"):
+        for path in sorted((REPO / plugin).rglob("*")):
+            if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
+                continue
+            if "synthesis_sha256" in path.read_text(encoding="utf-8", errors="replace"):
+                offenders.append(str(path.relative_to(REPO)))
+    assert not offenders, offenders

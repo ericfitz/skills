@@ -57,7 +57,7 @@ def test_chaos_hook_has_no_foreign_flags():
         assert flag not in text
     assert re.search(r"sub-?agent", text, re.IGNORECASE) is None
     step = section(HOOKS["chaos-plan"], "10. **Run report.**", "\n## ")
-    assert "chaos-plan.schema.json" in step and "--run <run_id>" in step and "<plan_path>" in step
+    assert "chaos-plan.schema.json" in step and "--run <run_id>" in step and "chaos-plan.json" in step
 
 
 def test_arazzo_hands_the_openapi_spec_and_shortcut_is_untouched():
@@ -96,6 +96,6 @@ def test_discover_skills_are_asked_for_their_schema_path():
     assert "and ask it for its schema path" in itest.split("Phase 2")[1].split("Phase 3")[0]
     assert "ask each discover skill it invokes for its schema path" in itest
     assert "Phases 1 to 3" in itest
-    steps = section(HOOKS["chaos-plan"], "2. **Work dir and inputs.**", "4. **Environment profile.**")
+    steps = section(HOOKS["chaos-plan"], "2. **Run and inputs.**", "4. **Environment profile.**")
     for skill in ("synthesize", "resilience", "exposure"):
         assert re.search(rf"`discover:{skill}`[^.;]{{0,80}}schema path", steps), skill

@@ -7,9 +7,7 @@ short string, so a hostile document cannot blow up an error message.
 """
 
 import os
-import re
 from collections.abc import Callable
-from pathlib import Path
 
 from chaoslib.cli import ChaosError
 
@@ -43,7 +41,7 @@ _DESCRIPTOR_FIELDS = {
     "config": ("mechanism", "key"),
     "platform": ("kind", "declared_value", "source", "component"),
 }
-_PROFILE_KEYS = ("name", "cloud", "addressing", "do_not_touch")
+_PROFILE_KEYS = ("name", "cloud", "addressing", "do_not_touch", "run_id")  # run_id: the run file's stamp
 
 
 def has_dot_segments(path: str) -> bool:
@@ -242,28 +240,6 @@ def _dependency_name(r: _Reader, value: object, path: str) -> str:
     return name
 
 
-_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
-
-
-def _synthesis_digest(r: _Reader, doc: dict) -> str:
-    recorded = doc.get("inputs")
-    path = "$.inputs.synthesis_sha256"
-    if recorded is None:
-        raise r.fail(
-            "$.inputs",
-            "missing: this file does not record which synthesis file it analyzed; re-run discover:resilience",
-        )
-    recorded = r.obj(recorded, "$.inputs")
-    value = recorded.get("synthesis_sha256")
-    if value is None:
-        raise r.fail(
-            path, "missing: this file does not record which synthesis file it analyzed; re-run discover:resilience"
-        )
-    if not isinstance(value, str) or not _SHA256_HEX.fullmatch(value):
-        raise r.fail(path, f"expected 64 lowercase hex characters, got {_show(value)}")
-    return value
-
-
 @_guarded("resilience")
 def read_resilience(doc: dict) -> dict:
     """Read a resilience contract file; an absent category is recorded 'not-run', never skipped."""
@@ -297,13 +273,11 @@ def read_resilience(doc: dict) -> dict:
                 "finding_ids": r.str_list(raw.get("finding_ids", []), f"{path}.finding_ids"),
             }
         )
-    digest = _synthesis_digest(r, doc)
     return {
         **result,
         "categories": categories,
         "findings": findings,
         "assumptions": assumptions,
-        "synthesis_sha256": digest,
     }
 
 
@@ -408,6 +382,8 @@ def read_profile(doc: dict) -> dict:
     for key in doc:
         if key not in _PROFILE_KEYS:
             raise r.fail("$", f"unknown key {_ident(key)}")
+    if "run_id" in doc:
+        r.string(doc["run_id"], "$.run_id")
     scalars = {}
     for key in ("name", "cloud"):
         value = doc.get(key)
@@ -440,44 +416,3 @@ def read_profile(doc: dict) -> dict:
             }
         )
     return {"supplied": True, **scalars, "addressing": addressing, "do_not_touch": do_not_touch}
-
-
-def _same_ref(a: dict | None, b: dict | None) -> bool:
-    if a is None or b is None:
-        return a is None and b is None
-    return a["commit"] == b["commit"]
-
-
-def require_same_analysis(
-    resilience: dict,
-    synthesis: dict,
-    exposure: dict | None,
-    *,
-    synthesis_sha256: str,
-    resilience_file: Path,
-    synthesis_file: Path,
-) -> None:
-    """The inputs must describe one analysis: same target and ref (or both the working tree), and the synthesis
-    file whose bytes resilience recorded."""
-    others = [("synthesis", synthesis)]
-    if exposure is not None:
-        others.append(("exposure", exposure))
-    for name, other in others:
-        if resilience["target"] != other["target"]:
-            raise ChaosError(
-                f"inputs: target differs: resilience {_ident(resilience['target'])} vs {name} {_ident(other['target'])}"
-            )
-        if not _same_ref(resilience["ref"], other["ref"]):
-            raise ChaosError(
-                f"inputs: ref differs: resilience {_ref_text(resilience['ref'])} vs {name} {_ref_text(other['ref'])}"
-            )
-    if resilience["synthesis_sha256"] != synthesis_sha256:
-        raise ChaosError(
-            f"inputs: synthesis differs: {resilience_file} was built from a synthesis file whose SHA-256 is "
-            f"{resilience['synthesis_sha256']}, but {synthesis_file} has {synthesis_sha256}; pass the synthesis.json "
-            "that discover:resilience analyzed, or re-run discover:resilience on this one"
-        )
-
-
-def _ref_text(ref: dict | None) -> str:
-    return "the working tree" if ref is None else f"commit {_ident(ref['commit'])}"

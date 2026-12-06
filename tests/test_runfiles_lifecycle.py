@@ -553,6 +553,57 @@ def test_project_functions_refuse_a_run_file_and_a_bad_id(repo):
         runfiles.project_latest(repo, "other.json")
 
 
+def test_read_project_json_consults_the_pairing_column(repo, monkeypatch):
+    """A project row reads by provenance; a row whose pairing is not provenance is refused before any read."""
+    run = new_run(repo)
+    runfiles.write_project_json(run, "chaos-plan.json", {})
+    assert runfiles.read_project_json(repo, "chaos-plan.json", run.run_id)["run_id"] == run.run_id
+    row = runfiles.TABLE["chaos-plan.json"]
+    monkeypatch.setitem(runfiles.TABLE, "chaos-plan.json", row._replace(pairing="run"))
+    with pytest.raises(runfiles.RunFilesError, match=r"paired by run.*read_json"):
+        runfiles.read_project_json(repo, "chaos-plan.json", run.run_id)
+
+
+def test_every_project_row_is_provenance_and_no_run_row_is():
+    for key, row in runfiles.TABLE.items():
+        project = row.home.startswith("project:")
+        assert (row.pairing == "provenance") == project, key
+
+
+def test_a_project_text_file_is_written_for_a_run_that_is_gone(repo):
+    run = new_run(repo)
+    runfiles.write_project_json(run, "chaos-plan.json", {})
+    shutil.rmtree(run.directory)
+    path = runfiles.write_project_text_for(repo, "chaos-plan.html", run.run_id, "<html>1</html>")
+    assert path == repo / ".local" / "chaos" / f"chaos-plan.{run.run_id}.html"
+    assert (path.stat().st_mode & 0o777) == 0o644
+    runfiles.write_project_text_for(repo, "chaos-plan.html", run.run_id, "<html>2</html>")  # a rendering is replaced
+    assert path.read_text(encoding="utf-8") == "<html>2</html>"
+    assert not [p for p in path.parent.iterdir() if p.name.startswith(".")]
+
+
+def test_write_project_text_for_refuses_a_contract_a_run_file_and_a_bad_id(repo):
+    run_id = "20261206T141503Z-3fa9c1"
+    with pytest.raises(runfiles.RunFilesError, match="JSON contract"):
+        runfiles.write_project_text_for(repo, "chaos-plan.json", run_id, "{}")
+    with pytest.raises(runfiles.RunFilesError, match="not project data"):
+        runfiles.write_project_text_for(repo, "resilience.html", run_id, "x")
+    with pytest.raises(runfiles.RunFilesError, match="not a run id"):
+        runfiles.write_project_text_for(repo, "chaos-plan.html", "../x", "x")
+    assert not (repo / ".local").exists()
+
+
+def test_cli_target_is_the_given_directory_or_the_top_level_of_the_working_directory(repo, monkeypatch):
+    sub = repo / "pkg"
+    sub.mkdir()
+    monkeypatch.chdir(sub)
+    assert runfiles.cli_target(None) == repo
+    assert runfiles.cli_target("..") == repo
+    assert runfiles.cli_target(".") == sub
+    with pytest.raises(runfiles.RunFilesError, match="not a directory"):
+        runfiles.cli_target("nowhere")
+
+
 def test_project_data_is_never_pruned(repo):
     runs = [new_run(repo) for _ in range(7)]
     plans = [runfiles.write_project_json(run, "chaos-plan.json", {}) for run in runs]

@@ -5,36 +5,38 @@
 # ///
 """Generate or check a chaos test plan.
 
-Read-only toward the analyzed repository: this reads saved contract files, builds the plan in memory, and writes
-one JSON file outside the repository. It executes nothing against any environment.
+Read-only toward the analyzed repository's source: this reads the run's sealed contract files, builds the plan in
+memory, and writes the plan as project data under the target's ``.local/chaos/``. It executes nothing against any
+environment.
 
 Usage:
-    uv run --script chaos_plan.py generate --resilience RESILIENCE.json --synthesis SYNTHESIS.json
-        [--exposure EXPOSURE.json] [--profile PROFILE.json] [--accept-proposed MODE[,MODE...]]...
-        [--out PLAN.json] [--force]
-    uv run --script chaos_plan.py check PLAN.json
+    uv run --script chaos_plan.py generate [TARGET] --run RUN_ID [--profile NAME]
+        [--accept-proposed MODE[,MODE...]]... [--force]
+    uv run --script chaos_plan.py check [TARGET] [--run RUN_ID|latest]
+
+``generate`` reads the run's sealed ``resilience.json`` and ``synthesis.json``, ``exposure.json`` when the run has
+sealed it, and ``profile.json`` when sealed (else the profile NAME from ``.local/chaos/profiles/NAME.json``, which
+becomes the run's ``profile.json``). A file that carries another run's id is refused. It writes
+``.local/chaos/chaos-plan.<run_id>.json``. ``check`` reads only that plan (``--run`` defaults to the newest) and
+works after the run is gone.
 
 Exit codes:
     0  generate wrote the plan (one JSON summary line on stdout); check found no violation.
     1  check only: the plan is invalid; one violation per line on stdout.
-    2  any failure (usage, unreadable or invalid input, refused output path, existing output without --force);
-       exactly one {"error": ...} JSON object on stderr and nothing on stdout.
+    2  any failure (usage, unreadable, invalid or another run's input, existing plan without --force); exactly one
+       {"error": ...} JSON object on stderr and nothing on stdout.
 """
 
+import argparse
 import json
+import re
+import subprocess
 import sys
 from pathlib import Path
 
+import runfiles
 from chaoslib.check import check_plan
-from chaoslib.cli import (
-    ChaosError,
-    JsonErrorParser,
-    destination,
-    read_json_object,
-    read_json_object_with_sha256,
-    run_guarded,
-    write_text_exclusive,
-)
+from chaoslib.cli import ChaosError, JsonErrorParser, read_json_object, run_guarded
 from chaoslib.generate import build_plan
 from chaoslib.inputs import (
     STATUSES,
@@ -42,23 +44,34 @@ from chaoslib.inputs import (
     read_profile,
     read_resilience,
     read_synthesis,
-    require_same_analysis,
 )
 from chaoslib.methods import load_methods
 
-DEFAULT_NAME = "chaos-plan.json"
+PLAN_KEY = "chaos-plan.json"
+PROFILE_KEY = "profile.json"
+
+
+def _profile_name(value: str) -> str:
+    """A profile is named, never pathed: checked in the parser, so nothing is read for a bad name."""
+    if re.fullmatch(runfiles.PROFILE_PATTERN, value) is None:
+        raise argparse.ArgumentTypeError(
+            f"profile name {value!r} must be lower case letters, digits and hyphens, never a path"
+        )
+    return value
 
 
 def _parser() -> JsonErrorParser:
     parser = JsonErrorParser(prog="chaos_plan.py", description="Generate or check a chaos test plan.")
     commands = parser.add_subparsers(dest="command", required=True, parser_class=JsonErrorParser)
-    gen = commands.add_parser("generate", help="build a plan from saved discover contracts")
-    gen.add_argument("--resilience", required=True, metavar="FILE", help="resilience contract (resilience.json)")
-    gen.add_argument("--synthesis", required=True, metavar="FILE", help="synthesis contract (synthesis.json)")
+    gen = commands.add_parser("generate", help="build a plan from the run's sealed discover contracts")
+    gen.add_argument("target", nargs="?", default=None, help="the run's target (default: the run's own)")
+    gen.add_argument("--run", required=True, help="run id from `runfiles.py open`")
     gen.add_argument(
-        "--exposure", metavar="FILE", help="exposure contract (exposure.json), not synthesis.exposure.json"
+        "--profile",
+        type=_profile_name,
+        metavar="NAME",
+        help="environment profile NAME in .local/chaos/profiles/; it becomes the run's profile.json",
     )
-    gen.add_argument("--profile", metavar="FILE", help="environment profile JSON supplied by the dev owner")
     gen.add_argument(
         "--accept-proposed",
         action="append",
@@ -66,12 +79,10 @@ def _parser() -> JsonErrorParser:
         metavar="MODES",
         help="proposed failure mode names to turn into scenarios; comma-separated; may repeat",
     )
-    gen.add_argument(
-        "--out", metavar="PLAN.json", help=f"output path (default: {DEFAULT_NAME} beside the resilience file)"
-    )
-    gen.add_argument("--force", action="store_true", help="replace an existing plan")
+    gen.add_argument("--force", action="store_true", help="replace an existing plan of this run")
     check = commands.add_parser("check", help="check a plan against the schema and the cross-field rules")
-    check.add_argument("plan", metavar="PLAN.json")
+    check.add_argument("target", nargs="?", default=None, help="the target holding .local/chaos (default: this one)")
+    check.add_argument("--run", default="latest", help="run id of the plan, or latest (the newest plan)")
     return parser
 
 
@@ -93,36 +104,61 @@ def _table() -> dict:
         raise ChaosError(f"injection-method table: {exc}") from exc
 
 
+def _profile(run, name: str | None) -> tuple[dict | None, dict | None]:
+    """(profile, the named profile's document to seal): the run's sealed profile.json, or the named one."""
+    sealed = runfiles.sealed_path(run, PROFILE_KEY).exists()
+    if name is not None and sealed:
+        raise ChaosError(
+            f"run {run.run_id} already holds a sealed {PROFILE_KEY}, so --profile {name} cannot replace it; "
+            "omit --profile to use the run's profile, or start a new run"
+        )
+    if name is not None:
+        document = read_json_object(runfiles.profile_path(run.target, name), "profile")
+        return read_profile(document), document
+    if sealed:
+        return read_profile(runfiles.read_json(run, PROFILE_KEY)), None
+    return None, None
+
+
+def _not_ignored(path: Path) -> bool:
+    """True when git says ``path`` is in a repository and not ignored; false when it is ignored or git cannot say."""
+    try:
+        done = subprocess.run(["git", "-C", str(path.parent), "check-ignore", "-q", str(path)], capture_output=True)
+    except OSError:
+        return False
+    return done.returncode == 1
+
+
 def _generate(args, parser: JsonErrorParser) -> int:
     accept = _accepted(args.accept_proposed, parser)
-    resilience_path = Path(args.resilience).absolute()
-    inputs = {"resilience": resilience_path, "synthesis": Path(args.synthesis).absolute()}
-    if args.exposure:
-        inputs["exposure"] = Path(args.exposure).absolute()
-    if args.profile:
-        inputs["profile"] = Path(args.profile).absolute()
-    resilience = read_resilience(read_json_object(inputs["resilience"], "resilience"))
-    synthesis_doc, synthesis_sha256 = read_json_object_with_sha256(inputs["synthesis"], "synthesis")
-    synthesis = read_synthesis(synthesis_doc)
-    exposure = read_exposure(read_json_object(inputs["exposure"], "exposure")) if "exposure" in inputs else None
-    profile = read_profile(read_json_object(inputs["profile"], "profile")) if "profile" in inputs else None
-    require_same_analysis(
-        resilience,
-        synthesis,
-        exposure,
-        synthesis_sha256=synthesis_sha256,
-        resilience_file=inputs["resilience"],
-        synthesis_file=inputs["synthesis"],
-    )
-    out = Path(args.out).absolute() if args.out else resilience_path.parent / DEFAULT_NAME
-    out = destination(out, suffixes=(".json",), target=resilience["target"], inputs=list(inputs.values()))
+    run = runfiles.load_run(args.run, script=__file__)
+    if args.target is not None:
+        given = runfiles.cli_target(args.target)
+        if given != run.target:
+            raise ChaosError(f"run {run.run_id} belongs to target {run.target}, not {given}; start a new run for it")
+    resilience = read_resilience(runfiles.read_json(run, "resilience.json"))
+    synthesis = read_synthesis(runfiles.read_json(run, "synthesis.json"))
+    exposed = runfiles.sealed_path(run, "exposure.json").exists()
+    exposure = read_exposure(runfiles.read_json(run, "exposure.json")) if exposed else None
+    profile, named = _profile(run, args.profile)
+    out = runfiles.sealed_path(run, PLAN_KEY)
+    if out.exists() and not args.force:
+        raise ChaosError(f"{out}: exists; pass --force to replace it (it may hold results an executor filled in)")
     table = _table()
     plan = build_plan(resilience, synthesis, exposure, profile, table, accept)
     errors = check_plan(plan, table)
     if errors:
         shown = "; ".join(errors[:3]) + (f" (+{len(errors) - 3} more)" if len(errors) > 3 else "")
         raise ChaosError(f"internal error: the generated plan failed its own check: {shown}")
-    write_text_exclusive(out, json.dumps(plan, indent=2, sort_keys=True) + "\n", force=args.force)
+    if named is not None:
+        runfiles.write_json(run, PROFILE_KEY, named)
+    out = runfiles.write_project_json(run, PLAN_KEY, plan, force=args.force)
+    if _not_ignored(out):
+        print(
+            f"note: {out.parent} is not ignored by git, so the plan shows as an untracked file; "
+            "add `.local/` to .gitignore if that is not wanted (this tool never edits it)",
+            file=sys.stderr,
+        )
     scenarios = plan["scenarios"]
     summary = {
         "plan": str(out),
@@ -138,7 +174,8 @@ def _generate(args, parser: JsonErrorParser) -> int:
 
 
 def _check(args) -> int:
-    plan = read_json_object(Path(args.plan), "plan")
+    target = runfiles.cli_target(args.target)
+    plan = runfiles.read_project_json(target, PLAN_KEY, args.run)
     errors = check_plan(plan, _table())
     for line in errors:
         print(line)
