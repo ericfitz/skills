@@ -13,10 +13,12 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-from stderr_json import last_error
+from runfiles_fixtures import foreign
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "discover" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+import runfiles
+
 EXAMPLE = SCRIPTS.parent / "references" / "contracts" / "examples" / "exposure.example.json"
 
 
@@ -358,24 +360,37 @@ def cli():
 
 
 @pytest.fixture
-def contract_file(data, tmp_path):
-    path = tmp_path / "run" / "exposure.json"
-    path.parent.mkdir()
-    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    return path
+def run(tmp_path):
+    (tmp_path / "repo").mkdir()
+    return runfiles.open_run(tmp_path / "repo", skill="discover:exposure")
 
 
-def test_default_output_is_beside_the_contract(cli, contract_file, capsys):
-    assert cli.main([str(contract_file), "--title", "T one"]) == 0
-    default = contract_file.parent / "exposure.html"
+@pytest.fixture
+def contract_file(data, run):
+    return runfiles.write_json(run, "exposure.json", data)
+
+
+def report_of(run):
+    return runfiles.sealed_path(run, "exposure.html")
+
+
+def test_default_output_is_in_the_run(cli, run, contract_file, capsys):
+    assert cli.main(["--run", run.run_id, "--title", "T one"]) == 0
+    default = report_of(run)
+    assert default.parent == run.directory
     assert "T one" in default.read_text(encoding="utf-8")
-    assert str(default.resolve()) in capsys.readouterr().out
+    assert str(default) in capsys.readouterr().out
 
 
-def test_the_worked_example_renders(cli, tmp_path, capsys):
-    out = tmp_path / "example.html"
-    assert cli.main([str(EXAMPLE), "--out", str(out)]) == 0
-    assert out.read_text(encoding="utf-8").startswith("<!doctype html>")
+def test_the_report_prints_the_run_id(cli, run, contract_file):
+    assert cli.main(["--run", run.run_id]) == 0
+    assert run.run_id in report_of(run).read_text(encoding="utf-8")
+
+
+def test_the_worked_example_renders(cli, run, capsys):
+    runfiles.write_json(run, "exposure.json", json.loads(EXAMPLE.read_text(encoding="utf-8")))
+    assert cli.main(["--run", run.run_id]) == 0
+    assert report_of(run).read_text(encoding="utf-8").startswith("<!doctype html>")
 
 
 def failure(capsys):
@@ -384,31 +399,32 @@ def failure(capsys):
     return json.loads(err[0])["error"]
 
 
-def test_invalid_contract_exits_2_and_writes_nothing(cli, data, contract_file, tmp_path, capsys):
+def test_invalid_contract_exits_2_and_writes_nothing(cli, data, run, contract_file, capsys):
     del data["statistics"]
-    contract_file.write_text(json.dumps(data), encoding="utf-8")
-    assert cli.main([str(contract_file)]) == 2
+    runfiles.write_json(run, "exposure.json", data, force=True)
+    assert cli.main(["--run", run.run_id]) == 2
     assert "statistics" in failure(capsys)
-    assert not (contract_file.parent / "exposure.html").exists()
+    assert not report_of(run).exists()
 
 
-def test_schema_invalid_input_preserves_the_previous_output(cli, data, contract_file, tmp_path, capsys):
-    output = tmp_path / "keep.html"
-    output.write_bytes(b"previous report")
+def test_schema_invalid_input_preserves_the_previous_output(cli, data, run, contract_file, capsys):
+    assert cli.main(["--run", run.run_id]) == 0
+    kept = report_of(run).read_bytes()
     data["links"][0]["status"] = "bogus"
-    contract_file.write_text(json.dumps(data), encoding="utf-8")
-    assert cli.main([str(contract_file), "--out", str(output)]) == 2
+    runfiles.write_json(run, "exposure.json", data, force=True)
+    assert cli.main(["--run", run.run_id]) == 2
     assert "status" in failure(capsys)
-    assert output.read_bytes() == b"previous report"
+    assert report_of(run).read_bytes() == kept
 
 
-def test_unreadable_and_non_json_inputs_exit_2(cli, contract_file, tmp_path, capsys):
-    assert cli.main([str(tmp_path / "missing.json")]) == 2
-    last_error(capsys.readouterr().err, only=True)
+def test_unreadable_and_non_json_inputs_exit_2(cli, run, contract_file, capsys):
+    other = runfiles.open_run(run.target, skill="discover:exposure")
+    assert cli.main(["--run", other.run_id]) == 2  # a run with no exposure contract
+    assert "exposure." in failure(capsys)
     contract_file.write_text("{", encoding="utf-8")
-    assert cli.main([str(contract_file)]) == 2
+    assert cli.main(["--run", run.run_id]) == 2
     failure(capsys)
-    assert not (contract_file.parent / "exposure.html").exists()
+    assert not report_of(run).exists()
 
 
 def test_usage_error_is_one_json_object_exit_2(cli, capsys):
@@ -418,92 +434,59 @@ def test_usage_error_is_one_json_object_exit_2(cli, capsys):
     assert failure(capsys).startswith("usage:")
 
 
-def test_non_html_suffix_exits_2(cli, contract_file, tmp_path, capsys):
-    assert cli.main([str(contract_file), "--out", str(tmp_path / "r.txt")]) == 2
-    assert "suffix" in failure(capsys)
-    assert not (tmp_path / "r.txt").exists()
+@pytest.mark.parametrize("extra", [["--out", "r.html"], ["exposure.json"], ["--contract", "x.json"]])
+def test_no_path_enters_through_a_flag_or_a_positional(cli, run, contract_file, extra, capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--run", run.run_id, *extra])
+    assert exc.value.code == 2
+    assert failure(capsys).startswith("usage:")
+    assert not report_of(run).exists()
 
 
-def test_output_colliding_with_the_input_is_refused(cli, contract_file, capsys):
-    html_input = contract_file.with_name("exposure-copy.html")
-    html_input.write_bytes(contract_file.read_bytes())
-    before = html_input.read_bytes()
-    assert cli.main([str(html_input), "--out", str(html_input)]) == 2
-    assert "collides" in failure(capsys)
-    assert html_input.read_bytes() == before
+def test_an_exposure_contract_of_another_run_is_refused(cli, data, run, tmp_path, capsys):
+    other = runfiles.open_run(tmp_path / "repo", skill="discover:exposure")
+    runfiles.write_json(other, "exposure.json", data)
+    foreign(run, other, "exposure.json")
+    assert cli.main(["--run", run.run_id]) == 2
+    message = failure(capsys)
+    assert run.run_id in message and other.run_id in message
+    assert not report_of(run).exists()
 
 
-def test_output_under_the_scan_root_is_refused(cli, data, tmp_path, capsys):
-    root = tmp_path / "scanned"
-    root.mkdir()
-    data["target"] = str(root)
-    contract = tmp_path / "exposure.json"
-    contract.write_text(json.dumps(data), encoding="utf-8")
-    (root / "sub").mkdir()
-    for out in (root / "report.html", root / "sub" / "r.html"):
-        assert cli.main([str(contract), "--out", str(out)]) == 2
-        assert "scan root" in failure(capsys)
-    assert [p.name for p in root.rglob("*")] == ["sub"]
-    link = tmp_path / "link"
-    link.symlink_to(root, target_is_directory=True)
-    assert cli.main([str(contract), "--out", str(link / "r.html")]) == 2
-    failure(capsys)
-    assert [p.name for p in root.rglob("*")] == ["sub"]
-    assert cli.main([str(contract)]) == 0  # beside the contract, outside the root
+def test_write_is_atomic_and_leaves_no_temporary_file(cli, run, contract_file):
+    for _ in range(2):  # the second run replaces the report
+        assert cli.main(["--run", run.run_id]) == 0
+        names = sorted(p.name for p in run.directory.iterdir())
+        assert f"exposure.{run.run_id}.html" in names and f"exposure.{run.run_id}.json" in names
+        assert not [n for n in names if n.endswith(".tmp") or ".draft." in n], names
 
 
-def test_default_output_inside_the_scan_root_is_refused(cli, data, tmp_path, capsys):
-    root = tmp_path / "scanned"
-    root.mkdir()
-    data["target"] = str(root)
-    contract = root / "exposure.json"
-    contract.write_text(json.dumps(data), encoding="utf-8")
-    assert cli.main([str(contract)]) == 2
-    assert "scan root" in failure(capsys)
-    assert not (root / "exposure.html").exists()
-
-
-def test_write_is_atomic_and_leaves_no_temporary_file(cli, contract_file):
-    assert cli.main([str(contract_file)]) == 0
-    assert sorted(p.name for p in contract_file.parent.iterdir()) == ["exposure.html", "exposure.json"]
-    assert cli.main([str(contract_file)]) == 0
-    assert sorted(p.name for p in contract_file.parent.iterdir()) == ["exposure.html", "exposure.json"]
-
-
-def test_open_is_only_requested_after_a_successful_write(cli, contract_file, tmp_path, monkeypatch):
-    output = tmp_path / "o.html"
-
+def test_open_is_only_requested_after_a_successful_write(cli, run, contract_file, monkeypatch):
     def opener(uri):
-        assert output.is_file()
-        assert uri == output.resolve().as_uri()
+        assert report_of(run).is_file()
+        assert uri == report_of(run).resolve().as_uri()
         return True
 
     mock = Mock(side_effect=opener)
     monkeypatch.setattr(cli.webbrowser, "open", mock)
-    assert cli.main([str(contract_file), "--out", str(output)]) == 0
+    assert cli.main(["--run", run.run_id]) == 0
     mock.assert_not_called()
-    assert cli.main([str(contract_file), "--out", str(output), "--open"]) == 0
+    assert cli.main(["--run", run.run_id, "--open"]) == 0
     mock.assert_called_once()
     mock.reset_mock()
-    assert cli.main([str(contract_file), "--out", str(tmp_path / "bad.txt"), "--open"]) == 2
+    report_of(run).unlink()
+    contract_file.unlink()
+    assert cli.main(["--run", run.run_id, "--open"]) == 2
     mock.assert_not_called()
 
 
-def test_report_rejects_a_relative_target(cli, data, contract_file, capsys):
-    data["target"] = "repo"
-    contract_file.write_text(json.dumps(data), encoding="utf-8")
-    assert cli.main([str(contract_file)]) == 2
-    assert "target must be an absolute path" in failure(capsys)
-    assert not (contract_file.parent / "exposure.html").exists()
-
-
-def test_contract_that_fails_the_cross_field_check_is_refused(cli, data, contract_file, capsys):
+def test_contract_that_fails_the_cross_field_check_is_refused(cli, data, run, contract_file, capsys):
     data["statistics"]["links"]["total"] += 1  # schema-valid; the summary cards would disagree with the links
-    contract_file.write_text(json.dumps(data), encoding="utf-8")
-    assert cli.main([str(contract_file)]) == 2
+    runfiles.write_json(run, "exposure.json", data, force=True)
+    assert cli.main(["--run", run.run_id]) == 2
     message = failure(capsys)
     assert "fails the exposure contract check" in message and "statistics.links" in message
-    assert not (contract_file.parent / "exposure.html").exists()
+    assert not report_of(run).exists()
 
 
 def test_unhashable_enum_value_is_a_value_error(data):
@@ -512,25 +495,11 @@ def test_unhashable_enum_value_is_a_value_error(data):
         render(data)
 
 
-def test_report_accepts_a_url_target_and_still_writes_beside_the_contract(cli, data, contract_file, capsys):
+def test_report_accepts_a_url_target(cli, data, run, capsys):
     data["target"] = "https://example.com/org/repo"
-    contract_file.write_text(json.dumps(data), encoding="utf-8")
-    assert cli.main([str(contract_file)]) == 0
-    assert (contract_file.parent / "exposure.html").is_file()
-
-
-def test_report_refuses_a_case_variant_scan_root(cli, data, tmp_path, capsys):
-    root = tmp_path / "scanned"
-    root.mkdir()
-    flipped = Path(str(root).swapcase())
-    if flipped == root or not flipped.exists():
-        pytest.skip("case-sensitive filesystem")
-    data["target"] = str(root)
-    contract = tmp_path / "exposure.json"
-    contract.write_text(json.dumps(data), encoding="utf-8")
-    assert cli.main([str(contract), "--out", str(flipped / "r.html")]) == 2
-    assert "scan root" in failure(capsys)
-    assert list(root.iterdir()) == []
+    runfiles.write_json(run, "exposure.json", data)
+    assert cli.main(["--run", run.run_id]) == 0
+    assert report_of(run).is_file()
 
 
 def _set_path(doc, path, value):

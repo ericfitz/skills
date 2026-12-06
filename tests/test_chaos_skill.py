@@ -741,7 +741,10 @@ def test_step_two_takes_the_synthesis_path_that_synthesize_reports():
     assert "file-writing tool" not in step2
     assert "<work_dir>/synthesis.json" not in raw()
     step3 = text().split("3. **Exposure.**", 1)[1].split("4. **Environment profile.**", 1)[0]
-    assert "hand it the synthesis file so that it does not run `discover:synthesize` again" in step3
+    assert (
+        "hand it `--run <run_id>`: it reads that run's sealed `synthesis.json`, so that it does not run `discover:synthesize` again"
+        in step3
+    )
 
 
 def test_step_two_says_the_pair_is_checked_by_digest():

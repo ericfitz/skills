@@ -36,7 +36,8 @@ A script failure prints one `{"error": ...}` JSON object on stderr and exits 2; 
 `synthesis` document whose `required_for[]` entries name `journey:<id>`; it
 only fills each finding's `journeys[]` with the journeys proven to reach the
 dependency (a lower bound: unresolved or not-reached links may also be
-exposed).
+exposed). The path to hand it is the one
+`runfiles.py path [path] --run <run_id> synthesis.exposure.json` prints.
 
 ## Procedure
 

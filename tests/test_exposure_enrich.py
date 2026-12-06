@@ -13,7 +13,9 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
-from exposure_fixture import FIXTURE_FILES, bfs_runner, fake_build, fixture_journeys, fixture_synthesis, write_scan
+import runfiles
+from exposure_fixture import FIXTURE_FILES, bfs_runner, fake_build, fixture_synthesis, make_run
+from runfiles_fixtures import foreign
 from schema_check import validate
 
 REPO = Path(__file__).resolve().parents[1]
@@ -46,31 +48,44 @@ def all_required(doc):
 
 
 @pytest.fixture
-def run_dir(tmp_path):
+def run(tmp_path):
     root = tmp_path / "repo"
     for rel, text in FIXTURE_FILES.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(text, encoding="utf-8")
-    synthesis = tmp_path / "synthesis.json"
-    synthesis.write_text(json.dumps(fixture_synthesis()), encoding="utf-8")
-    journeys = tmp_path / "journeys.json"
-    journeys.write_text(json.dumps(fixture_journeys()), encoding="utf-8")
-    run = write_scan(tmp_path / "run")
-    args = ["resolve", "--root", str(root), "--synthesis", str(synthesis), "--run-dir", str(run),
-            "--journeys", str(journeys)]  # fmt: skip
-    assert cli(args) == 0
-    assert cli(["link", str(run / "exposure.resolution.json")]) == 0
+    run = make_run(root)
+    assert cli(["resolve", "--run", run.run_id]) == 0
+    assert cli(["link", "--run", run.run_id]) == 0
     return run
 
 
 @pytest.fixture
-def contract(run_dir):
-    return load(run_dir / "exposure.json")
+def run_dir(run):
+    return run.directory
 
 
 @pytest.fixture
-def paths(tmp_path, run_dir):
-    return run_dir / "exposure.json", tmp_path / "synthesis.json"
+def contract(run):
+    return runfiles.read_json(run, "exposure.json")
+
+
+@pytest.fixture
+def paths(run):
+    return runfiles.sealed_path(run, "exposure.json"), runfiles.sealed_path(run, "synthesis.json")
+
+
+def enrich_args(exposure):
+    return ["enrich", "--run", Path(exposure).parent.name]
+
+
+def enriched_of(synthesis):
+    return Path(synthesis).parent / f"synthesis.exposure.{Path(synthesis).parent.name}.json"
+
+
+def restore(synthesis):
+    """Put the fixture synthesis back as the run's synthesis.json."""
+    stamped = {**fixture_synthesis(), "run_id": Path(synthesis).parent.name}
+    Path(synthesis).write_text(json.dumps(stamped), encoding="utf-8")
 
 
 def fails(capsys, args):
@@ -172,8 +187,8 @@ def test_cli_writes_beside_the_synthesis_file_and_leaves_it_byte_identical(paths
     exposure, synthesis = paths
     before = sha(synthesis)
     capsys.readouterr()
-    assert cli(["enrich", str(exposure), str(synthesis)]) == 0
-    out = synthesis.parent / ENRICHED
+    assert cli(enrich_args(exposure)) == 0
+    out = enriched_of(synthesis)
     assert capsys.readouterr().out.strip() == str(out)
     assert sha(synthesis) == before
     assert "journey:J1" in required(load(out), "component:api", "service:postgres")
@@ -181,23 +196,23 @@ def test_cli_writes_beside_the_synthesis_file_and_leaves_it_byte_identical(paths
 
 def test_second_run_is_byte_identical(paths):
     exposure, synthesis = paths
-    assert cli(["enrich", str(exposure), str(synthesis)]) == 0
-    first = (synthesis.parent / ENRICHED).read_bytes()
-    assert cli(["enrich", str(exposure), str(synthesis)]) == 0
-    assert (synthesis.parent / ENRICHED).read_bytes() == first
+    assert cli(enrich_args(exposure)) == 0
+    first = (enriched_of(synthesis)).read_bytes()
+    assert cli(enrich_args(exposure)) == 0
+    assert (enriched_of(synthesis)).read_bytes() == first
     assert [p.name for p in synthesis.parent.glob(".synthesis.exposure.json.*")] == []
 
 
 def test_target_or_ref_mismatch_exits_2_and_writes_nothing(paths, capsys):
     exposure, synthesis = paths
-    out = synthesis.parent / ENRICHED
+    out = enriched_of(synthesis)
     for field, value, word in (("target", "/elsewhere", "target"), ("ref", {"name": "main", "commit": "abc"}, "ref")):
         doc = load(synthesis)
         doc[field] = value
         synthesis.write_text(json.dumps(doc), encoding="utf-8")
-        assert word in fails(capsys, ["enrich", str(exposure), str(synthesis)])
+        assert word in fails(capsys, enrich_args(exposure))
         assert not out.exists()
-        synthesis.write_text(json.dumps(fixture_synthesis()), encoding="utf-8")
+        restore(synthesis)
 
 
 def test_absent_ref_equals_null_ref(paths):
@@ -205,7 +220,7 @@ def test_absent_ref_equals_null_ref(paths):
     doc = load(synthesis)
     doc["ref"] = None
     synthesis.write_text(json.dumps(doc), encoding="utf-8")
-    assert cli(["enrich", str(exposure), str(synthesis)]) == 0
+    assert cli(enrich_args(exposure)) == 0
 
 
 def test_unknown_dependency_id_is_named(paths, capsys):
@@ -213,46 +228,53 @@ def test_unknown_dependency_id_is_named(paths, capsys):
     doc = load(synthesis)
     doc["graph"]["nodes"] = [n for n in doc["graph"]["nodes"] if n["id"] != "service:postgres"]
     synthesis.write_text(json.dumps(doc), encoding="utf-8")
-    assert "service:postgres" in fails(capsys, ["enrich", str(exposure), str(synthesis)])
-    assert not (synthesis.parent / ENRICHED).exists()
+    assert "service:postgres" in fails(capsys, enrich_args(exposure))
+    assert not (enriched_of(synthesis)).exists()
 
 
-def test_refuses_an_already_enriched_input_name(paths, capsys):
+def test_malformed_documents_exit_2_never_a_traceback(paths, capsys):
     exposure, synthesis = paths
-    assert cli(["enrich", str(exposure), str(synthesis)]) == 0
-    enriched = synthesis.parent / ENRICHED
-    before = sha(enriched)
-    assert ENRICHED in fails(capsys, ["enrich", str(exposure), str(enriched)])
-    assert sha(enriched) == before
-
-
-def test_refuses_to_overwrite_the_exposure_file_or_through_a_symlink(tmp_path, paths, capsys):
-    exposure, synthesis = paths
-    link = synthesis.parent / ENRICHED
-    link.symlink_to(synthesis)  # a planted link to the original synthesis
-    before = sha(synthesis)
-    assert "overwritten" in fails(capsys, ["enrich", str(exposure), str(synthesis)])
-    assert sha(synthesis) == before
-    link.unlink()
-    copy_dir = tmp_path / "other"
-    copy_dir.mkdir()
-    named = copy_dir / "synthesis.json"
-    named.write_text(synthesis.read_text(encoding="utf-8"), encoding="utf-8")
-    (copy_dir / ENRICHED).symlink_to(exposure)  # planted link to the exposure document
-    before = sha(exposure)
-    assert "overwritten" in fails(capsys, ["enrich", str(exposure), str(named)])
-    assert sha(exposure) == before
-
-
-def test_malformed_documents_exit_2_never_a_traceback(tmp_path, paths, capsys):
-    exposure, synthesis = paths
+    good_exposure, good_synthesis = exposure.read_text(encoding="utf-8"), synthesis.read_text(encoding="utf-8")
     for text in ("[]", "null", "{", '{"target": "/abs/path/to/fixture-repo"}'):
-        bad = tmp_path / "bad.json"
-        bad.write_text(text, encoding="utf-8")
-        assert fails(capsys, ["enrich", str(bad), str(synthesis)])
-        assert fails(capsys, ["enrich", str(exposure), str(bad)])
-    assert fails(capsys, ["enrich", str(exposure), str(tmp_path / "missing.json")])
-    assert not (tmp_path / ENRICHED).exists()
+        exposure.write_text(text, encoding="utf-8")
+        assert fails(capsys, enrich_args(exposure))
+        exposure.write_text(good_exposure, encoding="utf-8")
+        synthesis.write_text(text, encoding="utf-8")
+        assert fails(capsys, enrich_args(exposure))
+        synthesis.write_text(good_synthesis, encoding="utf-8")
+    synthesis.unlink()
+    assert "synthesis" in fails(capsys, enrich_args(exposure))
+    assert not enriched_of(synthesis).exists()
+
+
+def test_enrich_validates_its_own_output_against_the_synthesis_schema(paths, capsys, monkeypatch):
+    import exposure as exposure_module
+
+    exposure, synthesis = paths
+    monkeypatch.setattr(exposure_module, "enrich", lambda synthesis_doc, exposure_doc: {"not": "a synthesis"})
+    assert "synthesis schema" in fails(capsys, enrich_args(exposure))
+    assert not enriched_of(synthesis).exists()
+
+
+def test_a_synthesis_of_another_run_is_rejected(tmp_path, paths, capsys):
+    exposure, synthesis = paths
+    mine = runfiles.load_run(synthesis.parent.name)
+    other = make_run(tmp_path / "other-repo")
+    foreign(mine, other, "synthesis.json")
+    error = fails(capsys, enrich_args(exposure))
+    assert other.run_id in error and mine.run_id in error
+    assert not enriched_of(synthesis).exists()
+
+
+def test_review_is_refused_once_the_enriched_synthesis_exists(paths, capsys):
+    exposure, _ = paths
+    assert cli(enrich_args(exposure)) == 0
+    run = runfiles.load_run(exposure.parent.name)
+    runfiles.write_json(run, "exposure.review.json", {"reviews": []})
+    before = exposure.read_bytes()
+    error = fails(capsys, ["review", "--run", run.run_id])
+    assert "synthesis.exposure.json" in error and "frozen" in error
+    assert exposure.read_bytes() == before
 
 
 def test_required_for_description_admits_journey_ids():
@@ -295,8 +317,8 @@ def test_resilience_reader_accepts_the_enriched_copy(tmp_path, paths):
 
     exposure, synthesis = paths
     root, original = reader_inputs(tmp_path, paths)
-    assert cli(["enrich", str(exposure), str(synthesis)]) == 0
-    enriched = load(synthesis.parent / ENRICHED)
+    assert cli(enrich_args(exposure)) == 0
+    enriched = load(enriched_of(synthesis))
     scan = build_scan(root)
     plain = build_worklist(original, scan, load_modes())
     with_exposure = build_worklist(original, scan, load_modes(), enriched)
@@ -310,60 +332,15 @@ def test_resilience_cli_accepts_the_enriched_copy(tmp_path, paths):
 
     exposure, synthesis = paths
     root, _ = reader_inputs(tmp_path, paths)
-    assert cli(["enrich", str(exposure), str(synthesis)]) == 0
+    assert cli(enrich_args(exposure)) == 0
     scan = tmp_path / "depscan.json"
     scan.write_text(json.dumps(build_scan(root)), encoding="utf-8")
     script = REPO / "discover" / "scripts" / "resilience_evidence.py"
-    cmd = [sys.executable, str(script), str(synthesis), str(scan), "--exposure", str(synthesis.parent / ENRICHED)]
+    cmd = [sys.executable, str(script), str(synthesis), str(scan), "--exposure", str(enriched_of(synthesis))]
     proc = subprocess.run(cmd, capture_output=True, text=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
     assert proc.returncode == 0, proc.stderr
     items = {i["dependency_id"]: i["journeys"] for i in json.loads(proc.stdout)["items"]}
     assert items["service:postgres"] == ["journey:J1", "journey:J2", "journey:J4", "journey:J5"]
-
-
-def retarget(paths, target):
-    """Point the synthesis and exposure documents at `target` (the scan root)."""
-    exposure, synthesis = paths
-    for path in paths:
-        doc = load(path)
-        doc["target"] = str(target)
-        path.write_text(json.dumps(doc), encoding="utf-8")
-    return exposure, synthesis
-
-
-def test_output_inside_the_scan_root_is_refused_and_nothing_written(tmp_path, paths, capsys):
-    root = tmp_path / "scan"
-    root.mkdir()
-    exposure, synthesis = retarget(paths, root)
-    inside = root / "run"
-    inside.mkdir()
-    moved = inside / "synthesis.json"
-    moved.write_text(synthesis.read_text(encoding="utf-8"), encoding="utf-8")
-    assert "scan root" in fails(capsys, ["enrich", str(exposure), str(moved)])
-    assert not (inside / ENRICHED).exists()
-
-
-def test_symlinked_directory_into_the_scan_root_is_refused(tmp_path, paths, capsys):
-    root = tmp_path / "scan"
-    root.mkdir()
-    exposure, synthesis = retarget(paths, root)
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    (elsewhere / "synthesis.json").write_text(synthesis.read_text(encoding="utf-8"), encoding="utf-8")
-    link = tmp_path / "link"
-    link.symlink_to(root, target_is_directory=True)
-    moved = link / "synthesis.json"
-    moved.write_text(synthesis.read_text(encoding="utf-8"), encoding="utf-8")
-    assert "scan root" in fails(capsys, ["enrich", str(exposure), str(moved)])
-    assert not (root / ENRICHED).exists()
-
-
-def test_output_outside_an_existing_scan_root_still_works(tmp_path, paths):
-    root = tmp_path / "scan"
-    root.mkdir()
-    exposure, synthesis = retarget(paths, root)
-    assert cli(["enrich", str(exposure), str(synthesis)]) == 0
-    assert (synthesis.parent / ENRICHED).is_file()
 
 
 def test_errors_name_the_document_at_fault(tmp_path, paths, capsys):
@@ -371,18 +348,18 @@ def test_errors_name_the_document_at_fault(tmp_path, paths, capsys):
     doc = load(synthesis)
     doc["health"] = "x"
     synthesis.write_text(json.dumps(doc), encoding="utf-8")
-    message = fails(capsys, ["enrich", str(exposure), str(synthesis)])
-    assert str(synthesis) in message and str(exposure) not in message
-    synthesis.write_text(json.dumps(fixture_synthesis()), encoding="utf-8")
+    message = fails(capsys, enrich_args(exposure))
+    assert "synthesis.json" in message and "exposure.json" not in message
+    restore(synthesis)
     good = load(exposure)
     bad = copy.deepcopy(good)
     bad["links"][0]["status"] = "probably"
     exposure.write_text(json.dumps(bad), encoding="utf-8")
-    message = fails(capsys, ["enrich", str(exposure), str(synthesis)])
-    assert str(exposure) in message and str(synthesis) not in message
+    message = fails(capsys, enrich_args(exposure))
+    assert "exposure.json" in message and "synthesis.json" not in message
     exposure.write_text(json.dumps(good | {"target": "/elsewhere"}), encoding="utf-8")
-    message = fails(capsys, ["enrich", str(exposure), str(synthesis)])
-    assert "target" in message and str(synthesis) not in message and str(exposure) not in message
+    message = fails(capsys, enrich_args(exposure))
+    assert "target" in message and "synthesis.json" not in message and "exposure.json" not in message
 
 
 def test_warns_when_reachable_links_reach_no_condition(paths, capsys):
@@ -391,25 +368,13 @@ def test_warns_when_reachable_links_reach_no_condition(paths, capsys):
     doc["health"] = []
     synthesis.write_text(json.dumps(doc), encoding="utf-8")
     capsys.readouterr()
-    assert cli(["enrich", str(exposure), str(synthesis)]) == 0
+    assert cli(enrich_args(exposure)) == 0
     err = capsys.readouterr().err
     assert json.loads(err)["warning"].startswith("reachable links exist")
     capsys.readouterr()
-    synthesis.write_text(json.dumps(fixture_synthesis()), encoding="utf-8")
-    assert cli(["enrich", str(exposure), str(synthesis)]) == 0
+    restore(synthesis)
+    assert cli(enrich_args(exposure)) == 0
     assert capsys.readouterr().err == ""
-
-
-def test_no_spurious_warning_for_an_already_enriched_copy_under_another_name(tmp_path, paths, capsys):
-    exposure, synthesis = paths
-    assert cli(["enrich", str(exposure), str(synthesis)]) == 0
-    other = tmp_path / "elsewhere"
-    other.mkdir()
-    (other / "renamed.json").write_text((synthesis.parent / ENRICHED).read_text(encoding="utf-8"), encoding="utf-8")
-    capsys.readouterr()
-    assert cli(["enrich", str(exposure), str(other / "renamed.json")]) == 0
-    assert "warning" not in capsys.readouterr().err
-    assert load(other / ENRICHED) == load(synthesis.parent / ENRICHED)
 
 
 def test_warning_still_fires_when_no_condition_can_receive_a_journey(paths, capsys):
@@ -419,48 +384,5 @@ def test_warning_still_fires_when_no_condition_can_receive_a_journey(paths, caps
         entry["conditions"] = []
     synthesis.write_text(json.dumps(doc), encoding="utf-8")
     capsys.readouterr()
-    assert cli(["enrich", str(exposure), str(synthesis)]) == 0
+    assert cli(enrich_args(exposure)) == 0
     assert "warning" in capsys.readouterr().err
-
-
-def test_enrich_refuses_a_case_variant_synthesis_dir(tmp_path, paths, capsys):
-    root = tmp_path / "scan"
-    root.mkdir()
-    exposure, synthesis = retarget(paths, root)
-    flipped = Path(str(root).swapcase())
-    if flipped == root or not flipped.exists():
-        pytest.skip("case-sensitive filesystem")
-    moved = flipped / "synthesis.json"
-    moved.write_text(synthesis.read_text(encoding="utf-8"), encoding="utf-8")
-    assert "inside the scan root" in fails(capsys, ["enrich", str(exposure), str(moved)])
-    assert not (root / ENRICHED).exists()
-
-
-def test_enrich_refuses_a_hard_link_to_the_enriched_name_pointing_at_an_input(tmp_path, paths, capsys):
-    # the output name is fixed beside the synthesis; a hard link planted there to the exposure file must not be written
-    exposure, synthesis = paths
-    planted = synthesis.parent / ENRICHED
-    planted.hardlink_to(exposure)
-    before = exposure.read_bytes()
-    assert "would be overwritten" in fails(capsys, ["enrich", str(exposure), str(synthesis)])
-    assert exposure.read_bytes() == before
-
-
-def test_enrich_anchors_a_relative_target_at_the_synthesis_file_not_the_cwd(tmp_path, paths, capsys, monkeypatch):
-    root = tmp_path / "scan"
-    root.mkdir()
-    exposure, synthesis = retarget(paths, root)
-    inside = root / "run"
-    inside.mkdir()
-    moved = inside / "synthesis.json"
-    doc = load(synthesis)
-    doc["target"] = ".."  # the scan root, relative to the synthesis file
-    moved.write_text(json.dumps(doc), encoding="utf-8")
-    exposure_doc = load(exposure)
-    exposure_doc["target"] = ".."
-    exposure.write_text(json.dumps(exposure_doc), encoding="utf-8")
-    elsewhere = tmp_path / "elsewhere" / "deeper"  # its parent does not contain the scan root
-    elsewhere.mkdir(parents=True)
-    monkeypatch.chdir(elsewhere)
-    assert "inside the scan root" in fails(capsys, ["enrich", str(exposure), str(moved)])
-    assert not (inside / ENRICHED).exists()

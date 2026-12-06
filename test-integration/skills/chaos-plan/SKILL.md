@@ -76,8 +76,9 @@ collected), else the `--profile` value when given.
    given. When none is given, ask the user once whether to run `discover:exposure` (by name with `--run <run_id>`,
    asking it for its schema path; it needs `graphify`) or to continue without journey ordering. If the user says to run
    it, first check that `discover:exposure` is an available skill; if it is not, omit `--exposure` and say journey
-   ordering is unavailable. When it runs, hand it the synthesis file so that it does not run `discover:synthesize`
-   again, then take the `exposure.json` path it reports and pass that file as `--exposure`. Without an exposure file,
+   ordering is unavailable. When it runs, hand it `--run <run_id>`: it reads that run's sealed `synthesis.json`,
+   so that it does not run `discover:synthesize` again, then take the `exposure.json` path it reports and pass that
+   file as `--exposure`. Without an exposure file,
    omit `--exposure` and say in the summary that scenarios are ordered by status alone.
 
 4. **Environment profile.** When the user gave `--profile <file>`, start from that file, still ask

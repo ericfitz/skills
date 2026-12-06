@@ -127,24 +127,13 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
         ("--force", "value"),
     ],
     "discover/scripts/exposure.py": [
-        ("--root", "target"),
-        ("--synthesis", "generated"),
-        ("--run-dir", "generated"),
-        ("--journeys", "generated"),
+        ("--run", "run"),
         ("--force", "value"),
-        ("resolution", "generated"),
-        ("--out", "generated"),
-        ("exposure", "generated"),
-        ("review", "generated"),
-        ("exposure", "generated"),
-        ("synthesis", "generated"),
+        ("--run", "run"),
+        ("--run", "run"),
+        ("--run", "run"),
     ],
-    "discover/scripts/exposure_report.py": [
-        ("contract", "generated"),
-        ("--out", "generated"),
-        ("--title", "value"),
-        ("--open", "value"),
-    ],
+    "discover/scripts/exposure_report.py": [("--run", "run"), ("--title", "value"), ("--open", "value")],
     "discover/scripts/health.py": [("--run", "run"), ("--indent", "value")],
     "discover/scripts/idmap.py": [("--run", "run"), ("--force", "value")],
     "discover/scripts/pkglifecycle.py": [("--run", "run"), ("--indent", "value")],
@@ -276,8 +265,6 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
 
 CODE: dict[str, int] = {
     "dependencies/scripts/bumplib/ecosystems/python.py": 2,
-    "discover/scripts/exposure.py": 2,
-    "discover/scripts/exposurelib/jsonio.py": 2,
     "discover/scripts/reportlib/output.py": 2,
     "environment/scripts/env_check.py": 1,
     "issues/scripts/refresh_gh_projects.py": 3,
@@ -294,7 +281,6 @@ CODE: dict[str, int] = {
 
 PROSE: dict[str, dict[str, int]] = {
     "dependencies/skills/bump/SKILL.md": {"--out": 1},
-    "discover/skills/exposure/SKILL.md": {"--out": 4},
     "discover/skills/resilience/SKILL.md": {"--out": 5},
     "localization/skills/backfill/SKILL.md": {"current directory": 1},
     "report/skills/profile/SKILL.md": {"--out": 3},

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
 
 import contractrefs
+import runfiles
 
 CRITICALITIES = ("critical", "high", "medium", "low")
 CONFIRMED_DOC = "docs/journeys.md"
+SEALED_KEY = "journeys.json"
 _FENCE = re.compile(r"^\s*```\s*([A-Za-z0-9_-]*)\s*$")
 
 
@@ -100,26 +101,24 @@ def _journeys(doc: object, label: str) -> list[dict]:
     return sorted(out, key=lambda j: j["id"])
 
 
-def load_journeys(root: Path, candidates_path: Path | None) -> tuple[str, list[dict]]:
-    """Return ("confirmed" | "candidate", journeys ordered by id)."""
-    confirmed = Path(root) / CONFIRMED_DOC
-    if confirmed.exists():
-        if not confirmed.is_file():
-            raise JourneyInputError(f"{CONFIRMED_DOC}: exists but is not a regular file")
+def load_journeys(run: runfiles.Run) -> tuple[str, list[dict]]:
+    """Return ("candidate" | "confirmed", journeys by id): the run's sealed journeys.json, else docs/journeys.md."""
+    if runfiles.sealed_path(run, SEALED_KEY).exists():
         try:
-            text = confirmed.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            raise JourneyInputError(f"{CONFIRMED_DOC}: cannot be read ({exc})") from exc
-        return "confirmed", _journeys(_last_json_block(text, CONFIRMED_DOC), CONFIRMED_DOC)
-    if candidates_path is None:
+            doc = runfiles.read_json(run, SEALED_KEY)
+        except runfiles.RunFilesError as exc:
+            raise JourneyInputError(str(exc)) from exc
+        return "candidate", _journeys(doc, SEALED_KEY)
+    confirmed = run.scan_root / CONFIRMED_DOC
+    if not confirmed.exists():
         raise JourneyInputError(
-            f"no {CONFIRMED_DOC} under {root} and no --journeys file given; "
-            "run discover:journeys first or pass its output"
+            f"run {run.run_id} has no sealed {SEALED_KEY} and there is no {CONFIRMED_DOC} under {run.scan_root}; "
+            "run discover:journeys in this run first"
         )
-    label = str(candidates_path)
+    if not confirmed.is_file():
+        raise JourneyInputError(f"{CONFIRMED_DOC}: exists but is not a regular file")
     try:
-        raw = Path(candidates_path).read_text(encoding="utf-8")
+        text = confirmed.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
-        raise JourneyInputError(f"{label}: cannot be read ({exc})") from exc
-    doc = _loads(raw, label)
-    return "candidate", _journeys(doc, label)
+        raise JourneyInputError(f"{CONFIRMED_DOC}: cannot be read ({exc})") from exc
+    return "confirmed", _journeys(_last_json_block(text, CONFIRMED_DOC), CONFIRMED_DOC)

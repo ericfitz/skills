@@ -273,15 +273,28 @@ func main() {
 }
 
 
-def write_scan(base: Path, ref: dict | None = None) -> Path:
-    """Open a run for the directory `base` (created) holding the scan `exposure.py resolve` requires; return its dir.
+def make_run(
+    repo: Path, *, synthesis: dict | None = None, journeys: dict | bool | None = True, ref=None, open_ref=None
+):
+    """Open a run for the directory `repo` (created) and seal what `exposure.py resolve` reads in it.
 
-    `ref` is the ref recorded in the scan's content, which is what resolve compares (the run itself has none).
+    That is depscan.json, the fixture synthesis (or `synthesis`) and, unless `journeys` is None or False, the fixture
+    journeys (or `journeys`). `ref` is recorded in the scan's content; `open_ref` is the git ref the run is opened for (the repo must be one).
     """
-    base.mkdir(parents=True, exist_ok=True)
-    run = runfiles.open_run(base, skill="discover:synthesize")
+    repo.mkdir(parents=True, exist_ok=True)
+    run = runfiles.open_run(repo, skill="discover:exposure", ref=open_ref)
     runfiles.write_json(run, "depscan.json", {"ref": ref})
-    return run.directory
+    runfiles.write_json(run, "synthesis.json", fixture_synthesis() if synthesis is None else synthesis)
+    if journeys:
+        runfiles.write_json(run, "journeys.json", fixture_journeys() if journeys is True else journeys)
+    return run
+
+
+def plant(run, key: str, text: str):
+    """Write `text` as the sealed `key` of `run` as it is, with no run id stamped, for tests of a malformed file."""
+    path = runfiles.sealed_path(run, key)
+    path.write_text(text, encoding="utf-8")
+    return path
 
 
 def line_of(rel: str, needle: str, files: dict[str, str] | None = None) -> int:

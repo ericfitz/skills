@@ -68,7 +68,8 @@ the contracts and shared inputs, among them: `depscan.<run_id>.json`, `topology.
 `discover:resilience` when they run), `syft.json` (written by `package`, read-only for
 everyone else), `journeys.json` (saved by `discover:journeys`), the files
 `discover:exposure` writes (`exposure.resolution.json`, `graph.calls.json`,
-`graphify-out/`, `exposure.review.json`, `exposure.html`, `synthesis.exposure.json`),
+`graphify-out/`, `exposure.review.json`, `exposure.html`, `synthesis.exposure.json`; `exposure.py`
+and `exposure_report.py` take only `--run` and read and write all of them through the run),
 `dependencies.md` (sealed by `dependency-report`, which publishes it to `docs/dependencies.md` unless the run is a `--ref` run), `resilience.html`
 (`discover:resilience`, on a `--ref` run or when the target has no `docs/`) and, when
 `test-integration:chaos-plan` uses the run dir as its work dir, `chaos-plan.json`,

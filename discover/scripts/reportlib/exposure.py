@@ -232,6 +232,7 @@ def render_exposure(contract: dict, title: str | None = None) -> str:
         intro=[
             _SOURCES[data["journey_source"]],
             f"Target {data['target']}, analyzed from {analyzed}.",
+            *([f"Run {data['run_id']}."] if data.get("run_id") else []),
             f"Engine {data['engine']['tool']} {data['engine']['version']}, following relations "
             f"{', '.join(data['engine']['relations']) or 'none'}.",
             f"Contract version {data['contract_version']}.",

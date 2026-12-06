@@ -155,11 +155,6 @@ def validate_resolution(resolution, graph: CodeGraph | None = None) -> None:
             f"engine relations {engine['relations']!r} are not the relations this tool searches "
             f"{list(CALL_RELATIONS)!r}; the resolution is stale, rerun resolve (--force) to rebuild it"
         )
-    for key in ("root", "graph", "calls_graph"):
-        if not _text(resolution.get(key)):
-            problems.append(f"'{key}' must be a path string")
-    if _text(resolution.get("root")) and not Path(resolution["root"]).is_absolute():
-        problems.append(f"'root' must be an absolute path, got {resolution['root']!r}")
     journeys, dependencies = resolution.get("journeys"), resolution.get("dependencies")
     if not isinstance(journeys, list):
         problems.append("'journeys' must be a list")
@@ -470,8 +465,12 @@ def check_contract(contract) -> list[str]:
 
 
 def _review_rows(review) -> list[dict]:
-    if not isinstance(review, dict) or set(review) != {"reviews"} or not isinstance(review["reviews"], list):
-        raise ReviewError('a review file must be {"reviews": [...]} and nothing else')
+    if (
+        not isinstance(review, dict)
+        or set(review) - {"run_id"} != {"reviews"}
+        or not isinstance(review["reviews"], list)
+    ):
+        raise ReviewError('a review file must be {"reviews": [...]} and nothing else (the run\'s id is stamped)')
     problems = []
     for i, row in enumerate(review["reviews"]):
         if not isinstance(row, dict) or set(row) != {"journey_id", "dependency_id", "review", "note"}:

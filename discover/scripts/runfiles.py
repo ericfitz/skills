@@ -609,9 +609,10 @@ def claim_draft(run: Run, key: str) -> Path:
 def check_document(run: Run, row: Row, path: Path, text: str) -> None:
     try:
         document = json.loads(text)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:  # RecursionError: nesting past the parser's limit
         raise RunFilesError(
-            f"run {run.run_id}: {path.name} is not valid JSON ({exc}); fix it or start a new run"
+            f"run {run.run_id}: {path.name} is not valid JSON ({type(exc).__name__}: {str(exc)[:80]}); "
+            "fix it or start a new run"
         ) from exc
     if not isinstance(document, dict):
         raise RunFilesError(f"run {run.run_id}: {path.name} is not a JSON object; fix it or start a new run")

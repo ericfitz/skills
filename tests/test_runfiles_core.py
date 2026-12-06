@@ -269,6 +269,14 @@ def test_read_rejects_a_file_without_run_id(target):
         runfiles.read_json(run, "synthesis.json")
 
 
+def test_read_of_a_file_nested_too_deep_is_a_resolver_error(target):
+    run = new_run(target)
+    path = runfiles.sealed_path(run, "synthesis.json")
+    path.write_text("[" * 100000 + "]" * 100000, encoding="utf-8")
+    with pytest.raises(runfiles.RunFilesError, match=re.escape(path.name)):
+        runfiles.read_json(run, "synthesis.json")
+
+
 def test_read_of_an_unsealed_file_names_the_file(target):
     run = new_run(target)
     with pytest.raises(runfiles.RunFilesError, match=rf"synthesis\.{run.run_id}\.json is not sealed"):

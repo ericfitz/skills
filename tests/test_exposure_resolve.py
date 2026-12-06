@@ -20,8 +20,11 @@ from exposure_fixture import (
     fixture_journeys_md,
     fixture_synthesis,
     line_of,
-    write_scan,
+    make_run,
+    plant,
 )
+from repobuilder import git_commit_all, git_init
+from runfiles_fixtures import foreign
 import runfiles
 from stderr_json import last_error
 
@@ -48,27 +51,20 @@ def repo(tmp_path):
 
 
 @pytest.fixture
-def inputs(tmp_path):
-    synthesis = tmp_path / "synthesis.json"
-    synthesis.write_text(json.dumps(fixture_synthesis()), encoding="utf-8")
-    journeys = tmp_path / "journeys.json"
-    journeys.write_text(json.dumps(fixture_journeys()), encoding="utf-8")
-    return synthesis, journeys
+def run(repo):
+    return make_run(repo)
 
 
-@pytest.fixture
-def run_dir(tmp_path):
-    return write_scan(tmp_path / "run")
+def args_for(run, *extra):
+    return ["resolve", "--run", run.run_id, *extra]
 
 
-def args_for(repo, inputs, run_dir, *extra):
-    synthesis, journeys = inputs
-    return ["resolve", "--root", str(repo), "--synthesis", str(synthesis), "--run-dir", str(run_dir),
-            "--journeys", str(journeys), *extra]  # fmt: skip
+def resolution(run):
+    return runfiles.read_json(run, "exposure.resolution.json")
 
 
-def resolution(run_dir):
-    return json.loads((run_dir / "exposure.resolution.json").read_text(encoding="utf-8"))
+def error_of(capsys):
+    return json.loads(capsys.readouterr().err)["error"]
 
 
 def site(doc, dep_id, file):
@@ -77,12 +73,12 @@ def site(doc, dep_id, file):
 
 
 @pytest.fixture
-def resolved(repo, inputs, run_dir):
-    assert cli(args_for(repo, inputs, run_dir)) == 0
-    return resolution(run_dir)
+def resolved(run):
+    assert cli(args_for(run)) == 0
+    return resolution(run)
 
 
-def test_resolve_writes_the_resolution_file(resolved, run_dir, capsys):
+def test_resolve_writes_the_resolution_file(resolved, run, capsys):
     from exposurelib.codegraph import CALL_RELATIONS
 
     doc = resolved
@@ -94,82 +90,109 @@ def test_resolve_writes_the_resolution_file(resolved, run_dir, capsys):
     assert doc["engine"]["version"] == "0.9.123" and doc["engine"]["tool"] == "graphify"
     assert doc["resolution_version"] == 1
     assert doc["target"] == "/abs/path/to/fixture-repo" and doc["ref"] is None
-    assert doc["graph"] == str(run_dir / "graphify-out" / "graph.json")
-    assert doc["calls_graph"] == str(run_dir / "graph.calls.json")
-    assert (run_dir / "graphify-out" / "graph.json").is_file() and (run_dir / "graph.calls.json").is_file()
+    assert (run.directory / "graphify-out" / "graph.json").is_file()
+    assert runfiles.sealed_path(run, "graph.calls.json").is_file()
     assert set(doc["journeys"][0]) >= {"id", "name", "business_criticality", "entry_point", "evidence", "node_id",
                                        "resolved_by", "reason", "candidates"}  # fmt: skip
     assert doc["journeys"][0]["resolved_by"] == "heuristic"
 
 
-def test_resolution_path_is_printed(repo, inputs, run_dir, capsys):
-    assert cli(args_for(repo, inputs, run_dir)) == 0
-    assert capsys.readouterr().out.strip() == str(run_dir / "exposure.resolution.json")
+def test_the_resolution_carries_no_path(resolved, run):
+    assert not {"root", "graph", "calls_graph"} & set(resolved)
+    assert resolved["run_id"] == run.run_id
 
 
-def test_ambiguous_journey_lists_candidates_with_location(repo, inputs, run_dir):
+def test_resolution_path_is_printed(run, capsys):
+    assert cli(args_for(run)) == 0
+    assert capsys.readouterr().out.strip() == str(run.directory / f"exposure.resolution.{run.run_id}.json")
+
+
+def test_ambiguous_journey_lists_candidates_with_location(run):
     doc = fixture_journeys()
     doc["candidates"] = [doc["candidates"][0] | {"entry_point": "GET", "evidence": []}]
-    inputs[1].write_text(json.dumps(doc), encoding="utf-8")
-    assert cli(args_for(repo, inputs, run_dir)) == 0
-    entry = resolution(run_dir)["journeys"][0]
+    runfiles.write_json(run, "journeys.json", doc, force=True)
+    assert cli(args_for(run)) == 0
+    entry = resolution(run)["journeys"][0]
     assert entry["node_id"] is None and entry["resolved_by"] is None and entry["reason"] == "ambiguous"
     assert [c["node_id"] for c in entry["candidates"]] == ["app_admin_export_report", "app_routes_healthz"]
     assert entry["candidates"][1]["location"] == f"app/routes.py:{line_of('app/routes.py', 'def healthz')}"
     assert all(set(c) == {"node_id", "label", "location"} for c in entry["candidates"])
 
 
-def test_confirmed_source_when_journeys_md_exists(repo, inputs, run_dir):
+def test_journeys_come_from_the_run_or_the_published_document(repo, capsys):
     (repo / "docs").mkdir()
     (repo / "docs" / "journeys.md").write_text(fixture_journeys_md(), encoding="utf-8")
-    assert cli(args_for(repo, inputs, run_dir)) == 0
-    assert resolution(run_dir)["journey_source"] == "confirmed"
+    both = make_run(repo)  # a sealed journeys.json and a published document: the run's file is read first
+    assert cli(args_for(both)) == 0
+    assert resolution(both)["journey_source"] == "candidate"
+    only_document = make_run(repo, journeys=None)
+    assert cli(args_for(only_document)) == 0
+    assert resolution(only_document)["journey_source"] == "confirmed"
+    (repo / "docs" / "journeys.md").unlink()
+    neither = make_run(repo, journeys=None)
+    capsys.readouterr()
+    assert cli(args_for(neither)) == 2
+    error = error_of(capsys)
+    assert "journeys.json" in error and "docs/journeys.md" in error and neither.run_id in error, error
+    assert not runfiles.sealed_path(neither, "exposure.resolution.json").exists()
 
 
-def test_nothing_is_written_under_the_scan_root(repo, inputs, run_dir):
+def test_nothing_is_written_under_the_scan_root(repo, run):
     before = listing(repo)
-    assert cli(args_for(repo, inputs, run_dir)) == 0
+    assert cli(args_for(run)) == 0
     assert listing(repo) == before
 
 
-def test_existing_resolution_is_not_overwritten_without_force(repo, inputs, run_dir, capsys):
-    assert cli(args_for(repo, inputs, run_dir)) == 0
-    path = run_dir / "exposure.resolution.json"
+def test_nothing_is_written_under_the_scan_root_of_a_ref_run(tmp_path):
+    root = tmp_path / "gitrepo"
+    for rel, text in FIXTURE_FILES.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    git_commit_all(git_init(root))
+    ref_run = make_run(root, open_ref="HEAD")
+    assert ref_run.scan_root != root
+    before, snapshot = listing(root), listing(ref_run.scan_root)
+    assert cli(args_for(ref_run)) == 0
+    assert listing(root) == before and listing(ref_run.scan_root) == snapshot
+
+
+def test_existing_resolution_is_not_overwritten_without_force(run, capsys):
+    assert cli(args_for(run)) == 0
+    path = runfiles.sealed_path(run, "exposure.resolution.json")
     edited = json.loads(path.read_text(encoding="utf-8"))
     edited["journeys"][5]["node_id"] = "app_routes_healthz"
     path.write_text(json.dumps(edited), encoding="utf-8")
     kept = path.read_bytes()
     capsys.readouterr()
-    assert cli(args_for(repo, inputs, run_dir)) == 2
-    err = json.loads(capsys.readouterr().err)
-    assert "exposure.resolution.json" in err["error"] and "--force" in err["error"]
+    assert cli(args_for(run)) == 2
+    error = error_of(capsys)
+    assert "exposure.resolution." in error and "--force" in error
     assert path.read_bytes() == kept
-    assert cli(args_for(repo, inputs, run_dir, "--force")) == 0
-    assert resolution(run_dir)["journeys"][5]["node_id"] is None
+    assert cli(args_for(run, "--force")) == 0
+    assert resolution(run)["journeys"][5]["node_id"] is None
 
 
-def test_missing_graphify_exits_2_with_install_hint(repo, inputs, run_dir, capsys):
+def test_missing_graphify_exits_2_with_install_hint(run, capsys):
     from exposurelib.codegraph import INSTALL_HINT, GraphBuildError
 
     def build(root, out_dir, run=None):
         raise GraphBuildError(f"graphify is not installed; {INSTALL_HINT}")
 
-    assert cli(args_for(repo, inputs, run_dir), build=build) == 2
-    assert INSTALL_HINT in json.loads(capsys.readouterr().err)["error"]
-    assert not (run_dir / "exposure.resolution.json").exists()
+    assert cli(args_for(run), build=build) == 2
+    assert INSTALL_HINT in error_of(capsys)
+    assert not runfiles.sealed_path(run, "exposure.resolution.json").exists()
 
 
-def test_unreadable_synthesis_exits_2_naming_the_path(repo, inputs, run_dir, capsys, tmp_path):
-    missing = tmp_path / "nope.json"
-    assert cli(["resolve", "--root", str(repo), "--synthesis", str(missing), "--run-dir", str(run_dir),
-                "--journeys", str(inputs[1])]) == 2  # fmt: skip
-    assert str(missing) in json.loads(capsys.readouterr().err)["error"]
+def test_a_run_without_a_synthesis_is_refused_naming_it(repo, capsys):
+    bare = make_run(repo)
+    runfiles.sealed_path(bare, "synthesis.json").unlink()
+    assert cli(args_for(bare)) == 2
+    error = error_of(capsys)
+    assert "synthesis" in error and bare.run_id in error, error
 
 
 def _bad_synthesis_cases():
     good = fixture_synthesis()
-    yield "not_an_object", [], "list"
-    yield "null", None, "NoneType"
     yield "no_target", {k: v for k, v in good.items() if k != "target"}, "target"
     yield "target_not_string", good | {"target": 5}, "target"
     yield "ref_string", good | {"ref": "main"}, "ref"
@@ -187,71 +210,99 @@ def _bad_synthesis_cases():
     ("label", "doc", "names"),
     list(_bad_synthesis_cases()),
 )
-def test_malformed_synthesis_is_one_named_error(label, doc, names, repo, inputs, run_dir, capsys):
-    inputs[0].write_text(json.dumps(doc), encoding="utf-8")
-    assert cli(args_for(repo, inputs, run_dir)) == 2
+def test_malformed_synthesis_is_one_named_error(label, doc, names, run, capsys):
+    runfiles.write_json(run, "synthesis.json", doc, force=True)
+    assert cli(args_for(run)) == 2
     err = json.loads(capsys.readouterr().err)
     assert list(err) == ["error"] and names in err["error"]
-    assert not (run_dir / "exposure.resolution.json").exists()
+    assert not runfiles.sealed_path(run, "exposure.resolution.json").exists()
 
 
-def test_invalid_json_synthesis_exits_2(repo, inputs, run_dir, capsys):
-    inputs[0].write_text("{not json", encoding="utf-8")
-    assert cli(args_for(repo, inputs, run_dir)) == 2
-    assert str(inputs[0]) in json.loads(capsys.readouterr().err)["error"]
+@pytest.mark.parametrize(
+    "text", ["{not json", "[]", "null", "[" * 100000 + "]" * 100000], ids=["bad-json", "list", "null", "deep"]
+)
+def test_an_unusable_synthesis_exits_2_naming_the_file(text, run, capsys):
+    plant(run, "synthesis.json", text)
+    assert cli(args_for(run)) == 2
+    error = error_of(capsys)
+    assert "synthesis." in error and "Traceback" not in error, error[:200]
 
 
-def test_deeply_nested_synthesis_exits_2_not_a_traceback(repo, inputs, run_dir, capsys):
-    inputs[0].write_text("[" * 100000 + "]" * 100000, encoding="utf-8")
-    assert cli(args_for(repo, inputs, run_dir)) == 2
-    assert str(inputs[0]) in json.loads(capsys.readouterr().err)["error"]
+def test_bad_journey_input_exits_2_naming_the_file(run, capsys):
+    runfiles.write_json(run, "journeys.json", {"candidates": [{"id": "J1"}]}, force=True)
+    assert cli(args_for(run)) == 2
+    assert "journeys.json" in error_of(capsys)
 
 
-def test_bad_journey_input_exits_2_naming_the_file(repo, inputs, run_dir, capsys):
-    inputs[1].write_text(json.dumps({"candidates": [{"id": "J1"}]}), encoding="utf-8")
-    assert cli(args_for(repo, inputs, run_dir)) == 2
-    assert str(inputs[1]) in json.loads(capsys.readouterr().err)["error"]
+def test_a_run_that_does_not_exist_exits_2_naming_it(run, capsys):
+    assert cli(["resolve", "--run", "20261206T141503Z-3fa9c1"]) == 2
+    assert "20261206T141503Z-3fa9c1" in error_of(capsys)
 
 
-def test_missing_root_exits_2_naming_it(inputs, run_dir, tmp_path, capsys):
-    missing = tmp_path / "no-such-repo"
-    assert cli(args_for(missing, inputs, run_dir)) == 2
-    assert str(missing) in json.loads(capsys.readouterr().err)["error"]
+@pytest.mark.parametrize("value", ["../x", "/abs/path", "", "20261206T141503Z-3FA9C1", "latest"])
+def test_a_run_value_that_is_a_path_in_disguise_is_refused(value, capsys):
+    assert cli(["resolve", "--run", value]) == 2
+    assert "run" in error_of(capsys)
 
 
-def test_run_dir_that_is_a_file_exits_2(repo, inputs, tmp_path, capsys):
-    blocker = tmp_path / "blocker"
-    blocker.write_text("x", encoding="utf-8")
-    assert cli(args_for(repo, inputs, blocker)) == 2
-    assert str(blocker) in json.loads(capsys.readouterr().err)["error"]
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--root", "x"],
+        ["--synthesis", "x.json"],
+        ["--run-dir", "x"],
+        ["--journeys", "x.json"],
+        ["x.json"],
+    ],
+)
+def test_resolve_takes_only_the_run(extra, run, capsys):
+    before = listing(run.directory)
+    with pytest.raises(SystemExit) as stop:
+        cli(args_for(run, *extra))
+    assert stop.value.code == 2
+    assert "usage" in error_of(capsys)
+    assert listing(run.directory) == before
 
 
-def test_run_dir_inside_the_scan_root_is_rejected(repo, inputs, capsys):
-    assert cli(args_for(repo, inputs, repo / "run")) == 2
-    assert "inside" in json.loads(capsys.readouterr().err)["error"]
-    assert not (repo / "run").exists()
+@pytest.mark.parametrize(
+    "args",
+    [["link", "x.json"], ["link", "--out", "x.json"], ["review", "a.json", "b.json"], ["enrich", "e.json", "s.json"]],
+)
+def test_the_other_stages_take_no_path_either(args, run, capsys):
+    with pytest.raises(SystemExit) as stop:
+        cli([*args, "--run", run.run_id])
+    assert stop.value.code == 2
 
 
-def test_unrecognized_graph_output_exits_2(repo, inputs, run_dir, capsys):
+def test_a_handed_synthesis_is_not_read_in_place(run, tmp_path, capsys):
+    handed = tmp_path / "handed.json"
+    handed.write_text(json.dumps(fixture_synthesis()), encoding="utf-8")
+    with pytest.raises(SystemExit) as stop:
+        cli(["resolve", str(handed), "--run", run.run_id])
+    assert stop.value.code == 2
+    assert not runfiles.sealed_path(run, "exposure.resolution.json").exists()
+
+
+def test_unrecognized_graph_output_exits_2(run, capsys):
     def build(root, out_dir, run=None):
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "graph.json").write_text("{}", encoding="utf-8")
         return out_dir / "graph.json"
 
-    assert cli(args_for(repo, inputs, run_dir), build=build) == 2
-    assert "not a graphify graph" in json.loads(capsys.readouterr().err)["error"]
+    assert cli(args_for(run), build=build) == 2
+    assert "not a graphify graph" in error_of(capsys)
 
 
-def test_version_failure_exits_2(repo, inputs, run_dir, capsys):
+def test_version_failure_exits_2(run, capsys):
     import exposure
     from exposurelib.codegraph import GraphBuildError
 
     def version():
         raise GraphBuildError("graphify --version gave unrecognized output")
 
-    code = exposure.main(args_for(repo, inputs, run_dir), build=fake_build, runner=bfs_runner, version=version)
+    code = exposure.main(args_for(run), build=fake_build, runner=bfs_runner, version=version)
     assert code == 2
-    assert "unrecognized" in json.loads(capsys.readouterr().err)["error"]
+    assert "unrecognized" in error_of(capsys)
 
 
 def test_usage_error_is_json_on_stderr():
@@ -267,71 +318,14 @@ def test_unknown_subcommand_is_json_usage_error():
     last_error(result.stderr, only=True)
 
 
-def test_subprocess_missing_synthesis_is_json_error(tmp_path):
-    (tmp_path / "repo").mkdir()
+def test_subprocess_missing_run_is_json_error():
     result = subprocess.run(
-        [sys.executable, str(SCRIPT), "resolve", "--root", str(tmp_path / "repo"), "--synthesis", str(tmp_path / "x.json"),
-         "--run-dir", str(tmp_path / "run")],
+        [sys.executable, str(SCRIPT), "resolve", "--run", "20261206T141503Z-3fa9c1"],
         capture_output=True, text=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
     )  # fmt: skip
     assert result.returncode == 2
-    assert str(tmp_path / "x.json") in json.loads(result.stderr)["error"]
+    assert "start a new run" in json.loads(result.stderr)["error"]
     assert "Traceback" not in result.stderr
-
-
-# jsonio
-def test_write_json_atomic_format_and_no_leftovers(tmp_path):
-    from exposurelib.jsonio import write_json_atomic
-
-    path = tmp_path / "out.json"
-    write_json_atomic(path, {"b": 1, "a": [1]})
-    assert path.read_text(encoding="utf-8") == '{\n  "a": [\n    1\n  ],\n  "b": 1\n}\n'
-    assert [p.name for p in tmp_path.iterdir()] == ["out.json"]
-
-
-def test_write_json_atomic_failure_keeps_old_file_and_cleans_temp(tmp_path):
-    from exposurelib.jsonio import write_json_atomic
-
-    path = tmp_path / "out.json"
-    write_json_atomic(path, {"ok": True})
-    with pytest.raises(TypeError):
-        write_json_atomic(path, {"bad": object()})
-    assert json.loads(path.read_text(encoding="utf-8")) == {"ok": True}
-    assert [p.name for p in tmp_path.iterdir()] == ["out.json"]
-
-
-def test_write_json_atomic_replace_failure_keeps_old_file_and_cleans_temp(tmp_path, monkeypatch):
-    from exposurelib.jsonio import write_json_atomic
-
-    path = tmp_path / "out.json"
-    write_json_atomic(path, {"ok": True})
-
-    def deny(source, destination):
-        raise PermissionError("denied")
-
-    monkeypatch.setattr("exposurelib.jsonio.os.replace", deny)
-    with pytest.raises(PermissionError):
-        write_json_atomic(path, {"ok": False})
-    assert json.loads(path.read_text(encoding="utf-8")) == {"ok": True}
-    assert [p.name for p in tmp_path.iterdir()] == ["out.json"]
-
-
-def test_read_json_names_the_path(tmp_path):
-    from exposurelib.jsonio import read_json
-
-    with pytest.raises(ValueError, match=r"missing\.json"):
-        read_json(tmp_path / "missing.json")
-    bad = tmp_path / "bad.json"
-    bad.write_text("{", encoding="utf-8")
-    with pytest.raises(ValueError, match=r"bad\.json"):
-        read_json(bad)
-    binary = tmp_path / "bin.json"
-    binary.write_bytes(b"\xff\xfe\x00")
-    with pytest.raises(ValueError, match=r"bin\.json"):
-        read_json(binary)
-    good = tmp_path / "good.json"
-    good.write_text('{"a": 1}', encoding="utf-8")
-    assert read_json(good) == {"a": 1}
 
 
 def _graph_with(mutate):
@@ -363,7 +357,7 @@ BAD_GRAPHS = {
 
 
 @pytest.mark.parametrize("case", sorted(BAD_GRAPHS))
-def test_malformed_graph_is_one_named_error(case, repo, inputs, run_dir, capsys):
+def test_malformed_graph_is_one_named_error(case, run, capsys):
     text, names = BAD_GRAPHS[case]
 
     def build(root, out_dir, run=None):
@@ -371,64 +365,69 @@ def test_malformed_graph_is_one_named_error(case, repo, inputs, run_dir, capsys)
         (out_dir / "graph.json").write_text(text, encoding="utf-8")
         return out_dir / "graph.json"
 
-    assert cli(args_for(repo, inputs, run_dir), build=build) == 2
+    assert cli(args_for(run), build=build) == 2
     err = json.loads(capsys.readouterr().err)
-    assert list(err) == ["error"] and names in err["error"] and str(run_dir) in err["error"]
-    assert not (run_dir / "exposure.resolution.json").exists()
+    assert list(err) == ["error"] and names in err["error"] and str(run.directory) in err["error"]
+    assert not runfiles.sealed_path(run, "exposure.resolution.json").exists()
 
 
-def test_unexpected_exception_is_one_json_error(repo, inputs, run_dir, capsys):
+def test_unexpected_exception_is_one_json_error(run, capsys):
     def build(root, out_dir, run=None):
         raise RuntimeError("boom")
 
-    assert cli(args_for(repo, inputs, run_dir), build=build) == 2
+    assert cli(args_for(run), build=build) == 2
     err = json.loads(capsys.readouterr().err)
     assert list(err) == ["error"] and "boom" in err["error"] and "RuntimeError" in err["error"]
 
 
-def test_journeys_error_names_the_real_flag(repo, inputs, run_dir, capsys):
-    args = ["resolve", "--root", str(repo), "--synthesis", str(inputs[0]), "--run-dir", str(run_dir)]
-    assert cli(args) == 2
-    assert "--journeys" in json.loads(capsys.readouterr().err)["error"]
-
-
-def test_symlinked_graph_output_into_the_scan_root_is_rejected(repo, inputs, run_dir, capsys):
-    (run_dir / "graphify-out").symlink_to(repo, target_is_directory=True)
+def test_symlinked_graph_output_into_the_scan_root_is_rejected(repo, run, capsys):
+    (run.directory / "graphify-out").symlink_to(repo, target_is_directory=True)
     before = listing(repo)
-    assert cli(args_for(repo, inputs, run_dir)) == 2
-    assert "inside" in json.loads(capsys.readouterr().err)["error"]
+    assert cli(args_for(run)) == 2
+    assert "inside" in error_of(capsys)
     assert listing(repo) == before
 
 
-def test_symlinked_calls_graph_into_the_scan_root_is_rejected(repo, inputs, run_dir, capsys):
-    (run_dir / "graph.calls.json").symlink_to(repo / "planted.json")
-    assert cli(args_for(repo, inputs, run_dir)) == 2
-    assert "inside" in json.loads(capsys.readouterr().err)["error"]
-    assert not (repo / "planted.json").exists()
-
-
-def test_rerun_after_a_failed_run_leftovers_succeeds(repo, inputs, run_dir):
+def test_rerun_after_a_failed_run_leftovers_succeeds(run):
     def broken(root, out_dir, run=None):
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "graph.json").write_text("{}", encoding="utf-8")
         return out_dir / "graph.json"
 
-    assert cli(args_for(repo, inputs, run_dir), build=broken) == 2
-    assert cli(args_for(repo, inputs, run_dir)) == 0
-    assert resolution(run_dir)["journeys"][0]["node_id"] is not None
+    assert cli(args_for(run), build=broken) == 2
+    assert cli(args_for(run)) == 0
+    assert resolution(run)["journeys"][0]["node_id"] is not None
 
 
-def test_force_rerun_is_byte_identical(repo, inputs, run_dir):
-    assert cli(args_for(repo, inputs, run_dir)) == 0
-    names = ("exposure.resolution.json", "graph.calls.json", "graphify-out/graph.json")
-    first = {n: (run_dir / n).read_bytes() for n in names}
-    assert cli(args_for(repo, inputs, run_dir, "--force")) == 0
-    assert {n: (run_dir / n).read_bytes() for n in names} == first
+def test_a_rerun_in_one_run_is_byte_identical(run):
+    assert cli(args_for(run)) == 0
+    assert cli(["link", "--run", run.run_id]) == 0
+    names = ("exposure.resolution.json", "graph.calls.json")
+    graph = run.directory / "graphify-out" / "graph.json"
+    first = {n: runfiles.sealed_path(run, n).read_bytes() for n in names} | {"graph": graph.read_bytes()}
+    exposure_first = runfiles.sealed_path(run, "exposure.json").read_bytes()
+    assert cli(["link", "--run", run.run_id]) == 0
+    assert runfiles.sealed_path(run, "exposure.json").read_bytes() == exposure_first
+    # exposure.json was derived from the resolution, so a resolve --force is refused until a new run
+    assert cli(args_for(run, "--force")) == 2
+    assert {n: runfiles.sealed_path(run, n).read_bytes() for n in names} | {"graph": graph.read_bytes()} == first
 
 
-def test_failed_force_rerun_after_the_build_leaves_no_stale_resolution(repo, inputs, run_dir):
-    assert cli(args_for(repo, inputs, run_dir)) == 0
-    path = run_dir / "exposure.resolution.json"
+def test_resolve_force_twice_is_byte_identical(run):
+    assert cli(args_for(run)) == 0
+    names = ("exposure.resolution.json", "graph.calls.json")
+    first = {n: runfiles.sealed_path(run, n).read_bytes() for n in names}
+    graph = run.directory / "graphify-out" / "graph.json"
+    first_graph = graph.read_bytes()
+    assert cli(args_for(run, "--force")) == 0
+    assert cli(args_for(run, "--force")) == 0
+    assert {n: runfiles.sealed_path(run, n).read_bytes() for n in names} == first
+    assert graph.read_bytes() == first_graph
+
+
+def test_failed_force_rerun_after_the_build_leaves_no_stale_resolution(run):
+    assert cli(args_for(run)) == 0
+    path = runfiles.sealed_path(run, "exposure.resolution.json")
     assert path.exists()
 
     def broken(root, out_dir, run=None):
@@ -436,133 +435,74 @@ def test_failed_force_rerun_after_the_build_leaves_no_stale_resolution(repo, inp
         (out_dir / "graph.json").write_text("{}", encoding="utf-8")  # built, but not a graphify graph
         return out_dir / "graph.json"
 
-    assert cli(args_for(repo, inputs, run_dir, "--force"), build=broken) == 2
+    assert cli(args_for(run, "--force"), build=broken) == 2
     assert not path.exists()  # the old resolution must not sit beside the new graph.json
-    assert cli(args_for(repo, inputs, run_dir)) == 0  # and the next plain run needs no --force
+    assert cli(args_for(run)) == 0  # and the next plain run needs no --force
 
 
-def test_resolve_refuses_a_case_variant_run_dir(repo, inputs, tmp_path, capsys):
-    flipped = Path(str(repo).swapcase())
-    if flipped == repo or not flipped.exists():
-        pytest.skip("case-sensitive filesystem")
-    before = listing(repo)
-    assert cli(args_for(repo, inputs, flipped / "run")) == 2
-    assert "inside the scan root" in json.loads(capsys.readouterr().err)["error"]
-    assert listing(repo) == before
+def test_a_refused_run_writes_nothing(repo, capsys):
+    bare = make_run(repo, journeys=None)  # neither a sealed journeys.json nor docs/journeys.md
+    before = listing(bare.directory.parent)
+    assert cli(args_for(bare)) == 2
+    assert listing(bare.directory.parent) == before
 
 
-def test_resolve_refuses_a_run_dir_inside_the_synthesis_target(repo, inputs, tmp_path, capsys):
-    # a ref run: --root is a snapshot, the synthesis target is the real repository
-    snapshot = tmp_path / "snapshot"
-    snapshot.mkdir()
-    synthesis_path = inputs[0]
-    doc = json.loads(synthesis_path.read_text(encoding="utf-8"))
-    doc["target"] = str(repo)
-    synthesis_path.write_text(json.dumps(doc), encoding="utf-8")
-    before = listing(repo)
-    assert cli(args_for(snapshot, inputs, repo / "run")) == 2
-    assert "inside the scan root" in json.loads(capsys.readouterr().err)["error"]
-    assert listing(repo) == before
+def test_a_synthesis_of_another_run_is_rejected(tmp_path, repo, capsys):
+    """Regression for the removed scan-ref check: a synthesis for another commit copied into this run."""
+    git_commit_all(git_init(repo))
+    mine = make_run(repo)
+    other_synthesis = fixture_synthesis() | {"ref": {"name": "main", "commit": "b" * 40}}
+    theirs = make_run(repo, synthesis=other_synthesis)
+    foreign(mine, theirs, "synthesis.json")
+    before = listing(mine.directory)
+    assert cli(args_for(mine)) == 2
+    error = error_of(capsys)
+    assert mine.run_id in error and theirs.run_id in error, error
+    assert listing(mine.directory) == before
 
 
-def test_resolve_anchors_a_relative_target_at_the_synthesis_file_not_the_cwd(
-    repo, inputs, tmp_path, capsys, monkeypatch
-):
-    snapshot = tmp_path / "snapshot"
-    snapshot.mkdir()
-    synthesis_path = inputs[0]
-    doc = json.loads(synthesis_path.read_text(encoding="utf-8"))
-    doc["target"] = os.path.relpath(repo, synthesis_path.parent)  # relative, and not what the cwd would give
-    synthesis_path.write_text(json.dumps(doc), encoding="utf-8")
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    monkeypatch.chdir(elsewhere)
-    before = listing(repo)
-    assert cli(args_for(snapshot, inputs, repo / "run")) == 2
-    assert "inside the scan root" in json.loads(capsys.readouterr().err)["error"]
-    assert listing(repo) == before
+def test_a_synthesis_of_another_run_at_the_same_commit_is_rejected(repo, capsys):
+    git_commit_all(git_init(repo))
+    mine, theirs = make_run(repo), make_run(repo)
+    assert mine.ref == theirs.ref
+    foreign(mine, theirs, "synthesis.json")
+    assert cli(args_for(mine)) == 2
+    error = error_of(capsys)
+    assert mine.run_id in error and theirs.run_id in error, error
 
 
-MAIN = {"name": "main", "commit": "a" * 40}
+def test_a_scan_of_another_run_under_this_runs_name_is_refused(repo, capsys):
+    mine, theirs = make_run(repo), make_run(repo)
+    foreign(mine, theirs, "depscan.json")
+    assert cli(args_for(mine)) == 2
+    error = error_of(capsys)
+    assert mine.run_id in error and theirs.run_id in error, error
+    assert not runfiles.sealed_path(mine, "exposure.resolution.json").exists()
 
 
-def _synthesis_at(inputs, ref):
-    doc = fixture_synthesis()
-    if ref is not None:
-        doc["ref"] = ref
-    inputs[0].write_text(json.dumps(doc), encoding="utf-8")
+def test_a_run_without_a_scan_is_refused(repo, capsys):
+    bare = make_run(repo)
+    runfiles.sealed_path(bare, "depscan.json").unlink()
+    assert cli(args_for(bare)) == 2
+    error = error_of(capsys)
+    assert "depscan" in error and bare.run_id in error, error
 
 
-@pytest.mark.parametrize(
-    "scan_ref,synthesis_ref,names",
-    [
-        (None, MAIN, ["the working tree", "a" * 40]),
-        (MAIN, None, ["the working tree", "a" * 40]),
-        (MAIN, {"name": "main", "commit": "b" * 40}, ["a" * 40, "b" * 40]),
-    ],
-)
-def test_synthesis_for_another_ref_than_the_scan_is_refused(
-    scan_ref, synthesis_ref, names, repo, inputs, tmp_path, capsys
-):
-    run_dir = write_scan(tmp_path / "run", scan_ref)
-    _synthesis_at(inputs, synthesis_ref)
-    before = listing(run_dir)
-    assert cli(args_for(repo, inputs, run_dir)) == 2
-    error = json.loads(capsys.readouterr().err)["error"]
-    assert all(name in error for name in names), error
-    assert "re-run discover:synthesize on the current ref" in error
-    assert listing(run_dir) == before  # a refused run writes nothing
+def test_a_journeys_file_of_another_run_is_refused(repo, capsys):
+    mine, theirs = make_run(repo), make_run(repo)
+    foreign(mine, theirs, "journeys.json")
+    assert cli(args_for(mine)) == 2
+    error = error_of(capsys)
+    assert mine.run_id in error and theirs.run_id in error, error
 
 
-def test_same_commit_under_another_ref_name_is_accepted(repo, inputs, tmp_path):
-    run_dir = write_scan(tmp_path / "run", MAIN)
-    _synthesis_at(inputs, {"name": "HEAD", "commit": "a" * 40})
-    assert cli(args_for(repo, inputs, run_dir)) == 0
-
-
-def test_exposure_finds_the_scan_through_the_resolver(repo, inputs, run_dir):
-    assert next(run_dir.glob("depscan.*.json")).is_file()
-    assert cli(args_for(repo, inputs, run_dir)) == 0
-
-
-def test_a_directory_that_is_not_a_run_is_refused_with_the_remedy(repo, inputs, tmp_path, capsys):
-    missing, empty = tmp_path / "missing", tmp_path / "empty"
-    empty.mkdir()
-    for not_a_run in (missing, empty):
-        assert cli(args_for(repo, inputs, not_a_run)) == 2
-        error = json.loads(capsys.readouterr().err)["error"]
-        assert str(not_a_run) in error and "runfiles.py open" in error, error
-    assert not missing.exists()
-    assert list(empty.iterdir()) == []
-
-
-def test_a_run_without_a_scan_is_refused(repo, inputs, tmp_path, capsys):
-    run = runfiles.open_run(tmp_path, skill="discover:synthesize")
-    assert cli(args_for(repo, inputs, run.directory)) == 2
-    error = json.loads(capsys.readouterr().err)["error"]
-    assert "depscan" in error and run.run_id in error, error
-
-
-def test_a_scan_of_another_run_under_this_runs_name_is_refused(repo, inputs, tmp_path, capsys):
-    mine, theirs = write_scan(tmp_path / "mine"), write_scan(tmp_path / "theirs")
-    (mine / next(mine.glob("depscan.*.json")).name).write_bytes(next(theirs.glob("depscan.*.json")).read_bytes())
-    assert cli(args_for(repo, inputs, mine)) == 2
-    error = json.loads(capsys.readouterr().err)["error"]
-    assert mine.name in error and theirs.name in error, error
-
-
-@pytest.mark.parametrize("text", ["{", "[]", "{}", '{"ref": "main"}', '{"ref": {"name": "main"}}'])
-def test_unusable_scan_is_refused_and_never_read_as_the_working_tree(text, repo, inputs, tmp_path, capsys):
-    run_dir = write_scan(tmp_path / "run")
-    scan = next(run_dir.glob("depscan.*.json"))
-    try:
-        document = json.loads(text)
-    except ValueError:
-        scan.write_text(text, encoding="utf-8")
-    else:
-        stamped = {**document, "run_id": run_dir.name} if isinstance(document, dict) else document
-        scan.write_text(json.dumps(stamped), encoding="utf-8")
-    assert cli(args_for(repo, inputs, run_dir)) == 2
-    error = json.loads(capsys.readouterr().err)["error"]
-    assert scan.name in error, error
-    assert not (run_dir / "exposure.resolution.json").exists()
+def test_the_same_commit_under_another_ref_name_joins_the_run(tmp_path):
+    root = tmp_path / "gitrepo"
+    root.mkdir()
+    (root / "a.py").write_text("x = 1\n", encoding="utf-8")
+    git_commit_all(git_init(root))
+    subprocess.run(["git", "-C", str(root), "branch", "-M", "main"], check=True)
+    opened = runfiles.open_run(root, skill="discover:exposure", ref="main")
+    joined = runfiles.join_run(root, "latest", ref="HEAD")
+    assert joined.run_id == opened.run_id and joined.ref["commit"] == opened.ref["commit"]
+    assert "_require_scan_ref" not in SCRIPT.read_text(encoding="utf-8")

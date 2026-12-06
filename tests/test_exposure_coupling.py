@@ -13,7 +13,8 @@ import pytest
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from exposure_fixture import FIXTURE_FILES, RECORDED_GRAPH, fixture_journeys, fixture_synthesis, write_scan
+import runfiles
+from exposure_fixture import FIXTURE_FILES, RECORDED_GRAPH, make_run
 
 REPO = Path(__file__).resolve().parents[1]
 PLUGIN = REPO / "discover"
@@ -118,7 +119,6 @@ def test_skill_names_every_field_the_validators_require():
         "`corroborated`",
         "`uncorroborated`",
         "`structural_hint`",
-        "`root`",
         "`--force`",
         "exits 2",
         "`exposure.resolution.json`",
@@ -139,7 +139,7 @@ def test_skill_points_site_resolution_at_graph_json_fields():
         "usually has no node whose `source_file` equals its file",
         "leave them null",
         "search it with `rg` or `jq`",
-        "Overlapping runs in one run dir are not supported",
+        "Overlapping runs are not supported",
         "`graph.calls.json`",
         "`cache/last_query_stamp`",
     ):
@@ -163,21 +163,21 @@ def test_skill_says_rerunning_link_redoes_steps_8_through_11():
 
 
 def test_skill_reads_the_synthesis_that_synthesize_saved():
-    step2 = prose().split("2. Obtain the `synthesis` contract", 1)[1].split("3. Journeys:", 1)[0]
+    step2 = prose().split("2. Obtain the run and its `synthesis` contract", 1)[1].split("3. Journeys:", 1)[0]
     for phrase in (
         "invoke `discover:synthesize` by name with `--run <run_id>` and the target",
         "seals its contract as `synthesis.json` in the run",
-        "`runfiles.py path [path] --run <run_id> synthesis.json` prints",
+        "`runfiles.py path [path] --run <run_id> synthesis.json` exits 2",
         "never rewrite the contract from the reply",
-        "`<synthesis>` is that file (unless it is already the run's)",
-        "write it with the file-writing tool as exact JSON",
-        "exits 2 when the run's scan (`depscan.<run_id>.json`) is missing or its `ref` is not the contract's",
-        "re-run `discover:synthesize` on the current ref",
+        "reads `synthesis.json` from the run and from nowhere else",
+        "is never read in place or copied in",
+        "exits 2 on a synthesis or a scan that carries another run's id, naming both ids",
     ):
         assert phrase in step2, phrase
     assert "`synthesize` saves its envelopes" not in step2
     assert "take what it emits" not in step2
-    assert step2.count("file-writing tool") == 1
+    assert "file-writing tool" not in step2
+    assert "`<synthesis>`" not in prose()  # no path to a synthesis file enters the skill
 
 
 def test_skill_hands_journeys_the_run_dir_and_reads_the_saved_file():
@@ -186,15 +186,16 @@ def test_skill_hands_journeys_the_run_dir_and_reads_the_saved_file():
     for phrase in (
         "invoke `discover:journeys` by name with `--run <run_id>` and `<scan_root>` as its path",
         "for a `--ref` run that is the snapshot, never the live tree",
-        "saves its contract as `journeys.json` in the run",
-        "`runfiles.py path [path] --run <run_id> journeys.json`",
+        "seals its contract as `journeys.json` in the run",
         "never rewrite the contract from the reply",
         "reported as candidates, not confirmed journeys",
+        "otherwise `<scan_root>/docs/journeys.md`, a published document read at its fixed path",
     ):
         assert phrase in step3, phrase
     assert "file-writing tool" not in step3
+    assert "--journeys" not in text
     intro = text.split("## Usage", 1)[0]
-    assert "`synthesis.json`, `journeys.json` and whatever `discover:journeys` saves beside it" in intro
+    assert "`synthesis.json`, `journeys.json` and whatever `discover:journeys` seals beside it" in intro
 
 
 def test_skill_vocabulary_matches_the_validators():
@@ -337,12 +338,7 @@ def work(tmp_path):
     for rel, text in FIXTURE_FILES.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(text, encoding="utf-8")
-    run_dir = write_scan(tmp_path / "run")
-    synthesis = run_dir / "synthesis.json"
-    synthesis.write_text(json.dumps(fixture_synthesis()), encoding="utf-8")
-    journeys = run_dir / "journeys.json"
-    journeys.write_text(json.dumps(fixture_journeys()), encoding="utf-8")
-    return root, run_dir
+    return root, make_run(root)
 
 
 def script(env, name, *args):
@@ -356,40 +352,35 @@ def listing(root):
 
 
 class TestPipeline:
-    def test_resolve_link_review_enrich_report_through_the_cli_scripts(self, env, work, tmp_path):
-        root, run_dir = work
+    def test_resolve_link_review_enrich_report_through_the_cli_scripts(self, env, work):
+        root, run = work
+        run_dir, rid = run.directory, run.run_id
         before = listing(root)
-        resolve = script(
-            env, "exposure.py", "resolve", "--root", root, "--synthesis", run_dir / "synthesis.json",
-            "--run-dir", run_dir, "--journeys", run_dir / "journeys.json",
-        )  # fmt: skip
+        resolve = script(env, "exposure.py", "resolve", "--run", rid)
         assert resolve.returncode == 0, resolve.stderr
         resolution_path = Path(resolve.stdout.strip())
-        assert resolution_path == run_dir / "exposure.resolution.json"
+        assert resolution_path == run_dir / f"exposure.resolution.{rid}.json"
         resolution = json.loads(resolution_path.read_text(encoding="utf-8"))
-        assert resolution["root"] == str(root)
+        assert not {"root", "graph", "calls_graph"} & set(resolution) and resolution["run_id"] == rid
         unresolved = [j for j in resolution["journeys"] if j["node_id"] is None]
         assert [j["id"] for j in unresolved] == ["J6"]
 
         # A second resolve never replaces a file that may hold LLM edits.
-        again = script(
-            env, "exposure.py", "resolve", "--root", root, "--synthesis", run_dir / "synthesis.json",
-            "--run-dir", run_dir, "--journeys", run_dir / "journeys.json",
-        )  # fmt: skip
+        again = script(env, "exposure.py", "resolve", "--run", rid)
         assert again.returncode == 2 and "--force" in again.stderr
 
         # An LLM edit that names a node outside the graph is rejected by link, naming the offender.
         broken = json.loads(json.dumps(resolution))
         broken["journeys"][-1].update(node_id="no_such_node", resolved_by="llm")
-        bad = run_dir / "bad.resolution.json"
-        bad.write_text(json.dumps(broken), encoding="utf-8")
-        refused = script(env, "exposure.py", "link", bad)
+        resolution_path.write_text(json.dumps(broken), encoding="utf-8")
+        refused = script(env, "exposure.py", "link", "--run", rid)
         assert refused.returncode == 2 and "no_such_node" in refused.stderr
+        resolution_path.write_text(json.dumps(resolution), encoding="utf-8")
 
-        link = script(env, "exposure.py", "link", resolution_path)
+        link = script(env, "exposure.py", "link", "--run", rid)
         assert link.returncode == 0, link.stderr
         exposure_path = Path(link.stdout.strip())
-        assert exposure_path == run_dir / "exposure.json"
+        assert exposure_path == run_dir / f"exposure.{rid}.json"
         exposure = json.loads(exposure_path.read_text(encoding="utf-8"))
         reached = [(x["journey_id"], x["dependency_id"]) for x in exposure["links"] if x["status"] == "reachable"]
         assert ("J1", "service:postgres") in reached and ("J3", "service:postgres") not in reached
@@ -397,23 +388,11 @@ class TestPipeline:
         assert not_reached
 
         target = not_reached[0]
-        review_path = run_dir / "exposure.review.json"
-        review_path.write_text(
-            json.dumps(
-                {
-                    "reviews": [
-                        {
-                            "journey_id": target["journey_id"],
-                            "dependency_id": target["dependency_id"],
-                            "review": "corroborated",
-                            "note": "app/orders.py:5 was read and calls no client for this dependency; no route.",
-                        }
-                    ]
-                }
-            ),
-            encoding="utf-8",
-        )
-        reviewed = script(env, "exposure.py", "review", exposure_path, review_path)
+        note = "app/orders.py:5 was read and calls no client for this dependency; no route."
+        review = {"journey_id": target["journey_id"], "dependency_id": target["dependency_id"],
+                  "review": "corroborated", "note": note}  # fmt: skip
+        runfiles.write_json(run, "exposure.review.json", {"reviews": [review]}, force=True)
+        reviewed = script(env, "exposure.py", "review", "--run", rid)
         assert reviewed.returncode == 0, reviewed.stderr
         after = json.loads(exposure_path.read_text(encoding="utf-8"))
         row = next(
@@ -425,46 +404,31 @@ class TestPipeline:
 
         # Reviewing a reachable link is refused: reviews never change a status.
         reach = next(x for x in after["links"] if x["status"] == "reachable")
-        review_path.write_text(
-            json.dumps(
-                {
-                    "reviews": [
-                        {
-                            "journey_id": reach["journey_id"],
-                            "dependency_id": reach["dependency_id"],
-                            "review": "corroborated",
-                            "note": "x",
-                        }
-                    ]
-                }
-            ),
-            encoding="utf-8",
-        )
-        refusal = script(env, "exposure.py", "review", exposure_path, review_path)
+        bad = {"journey_id": reach["journey_id"], "dependency_id": reach["dependency_id"],
+               "review": "corroborated", "note": "x"}  # fmt: skip
+        runfiles.write_json(run, "exposure.review.json", {"reviews": [bad]}, force=True)
+        refusal = script(env, "exposure.py", "review", "--run", rid)
         assert refusal.returncode == 2 and "only a not_reached link can be reviewed" in refusal.stderr
 
-        enrich = script(env, "exposure.py", "enrich", exposure_path, run_dir / "synthesis.json")
+        enrich = script(env, "exposure.py", "enrich", "--run", rid)
         assert enrich.returncode == 0, enrich.stderr
         enriched_path = Path(enrich.stdout.strip())
-        assert enriched_path == run_dir / "synthesis.exposure.json"
+        assert enriched_path == run_dir / f"synthesis.exposure.{rid}.json"
         enriched = json.loads(enriched_path.read_text(encoding="utf-8"))
         required_for = {r for h in enriched["health"] for c in h["conditions"] for r in c["required_for"]}
         assert "journey:J1" in required_for
-        original = json.loads((run_dir / "synthesis.json").read_text(encoding="utf-8"))
+        original = runfiles.read_json(run, "synthesis.json")
         assert not any(
             r.startswith("journey:") for h in original["health"] for c in h["conditions"] for r in c["required_for"]
         )
 
-        for kind, path in (("exposure", exposure_path), ("synthesis", enriched_path)):
-            proc = script(env, "validate.py", kind, path)
-            assert proc.returncode == 0, proc.stdout + proc.stderr
+        proc = script(env, "validate.py", "exposure", "--run", rid)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
 
-        out = tmp_path / "out" / "exposure.html"
-        out.parent.mkdir()
-        report = script(env, "exposure_report.py", exposure_path, "--out", out)
+        report = script(env, "exposure_report.py", "--run", rid)
         assert report.returncode == 0, report.stderr
-        html = out.read_text(encoding="utf-8")
-        assert "J1" in html and "service:postgres" in html
+        html = (run_dir / f"exposure.{rid}.html").read_text(encoding="utf-8")
+        assert "J1" in html and "service:postgres" in html and rid in html
         assert listing(root) == before, "a stage wrote into the scan root"
 
 
@@ -544,29 +508,29 @@ def test_example_passes_check_contract_enrich_and_review(tmp_path):
     contracts = PLUGIN / "references" / "contracts" / "examples"
     example = json.loads((contracts / "exposure.example.json").read_text(encoding="utf-8"))
     assert check_contract(example) == []
-    exposure = tmp_path / "exposure.json"
-    exposure.write_text(json.dumps(example), encoding="utf-8")
-    synthesis = tmp_path / "synthesis.json"
-    synthesis.write_text((contracts / "synthesis.example.json").read_text(encoding="utf-8"), encoding="utf-8")
+    synthesis = json.loads((contracts / "synthesis.example.json").read_text(encoding="utf-8"))
+    run = make_run(tmp_path / "repo", synthesis=synthesis, journeys=None)
+    runfiles.write_json(run, "exposure.json", example)
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-    enriched = script(env, "exposure.py", "enrich", exposure, synthesis)
+    enriched = script(env, "exposure.py", "enrich", "--run", run.run_id)
     assert enriched.returncode == 0, enriched.stderr
-    review = tmp_path / "review.json"
     not_reached = next(x for x in example["links"] if x["status"] == "not_reached")
-    review.write_text(
-        json.dumps(
-            {
-                "reviews": [
-                    {
-                        "journey_id": not_reached["journey_id"],
-                        "dependency_id": not_reached["dependency_id"],
-                        "review": "corroborated",
-                        "note": "internal/x.go:1 read, no route",
-                    }
-                ]
-            }
-        ),
-        encoding="utf-8",
-    )
-    reviewed = script(env, "exposure.py", "review", exposure, review)
+    review = {"journey_id": not_reached["journey_id"], "dependency_id": not_reached["dependency_id"],
+              "review": "corroborated", "note": "internal/x.go:1 read, no route"}  # fmt: skip
+    runfiles.write_json(run, "exposure.review.json", {"reviews": [review]})
+    reviewed = script(env, "exposure.py", "review", "--run", run.run_id)
+    assert reviewed.returncode == 2 and "frozen" in reviewed.stderr  # enrich came first: the contract is frozen
+    fresh = make_run(tmp_path / "repo2", synthesis=synthesis, journeys=None)
+    runfiles.write_json(fresh, "exposure.json", example)
+    runfiles.write_json(fresh, "exposure.review.json", {"reviews": [review]})
+    reviewed = script(env, "exposure.py", "review", "--run", fresh.run_id)
     assert reviewed.returncode == 0, reviewed.stderr
+
+
+def test_skill_passes_only_the_run_to_every_stage():
+    text = skill_text()
+    for flag in ("--root", "--synthesis", "--run-dir", "--journeys", "--out"):
+        assert flag not in text, flag
+    for stage in ("resolve", "link", "review", "enrich"):
+        assert re.search(rf"exposure\.py {stage} --run <run_id>(?!\S)", text), stage
+    assert "exposure_report.py --run <run_id>" in text

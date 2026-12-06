@@ -242,3 +242,70 @@ def test_a_foreign_envelope_stops_the_chain_at_depgraph(tmp_path):
     assert done.returncode == 2, done.stderr
     message = json.loads(done.stderr)["error"]
     assert mine["run_id"] in message and theirs["run_id"] in message
+
+
+def _exposure_inputs(repo, cwd, run):
+    """A synthesized run that also holds the journeys contract `exposure.py resolve` reads."""
+    directory = _synthesize(repo, cwd, run)
+    for stem in ("personas", "journeys"):  # the journeys contract names personas, which must be sealed first
+        draft_as(repo, cwd, run["run_id"], f"{stem}.json", example(stem))
+        done = script("discover", "validate.py", stem, "--run", run["run_id"], cwd=cwd)
+        assert done.returncode == 0, done.stderr
+    return directory
+
+
+def test_stage_exposure(tmp_path, monkeypatch):
+    import sys
+
+    sys.path.insert(0, str(REPO / "discover" / "scripts"))
+    import exposure
+    from exposure_fixture import bfs_runner, fake_build
+
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    before = listing(repo)
+    run = open_run(repo, cwd, skill="discover:exposure")
+    run_id = run["run_id"]
+    directory = _exposure_inputs(repo, cwd, run)
+    monkeypatch.chdir(cwd)
+    code = exposure.main(["resolve", "--run", run_id], build=fake_build, runner=bfs_runner, version=lambda: "0.9.123")
+    assert code == 0
+    link = script("discover", "exposure.py", "link", "--run", run_id, cwd=cwd)
+    assert link.returncode == 0, link.stderr
+    assert link.stdout.strip() == f"{directory}/exposure.{run_id}.json"
+    draft_as(repo, cwd, run_id, "exposure.review.json", {"reviews": []})
+    seal(repo, cwd, run_id, "exposure.review.json")
+    for stage in ("review", "enrich"):
+        done = script("discover", "exposure.py", stage, "--run", run_id, cwd=cwd)
+        assert done.returncode == 0, done.stderr
+    done = script("discover", "validate.py", "exposure", "--run", run_id, cwd=cwd)
+    assert done.returncode == 0, done.stderr
+    report = script("discover", "exposure_report.py", "--run", run_id, cwd=cwd)
+    assert report.returncode == 0, report.stderr
+    names = sorted(p.name for p in directory.iterdir())
+    for stem, ext in (
+        ("exposure.resolution", "json"),
+        ("exposure", "json"),
+        ("exposure.review", "json"),
+        ("synthesis.exposure", "json"),
+        ("exposure", "html"),
+    ):
+        assert f"{stem}.{run_id}.{ext}" in names, stem
+    assert run_id in (directory / f"exposure.{run_id}.html").read_text(encoding="utf-8")
+    assert not [n for n in names if ".draft." in n or n.endswith(".tmp")]
+    assert listing(cwd) == []
+    assert listing(repo) == before
+
+
+def test_a_synthesis_of_another_run_stops_the_chain_at_exposure(tmp_path):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    mine, theirs = open_run(repo, cwd, skill="discover:exposure"), open_run(repo, cwd, skill="discover:exposure")
+    _exposure_inputs(repo, cwd, theirs)
+    _exposure_inputs(repo, cwd, mine)
+    planted = Path(mine["directory"]) / f"synthesis.{mine['run_id']}.json"
+    planted.chmod(0o600)
+    shutil.copyfile(Path(theirs["directory"]) / f"synthesis.{theirs['run_id']}.json", planted)
+    done = script("discover", "exposure.py", "resolve", "--run", mine["run_id"], cwd=cwd)
+    assert done.returncode == 2, done.stderr
+    message = json.loads(done.stderr)["error"]
+    assert mine["run_id"] in message and theirs["run_id"] in message
+    assert not (Path(mine["directory"]) / f"exposure.resolution.{mine['run_id']}.json").exists()

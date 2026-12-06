@@ -201,8 +201,8 @@ def _keep(relations: Sequence[str]):
     return keep
 
 
-def write_calls_graph(graph_json: Path, out: Path, relations: Sequence[str] = CALL_RELATIONS) -> Path:
-    """Write a copy of the graph keeping only the links the relation tokens select.
+def calls_graph(graph_json: Path, relations: Sequence[str] = CALL_RELATIONS) -> dict:
+    """A copy of the graph keeping only the links the relation tokens select.
 
     Drops `contains`, which joins same-file symbols. A token is a graphify relation name, or `method:constructor`.
     """
@@ -210,7 +210,12 @@ def write_calls_graph(graph_json: Path, out: Path, relations: Sequence[str] = CA
     doc = _read(graph_json)
     labels = {node["id"]: node.get("label") or "" for node in doc["nodes"]}
     doc["links"] = [link for link in doc["links"] if keep(link, labels.get(link["target"], ""))]
+    return doc
+
+
+def write_calls_graph(graph_json: Path, out: Path, relations: Sequence[str] = CALL_RELATIONS) -> Path:
+    """Write ``calls_graph`` to ``out`` (for the gate harness, which has no run)."""
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    out.write_text(json.dumps(calls_graph(graph_json, relations), indent=1, sort_keys=True) + "\n", encoding="utf-8")
     return out
