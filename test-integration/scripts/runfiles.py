@@ -623,11 +623,14 @@ def _is_json(row: Row) -> bool:
 
 
 def claim_draft(run: Run, key: str) -> Path:
-    """Create the draft of ``key`` exclusively and return its path; a second claim in this run is refused."""
+    """Create the draft of ``key`` exclusively and return its path; a second claim in this run is refused.
+
+    A rendering whose final file exists may be drafted again: sealing replaces it in place (spec section 3).
+    """
     row = _lookup(key)
     final = sealed_path(run, key)
     draft = draft_path(run, key)
-    if final.exists():
+    if final.exists() and row.kind != "rendering":
         raise RunFilesError(f"run {run.run_id}: {final.name} is already sealed; start a new run")
     _mkdirs(draft.parent)
     try:

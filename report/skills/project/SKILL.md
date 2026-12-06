@@ -69,9 +69,10 @@ prints its path. Nothing is written inside the target repository.
 ## Summaries
 
 The page opens each section with a plain-language summary. If
-`runfiles.py path [path] --run <run_id> summaries.json` prints a path, the run already
-holds sealed summaries: skip to Render. Otherwise run
-`runfiles.py draft [path] --run <run_id> summaries.json`; it prints the draft path.
+`runfiles.py path [path] --run <run_id> summaries.json` prints a path, the run holds
+summaries from an earlier pass, written before any contract the run gained since: do not
+reuse them. Run `runfiles.py draft [path] --run <run_id> summaries.json`; it prints the
+draft path, and sealing it replaces the earlier summaries.
 Ask the harness for one subagent on its smallest fast model tier (examples, not
 requirements: Haiku on Claude Code through the subagent model override, GPT Luna, Gemini
 Hydrogen). Hand it the draft path, the run id, the target,

@@ -1,0 +1,64 @@
+"""A rendering is regenerated in place by drafting and sealing it again; a contract is not (#156, spec section 3)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+
+import pytest
+import runfiles
+from runfiles_fixtures import new_run
+
+
+@pytest.fixture
+def target(tmp_path):
+    path = tmp_path / "repo"
+    path.mkdir()
+    return path
+
+
+def cli(*args, cwd):
+    return subprocess.run(
+        [sys.executable, runfiles.__file__, *map(str, args)], capture_output=True, text=True, cwd=cwd, check=False
+    )
+
+
+@pytest.mark.parametrize("key", ["dependencies.md", "journeys.md"])
+def test_a_cli_sealed_rendering_is_drafted_and_sealed_twice(target, key):
+    run = new_run(target)
+    for round_number in (1, 2):
+        drafted = cli("draft", "--run", run.run_id, key, cwd=target)
+        assert drafted.returncode == 0, drafted.stderr
+        path = drafted.stdout.strip()
+        open(path, "w", encoding="utf-8").write(f"# round {round_number}\n")
+        sealed = cli("seal", "--run", run.run_id, key, cwd=target)
+        assert sealed.returncode == 0, sealed.stderr
+        assert runfiles.sealed_path(run, key).read_text(encoding="utf-8") == f"# round {round_number}\n"
+        assert not runfiles.draft_path(run, key).exists()
+
+
+def test_summaries_are_drafted_and_sealed_twice(target):
+    run = new_run(target)
+    for round_number in (1, 2):
+        draft = runfiles.claim_draft(run, "summaries.json")
+        draft.write_text(json.dumps({"run_id": run.run_id, "round": round_number}), encoding="utf-8")
+        runfiles.seal(run, "summaries.json", validated_by="project_report.py")
+        assert json.loads(runfiles.sealed_path(run, "summaries.json").read_text())["round"] == round_number
+
+
+def test_a_second_claim_while_the_first_draft_exists_is_still_refused(target):
+    run = new_run(target)
+    runfiles.claim_draft(run, "dependencies.md")
+    with pytest.raises(runfiles.RunFilesError, match="already claimed"):
+        runfiles.claim_draft(run, "dependencies.md")
+
+
+@pytest.mark.parametrize("key", ["stack.json", "profile.json"])
+def test_a_contract_or_index_whose_final_exists_is_not_drafted_again(target, key):
+    run = new_run(target)
+    runfiles.write_json(run, key, {"x": 1})
+    done = cli("draft", "--run", run.run_id, key, cwd=target)
+    assert done.returncode == 2
+    assert "already sealed" in json.loads(done.stderr)["error"]
+    assert not runfiles.draft_path(run, key).exists()
