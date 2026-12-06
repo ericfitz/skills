@@ -179,19 +179,21 @@ def link(args, runner) -> int:
     run = _load(args.run)
     resolution = runfiles.read_json(run, RESOLUTION_KEY)
     graph_json = run.directory / GRAPH_DIR / "graph.json"
-    calls_json = runfiles.sealed_path(run, CALLS_KEY)
-    for path in (graph_json, calls_json):
-        if not path.is_file():
-            raise ResolutionError(
-                f"run {run.run_id}: {path} is missing (a failed 'resolve --force' can delete it); "
-                "run resolve again in a new run"
-            )
+    if not graph_json.is_file():
+        raise ResolutionError(
+            f"run {run.run_id}: {graph_json} is missing (a failed 'resolve --force' can delete it); "
+            "run resolve again in a new run"
+        )
     try:
         graph = load_graph(graph_json)
-        contract = build_contract({**resolution, "calls_graph": str(calls_json)}, graph, runner)
+        run = _load(args.run, write=True)
+        # graph.calls.json is a tool file with no run id to pair, so it is not trusted: queries run on a call-only
+        # copy derived here from the raw graph
+        derived = runfiles.scratch(run, "exposure") / CALLS_KEY
+        derived.write_text(json.dumps(calls_graph(graph_json), sort_keys=True) + "\n", encoding="utf-8")
+        contract = build_contract({**resolution, "calls_graph": str(derived)}, graph, runner)
     except ResolutionError as exc:
         raise ExposureError(f"{RESOLUTION_KEY}: {exc}") from exc
-    run = _load(args.run, write=True)
     print(runfiles.write_json(run, EXPOSURE_KEY, contract, force=True))
     return 0
 

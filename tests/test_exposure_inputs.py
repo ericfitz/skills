@@ -212,3 +212,206 @@ def test_sealed_journeys_with_pathological_json_fail_named(tmp_path):
     plant(run, "journeys.json", '{"candidates": ' + "9" * 10000 + "}")
     with pytest.raises(JourneyInputError, match=r"journeys\."):
         load_journeys(run)
+
+
+# Restored behavior tests (sites.py and the journey rules are unchanged); inputs now come from a run.
+
+
+def test_unterminated_trailing_fence_fails_instead_of_using_the_earlier_block(tmp_path):
+    run = _run(tmp_path, None)
+    _journeys_md(run, fixture_journeys_md() + '\n```json\n{"candidates": [\n')
+    with pytest.raises(JourneyInputError, match=r"docs/journeys\.md.*unterminated"):
+        load_journeys(run)
+
+
+def test_empty_json_block_has_a_correct_message(tmp_path):
+    run = _run(tmp_path, None)
+    _journeys_md(run, "# J\n\n```json\n```\n\n```json\n```\n")
+    with pytest.raises(JourneyInputError, match=r"docs/journeys\.md.*empty"):
+        load_journeys(run)
+
+
+def test_multiple_blocks_use_the_last_and_other_fences_do_not_confuse(tmp_path):
+    run = _run(tmp_path, None)
+    doc = fixture_journeys()
+    doc["candidates"] = doc["candidates"][:1]
+    _journeys_md(run, "```python\nx = 1\n```\n\n```json\n[1]\n```\n\n" + _md_with(doc) + "\n```text\ntrailing\n```\n")
+    assert [j["id"] for j in load_journeys(run)[1]] == ["J1"]
+
+
+def test_journeys_md_that_is_a_directory_fails(tmp_path):
+    run = _run(tmp_path, None)
+    (run.scan_root / "docs" / "journeys.md").mkdir(parents=True)
+    with pytest.raises(JourneyInputError, match=r"docs/journeys\.md"):
+        load_journeys(run)
+
+
+@pytest.mark.parametrize("category", ["service", "package"])
+def test_absent_category_raises_naming_the_discovery_skill(category):
+    doc = fixture_synthesis()
+    del doc["inventory"]["categories"][category]
+    with pytest.raises(SynthesisInputError, match=f"discover:{category}"):
+        dependency_sites(doc)
+
+
+@pytest.mark.parametrize("category", ["service", "package"])
+def test_failed_category_raises(category):
+    doc = fixture_synthesis()
+    doc["inventory"]["categories"][category]["status"] = "failed"
+    with pytest.raises(SynthesisInputError, match=category):
+        dependency_sites(doc)
+
+
+def test_not_applicable_package_category_is_accepted():
+    doc = fixture_synthesis()
+    doc["inventory"]["categories"]["package"].update(status="not-applicable", dependencies=[])
+    assert "package:libpq-16" not in [d["id"] for d in dependency_sites(doc)]
+
+
+@pytest.mark.parametrize("status", ["discoverd", None, "ok", 3])
+def test_unknown_category_status_raises(status):
+    doc = fixture_synthesis()
+    doc["inventory"]["categories"]["service"]["status"] = status
+    with pytest.raises(SynthesisInputError, match="status"):
+        dependency_sites(doc)
+
+
+def _svc(doc):
+    return doc["inventory"]["categories"]["service"]["dependencies"][0]
+
+
+def _pkg(doc):
+    return doc["inventory"]["categories"]["package"]["dependencies"][0]
+
+
+MALFORMED = [
+    ("service category is a str", lambda d: d["inventory"]["categories"].update(service="x"), "service"),
+    ("package category is a list", lambda d: d["inventory"]["categories"].update(package=[]), "package"),
+    (
+        "dependency is a str",
+        lambda d: d["inventory"]["categories"]["service"]["dependencies"].append("x"),
+        "dependencies",
+    ),
+    ("used_by null", lambda d: _svc(d)["details"].update(used_by=None), "used_by"),
+    ("used_by is a dict", lambda d: _svc(d)["details"].update(used_by={}), "used_by"),
+    ("used_by item is a str", lambda d: _svc(d)["details"].update(used_by=["x"]), "used_by"),
+    ("details is a str", lambda d: _svc(d).update(details="x"), "details"),
+    ("loading_sites null", lambda d: _pkg(d)["details"].update(loading_sites=None), "loading_sites"),
+    ("loading_sites item is a str", lambda d: _pkg(d)["details"].update(loading_sites=["x"]), "loading_sites"),
+    ("package details is a list", lambda d: _pkg(d).update(details=[]), "details"),
+    ("service lifecycle missing", lambda d: _svc(d).pop("lifecycle"), "lifecycle"),
+    ("service lifecycle odd", lambda d: _svc(d).update(lifecycle="runtime"), "lifecycle"),
+]
+
+
+@pytest.mark.parametrize(("label", "mutate", "needle"), MALFORMED, ids=[m[0] for m in MALFORMED])
+def test_malformed_synthesis_shapes_raise_synthesis_input_error(label, mutate, needle):
+    doc = fixture_synthesis()
+    mutate(doc)
+    with pytest.raises(SynthesisInputError, match=needle):
+        dependency_sites(doc)
+
+
+def _ids(doc):
+    return [c["id"] for c in doc["candidates"]]
+
+
+def _load(tmp_path, doc, source):
+    """load_journeys' result for `doc` supplied as the run's sealed journeys.json or as docs/journeys.md."""
+    if source == "sealed":
+        return load_journeys(make_run(tmp_path / "sealed", journeys=doc))[1]
+    run = make_run(tmp_path / "md", journeys=None)
+    _journeys_md(run, _md_with(doc))
+    return load_journeys(run)[1]
+
+
+SOURCES = ["sealed", "md"]
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_trimmed_journeys_are_skipped(tmp_path, source):
+    doc = fixture_journeys()
+    doc["candidates"][2]["status"] = "trimmed"
+    doc["candidates"][2]["trim_reason"] = "not a customer journey"
+    expected = [i for i in _ids(doc) if i != doc["candidates"][2]["id"]]
+    journeys = _load(tmp_path, doc, source)
+    assert [j["id"] for j in journeys] == expected
+    assert all(set(j) == {"id", "name", "business_criticality", "entry_point", "evidence"} for j in journeys)
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_every_journey_trimmed_is_rejected(tmp_path, source):
+    doc = fixture_journeys()
+    for candidate in doc["candidates"]:
+        candidate["status"] = "trimmed"
+        candidate["trim_reason"] = "not a customer journey"
+    with pytest.raises(JourneyInputError, match="every journey is trimmed"):
+        _load(tmp_path, doc, source)
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_unknown_status_is_rejected(tmp_path, source):
+    doc = fixture_journeys()
+    doc["candidates"][0]["status"] = "paused"
+    with pytest.raises(JourneyInputError, match="status"):
+        _load(tmp_path, doc, source)
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_trimmed_without_a_reason_is_rejected(tmp_path, source):
+    doc = fixture_journeys()
+    doc["candidates"][0]["status"] = "trimmed"
+    with pytest.raises(JourneyInputError, match="trim_reason"):
+        _load(tmp_path, doc, source)
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_dangling_cluster_member_is_rejected(tmp_path, source):
+    doc = fixture_journeys()
+    doc["clusters"] = [{"id": "C1", "name": "All", "journey_ids": [*_ids(doc), "J99"]}]
+    with pytest.raises(JourneyInputError, match="'J99'"):
+        _load(tmp_path, doc, source)
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_embedded_personas_are_checked(tmp_path, source):
+    personas = json.loads((CONTRACTS / "examples" / "personas.example.json").read_text(encoding="utf-8"))
+    doc = fixture_journeys()
+    doc["personas"] = personas
+    doc["clusters"] = [{"id": "C1", "name": "All", "journey_ids": _ids(doc)}]
+    for cand in doc["candidates"]:
+        cand["persona_id"] = "P1"
+    doc["candidates"][0]["persona_id"] = "P9"
+    with pytest.raises(JourneyInputError, match="'P9'"):
+        _load(tmp_path, doc, source)
+    doc["candidates"][0]["persona_id"] = "P1"
+    assert [j["id"] for j in _load(tmp_path / "ok", doc, source)] == sorted(_ids(doc))
+
+
+def test_sealed_journeys_with_persona_ids_and_no_personas_load(tmp_path):
+    doc = fixture_journeys()
+    for cand in doc["candidates"]:
+        cand["persona_id"] = "P9"
+    doc["clusters"] = [{"id": "C1", "name": "All", "journey_ids": _ids(doc)}]
+    assert [j["id"] for j in _load(tmp_path, doc, "sealed")] == sorted(_ids(doc))
+
+
+def test_legacy_document_is_unchanged(tmp_path):
+    run = _run(tmp_path, None)
+    _journeys_md(run, fixture_journeys_md())
+    _, journeys = load_journeys(run)
+    expected = sorted(
+        (
+            {
+                "id": c["id"],
+                "name": c["name"],
+                "business_criticality": c["business_criticality"],
+                "entry_point": c["entry_point"],
+                "evidence": list(c["evidence"]),
+            }
+            for c in fixture_journeys()["candidates"]
+        ),
+        key=lambda j: j["id"],
+    )
+    assert journeys == expected
+    assert len(journeys) == 6

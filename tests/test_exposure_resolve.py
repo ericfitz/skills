@@ -506,3 +506,12 @@ def test_the_same_commit_under_another_ref_name_joins_the_run(tmp_path):
     joined = runfiles.join_run(root, "latest", ref="HEAD")
     assert joined.run_id == opened.run_id and joined.ref["commit"] == opened.ref["commit"]
     assert "_require_scan_ref" not in SCRIPT.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("text", ["{", "[]", "null", "[" * 100000 + "]" * 100000])
+def test_unusable_scan_is_refused_and_never_read_as_the_working_tree(text, run, capsys):
+    scan = plant(run, "depscan.json", text)
+    assert cli(args_for(run)) == 2
+    error = error_of(capsys)
+    assert scan.name in error, error
+    assert not runfiles.sealed_path(run, "exposure.resolution.json").exists()

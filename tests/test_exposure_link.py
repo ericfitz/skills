@@ -264,9 +264,20 @@ def test_missing_graph_json_is_a_named_error(res_path, run_dir, capsys):
     assert "graph.json" in err and "run resolve again in a new run" in err
 
 
-def test_missing_calls_graph_is_a_named_error(res_path, run_dir, capsys):
+def test_link_ignores_a_calls_graph_that_is_really_the_raw_graph(res_path, run_dir, exposure_path):
+    assert cli(link_args(res_path)) == 0
+    honest = load(exposure_path)
+    assert any(hint(honest, x["journey_id"], x["dependency_id"]) for x in honest["links"])  # raw graph connects more
+    calls = run_dir / f"graph.calls.{run_dir.name}.json"
+    calls.write_bytes((run_dir / "graphify-out" / "graph.json").read_bytes())  # planted: the raw graph, not call-only
+    assert cli(link_args(res_path)) == 0
+    assert load(exposure_path) == honest
+
+
+def test_link_does_not_need_the_runs_calls_graph_file(res_path, run_dir, exposure_path):
     (run_dir / f"graph.calls.{run_dir.name}.json").unlink()
-    assert "graph.calls" in fails(capsys, link_args(res_path))
+    assert cli(link_args(res_path)) == 0
+    assert exposure_path.is_file()
 
 
 def test_malformed_graph_json_exits_2(res_path, run_dir, capsys):
@@ -364,7 +375,12 @@ def test_link_writes_only_its_output_and_no_leftovers(res_path, run_dir, repo, e
     before_repo, before_run = listing(repo), listing(run_dir)
     assert cli(link_args(res_path)) == 0
     assert listing(repo) == before_repo
-    assert sorted(set(listing(run_dir)) - set(before_run)) == [f"exposure.{run_dir.name}.json"]
+    assert sorted(set(listing(run_dir)) - set(before_run)) == [
+        f"exposure.{run_dir.name}.json",
+        "work",
+        "work/exposure",
+        "work/exposure/graph.calls.json",
+    ]
 
 
 def test_a_failed_link_leaves_an_earlier_output_intact(res_path, exposure_path, capsys):
@@ -665,3 +681,11 @@ def test_link_is_refused_without_a_resolution(repo, capsys):
     bare = make_run(repo)
     error = fails(capsys, ["link", "--run", bare.run_id])
     assert "exposure.resolution." in error and bare.run_id in error
+
+
+def test_link_after_enrich_is_refused(linked, res_path, exposure_path, capsys):
+    assert cli(["enrich", "--run", res_path.parent.name]) == 0
+    before = exposure_path.read_bytes()
+    error = fails(capsys, link_args(res_path))
+    assert "synthesis.exposure.json" in error and "frozen" in error
+    assert exposure_path.read_bytes() == before

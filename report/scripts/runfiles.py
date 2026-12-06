@@ -316,7 +316,7 @@ def plugin_of(script: str | os.PathLike | None) -> str | None:
         return None
     try:
         name = json.loads(manifest.read_text(encoding="utf-8"))["name"]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
         raise RunFilesError(f"{manifest} is not a readable plugin manifest with a name: {exc}") from exc
     if not isinstance(name, str) or re.fullmatch(PLUGIN_PATTERN, name) is None:
         raise RunFilesError(f"{manifest} names the plugin {name!r}, which is not a valid plugin name")
@@ -442,7 +442,7 @@ def _write_atomic(path: Path, data: bytes, *, mode: int = 0o600, replace: bool =
 def _dumps(document: dict, what: str) -> bytes:
     try:
         return (json.dumps(document, indent=2, allow_nan=False) + "\n").encode()
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, RecursionError) as exc:
         raise RunFilesError(
             f"{what} cannot be written as JSON ({exc}); NaN, Infinity and non-JSON values are refused"
         ) from exc
@@ -522,7 +522,7 @@ def _read_run(run_id: str, base: Path) -> Run:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise RunFilesError(f"run {run_id} has no manifest at {manifest_path}; {remedy}") from None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise RunFilesError(f"run {run_id}: manifest {manifest_path} is unreadable ({exc}); {remedy}") from exc
     if not isinstance(manifest, dict) or manifest.get("layout") != LAYOUT or manifest.get("run_id") != run_id:
         raise RunFilesError(f"run {run_id}: manifest {manifest_path} is another layout or names another run; {remedy}")
@@ -751,7 +751,7 @@ def schema_path(run: Run, key: str) -> Path | None:
     record = run.directory / f"plugin.{plugin}.{run.run_id}.json"
     try:
         contracts = Path(json.loads(record.read_text(encoding="utf-8"))["contracts_dir"])
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
     path = contracts / f"{row.schema}.schema.json"
     return path if path.is_file() else None
@@ -837,7 +837,7 @@ def _manifest_of(directory: Path) -> tuple[str, dict | None]:
         manifest = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return "missing", None
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return "unparseable", None
     if not isinstance(manifest, dict):
         return "unparseable", None
@@ -972,8 +972,8 @@ def read_project_json(target: Path, key: str, run: str) -> dict:
         raise RunFilesError(f"{path} is unreadable ({exc})") from exc
     try:
         document = json.loads(text)
-    except ValueError as exc:
-        raise RunFilesError(f"{path} is not valid JSON ({exc})") from exc
+    except (ValueError, RecursionError) as exc:
+        raise RunFilesError(f"{path} is not valid JSON ({type(exc).__name__}: {str(exc)[:80]})") from exc
     found = document.get("run_id") if isinstance(document, dict) else None
     if not isinstance(document, dict) or (row.kind != "tool" and found != run_id):
         raise RunFilesError(

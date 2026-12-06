@@ -1,4 +1,4 @@
-"""Read the journey set: the confirmed docs/journeys.md block, else a discover:journeys contract."""
+"""Read the journey set: the run's sealed journeys.json, else the confirmed docs/journeys.md block."""
 
 from __future__ import annotations
 

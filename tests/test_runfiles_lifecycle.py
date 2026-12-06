@@ -668,3 +668,47 @@ def test_a_symlinked_runs_directory_is_refused(tmp_path, repo):
         with pytest.raises(runfiles.RunFilesError, match=rf"{re.escape(str(run.root / 'runs'))} is a symlink"):
             call()
     assert not list(elsewhere.iterdir())
+
+
+DEEP = "[" * 100000 + "]" * 100000
+
+
+def test_a_manifest_nested_too_deep_is_one_resolver_error_and_is_passed_over(repo):
+    older = new_run(repo)
+    newer = new_run(repo)
+    manifest_path(newer).write_text(DEEP, encoding="utf-8")
+    assert runfiles.join_run(repo, "latest").run_id == older.run_id
+    with pytest.raises(runfiles.RunFilesError, match="unreadable"):
+        runfiles.load_run(newer.run_id)
+    assert runfiles._manifest_of(newer.directory)[0] == "unparseable"
+
+
+def test_a_project_file_nested_too_deep_is_a_resolver_error(repo):
+    named = "20261206T141503Z-3fa9c1"
+    path = runfiles.project_path(repo, "chaos-plan.json", named)
+    path.parent.mkdir(parents=True)
+    path.write_text(DEEP, encoding="utf-8")
+    with pytest.raises(runfiles.RunFilesError, match="not valid JSON"):
+        runfiles.read_project_json(repo, "chaos-plan.json", named)
+
+
+def test_a_plugin_record_or_manifest_nested_too_deep_is_handled(repo, tmp_path):
+    run = new_run(repo)
+    (run.directory / f"plugin.discover.{run.run_id}.json").write_text(DEEP, encoding="utf-8")
+    assert runfiles.schema_path(run, "stack.json") is None
+    plugin = tmp_path / "plug"
+    (plugin / "scripts").mkdir(parents=True)
+    (plugin / ".claude-plugin").mkdir()
+    (plugin / ".claude-plugin" / "plugin.json").write_text(DEEP, encoding="utf-8")
+    with pytest.raises(runfiles.RunFilesError, match="not a readable plugin manifest"):
+        runfiles.plugin_of(plugin / "scripts" / "x.py")
+
+
+def test_a_document_too_deep_to_serialize_is_a_resolver_error(repo):
+    run = new_run(repo)
+    nested = current = {}
+    for _ in range(100000):
+        current["a"] = {}
+        current = current["a"]
+    with pytest.raises(runfiles.RunFilesError, match="cannot be written"):
+        runfiles.write_json(run, "stack.json", nested)

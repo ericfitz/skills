@@ -81,7 +81,8 @@ There is no path flag: every file the skill reads or writes is a file of the run
 3. Journeys: `resolve` reads the run's sealed `journeys.json` when it has one (the links are
    then reported as candidates, not confirmed journeys) and otherwise
    `<scan_root>/docs/journeys.md`, a published document read at its fixed path: its
-   last `json` block is the confirmed set. When the run has neither, invoke
+   last `json` block is the confirmed set. A sealed `journeys.json` in the run wins over
+   `docs/journeys.md`, so a person-confirmed document is ignored while the run holds one. When the run has neither, invoke
    `discover:journeys` by name with `--run <run_id>` and `<scan_root>` as its path (for a
    `--ref` run that is the snapshot, never the live tree). It seals its contract as
    `journeys.json` in the run and replies with the run id, the sealed path and a summary:
