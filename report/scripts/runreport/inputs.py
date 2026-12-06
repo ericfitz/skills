@@ -425,9 +425,8 @@ def _add_notes(bundle: Bundle) -> None:
         bundle.notes.append(f"journeys: using {doc.name} (confirmed); {plain.name} supplies trimmed candidates only")
     if doc is not None and bundle.embedded_personas() is not None and "personas" in bundle.inputs:
         bundle.notes.append(f"personas: using the personas embedded in {doc.name} (confirmed)")
-    exposure = bundle.inputs.get("synthesis-exposure")
-    if exposure is not None and "synthesis" in bundle.inputs:
-        bundle.notes.append(f"synthesis: using {exposure.name}")
+    if "synthesis-exposure" in bundle.inputs and "synthesis" in bundle.inputs and bundle.synthesis() is not None:
+        bundle.notes.append(f"synthesis: using {bundle.inputs[bundle.synthesis_kind()].name}")
 
 
 def _identifier_diagnostics(records: object, filename: str, group: str, label: str) -> tuple[set[str], list[str]]:

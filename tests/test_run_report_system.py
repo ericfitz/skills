@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_report_fixtures import Document, copy_full, pairs, render
 
 from runreport.inputs import InputSpec, load_bundle
+from runreport.layout import LABEL_MAX_PX
 from runreport.model import anchor, build_model
 from runreport.render import SECTIONS, render_report
 from runreport.summaries import SECTION_KEYS, load_summaries
@@ -416,6 +417,57 @@ def test_relates_to_over_a_depends_on_pair_is_bowed_off_the_solid_track(tmp_path
     assert doubled[0].attrs["d"] != solid[0].attrs["d"]
     assert len({t.attrs["d"] for t in tracks}) == 3
     assert "A dotted line joins two records" in Document(html).section("Dependencies and health").text
+
+
+def _bezier_points(d, steps=200):
+    """Points along one cubic-only SVG path ('M x y C ...')."""
+    nums = [float(n) for n in d.replace("M", " ").replace("C", " ").split()]
+    p0, ctrl = nums[:2], nums[2:]
+    points = []
+    for i in range(0, len(ctrl), 6):
+        p1, p2, p3 = ctrl[i : i + 2], ctrl[i + 2 : i + 4], ctrl[i + 4 : i + 6]
+        for k in range(steps + 1):
+            t, u = k / steps, 1 - k / steps
+            points.append(
+                tuple(u**3 * a + 3 * u * u * t * b + 3 * u * t * t * c + t**3 * f for a, b, c, f in zip(p0, p1, p2, p3))
+            )
+        p0 = p3
+    return points
+
+
+def test_relates_to_over_a_cycle_closing_pair_bows_to_the_opposite_side_of_the_dashed_arc(tmp_path):
+    def close_cycle(files):
+        edges = files["synthesis.exposure.json"]["graph"]["edges"]
+        edges.append(
+            {"from": "service:postgres-primary", "to": "component:api", "kind": "depends_on", "lifecycle": "run"}
+        )
+
+    tracks = [p for p in _graph_svg(render_edited(tmp_path, close_cycle)).all("path") if "track" in p.classes]
+    (back,) = [t for t in tracks if "back" in t.classes]
+    ends = set(_endpoints(back.attrs["d"]))
+    (dotted,) = [t for t in tracks if "relates" in t.classes and set(_endpoints(t.attrs["d"])) == ends]
+    baseline = _endpoints(back.attrs["d"])[0][1]
+    arc = _bezier_points(back.attrs["d"])
+    track = _bezier_points(dotted.attrs["d"])
+    middle = track[len(track) // 2][1] - baseline
+    assert middle * (arc[len(arc) // 2][1] - baseline) < 0  # opposite sides of the row
+    inner = track[int(len(track) * 0.3) : int(len(track) * 0.7) + 1]  # clear of the shared end stations
+    clearance = min(((x - ax) ** 2 + (y - ay) ** 2) ** 0.5 for x, y in inner for ax, ay in arc)
+    assert clearance >= 20, clearance
+
+
+def test_every_station_label_fits_inside_the_viewbox_in_the_first_and_last_column(tmp_path):
+    long_id = "network:" + "n" * 40
+
+    def edit(files):
+        files["synthesis.exposure.json"]["inventory"]["categories"]["network"]["dependencies"][0]["id"] = long_id
+
+    svg = _graph_svg(render_edited(tmp_path, edit))
+    width = float(svg.attrs["viewbox"].split()[2])
+    centers = [float(c.attrs["cx"]) for c in svg.all("circle") if "station" in c.classes]
+    assert len({c for c in centers}) >= 2  # the first and the last column both hold a station
+    half = LABEL_MAX_PX / 2
+    assert min(centers) - half >= 0 and max(centers) + half <= width, (min(centers), max(centers), width)
 
 
 @pytest.mark.parametrize("kind", ["calls", 7, None])

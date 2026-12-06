@@ -1,4 +1,4 @@
-"""Layered layout for the journey route map: pure, no I/O."""
+"""Layered layout and track geometry for the journey route map and the dependency graph: pure, no I/O."""
 
 from __future__ import annotations
 
@@ -65,14 +65,24 @@ def run_offset(col: int, bow: bool = False) -> int:
     return max(col // 2, LABEL_MAX_PX // 2 + 5) + (24 if bow else 0)
 
 
-def track_path(source: tuple[int, int], needed: tuple[int, int], forward: bool, *, col: int, bow: bool = False) -> str:
+def track_path(
+    source: tuple[int, int],
+    needed: tuple[int, int],
+    forward: bool,
+    *,
+    col: int,
+    bow: bool = False,
+    below: bool = False,
+) -> str:
     """SVG path data for one depends-on edge, drawn from the needed station to the dependent one.
 
     col: the column pitch of the caller's map. forward: the needed station sits in an earlier column, which is
-    every edge the layout used. Any other edge closes a cycle: it bows above its row, or through the gap to the
-    right when both stations share a column, so it never retraces a forward track. source == needed is a loop.
+    every edge the layout used. Any other edge across columns closes a cycle and arcs above its row, so it never
+    retraces a forward track. Two stations share a column only through a relates_to edge, which the layout never
+    used: it runs through the gap to the right. source == needed is a loop.
     bow: draw a distinct curve for a second record over the same pair, so it never lies on the plain track;
-    only a forward or same-column track can bow (anything else raises ValueError).
+    only a forward or same-column track can bow (anything else raises ValueError). below: a forward track bows
+    under its row instead of over it, clear of the dashed arc a cycle-closing edge over the same pair draws above.
 
     A same-column track leaves one station rightward, runs vertically at x + max(col / 2, half a label + 5) and
     enters the other from the right within _LEAD px of its row. Labels sit below a station, centered, at most
@@ -85,7 +95,7 @@ def track_path(source: tuple[int, int], needed: tuple[int, int], forward: bool, 
         return f"M {x1} {y1} C {x1 + 40} {y1 - 50} {x1 - 40} {y1 - 50} {x1} {y1}"
     if forward:
         mid = (x1 + x2) // 2
-        lift = -34 if bow else 0
+        lift = (34 if below else -34) if bow else 0
         return f"M {x2} {y2} C {mid} {y2 + lift} {mid} {y1 + lift} {x1} {y1}"
     if x1 == x2:
         run = run_offset(col, bow)

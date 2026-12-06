@@ -199,8 +199,9 @@ def _index_links(model: Model) -> None:
                     listed.append(chaos_id)
 
 
-def _dangling(model: Model) -> list[str]:
-    """References into a contract that was supplied but does not hold the id. Absent targets are not checked."""
+def _input_diagnostics(model: Model) -> list[str]:
+    """Diagnostics that need the built model: references into a contract that was supplied but does not hold the id
+    (absent targets are not checked), edges of an unknown kind, and coverage gaps on an unknown axis."""
     bundle = model.bundle
     out: list[str] = []
 
@@ -294,7 +295,7 @@ def build_model(bundle: Bundle) -> Model:
     _index_simple(model, "chaos-plan", "scenarios", "chaos")
     api_lines = _index_workflows(model)
     _index_links(model)
-    model.diagnostics = [*bundle.diagnostics, *_dangling(model), *api_lines]
+    model.diagnostics = [*bundle.diagnostics, *_input_diagnostics(model), *api_lines]
     return model
 
 

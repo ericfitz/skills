@@ -5,13 +5,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from .html import clip, e
-from .layout import layered, run_offset, track_path
+from .layout import LABEL_MAX_PX, layered, run_offset, track_path
 from .model import _pointer, anchor
 
 if TYPE_CHECKING:
     from .render import Context
 
-_COL, _ROW, _PAD_X, _PAD_Y = 200, 72, 80, 36
+# A station label is centered on its station and up to LABEL_MAX_PX wide: the side padding holds half of it.
+_COL, _ROW, _PAD_X, _PAD_Y = 200, 72, -(-LABEL_MAX_PX // 2), 36
 _STATUS_ORDER = ("gap", "partial", "not_assessable", "covered")
 _LINK_WORDING = {
     "reachable": "reachable",
@@ -224,10 +225,6 @@ def stack_section(ctx: Context) -> str:
 # ---- Dependencies and health --------------------------------------------------------------------------------
 
 
-def _synth_kind(ctx: Context) -> str:
-    return next(k for k in ("synthesis-exposure", "synthesis") if isinstance(ctx.model.bundle.data(k), dict))
-
-
 def _graph(ctx: Context, synthesis: dict, drawn: list[tuple[str, str]], edges: list[tuple[str, str, str]]) -> str:
     first: dict[str, str] = {}
     for node, label in drawn:
@@ -247,14 +244,15 @@ def _graph(ctx: Context, synthesis: dict, drawn: list[tuple[str, str]], edges: l
         return _PAD_X + column * _COL, _PAD_Y + row_ * _ROW
 
     tracks, any_back, any_relates = [], False, False
+    back_pairs: set[frozenset[str]] = set()  # pairs whose depends_on edge closes a cycle (drawn as a dashed arc)
     for source, needed in depends:
         if source not in placed or needed not in placed or source == needed:
             continue
         forward = placed[needed][0] < placed[source][0]
         any_back = any_back or not forward
         d = track_path(at(source), at(needed), forward, col=_COL)
-        if at(source)[0] == at(needed)[0]:
-            right = max(right, at(source)[0] + run_offset(_COL))
+        if not forward:
+            back_pairs.add(frozenset((source, needed)))
         tracks.append(f'<path class="track{"" if forward else " back"}" d="{d}"/>')
     # relates_to joins one real-world thing seen from two categories, usually recorded both ways: draw it once.
     seen_pairs: set[frozenset[str]] = set()
@@ -267,9 +265,10 @@ def _graph(ctx: Context, synthesis: dict, drawn: list[tuple[str, str]], edges: l
         source, needed = (a, b) if placed[b][0] <= placed[a][0] else (b, a)
         forward = placed[needed][0] < placed[source][0]
         any_relates = True
-        # A pair that is also a dependency would lie on the solid track: bow the dotted one off it.
-        bow = pair in depends_pairs and (forward or at(source)[0] == at(needed)[0])
-        d = track_path(at(source), at(needed), forward, col=_COL, bow=bow)
+        # A pair that is also a dependency would lie on the solid track: bow the dotted one off it. When that
+        # dependency closes a cycle its dashed arc bows upward, so the dotted one bows the other way.
+        bow = pair in depends_pairs
+        d = track_path(at(source), at(needed), forward, col=_COL, bow=bow, below=pair in back_pairs)
         if at(source)[0] == at(needed)[0]:
             right = max(right, at(source)[0] + run_offset(_COL, bow))
         tracks.append(f'<path class="track relates" d="{d}"/>')
@@ -300,7 +299,7 @@ def dependencies_section(ctx: Context) -> str:
         return ctx.summary("dependencies", "No dependency model was supplied.") + not_run(
             "synthesis.json (or synthesis.exposure.json)"
         )
-    kind = _synth_kind(ctx)
+    kind = ctx.model.bundle.synthesis_kind()
     inventory = synthesis.get("inventory")
     categories = inventory.get("categories") if isinstance(inventory, dict) else None
     categories = categories if isinstance(categories, dict) else {}
