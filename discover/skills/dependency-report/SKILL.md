@@ -35,8 +35,7 @@ There is no output flag: the document is a run file, and the only place it is co
 is the one `publish` names.
 
 Bootstrap: if the run has no sealed `synthesis.json` (`runfiles.py path [path] --run <run_id>
-synthesis.json` prints its path when it has) and you were not handed a `synthesis`
-contract, invoke `synthesize` by name with `--run <run_id>` and the target, and read the
+synthesis.json` prints its path when it has), invoke `synthesize` by name with `--run <run_id>` and the target, and read the
 `synthesis.json` it seals (it replies with the run id and the path, not the contract text). `synthesize` in turn invokes
 `discover:topology` and the six discovery skills by name to build one — never
 invoke any of them yourself, and never run the inventory script by
@@ -44,9 +43,8 @@ path.
 
 ## Procedure
 
-1. Obtain the contract. Take the `synthesis` contract you were handed or the sealed
-   `synthesis.json` of the run (the path `runfiles.py path [path] --run <run_id> synthesis.json`
-   prints), or invoke `synthesize` by name with `--run <run_id>` and read the
+1. Obtain the contract. Take the sealed `synthesis.json` of the run (the path
+   `runfiles.py path [path] --run <run_id> synthesis.json` prints), or invoke `synthesize` by name with `--run <run_id>` and read the
    `synthesis.json` whose path it reports.
 
 2. Assemble the sections of the document, in order — the document

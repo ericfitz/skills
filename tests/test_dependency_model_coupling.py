@@ -451,15 +451,16 @@ class TestPackageRecordsLoadingSites(unittest.TestCase):
 
 
 class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
-    def test_dependency_report_takes_a_handed_synthesis_path(self):
+    def test_dependency_report_takes_the_runs_sealed_synthesis(self):
         text = collapse_ws(body(skill_path("dependency-report")))
         for needle in (
             "if the run has no sealed `synthesis.json`",
-            "and you were not handed a `synthesis` contract",
-            "Take the `synthesis` contract you were handed or the sealed `synthesis.json` of the run",
+            "Take the sealed `synthesis.json` of the run",
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, text)
+        self.assertNotIn("you were handed", text)
+        self.assertNotIn("not handed a `synthesis`", text)
 
     def test_synthesize_has_an_output_location_clause(self):
         text = collapse_ws(body(skill_path("synthesize")))

@@ -92,10 +92,9 @@ Instruct each to invoke its skill **by name**, with `--run <run_id>` and the tar
 ask each discover skill it invokes for its schema path. Each skill saves its contract in the
 run under the file name in the table, and the subagent replies with the run id, each saved
 file's path and a short summary (the journeys subagent saves two files), never the contract
-text: the contracts are too large to pass through a conversation. The reply also carries the
-schema path each discover skill reported. Phase 5 reads the saved `personas.json` and
-`journeys.json`, and Phase 6 reads the saved `topology.json`, `conventions.json`,
-`critique.json` and `state.json`: every one of these six from the path
+text: the contracts are too large to pass through a conversation. Phase 5 reads the saved
+`personas.json` and `journeys.json`, and Phase 6 reads the saved `topology.json`,
+`conventions.json`, `critique.json` and `state.json`: every one of these six from the path
 `runfiles.py path [path] --run <run_id> personas.json` prints for that file, and
 likewise `journeys.json` and the four Phase 6 files by their own names, with the file
 tools, in the main session. If `personas.json` or `journeys.json` is

@@ -47,7 +47,7 @@ its path, and write the contract there with `run_id` set to the run's id. Then r
 `validate.py journeys --run <run_id>`: it seals a valid draft as `journeys.<run_id>.json` in the
 run dir and prints that path, and leaves an invalid one a draft. Reply with the run id, the
 sealed path and the summary, not the JSON. Never write into the target repo. A run holds
-one `journeys.json`; a second run needs a new run.
+one `journeys.json`; a second pass needs a new run.
 
 ## Procedure
 

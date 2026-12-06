@@ -84,7 +84,7 @@ its path, and write the envelope there with `run_id` set to the run's id. Then r
 `package.<run_id>.json` in the run dir and prints that path, and leaves an invalid one a
 draft. Reply with the run id, the sealed path and the summary, never the envelope text.
 This skill always has a run dir. An envelope whose `status` is `"failed"` is drafted and
-sealed the same way. A run holds one `package.json`; a second run needs a new run. Never
+sealed the same way. A run holds one `package.json`; a second pass needs a new run. Never
 write into the target repo.
 
 ## Procedure
