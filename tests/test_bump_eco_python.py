@@ -10,6 +10,7 @@ from unittest import mock
 
 import bump
 import runfiles
+from bumplib import categorize as cat
 from bumplib.ecosystems import python as py
 
 BASE = Path(__file__).resolve().parents[1]
@@ -33,6 +34,44 @@ class TestPython(unittest.TestCase):
         advs = py.parse_audit((FIX / "pip_audit.json").read_text())
         self.assertTrue(any("PYSEC" in (a.ids[0] if a.ids else "") for a in advs))
 
+    def test_the_fix_is_on_the_installed_line(self):
+        advs = py.parse_audit((FIX / "pip_audit_release_lines.json").read_text())
+        # The recording lists PYSEC-2022-304 twice for django; both must pick 4.1.2.
+        mine = [x for x in advs if x.package == "django" and x.ids == ["PYSEC-2022-304"]]
+        self.assertTrue(mine)
+        for a in mine:
+            self.assertEqual((a.current, a.fixed), ("4.1.0", "4.1.2"))
+        out = cat.categorize([], mine[:1], [], {}, set())
+        self.assertEqual(
+            [(i["current"], i["wanted"], i["bump"]) for i in out.securityFixes], [("4.1.0", "4.1.2", "patch")]
+        )
+        self.assertEqual(out.skipped, [])
+
+    def test_every_fix_below_current_is_planned_with_a_note(self):
+        """Constructed: no recording has an advisory whose every fix is below the installed version."""
+        doc = {
+            "dependencies": [
+                {
+                    "name": "pkg",
+                    "version": "6.0.0",
+                    "vulns": [{"id": "X-1", "fix_versions": ["4.2.16", "5.0.9"], "aliases": [], "description": "d"}],
+                }
+            ]
+        }
+        (a,) = py.parse_audit(json.dumps(doc))
+        self.assertEqual(a.fixed, "")
+        note = "pip-audit lists no fix at or above 6.0.0; highest listed fix 5.0.9"
+        self.assertEqual(a.meta["fixNote"], note)
+        out = cat.categorize([], [a], [], {}, set())
+        self.assertEqual(len(out.needsPlan), 1)
+        self.assertEqual(out.needsPlan[0]["reason"], note)
+        self.assertEqual(out.skipped, [])
+
+    def test_no_recorded_advisory_is_fixed_below_its_current_version(self):
+        for a in py.parse_audit((FIX / "pip_audit_release_lines.json").read_text()):
+            if a.fixed:
+                self.assertGreaterEqual(py.release_key(a.fixed), py.release_key(a.current), a.ids)
+
     def test_audit_missing_binary_uv(self):
         """Regression test: audit verb should return [] when uv binary is missing (uv manager)."""
         with (
@@ -48,6 +87,25 @@ class TestPython(unittest.TestCase):
             mock.patch("bumplib.ecosystems.python.detect", return_value={"packageManager": "pip"}),
         ):
             self.assertEqual(py.handle("audit", []), [])
+
+
+class TestPickFix(unittest.TestCase):
+    def test_table(self):
+        for current, fixes, want in [
+            ("4.1.0", ["3.2.16", "4.0.8", "4.1.2"], "4.1.2"),
+            ("4.1.0", ["4.2.16", "5.0.9", "5.1.1"], "4.2.16"),
+            ("3.1.2", ["3.1.3"], "3.1.3"),
+            ("4.1.0", ["4.1.0"], "4.1.0"),
+            ("6.0.0", ["4.2.16", "5.0.9"], ""),
+            ("4.1.0", ["4.1.2", "3.2.16"], "4.1.2"),
+            ("4.1.0", ["abc", "4.1.2"], "4.1.2"),
+            ("4.1.0", ["abc", "def"], "abc"),
+            ("abc", ["3.2.16", "4.1.2"], "4.1.2"),
+            ("4.1.0", [], ""),
+            ("2.0.0rc1", ["2.0.0"], "2.0.0"),
+        ]:
+            with self.subTest(current=current, fixes=fixes):
+                self.assertEqual(py.pick_fix(current, fixes), want)
 
 
 class TestParseTreeOutdated(unittest.TestCase):

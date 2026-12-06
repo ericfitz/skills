@@ -221,23 +221,53 @@ def parse_tree_outdated(text: str, location: str = "uv.lock") -> list:
     ]
 
 
+def pick_fix(current: str, fix_versions: list) -> str:
+    """The fixed version to plan for: the lowest listed fix on or above `current`.
+
+    pip-audit lists one fix per release line (`["3.2.16", "4.0.8", "4.1.2"]`), and the
+    first entry is the oldest line, below the installed version. Entries `release_key`
+    cannot read are ignored; with none readable the first entry stands, and with an
+    unreadable `current` the highest readable one does. When every readable fix is below
+    `current` the answer is "" (the caller records why).
+    """
+    keyed = [(release_key(str(f)), str(f)) for f in fix_versions]
+    keyed = [(k, f) for k, f in keyed if k is not None]
+    if not keyed:
+        return str(fix_versions[0]) if fix_versions else ""
+    cur = release_key(current)
+    if cur is None:
+        return max(keyed)[1]
+    reached = [(k, f) for k, f in keyed if k >= cur]
+    return min(reached)[1] if reached else ""
+
+
 def parse_audit(json_text: str) -> list:
     """Parse pip-audit --format json output."""
     data = json.loads(json_text or "{}")
     advs = []
     for dep in data.get("dependencies", []):
+        current = dep.get("version", "")
         for v in dep.get("vulns", []):
-            fixes = v.get("fix_versions", [])
+            fixes = v.get("fix_versions") or []
+            fixed = pick_fix(current, fixes)
+            meta = {}
+            readable = [f for f in fixes if release_key(str(f)) is not None]
+            if not fixed and readable:
+                meta["fixNote"] = (
+                    f"pip-audit lists no fix at or above {current}; highest listed fix "
+                    f"{max(readable, key=lambda f: release_key(str(f)))}"
+                )
             advs.append(
                 c.Advisory(
                     package=dep.get("name", ""),
                     ecosystem="python",
                     severity="",
-                    current=dep.get("version", ""),
-                    fixed=fixes[0] if fixes else "",
+                    current=current,
+                    fixed=fixed,
                     ids=[v.get("id", "")],
                     summary=v.get("description", ""),
                     source="pip-audit",
+                    meta=meta,
                 )
             )
     return advs
