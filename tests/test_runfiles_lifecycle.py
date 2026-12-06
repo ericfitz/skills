@@ -853,3 +853,63 @@ def test_sealing_a_planning_contract_of_another_run_is_refused(repo, key):
         runfiles.seal(mine, key)
     assert mine.run_id in str(raised.value) and other.run_id in str(raised.value)
     assert not runfiles.sealed_path(mine, key).exists()
+
+
+def _guarded(call, message):
+    def _timeout(*_):
+        raise TimeoutError("blocked on a FIFO")
+
+    previous = signal.signal(signal.SIGALRM, _timeout)
+    signal.alarm(5)
+    try:
+        with pytest.raises(runfiles.RunFilesError, match=message):
+            call()
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+@pytest.mark.parametrize("key", ["stack.json", "dependencies.md"])
+def test_a_sealed_read_refuses_a_fifo_without_blocking(repo, key):
+    run = new_run(repo)
+    os.mkfifo(runfiles.sealed_path(run, key))
+    read = runfiles.read_json if key.endswith(".json") else runfiles.read_text
+    _guarded(lambda: read(run, key), "not a regular file")
+
+
+def test_a_sealed_read_refuses_a_symlink(repo, tmp_path):
+    run = new_run(repo)
+    target = tmp_path / "real.md"
+    target.write_text("x", encoding="utf-8")
+    runfiles.sealed_path(run, "dependencies.md").symlink_to(target)
+    _guarded(lambda: runfiles.read_text(run, "dependencies.md"), "not a regular file")
+
+
+def test_the_run_manifest_and_plugin_record_refuse_a_fifo_without_blocking(repo):
+    run = new_run(repo)
+    manifest = run.directory / runfiles._manifest_name(run.run_id)
+    manifest.unlink()
+    os.mkfifo(manifest)
+    _guarded(lambda: runfiles.join_run(repo, run.run_id), "unreadable|not a regular")
+
+
+def test_publish_refuses_a_symlink_at_the_published_path(repo, tmp_path):
+    run = new_run(repo)
+    runfiles.write_text(run, "dependencies.md", "# deps\n")
+    destination = repo / "docs" / "dependencies.md"
+    destination.parent.mkdir(parents=True)
+    outside = tmp_path / "outside.md"
+    outside.write_text("keep", encoding="utf-8")
+    destination.symlink_to(outside)
+    with pytest.raises(runfiles.RunFilesError, match="not a regular file"):
+        runfiles.publish(run, "dependencies.md")
+    assert outside.read_text(encoding="utf-8") == "keep"
+
+
+def test_publish_refuses_a_fifo_at_the_published_path_without_blocking(repo):
+    run = new_run(repo)
+    runfiles.write_text(run, "dependencies.md", "# deps\n")
+    destination = repo / "docs" / "dependencies.md"
+    destination.parent.mkdir(parents=True)
+    os.mkfifo(destination)
+    _guarded(lambda: runfiles.publish(run, "dependencies.md"), "not a regular file")

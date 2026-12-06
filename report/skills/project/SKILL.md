@@ -30,7 +30,10 @@ exits 2 because no run exists, tell the user to run the producing skill first, a
 Inputs are found, never handed in. Never search a repository or a temp directory for
 them, never read the target's source, and never run discovery. The report reads:
 
-- every sealed contract of the run;
+- the sealed contracts of the run that the report renders: `stack.json`, `docs.json`,
+  `personas.json`, `journeys.json`, `access-matrix.json`, `topology.json`,
+  `synthesis.json`, `synthesis.exposure.json`, `exposure.json`, `resilience.json` and
+  `scenarios.json` (conventions, critique and state are not rendered);
 - the chaos plan of this run in `.local/chaos/`, when there is one;
 - the confirmed journeys document `docs/journeys.md`, when the project has one;
 - the `openapi_spec` and `arazzo_spec` files that `.local/openapi/config.yaml` names.

@@ -527,13 +527,25 @@ def load_run(run_id: str, *, script=None, root: Path | None = None) -> Run:
     return run
 
 
+class NotRegularFile(OSError):
+    """A path that is a FIFO, device, directory or link where a regular file was expected."""
+
+
+def _read_regular(path: Path, *, binary: bool = False):
+    """The contents of ``path`` once ``lstat`` shows a regular file; a FIFO is never opened (it would block)."""
+    info = os.lstat(path)
+    if not stat.S_ISREG(info.st_mode):
+        raise NotRegularFile(f"{path} is not a regular file")
+    return path.read_bytes() if binary else path.read_text(encoding="utf-8")
+
+
 def _read_run(run_id: str, base: Path) -> Run:
     """The run's manifest checked and turned into a ``Run``; nothing is written."""
     directory = base / "runs" / run_id
     manifest_path = directory / _manifest_name(run_id)
     remedy = "update the plugin or start a new run"
     try:
-        manifest = parse_json(manifest_path.read_text(encoding="utf-8"))
+        manifest = parse_json(_read_regular(manifest_path))
     except FileNotFoundError:
         raise RunFilesError(f"run {run_id} has no manifest at {manifest_path}; {remedy}") from None
     except (OSError, ValueError, RecursionError) as exc:
@@ -653,7 +665,11 @@ def seal(run: Run, key: str, *, validated_by: str | None = None) -> Path:
     if not draft.is_file():
         raise RunFilesError(f"run {run.run_id}: there is no draft {draft.name} to seal; claim it first with draft")
     if _is_json(row):
-        check_document(run, row, draft, draft.read_text(encoding="utf-8"))
+        try:
+            text = _read_regular(draft)
+        except OSError as exc:
+            raise RunFilesError(f"run {run.run_id}: draft {draft.name} is unreadable ({exc})") from exc
+        check_document(run, row, draft, text)
     if row.kind == "rendering":
         os.replace(draft, final)
         return final
@@ -672,7 +688,7 @@ def _read_sealed(run: Run, key: str) -> tuple[Row, Path, str]:
     row = _lookup(key)
     path = sealed_path(run, key)
     try:
-        return row, path, path.read_text(encoding="utf-8")
+        return row, path, _read_regular(path)
     except FileNotFoundError:
         raise RunFilesError(
             f"run {run.run_id}: {path.name} is not sealed in this run; produce it or start a new run"
@@ -764,7 +780,7 @@ def schema_path(run: Run, key: str) -> Path | None:
     plugin = row.owner.split(":")[0]
     record = run.directory / f"plugin.{plugin}.{run.run_id}.json"
     try:
-        contracts = Path(parse_json(record.read_text(encoding="utf-8"))["contracts_dir"])
+        contracts = Path(parse_json(_read_regular(record))["contracts_dir"])
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
     path = contracts / f"{row.schema}.schema.json"
@@ -848,7 +864,7 @@ def _manifest_of(directory: Path) -> tuple[str, dict | None]:
     """``("missing", None)``, ``("ours", manifest)``, ``("foreign", manifest)`` or ``("unparseable", None)``."""
     path = directory / _manifest_name(directory.name)
     try:
-        manifest = parse_json(path.read_text(encoding="utf-8"))
+        manifest = parse_json(_read_regular(path))
     except FileNotFoundError:
         return "missing", None
     except (OSError, ValueError, RecursionError):
@@ -1075,9 +1091,16 @@ def publish(run: Run, key: str) -> Path | None:
     destination = run.target / relative
     if not _inside(Path(os.path.realpath(destination.parent)), Path(os.path.realpath(run.target))):
         raise RunFilesError(f"{destination.parent} leads outside the target {run.target}; refusing to publish there")
-    with contextlib.suppress(OSError):
-        if _without_ids(destination.read_bytes()) == _without_ids(data):
-            return None
+    try:
+        existing = _read_regular(destination, binary=True)
+    except FileNotFoundError:
+        existing = None
+    except NotRegularFile:
+        raise RunFilesError(f"{destination} is not a regular file; refusing to publish over it") from None
+    except OSError:
+        existing = None
+    if existing is not None and _without_ids(existing) == _without_ids(data):
+        return None
     destination.parent.mkdir(parents=True, exist_ok=True)
     _write_atomic(destination, data, mode=0o644)
     return destination

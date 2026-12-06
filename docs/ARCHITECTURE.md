@@ -177,7 +177,7 @@ and produces none; it is a preflight, not a stage.
 
 ### Reading the core chain
 
-`report:project` is handed a run id and finds its inputs itself: every sealed contract of the run, the chaos plan of that run in `.local/chaos/`, `docs/journeys.md`, and the `openapi_spec` and `arazzo_spec` files that `.local/openapi/config.yaml` names (the dashed edge from `init`; absent, the report renders without the API views). Each contract's schema comes from the contracts directory its plugin's record in the run names; a contract whose plugin left no record is rendered "not validated". It writes one portable offline HTML run report as the run's `run-report.html` without invoking discovery or reading the target repository; an output that is not there renders as "not run".
+`report:project` is handed a run id and finds its inputs itself: every sealed contract of the run, the chaos plan of that run in `.local/chaos/`, `docs/journeys.md`, and the `openapi_spec` and `arazzo_spec` files that `.local/openapi/config.yaml` names (the dashed edge from `init`; absent, the report renders without the API views). Each contract's schema comes from the contracts directory its plugin's record in the run names; a contract whose plugin left no record is rendered "not validated". It writes one portable offline HTML run report as the run's `run-report.html` without invoking discovery; it reads nothing of the target but `docs/journeys.md` and the files `.local/openapi/config.yaml` names; an output that is not there renders as "not run".
 
 `discover:stack` is the gate. Its contract carries the repo inventory produced by
 `profile_inventory.py`, so no downstream skill re-runs the census. `discover:docs` is the
