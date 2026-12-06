@@ -16,7 +16,7 @@ socket, or boots a container; every entry comes from reading files.
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/service.schema.json`
 Envelope: `${CLAUDE_PLUGIN_ROOT}/references/contracts/discovery.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/service.example.json`
-Validate the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py discovery <file.json>` (exit 0 = valid) before returning it.
+Validate the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py discovery <file.json>` (exit 0 = valid) before replying.
 Categories: `${CLAUDE_PLUGIN_ROOT}/references/categories.md`
 Resilience signatures: `${CLAUDE_PLUGIN_ROOT}/references/resilience-signatures.md`
 
@@ -29,7 +29,7 @@ invoke `discover:topology` first and use its output as `seeded_by`: the object
 `{"contract": "discover:topology", "contract_version": "<its version>"}`, or
 `null` if you bootstrapped your own seed.
 
-If you were not handed a run dir by another of the six discovery skills, run
+If you were not handed a run dir, run
 the shared scan once (see `references/running-discovery.md`); pass `--ref`
 only when asked to analyse a branch other than the working tree:
 
@@ -64,6 +64,14 @@ the evidence.
 Shared ids: when `<run_dir>/ids.json` exists, read it before writing any id and
 use the ids it lists for the components and services the topology names (rule:
 `categories.md`, "Ids"). Without it, build ids by the slug rule.
+
+## Output location
+
+Save the envelope as `<run_dir>/service.json`, in the run dir the shared scan
+printed or you were handed, and reply with that path and the summary, never the
+envelope text. This skill always has a run dir. An envelope whose `status` is
+`"failed"` is saved the same way. A second run replaces the file. Never write into
+the target repo.
 
 ## Procedure
 
@@ -136,7 +144,9 @@ use the ids it lists for the components and services the topology names (rule:
 11. If the index's `coverage.skipped` is non-empty, record one assumption per
     skipped language naming it and what went unscanned.
 12. Set `lifecycle` to `run` on every dependency — these are needed while the service runs.
-13. Emit the full envelope, then a short prose summary.
+13. Save the envelope as Output location says and validate the saved file
+    (`validate.py discovery <run_dir>/service.json`, exit 0 = valid); fix what it names and
+    save again until it passes. Then reply with the path and a short prose summary: service count by `details.kind`, and the category's `status`.
 
 ## Rules
 

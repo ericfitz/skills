@@ -30,7 +30,8 @@ Standalone invocation: if you were not handed a `stack` contract, invoke
 ## Output location
 
 Emit the contract as your reply. When an orchestrating skill gives you a run dir, also save it to
-`<run_dir>/topology.json`. Standalone, keep it in the reply (or the session scratchpad if it
+`<run_dir>/topology.json`, and hand that run dir on to `discover:stack` when you invoke it, so its
+contract is saved as `<run_dir>/stack.json`. Standalone, keep it in the reply (or the session scratchpad if it
 is large) — never write it into the target repo.
 
 ## Procedure

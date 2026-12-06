@@ -485,5 +485,42 @@ class TestSynthesisIsSavedAndReadFromTheRunDir(unittest.TestCase):
         self.assertIn("`synthesis` contract at `<run_dir>/synthesis.json`", row)
 
 
+class TestDiscoverySkillsSaveTheirOwnEnvelope(unittest.TestCase):
+    def test_each_skill_saves_validates_and_replies_with_the_path(self):
+        for category in CATEGORIES:
+            text = collapse_ws(body(skill_path(category)))
+            with self.subTest(skill=category):
+                self.assertLess(text.index("## Usage"), text.index("## Output location"))
+                self.assertLess(text.index("## Output location"), text.index("## Procedure"))
+                for needle in (
+                    f"Save the envelope as `<run_dir>/{category}.json`",
+                    "reply with that path and the summary, never the envelope text",
+                    "This skill always has a run dir",
+                    'An envelope whose `status` is `"failed"` is saved the same way',
+                    "Never write into the target repo",
+                    f"validate the saved file (`validate.py discovery <run_dir>/{category}.json`",
+                    "Then reply with the path and a short prose summary",
+                    "(exit 0 = valid) before replying.",
+                    "If you were not handed a run dir, run the shared scan once",
+                ):
+                    self.assertIn(needle, text)
+                for stale in (
+                    "Emit the full envelope",
+                    "before returning it",
+                    "by another of the six discovery skills",
+                ):
+                    self.assertNotIn(stale, text)
+
+    def test_package_saves_its_failed_envelope_when_syft_is_missing(self):
+        text = collapse_ws(body(skill_path("package")))
+        self.assertIn('save the envelope with `status: "failed"`', text)
+        self.assertNotIn('emit the envelope with `status: "failed"`', text)
+
+    def test_topology_hands_a_run_dir_on_to_stack(self):
+        text = collapse_ws(body(skill_path("topology")))
+        self.assertIn("hand that run dir on to `discover:stack` when you invoke it", text)
+        self.assertIn("`<run_dir>/stack.json`", text)
+
+
 if __name__ == "__main__":
     unittest.main()

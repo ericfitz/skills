@@ -14,7 +14,7 @@ the repository's own files; nothing is built, started, or queried at runtime.
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/security.schema.json`
 Envelope: `${CLAUDE_PLUGIN_ROOT}/references/contracts/discovery.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/security.example.json`
-Validate the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py discovery <file.json>` (exit 0 = valid) before returning it.
+Validate the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py discovery <file.json>` (exit 0 = valid) before replying.
 Categories: `${CLAUDE_PLUGIN_ROOT}/references/categories.md`
 Sequence: `${CLAUDE_PLUGIN_ROOT}/references/running-discovery.md`
 
@@ -26,7 +26,7 @@ Standalone invocation: if you were not handed a `discover:topology` contract,
 invoke `discover:topology` first and use its output as `seeded_by`. Never run
 the inventory script by path.
 
-If you were not handed a run dir by another of the six discovery skills, run
+If you were not handed a run dir, run
 the shared scan once (see `references/running-discovery.md`); pass `--ref`
 only when asked to analyse a branch other than the working tree:
 
@@ -61,6 +61,14 @@ the evidence.
 Shared ids: when `<run_dir>/ids.json` exists, read it before writing any id and
 use the ids it lists for the components and services the topology names (rule:
 `categories.md`, "Ids"). Without it, build ids by the slug rule.
+
+## Output location
+
+Save the envelope as `<run_dir>/security.json`, in the run dir the shared scan
+printed or you were handed, and reply with that path and the summary, never the
+envelope text. This skill always has a run dir. An envelope whose `status` is
+`"failed"` is saved the same way. A second run replaces the file. Never write into
+the target repo.
 
 ## Procedure
 
@@ -107,8 +115,10 @@ use the ids it lists for the components and services the topology names (rule:
     a guarded or defaulted read); say so in `scope` and add an assumption when
     the reading code was not checked. Otherwise treat it as required and record
     nothing about it.
-12. Emit the full envelope, then a short prose summary: credential count by
-    `kind`, and how many declare a rotation mechanism.
+12. Save the envelope as Output location says and validate the saved file
+    (`validate.py discovery <run_dir>/security.json`, exit 0 = valid); fix what it names and
+    save again until it passes. Then reply with the path and a short prose summary: credential count by
+    `kind`, how many declare a rotation mechanism, and the category's `status`.
 
 ## The credential rule
 

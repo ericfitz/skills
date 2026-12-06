@@ -14,7 +14,7 @@ the repository's own files; nothing is resolved, connected to, or probed.
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/network.schema.json`
 Envelope: `${CLAUDE_PLUGIN_ROOT}/references/contracts/discovery.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/network.example.json`
-Validate the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py discovery <file.json>` (exit 0 = valid) before returning it.
+Validate the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py discovery <file.json>` (exit 0 = valid) before replying.
 Categories: `${CLAUDE_PLUGIN_ROOT}/references/categories.md`
 Sequence: `${CLAUDE_PLUGIN_ROOT}/references/running-discovery.md`
 
@@ -26,7 +26,7 @@ Standalone invocation: if you were not handed a `discover:topology` contract,
 invoke `discover:topology` first and use its output as `seeded_by`. Never run
 the inventory script by path.
 
-If you were not handed a run dir by another of the six discovery skills, run
+If you were not handed a run dir, run
 the shared scan once (see `references/running-discovery.md`); pass `--ref`
 only when asked to analyse a branch other than the working tree:
 
@@ -61,6 +61,14 @@ the evidence.
 Shared ids: when `<run_dir>/ids.json` exists, read it before writing any id and
 use the ids it lists for the components and services the topology names (rule:
 `categories.md`, "Ids"). Without it, build ids by the slug rule.
+
+## Output location
+
+Save the envelope as `<run_dir>/network.json`, in the run dir the shared scan
+printed or you were handed, and reply with that path and the summary, never the
+envelope text. This skill always has a run dir. An envelope whose `status` is
+`"failed"` is saved the same way. A second run replaces the file. Never write into
+the target repo.
 
 ## Procedure
 
@@ -100,8 +108,10 @@ use the ids it lists for the components and services the topology names (rule:
 8. If the scan's `coverage.skipped` is non-empty, record one assumption per
    skipped language, naming the language and what went unscanned.
 9. Set `lifecycle` to `run` on every dependency — these are needed while the service runs.
-10. Emit the full envelope, then a short prose summary: entry count by
-    `direction`, and how many carry no declared resolution mechanism.
+10. Save the envelope as Output location says and validate the saved file
+    (`validate.py discovery <run_dir>/network.json`, exit 0 = valid); fix what it names and
+    save again until it passes. Then reply with the path and a short prose summary: entry count by
+    `direction`, how many carry no declared resolution mechanism, and the category's `status`.
 
 ## Rules
 

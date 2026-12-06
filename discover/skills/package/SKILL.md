@@ -14,7 +14,7 @@ installed, resolved over the network, or run.
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/package.schema.json`
 Envelope: `${CLAUDE_PLUGIN_ROOT}/references/contracts/discovery.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/package.example.json`
-Validate the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py discovery <file.json>` (exit 0 = valid) before returning it.
+Validate the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py discovery <file.json>` (exit 0 = valid) before replying.
 Categories: `${CLAUDE_PLUGIN_ROOT}/references/categories.md`
 Sequence: `${CLAUDE_PLUGIN_ROOT}/references/running-discovery.md`
 
@@ -26,11 +26,12 @@ Standalone invocation: if you were not handed a `discover:topology` contract,
 invoke `discover:topology` first and use its output as `seeded_by`. Never run
 the inventory script by path.
 
-`syft` is required. If it is not on PATH, emit the envelope with
-`status: "failed"`, an assumption saying so, and stop — do not substitute a
+`syft` is required. If it is not on PATH, save the envelope with
+`status: "failed"` and an assumption saying so, as Output location says (run the shared
+scan first if you have no run dir), reply with its path, and stop — do not substitute a
 hand-rolled lockfile parse.
 
-If you were not handed a run dir by another of the six discovery skills, run
+If you were not handed a run dir, run
 the shared scan once (see `references/running-discovery.md`); pass `--ref`
 only when asked to analyse a branch other than the working tree:
 
@@ -66,6 +67,14 @@ the evidence.
 Shared ids: when `<run_dir>/ids.json` exists, read it before writing any id and
 use the ids it lists for the components and services the topology names (rule:
 `categories.md`, "Ids"). Without it, build ids by the slug rule.
+
+## Output location
+
+Save the envelope as `<run_dir>/package.json`, in the run dir the shared scan
+printed or you were handed, and reply with that path and the summary, never the
+envelope text. This skill always has a run dir. An envelope whose `status` is
+`"failed"` is saved the same way. A second run replaces the file. Never write into
+the target repo.
 
 ## Procedure
 
@@ -188,8 +197,10 @@ use the ids it lists for the components and services the topology names (rule:
    the `component:` id (from `ids.json`) whose code holds the site, when one is
    plain; say so in an assumption when it is an inference. Build each id by the
    rule in `categories.md` ("Ids").
-8. Emit the full envelope, then a short prose summary: package count by
-   ecosystem, how many are direct, and how many are pinned.
+8. Save the envelope as Output location says and validate the saved file
+   (`validate.py discovery <run_dir>/package.json`, exit 0 = valid); fix what it names and
+   save again until it passes. Then reply with the path and a short prose summary: package count by
+   ecosystem, how many are direct, how many are pinned, and the category's `status`.
 
 ## Rules
 
