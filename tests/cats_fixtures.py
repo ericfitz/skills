@@ -17,9 +17,12 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
+import runfiles
 from catslib import parse as P
 from catslib import rules as R
 
@@ -142,3 +145,19 @@ def write_rules(text: str) -> list[R.Rule]:
 
 
 ONE_RULE = "version: 1\nrules:\n  - id: VALIDATION_400\n    why: correct rejection\n    when: {response_code: 400}\n"
+
+
+def step_clock(
+    case: unittest.TestCase,
+    start: datetime = datetime(2026, 7, 26, 22, 0, tzinfo=UTC),
+    step: timedelta = timedelta(minutes=1),
+) -> None:
+    """Patch the resolver's clock so each ``open_run`` gets a later second.
+
+    Ids opened within one second are ordered by their random suffix, so a test that asserts which run is newer
+    (or which is pruned) must open its runs under this clock.
+    """
+    ticks = iter(start + step * n for n in range(10_000))
+    patcher = mock.patch.object(runfiles, "_now", lambda: next(ticks))
+    patcher.start()
+    case.addCleanup(patcher.stop)

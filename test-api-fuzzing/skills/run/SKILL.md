@@ -147,15 +147,19 @@ costs nothing.
 
 ## Retention
 
-Each run's database (`cats-results-<run_id>.db`) is roughly 1.4 GB, and
-nothing removed them automatically before this — a results directory could
+Each run opens a resolver run for its id, and its database is
+`.local/cats/results/cats-results.<run_id>.db`, roughly 1.4 GB. Nothing
+removed them automatically before this — a results directory could
 grow without bound. After a **successful, valid** run (same gate as the
 `latest.db` update above: parsed, classified, and not contaminated), `run`
 prunes old run databases down to the `keep_runs` most recent
 (`config.yaml`'s `keep_runs`, default 5), always keeping whichever one
-`latest.db` points at. Each pruned database takes its raw report artifacts
-(`report-<run_id>/` and `report-<run_id>.*`) with it; a surviving run keeps
-its own. A failed, skipped-parse, or contaminated run never
+`latest.db` points at. Each pruned database takes its companions,
+`cats-report.<run_id>.raw/` (the raw CATS report) and
+`cats-report.<run_id>.html` (the HTML report), with it; a surviving run keeps
+its own. Databases from before this change
+(`cats-results-<YYYYMMDDTHHMMSSZ>.db`) are still pruned, in the same order
+as the new ones. A failed, skipped-parse, or contaminated run never
 prunes — only a run that was itself trustworthy is allowed to delete history.
 
 If anything was pruned, the summary includes a line like:

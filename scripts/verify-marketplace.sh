@@ -134,6 +134,7 @@ declare -a SCRIPTS=(
   "test-integration/scripts/runfiles.py"
   "report/scripts/runfiles.py"
   "test-api-workflows/scripts/runfiles.py"
+  "test-api-fuzzing/scripts/runfiles.py"
 )
 for s in "${SCRIPTS[@]}"; do
   if [ -f "$s" ]; then ok "$s exists"; else bad "$s missing"; fi

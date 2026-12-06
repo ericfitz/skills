@@ -11,6 +11,8 @@ from typing import Any
 
 import yaml
 
+from . import results
+
 CONFIG_RELPATH = Path(".local") / "cats" / "config.yaml"
 SUPPORTED_VERSIONS = {1}
 
@@ -359,7 +361,7 @@ def load_config(path: Path) -> Config:
         spec=repo_root / spec_raw,
         server=server_raw.rstrip("/"),
         health_url=health_url_raw.rstrip("/"),
-        results_dir=fixed,
+        results_dir=results.results_dir(repo_root),
         false_positives=repo_root / false_positives_raw,
         retain_raw_report=_require_bool(raw.get("retain_raw_report"), "retain_raw_report", path, False),
         allow_suppressing_5xx=_require_bool(raw.get("allow_suppressing_5xx"), "allow_suppressing_5xx", path, False),

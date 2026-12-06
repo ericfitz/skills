@@ -7,6 +7,7 @@ never against a repo's real results_dir. Do not change that.
 import tempfile
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest import mock
 
 from catslib import runner as run
@@ -161,6 +162,88 @@ class TestPruneRunDbs(unittest.TestCase):
         self.assertFalse(oldest.exists())
         self.assertFalse(wal.exists())
         self.assertFalse(shm.exists())
+
+
+class TestMixedForms(unittest.TestCase):
+    """Databases from before the universal run id and new ones prune together (#156)."""
+
+    NEW_IDS: ClassVar[list[str]] = [f"2026110{i}T000000Z-00000{i}" for i in range(1, 4)]
+    LEGACY_IDS: ClassVar[list[str]] = RUN_IDS[:3]
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+
+    def _new_db(self, run_id):
+        p = self.root / f"cats-results.{run_id}.db"
+        p.write_text("x")
+        return p
+
+    def test_new_and_legacy_databases_prune_in_one_chronological_order(self):
+        for i in self.LEGACY_IDS:
+            _mk_db(self.root, i)
+        for i in self.NEW_IDS:
+            self._new_db(i)
+
+        run.prune_run_dbs(self.root, keep=2)
+
+        self.assertEqual(
+            sorted(p.name for p in self.root.glob("*.db")),
+            sorted(f"cats-results.{i}.db" for i in self.NEW_IDS[-2:]),
+        )
+
+    def test_a_pruned_new_database_takes_its_raw_report_and_html_report_and_leaves_its_neighbors(self):
+        old, new = self.NEW_IDS[0], self.NEW_IDS[-1]
+        self._new_db(old)
+        self._new_db(new)
+        for i in (old, new):
+            (self.root / f"cats-report.{i}.raw").mkdir()
+            (self.root / f"cats-report.{i}.raw" / "T.json").write_text("{}")
+            (self.root / f"cats-report.{i}.html").write_text("<html>")
+        (self.root / "cats-report.20990101T000000Z-ffffff.raw").mkdir()
+        (self.root / f"cats-report.{old}.raw.keep").mkdir()
+
+        run.prune_run_dbs(self.root, keep=1)
+
+        self.assertFalse((self.root / f"cats-report.{old}.raw").exists())
+        self.assertFalse((self.root / f"cats-report.{old}.html").exists())
+        self.assertTrue((self.root / f"cats-report.{new}.raw").is_dir())
+        self.assertTrue((self.root / f"cats-report.{new}.html").is_file())
+        self.assertTrue((self.root / "cats-report.20990101T000000Z-ffffff.raw").is_dir())
+        self.assertTrue((self.root / f"cats-report.{old}.raw.keep").is_dir())
+
+    def test_latest_target_is_protected_in_either_form(self):
+        for target in (f"cats-results-{self.LEGACY_IDS[0]}.db", f"cats-results.{self.NEW_IDS[0]}.db"):
+            with self.subTest(target=target):
+                for i in self.LEGACY_IDS:
+                    _mk_db(self.root, i)
+                for i in self.NEW_IDS:
+                    self._new_db(i)
+                latest = self.root / "latest.db"
+                latest.unlink(missing_ok=True)
+                latest.symlink_to(target)
+                run.prune_run_dbs(self.root, keep=1)
+                self.assertTrue((self.root / target).exists())
+                self.assertTrue((self.root / f"cats-results.{self.NEW_IDS[-1]}.db").exists())
+
+    def test_look_alike_names_are_never_candidates(self):
+        names = [
+            "notes.db",
+            f"cats-results.{self.NEW_IDS[0]}.draft.db",
+            "cats-results.20261206T141503Z-XYZ123.db",
+            f"cats-results-{RUN_IDS[0]}-annotated.db",
+            f"chaos-plan.{self.NEW_IDS[0]}.json",
+        ]
+        for name in names:
+            (self.root / name).write_text("x")
+        for i in self.NEW_IDS:
+            self._new_db(i)
+
+        run.prune_run_dbs(self.root, keep=1)
+
+        for name in names:
+            self.assertTrue((self.root / name).exists(), name)
 
 
 if __name__ == "__main__":

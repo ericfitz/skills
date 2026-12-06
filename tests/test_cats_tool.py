@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import Any
 from unittest import mock
 
 import cats_tool as CT
+import runfiles
 from cats_fixtures import _tmp_dir, cats_json, make_config
 from catslib import config as cfg
 from catslib import parse as P
@@ -662,6 +664,102 @@ class TestCmdPrune(unittest.TestCase):
             CT.cmd_prune(self._args())
 
         self.assertIn("Nothing to prune", out.getvalue())
+
+
+class TestCmdParse(unittest.TestCase):
+    SOURCE = "20261206T141503Z-3fa9c1"
+    LEGACY = "20260727T204514Z"
+
+    def _raw(self, config, name):
+        raw = config.results_dir / name
+        raw.mkdir(parents=True, exist_ok=True)
+        (raw / "Test1.json").write_text(json.dumps(cats_json()))
+        return raw
+
+    def _parse(self, config, run_value):
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(CT, "load", return_value=config),
+            mock.patch.object(sys, "argv", ["cats_tool.py", "parse", "--run", run_value]),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            try:
+                CT.main()
+                code = 0
+            except SystemExit as exc:
+                code = exc.code
+        return code, out.getvalue(), err.getvalue()
+
+    def _fields(self, out):
+        return dict(line.split(": ", 1) for line in out.splitlines() if ": " in line)
+
+    def test_parse_reads_the_named_runs_raw_report_into_a_new_run(self):
+        config = make_config(self)
+        raw = self._raw(config, f"cats-report.{self.SOURCE}.raw")
+        before = sorted(p.name for p in raw.iterdir())
+        code, out, err = self._parse(config, self.SOURCE)
+        self.assertEqual(code, 0, err)
+        fields = self._fields(out)
+        self.assertTrue(runfiles.is_run_id(fields["run_id"]))
+        self.assertNotEqual(fields["run_id"], self.SOURCE)
+        self.assertEqual(fields["db"], str(config.results_dir / f"cats-results.{fields['run_id']}.db"))
+        self.assertEqual(fields["parsed from"], str(raw))
+        self.assertEqual(sorted(p.name for p in raw.iterdir()), before)
+        conn = sqlite3.connect(fields["db"])
+        try:
+            self.assertEqual(conn.execute("SELECT run_id FROM run_meta").fetchone()[0], fields["run_id"])
+        finally:
+            conn.close()
+
+    def test_parse_reads_a_legacy_report_directory(self):
+        config = make_config(self)
+        raw = self._raw(config, f"report-{self.LEGACY}")
+        code, out, err = self._parse(config, self.LEGACY)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self._fields(out)["parsed from"], str(raw))
+
+    def test_parse_rejects_latest_and_path_like_values(self):
+        for value in (
+            "../x",
+            "/etc/passwd",
+            "",
+            self.SOURCE + "\n",
+            self.SOURCE.upper(),
+            self.LEGACY + "\n",
+            "latest",
+        ):
+            with self.subTest(value=value):
+                config = make_config(self)
+                self._raw(config, f"cats-report.{self.SOURCE}.raw")
+                results_before = sorted(p.name for p in config.results_dir.iterdir())
+                temp_before = sorted(p.name for p in Path(tempfile.gettempdir()).iterdir())
+                code, _out, err = self._parse(config, value)
+                self.assertEqual(code, 2)
+                self.assertTrue(err.strip())
+                self.assertEqual(sorted(p.name for p in config.results_dir.iterdir()), results_before)
+                self.assertEqual(sorted(p.name for p in Path(tempfile.gettempdir()).iterdir()), temp_before)
+
+    def test_parse_names_a_missing_raw_report(self):
+        config = make_config(self)
+        config.results_dir.mkdir(parents=True)
+        code, _out, err = self._parse(config, self.SOURCE)
+        self.assertEqual(code, 2)
+        self.assertIn(f"cats-report.{self.SOURCE}.raw", err)
+        self.assertIn("retain_raw_report: true", err)
+        self.assertIn("--skip-parse", err)
+        self.assertIn("failed parse", err)
+
+    def test_parse_twice_makes_two_databases(self):
+        config = make_config(self)
+        self._raw(config, f"cats-report.{self.SOURCE}.raw")
+        ids = []
+        for _ in range(2):
+            code, out, err = self._parse(config, self.SOURCE)
+            self.assertEqual(code, 0, err)
+            ids.append(self._fields(out)["run_id"])
+        self.assertNotEqual(ids[0], ids[1])
+        self.assertEqual(len(list(config.results_dir.glob("cats-results.*.db"))), 2)
 
 
 if __name__ == "__main__":

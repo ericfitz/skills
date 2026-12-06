@@ -16,12 +16,12 @@ import sys
 import tempfile
 import webbrowser
 from collections.abc import Sequence
-from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from catslib import report as reporting
+from catslib import results
 from catslib.classify import ClassifyError, classify_db
 from catslib.config import (
     INITIAL_RULES_YAML,
@@ -32,6 +32,7 @@ from catslib.config import (
     render_init_config,
 )
 from catslib.parse import parse_report
+from catslib.results import ResultsError
 from catslib.rules import RuleError, load_rules
 from catslib.runner import (
     FixtureError,
@@ -41,8 +42,9 @@ from catslib.runner import (
     checks,
     execute,
     prune_run_dbs,
-    run_id_for,
 )
+
+import runfiles
 
 DEFAULT_SERVER = "http://localhost:8080"
 DEFAULT_RULES = "test/cats/false-positives.yaml"
@@ -407,22 +409,29 @@ def cmd_prune(args: argparse.Namespace) -> None:
 
 
 def cmd_parse(args: argparse.Namespace) -> None:
+    """Parse the retained raw report of run ``--run`` into a new run and database (a rerun is a new run)."""
     config = load()
-    report_dir = Path(args.report)
+    source = results.check_run_arg(args.run)
+    if source == "latest":
+        raise ResultsError(
+            "parse --run needs a run id, not 'latest': give the id of the run whose raw report to parse "
+            f"(for example {runfiles.EXAMPLE_RUN_ID}); nothing was read or written"
+        )
+    report_dir = results.raw_dir(config.repo_root, source)
     if not report_dir.is_dir():
-        print(f"Report directory not found: {report_dir}", file=sys.stderr)
-        sys.exit(2)
+        raise ResultsError(
+            f"Report directory not found: {report_dir}. A run leaves its raw report only with "
+            "`retain_raw_report: true`, with `run --skip-parse`, or after a failed parse."
+        )
 
-    run_id = run_id_for(datetime.now(UTC))
-    if args.db:
-        db_path = Path(args.db)
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-    else:
-        config.results_dir.mkdir(parents=True, exist_ok=True)
-        db_path = config.results_dir / f"cats-results-{run_id}.db"
+    run = runfiles.open_run(config.repo_root, skill="test-api-fuzzing:report", script=Path(__file__).resolve())
+    db_path = runfiles.sealed_path(run, results.DB_KEY)
+    config.results_dir.mkdir(parents=True, exist_ok=True)
 
-    stats = parse_report(report_dir, db_path, {"run_id": run_id})
+    stats = parse_report(report_dir, db_path, {"run_id": run.run_id})
+    print(f"run_id: {run.run_id}")
     print(f"db: {db_path}")
+    print(f"parsed from: {report_dir}")
     print(f"processed: {stats.processed}")
     print(f"skipped: {stats.skipped}")
     print(f"errors: {stats.errors}")
@@ -656,9 +665,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_run.set_defaults(func=cmd_run)
 
-    p_parse = sub.add_parser("parse", help="Parse a CATS report directory into SQLite")
-    p_parse.add_argument("--report", required=True)
-    p_parse.add_argument("--db")
+    p_parse = sub.add_parser("parse", help="Parse a run's retained raw CATS report into a new run's SQLite database")
+    p_parse.add_argument("--run", required=True, help="id of the run whose raw report to parse")
     p_parse.set_defaults(func=cmd_parse)
 
     p_classify = sub.add_parser("classify", help="Apply false-positive rules to a database")
@@ -712,6 +720,8 @@ def main() -> None:
         FixtureError,
         HookError,
         PreflightError,
+        ResultsError,
+        runfiles.RunFilesError,
         sqlite3.Error,
     ) as exc:
         print(str(exc), file=sys.stderr)

@@ -195,6 +195,8 @@ def _build_table() -> dict[str, Row]:
             "test-api-fuzzing:run",
             pairing="provenance",
         ),
+        _row("cats-report.raw", "project:cats/results", "tool", "test-api-fuzzing:run", pairing="provenance"),
+        _row("cats-report.html", "project:cats/results", "rendering", "test-api-fuzzing:report", pairing="provenance"),
     ]
     return {row.key: row for row in rows}
 

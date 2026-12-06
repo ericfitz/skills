@@ -6,14 +6,17 @@ description: Query and render CATS fuzzing results. Documents the CATS results S
 # test-api-fuzzing:report
 
 A CATS run is parsed into a normalized SQLite database (one file per run,
-`test/results/cats/cats-results-<run_id>.db` by convention, with
+`.local/cats/results/cats-results.<run_id>.db`, with
 `latest.db` symlinked to the most recent **complete** run — see below). This
 file is the durable reference for that schema, so a query can be written
 without opening any source file.
 
 **Retention**: a successful `/test-api-fuzzing:run` prunes old run databases down to
 `config.yaml`'s `keep_runs` (default 5), always keeping whichever run
-`latest.db` points at. If a historical query needs to look back further than
+`latest.db` points at. Each pruned database takes its companions
+(`cats-report.<run_id>.raw/` and `cats-report.<run_id>.html`) with it, and
+databases from before this change (`cats-results-<YYYYMMDDTHHMMSSZ>.db`) are
+pruned in the same order. If a historical query needs to look back further than
 that window, raise `keep_runs` (or set it to `0` to disable pruning
 entirely) before the runs you want to keep are produced — pruning cannot be
 undone retroactively for runs it already removed.
@@ -21,7 +24,7 @@ undone retroactively for runs it already removed.
 ## Resolving the database
 
 Every command below takes `--db`. Omit it, or pass `--db latest`, to use
-`results_dir/latest.db` — the default. That symlink is only ever updated
+`.local/cats/results/latest.db` — the default. That symlink is only ever updated
 after a run's parse **and** classify stages both succeed (see `run_meta`
 below), so it never points at a half-written or interrupted run. Pass an
 explicit `--db PATH` to target a specific run's database instead.
@@ -29,28 +32,32 @@ explicit `--db PATH` to target a specific run's database instead.
 ## Re-parsing a retained report directory
 
 `/test-api-fuzzing:run` normally drives parse and classify for you. But if
-`retain_raw_report: true` is set, the raw CATS report directory survives
-after the run — useful for re-parsing it later, e.g. after a schema change
-or to try a different `--db` location, without re-running the fuzzer:
+`retain_raw_report: true` is set (or the run used `--skip-parse` or failed
+its parse), the run's raw CATS report directory survives in
+`.local/cats/results/` — useful for re-parsing it later, e.g. after a schema
+change, without re-running the fuzzer:
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py parse --report PATH [--db PATH]
+uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py parse --run <run_id>
 ```
 
-`--report` is the CATS report directory (required). `--db` defaults to a
-fresh `cats-results-<run_id>.db` under `results_dir`, same as a normal run.
+`--run` is the id of the run whose raw report to read (`latest` is not
+accepted: it names a database, not a raw report). The parse is a **new run**:
+it reads `cats-report.<run_id>.raw/` (or `report-<run_id>/` for a run from
+before this change) and writes a fresh `cats-results.<new_run_id>.db`,
+leaving the source report untouched. It prints `run_id:`, `db:`,
+`parsed from:` and the three counts.
 
 Two caveats, both real:
 
 - **The report shows the "this run never finished" banner.** `parse` only
   ever writes `run_meta.run_id` — it has no `finished_at` to stamp, because
   that's set by the classify stage of a full `/test-api-fuzzing:run`. Follow `parse`
-  with `classify` (see `/test-api-fuzzing:fp`) against the same `--db` if you want a
-  report without that banner.
+  with `classify` (see `/test-api-fuzzing:fp`) against the new database if you
+  want a report without that banner.
 - **It does not update `latest.db`.** Every command above defaults to
   `--db latest`; a database produced by a bare `parse` is invisible to that
-  default until you either point `--db` at it explicitly on every
-  subsequent command, or repoint the `latest.db` symlink at it yourself.
+  default until you point `--db` at it explicitly on every subsequent command.
 
 ## Schema
 

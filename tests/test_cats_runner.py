@@ -9,8 +9,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
+import runfiles
 import yaml
-from cats_fixtures import CONFIG, make_config
+from cats_fixtures import CONFIG, make_config, step_clock
 from catslib import runner as run
 from catslib.classify import ClassifyError
 
@@ -72,9 +73,17 @@ class TestHeadersFile(unittest.TestCase):
     def test_written_with_owner_only_permissions(self):
         with tempfile.TemporaryDirectory() as d:
             p = run.write_headers_file(Path(d), "Authorization", "Bearer tok")
+            self.assertEqual(p, Path(d) / "cats-headers.yml")
             self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
             self.assertIn("Authorization: Bearer tok", p.read_text())
             self.assertIn("all:", p.read_text())
+
+    def test_a_second_write_into_the_same_directory_is_refused_and_leaves_the_first(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = run.write_headers_file(Path(d), "Authorization", "Bearer first")
+            with self.assertRaises(FileExistsError):
+                run.write_headers_file(Path(d), "Authorization", "Bearer second")
+            self.assertIn("Bearer first", p.read_text())
 
     def test_special_characters_in_value_round_trip(self):
         # A value starting with a YAML-special character, or containing ": ",
@@ -104,10 +113,10 @@ class TestHeadersFile(unittest.TestCase):
 
     def test_write_failure_removes_the_partial_file(self):
         with tempfile.TemporaryDirectory() as d:
-            with mock.patch.object(Path, "write_text", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            with mock.patch.object(os, "write", side_effect=OSError("disk full")), self.assertRaises(OSError):
                 run.write_headers_file(Path(d), "Authorization", "Bearer tok")
-            # mkstemp's file must not survive a chmod/write failure.
-            self.assertEqual(list(Path(d).glob("cats-headers-*")), [])
+            # The exclusively created file must not survive a write failure.
+            self.assertEqual(list(Path(d).glob("cats-headers*")), [])
 
 
 class TestBuildArgv(unittest.TestCase):
@@ -231,11 +240,6 @@ class TestValidityGates(unittest.TestCase):
     def test_zero_test_run_is_not_contaminated(self):
         r = self._result(connection_errors=0, unauthenticated=0, total_tests=0)
         self.assertFalse(r.contaminated)
-
-
-class TestRunId(unittest.TestCase):
-    def test_format(self):
-        self.assertEqual(run.run_id_for(datetime(2026, 7, 26, 22, 2, 0, tzinfo=UTC)), "20260726T220200Z")
 
 
 # --- preflight -----------------------------------------------------------
@@ -452,11 +456,10 @@ class TestExecute(unittest.TestCase):
     def test_successful_run_parses_classifies_and_stamps_finished_at(self):
         _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
         c = self._config()
-        now = datetime(2026, 7, 26, 22, 2, 0, tzinfo=UTC)
 
-        result = run.execute(c, now=now)
+        result = run.execute(c)
 
-        self.assertEqual(result.run_id, "20260726T220200Z")
+        self.assertTrue(runfiles.is_run_id(result.run_id))
         self.assertEqual(result.cats_exit_code, 0)
         self.assertIsNotNone(result.parse_stats)
         assert result.parse_stats is not None  # narrows for ty
@@ -476,7 +479,7 @@ class TestExecute(unittest.TestCase):
         self.assertEqual(os.readlink(latest), result.db_path.name)
 
         # the headers file must not survive the run
-        leftover = list(c.results_dir.glob("cats-headers-*"))
+        leftover = list(c.results_dir.glob("cats-headers*"))
         self.assertEqual(leftover, [])
 
         # raw report is removed by default (retain_raw_report defaults to False)
@@ -502,7 +505,7 @@ class TestExecute(unittest.TestCase):
         with mock.patch.object(run, "classify_db", side_effect=ClassifyError("boom")), self.assertRaises(ClassifyError):
             run.execute(c)
 
-        db_files = list(c.results_dir.glob("cats-results-*.db"))
+        db_files = list(c.results_dir.glob("cats-results.*.db"))
         self.assertEqual(len(db_files), 1)
         conn = sqlite3.connect(db_files[0])
         try:
@@ -515,14 +518,14 @@ class TestExecute(unittest.TestCase):
         # `finally` ordering so a future refactor that moves the try below
         # write_headers_file (or drops the finally) fails a test, not just
         # a review.
-        self.assertEqual(list(c.results_dir.glob("cats-headers-*")), [])
+        self.assertEqual(list(c.results_dir.glob("cats-headers*")), [])
 
     def test_seed_hook_failure_aborts_before_any_db_is_written(self):
         _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
         c = self._config(CONFIG.replace("identities:", 'hooks:\n  seed: "exit 5"\nidentities:'))
         with self.assertRaises(run.HookError):
             run.execute(c)
-        self.assertEqual(list(c.results_dir.glob("cats-results-*.db")), [])
+        self.assertEqual(list(c.results_dir.glob("cats-results*.db")), [])
 
     def test_skip_seed_bypasses_failing_seed_hook(self):
         _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
@@ -566,49 +569,105 @@ class TestExecute(unittest.TestCase):
             self.assertTrue(env_dump.exists())
             self.assertNotIn("secret-token", env_dump.read_text())
 
-    def test_naive_now_is_rejected(self):
-        c = self._config()
-        with self.assertRaises(ValueError):
-            run.execute(c, now=datetime(2026, 7, 26, 22, 2, 0))
-
     def test_successful_run_prunes_old_dbs_down_to_keep_runs(self):
         _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
         c = self._config(CONFIG.replace("identities:", "keep_runs: 2\nidentities:"))
-        base = datetime(2026, 7, 26, 22, 0, 0, tzinfo=UTC)
+        step_clock(self)
 
-        for minute in range(3):
-            result = run.execute(c, now=base.replace(minute=minute))
+        ids = []
+        for _ in range(3):
+            result = run.execute(c)
+            ids.append(result.run_id)
 
         # only the third (most recent) run should have pruned anything, since
         # keep_runs=2 first gets exceeded on that call
         self.assertEqual(len(result.pruned), 1)
-        self.assertEqual(result.pruned[0].name, "cats-results-20260726T220000Z.db")
-        remaining = {p.name for p in c.results_dir.glob("cats-results-*.db")}
-        self.assertEqual(
-            remaining,
-            {"cats-results-20260726T220100Z.db", "cats-results-20260726T220200Z.db"},
-        )
+        self.assertEqual(result.pruned[0].name, f"cats-results.{ids[0]}.db")
+        remaining = {p.name for p in c.results_dir.glob("cats-results.*.db")}
+        self.assertEqual(remaining, {f"cats-results.{ids[1]}.db", f"cats-results.{ids[2]}.db"})
 
     def test_no_prune_flag_skips_pruning_for_this_invocation(self):
         _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
         c = self._config(CONFIG.replace("identities:", "keep_runs: 1\nidentities:"))
-        base = datetime(2026, 7, 26, 22, 0, 0, tzinfo=UTC)
-        run.execute(c, now=base)
+        step_clock(self)
+        run.execute(c)
 
-        result = run.execute(c, now=base.replace(minute=1), no_prune=True)
+        result = run.execute(c, no_prune=True)
 
         self.assertEqual(result.pruned, [])
-        self.assertEqual(len(list(c.results_dir.glob("cats-results-*.db"))), 2)
+        self.assertEqual(len(list(c.results_dir.glob("cats-results.*.db"))), 2)
 
     def test_keep_runs_zero_disables_pruning(self):
         _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
         c = self._config(CONFIG.replace("identities:", "keep_runs: 0\nidentities:"))
-        base = datetime(2026, 7, 26, 22, 0, 0, tzinfo=UTC)
-        for minute in range(3):
-            result = run.execute(c, now=base.replace(minute=minute))
+        step_clock(self)
+        for _ in range(3):
+            result = run.execute(c)
 
         self.assertEqual(result.pruned, [])
-        self.assertEqual(len(list(c.results_dir.glob("cats-results-*.db"))), 3)
+        self.assertEqual(len(list(c.results_dir.glob("cats-results.*.db"))), 3)
+
+    def test_run_id_is_the_resolvers_and_names_every_file(self):
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+        c = self._config(CONFIG.replace("identities:", "retain_raw_report: true\nidentities:"))
+        result = run.execute(c)
+        self.assertTrue(runfiles.is_run_id(result.run_id))
+        self.assertEqual(result.db_path, c.results_dir / f"cats-results.{result.run_id}.db")
+        self.assertEqual(result.report_dir, c.results_dir / f"cats-report.{result.run_id}.raw")
+        self.assertTrue(result.report_dir.is_dir())
+        conn = sqlite3.connect(result.db_path)
+        try:
+            self.assertEqual(conn.execute("SELECT run_id FROM run_meta").fetchone()[0], result.run_id)
+        finally:
+            conn.close()
+        records = list(
+            Path(tempfile.gettempdir()).glob(f"estack-*/runs/{result.run_id}/plugin.test-api-fuzzing.*.json")
+        )
+        self.assertEqual(len(records), 1)
+
+    def test_two_runs_in_one_second_get_different_ids_and_overwrite_nothing(self):
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+        c = self._config()
+        instant = datetime(2026, 7, 26, 22, 0, 0, tzinfo=UTC)
+        with mock.patch.object(runfiles, "_now", lambda: instant):
+            first = run.execute(c)
+            before = first.db_path.read_bytes()
+            second = run.execute(c)
+        self.assertNotEqual(first.run_id, second.run_id)
+        self.assertEqual(first.db_path.read_bytes(), before)
+        self.assertTrue(second.db_path.exists())
+
+    def test_a_failed_preflight_opens_no_run_and_creates_no_results_directory(self):
+        c = self._config()  # no fake cats on PATH: preflight fails
+        with (
+            mock.patch.object(run, "preflight", side_effect=run.PreflightError("not ready")),
+            self.assertRaises(run.PreflightError),
+        ):
+            run.execute(c)
+        self.assertEqual(list(Path(tempfile.gettempdir()).glob("estack-*/runs/*")), [])
+        self.assertFalse((c.repo_root / ".local" / "cats" / "results").exists())
+
+    def test_headers_file_lives_in_the_run_scratch_and_is_removed(self):
+        seen = Path(self.bindir) / "headers-arg"
+        script = (
+            _FAKE_CATS_RUN
+            + f"""
+for arg in "$@"; do
+  case "$arg" in
+    --headers=*) printf '%s' "${{arg#--headers=}}" > {seen} ;;
+  esac
+done
+"""
+        )
+        _with_fake_cats(Path(self.bindir), script)
+        c = self._config()
+        result = run.execute(c)
+        path = Path(seen.read_text())
+        self.assertEqual(path.name, "cats-headers.yml")
+        self.assertEqual(path.parent.name, "run")
+        self.assertEqual(path.parent.parent.name, "work")
+        self.assertEqual(path.parent.parent.parent.name, result.run_id)
+        self.assertFalse(path.exists())
 
     def test_contaminated_run_does_not_prune(self):
         # A single connection-error (999) test with no other tests puts the
@@ -628,19 +687,19 @@ cat > "$OUTPUT/Test1.json" <<'EOF'
 EOF
 """
         c = self._config(CONFIG.replace("identities:", "keep_runs: 1\nidentities:"))
-        base = datetime(2026, 7, 26, 22, 0, 0, tzinfo=UTC)
+        step_clock(self)
 
         _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
-        run.execute(c, now=base)
+        run.execute(c)
 
         _with_fake_cats(Path(self.bindir), _fake_contaminated)
-        result = run.execute(c, now=base.replace(minute=1))
+        result = run.execute(c)
 
         self.assertTrue(result.contaminated)
         self.assertEqual(result.pruned, [])
         # the earlier clean run must survive — a contaminated run must never
         # delete history that might be needed to debug what went wrong
-        self.assertEqual(len(list(c.results_dir.glob("cats-results-*.db"))), 2)
+        self.assertEqual(len(list(c.results_dir.glob("cats-results.*.db"))), 2)
 
 
 if __name__ == "__main__":

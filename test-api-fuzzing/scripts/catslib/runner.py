@@ -11,7 +11,6 @@ import re
 import shutil
 import sqlite3
 import subprocess
-import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -22,6 +21,9 @@ from pathlib import Path
 
 import yaml
 
+import runfiles
+
+from . import results
 from .classify import ClassifyResult, classify_db
 from .config import Config, Identity
 from .parse import DEFAULT_SECRET_HEADERS, ParseStats, parse_report
@@ -35,12 +37,6 @@ _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 # CATS pseudo-codes for connection refused / transport failure — not real HTTP
 # status codes, but rows CATS itself emits when a request never got a response.
 CONNECTION_ERROR_CODES = (953, 999)
-
-# Matches only per-run result databases (cats-results-<run_id>.db); the run_id
-# format is run_id_for's own output, so this is the sole thing that decides
-# what counts as a pruning candidate — never latest.db, report-*.html, or any
-# other file that happens to live in results_dir.
-_RUN_DB_RE = re.compile(r"^cats-results-(\d{8}T\d{6}Z)\.db$")
 
 
 def detect_port_forward(server_url: str, ps_output: str | None = None) -> str | None:
@@ -256,11 +252,6 @@ def redact(text: str, token: str) -> str:
     return text.replace(token, "[REDACTED]") if token else text
 
 
-def run_id_for(now: datetime) -> str:
-    """Format a UTC timestamp as a filesystem-safe run identifier (pure)."""
-    return now.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
-
-
 def run_hook(name: str, command: str, cwd: Path, env: dict[str, str]) -> None:
     """Run a repo-owner-authored shell command; raise HookError on nonzero exit.
 
@@ -306,33 +297,35 @@ def resolve_token(identity: Identity, cwd: Path, env: dict[str, str]) -> str:
 
 
 def write_headers_file(directory: Path, header: str, value: str, extra: dict[str, str] | None = None) -> Path:
-    """Write a CATS headers file readable only by the owner.
+    """Write ``directory / "cats-headers.yml"`` readable only by the owner; an existing file is never overwritten.
 
     *extra* is merged into the same `all:` block as the auth header. Config
     validation already rejects an extra header named the same as the auth
     header, so the auth entry is written last here only as a belt-and-braces
     guarantee that a token can never be displaced by a config edit.
     """
-    fd, name = tempfile.mkstemp(prefix="cats-headers-", suffix=".yml", dir=str(directory))
-    os.close(fd)
+    headers = dict(extra or {})
+    headers[header] = value
+    # yaml.safe_dump, not an f-string: a header value starting with a
+    # YAML-special character (*, &, {, [, !, %, @, backtick) or containing
+    # ": " would otherwise produce a malformed headers file that CATS
+    # fails on with an opaque error.
+    data = yaml.safe_dump({"all": headers}).encode()
+    path = directory / "cats-headers.yml"
+    # O_EXCL with mode 0o600: the token is never readable by anyone else, and a leftover file is an error, not a
+    # silent overwrite.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
-        path = Path(name)
-        path.chmod(0o600)
-        headers = dict(extra or {})
-        headers[header] = value
-        # yaml.safe_dump, not an f-string: a header value starting with a
-        # YAML-special character (*, &, {, [, !, %, @, backtick) or containing
-        # ": " would otherwise produce a malformed headers file that CATS
-        # fails on with an opaque error.
-        path.write_text(yaml.safe_dump({"all": headers}))
-        return path
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
     except BaseException:
-        # mkstemp already created the file on disk; a chmod/write failure
-        # here (ENOSPC, EIO, ...) must not leave a token-bearing file behind
-        # permanently — nothing else will ever clean up a path this function
-        # never returned.
-        os.unlink(name)
+        # The file exists on disk; a write failure here (ENOSPC, EIO, ...) must not leave a token-bearing file
+        # behind permanently: nothing else will ever clean up a path this function never returned.
+        os.unlink(path)
         raise
+    return path
 
 
 def build_cats_argv(
@@ -561,13 +554,6 @@ def _stamp_finished_at(db_path: Path, run_id: str) -> None:
         conn.close()
 
 
-def _update_latest_symlink(results_dir: Path, db_path: Path) -> None:
-    latest = results_dir / "latest.db"
-    if latest.exists() or latest.is_symlink():
-        latest.unlink()
-    latest.symlink_to(db_path.name)
-
-
 def prune_run_dbs(
     results_dir: Path,
     keep: int,
@@ -577,12 +563,14 @@ def prune_run_dbs(
 ) -> list[Path]:
     """Delete all but the `keep` most recent per-run databases in *results_dir*.
 
-    Candidates are direct children of *results_dir* whose name matches
-    `cats-results-<run_id>.db` (`_RUN_DB_RE`) — never `latest.db`, a report
+    Candidates are direct children of *results_dir* whose name `results.run_id_of`
+    recognizes, in either form (`cats-results.<run_id>.db`, or the earlier
+    `cats-results-<YYYYMMDDTHHMMSSZ>.db`) — never `latest.db`, a report
     directory/file, or any other file a caller might have dropped there.
-    Ordered by the run_id embedded in the filename (not mtime, which drifts
+    Ordered by the run id embedded in the filename (not mtime, which drifts
     when a database is re-queried or re-classified), descending, so the
-    newest `keep` survive.
+    newest `keep` survive. A legacy id sorts before a universal id of the
+    same second.
 
     `latest.db`'s current target is always protected, even if it would
     otherwise fall outside the keep window — including when `latest.db` is a
@@ -592,8 +580,8 @@ def prune_run_dbs(
     for a contaminated run).
 
     Each surviving database's companion report artifacts are left alone; each
-    deleted one takes its `report-<run_id>` directory and `report-<run_id>.*`
-    files with it (#600). Companions are keyed off the run_id already parsed
+    deleted one takes its raw report and HTML report (`results.companions`)
+    with it (#600). Companions are keyed off the run id already parsed
     out of the database filename — never off a directory listing pattern — so
     the deletion surface stays exactly "artifacts of a run we just decided to
     drop." A companion is removed only after its database is successfully
@@ -618,14 +606,14 @@ def prune_run_dbs(
         # Capture the run_id alongside the path: it is needed again below for
         # the report companions, and matching once keeps the two in step.
         candidates = [
-            (m.group(1), p) for p in results_dir.iterdir() if p.is_file() and (m := _RUN_DB_RE.fullmatch(p.name))
+            (run_id, p) for p in results_dir.iterdir() if p.is_file() and (run_id := results.run_id_of(p.name))
         ]
     except OSError as exc:
         logger.warning("prune_run_dbs: could not list %s, skipping: %s", results_dir, exc)
         return []
 
-    # The regex's captured group is exactly run_id_for's output format
-    # (YYYYMMDDTHHMMSSZ), which sorts lexicographically = chronologically.
+    # Both id forms start with YYYYMMDDTHHMMSSZ, which sorts lexicographically = chronologically; a legacy id is a
+    # prefix of a universal id of the same second, so it sorts before it.
     candidates.sort(key=lambda pair: pair[0], reverse=True)
 
     to_delete = [(run_id, p) for run_id, p in candidates[keep:] if p.name not in protected]
@@ -653,22 +641,11 @@ def prune_run_dbs(
 
 
 def _prune_report_companions(results_dir: Path, run_id: str) -> None:
-    """Delete the raw CATS report artifacts belonging to one run_id.
+    """Delete the raw report and HTML report belonging to one run id (`results.companions`).
 
-    Matches `report-<run_id>` exactly and `report-<run_id>.<ext>` — not a
-    `report-<run_id>*` glob, which would also sweep up a
-    `report-20260727T204514Z-annotated` a human deliberately kept. Never
-    raises: pruning must not fail an otherwise-successful run.
+    Never raises: pruning must not fail an otherwise-successful run.
     """
-    prefix = f"report-{run_id}"
-    try:
-        candidates = [
-            p for p in results_dir.iterdir() if p.name == prefix or (p.name.startswith(prefix + ".") and p.is_file())
-        ]
-    except OSError as exc:
-        logger.warning("prune_run_dbs: could not list %s for companions: %s", results_dir, exc)
-        return
-    for companion in candidates:
+    for companion in results.companions(results_dir, run_id):
         try:
             if companion.is_dir():
                 shutil.rmtree(companion)
@@ -717,7 +694,6 @@ def execute(
     skip_seed: bool = False,
     skip_parse: bool = False,
     allow_port_forward: bool = False,
-    now: datetime | None = None,
     no_prune: bool = False,
 ) -> RunResult:
     """Run one full CATS campaign: preflight, hooks, fuzz, parse, classify.
@@ -737,18 +713,18 @@ def execute(
     conditions. `no_prune=True` (CLI: `run --no-prune`) skips it for this
     invocation without touching `config.keep_runs`.
     """
-    if now is not None and now.tzinfo is None:
-        # A naive `now` would be silently reinterpreted as local time by
-        # run_id_for's .astimezone(), shifting both run_id and started_at by
-        # the local UTC offset without any error — reject it instead.
-        raise ValueError("execute(): `now` must be timezone-aware, e.g. datetime.now(timezone.utc)")
-    started_at = now or datetime.now(UTC)
-    run_id = run_id_for(started_at)
-    report_dir = config.results_dir / f"report-{run_id}"
-    db_path = config.results_dir / f"cats-results-{run_id}.db"
-    config.results_dir.mkdir(parents=True, exist_ok=True)
-
+    started_at = datetime.now(UTC)
     preflight(config, allow_port_forward=allow_port_forward or config.allow_port_forward)
+
+    # The resolver's run gives the id that names every file of this campaign; opened only after preflight, so a
+    # campaign that cannot start leaves no run behind.
+    run = runfiles.open_run(
+        config.repo_root, skill="test-api-fuzzing:run", script=Path(__file__).resolve().parent.parent / "cats_tool.py"
+    )
+    run_id = run.run_id
+    db_path = runfiles.sealed_path(run, results.DB_KEY)
+    report_dir = runfiles.sealed_path(run, results.RAW_KEY)
+    config.results_dir.mkdir(parents=True, exist_ok=True)
 
     identity = config.identity(identity_name)
     hook_env = _hook_env(config, report_dir=report_dir, run_id=run_id, identity=identity)
@@ -796,7 +772,7 @@ def execute(
             logger.info("fixture preflight: %d fixture(s) verified present", len(fixtures))
 
         headers_file = write_headers_file(
-            config.results_dir,
+            runfiles.scratch(run, "run"),
             config.auth_header,
             config.auth_template.format(token=token),
             config.cats.headers,
@@ -901,7 +877,7 @@ def execute(
     # The --skip-parse path has no stats available (parse_stats is None) and keeps
     # its prior unconditional behavior.
     if db_path.exists() and parse_stats is not None and not contaminated:
-        _update_latest_symlink(config.results_dir, db_path)
+        results.point_latest(config.results_dir, db_path)
 
     if config.hooks.post_run:
         post_env = {**hook_env, "CATS_DB": str(db_path), "CATS_EXIT_CODE": str(cats_exit_code)}

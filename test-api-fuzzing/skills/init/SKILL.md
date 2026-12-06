@@ -84,7 +84,9 @@ but it's lower priority than the three above.
 Every hook and `token_cmd` receives these environment variables:
 `CATS_SERVER`, `CATS_SPEC`, `CATS_RESULTS_DIR`, `CATS_REPORT_DIR`,
 `CATS_RUN_ID`, `CATS_IDENTITY` (plus `CATS_DB` and `CATS_EXIT_CODE` for
-`post_run` only).
+`post_run` only). `CATS_RESULTS_DIR` is the fixed `.local/cats/results/`
+directory; `CATS_REPORT_DIR` is this run's raw CATS report directory
+(`cats-report.<run_id>.raw/` in it) and `CATS_RUN_ID` is the run's id.
 
 ## 3. Offer to update .gitignore
 

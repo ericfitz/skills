@@ -197,8 +197,7 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
         ("--skip-parse", "value"),
         ("--allow-port-forward", "value"),
         ("--no-prune", "value"),
-        ("--report", "generated"),
-        ("--db", "generated"),
+        ("--run", "run"),
         ("--db", "generated"),
         ("--rules", "project-file"),
         ("--dry-run", "value"),
@@ -241,7 +240,6 @@ CODE: dict[str, int] = {
     "session/scripts/idle-handoff.sh": 1,
     "session/scripts/repo-state.sh": 2,
     "test-api-fuzzing/scripts/cats_tool.py": 4,
-    "test-api-fuzzing/scripts/catslib/runner.py": 2,
 }
 
 PROSE: dict[str, dict[str, int]] = {
