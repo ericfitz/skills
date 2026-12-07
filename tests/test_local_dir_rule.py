@@ -224,7 +224,9 @@ def test_every_reader_follows_the_rule(cases, marked_cases, tmp_path, reader, na
     assert answered == case.expected
     assert answered not in case.planted, "answered a directory that must never be answered"
     if reader == "refresher" and name.split("-subdir")[0] in ("worktree-neither", "bare-worktree", "plain"):
-        assert not (case.cwd / ".local").exists(), "the refresher never creates .local/"
+        top = case.cwd.parents[1] if name.endswith("-subdir") else case.cwd
+        for made in (case.cwd / ".local", top / ".local"):
+            assert not made.exists(), f"the refresher never creates .local/ ({made})"
 
 
 def test_the_fixture_is_what_it_claims(cases):

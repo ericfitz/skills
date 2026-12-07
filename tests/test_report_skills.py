@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import project_report as cli
 from run_report_fixtures import FULL, copy_full, new_run
+from test_local_dir_rule import SNIPPET
 
 PROJECT = REPO / "report" / "skills" / "project" / "SKILL.md"
 PROFILE = REPO / "report" / "skills" / "profile" / "SKILL.md"
@@ -155,8 +156,12 @@ WRAPPED = [
 ]
 
 
+SNIPPET_LINES = {line.strip() for line in SNIPPET.splitlines() if line.strip()}
+
+
 def too_long(lines: list[str], start: int, width: int) -> list[int]:
-    """One-based numbers of the prose lines past ``width``; tables and literal command lines are exempt."""
+    """One-based numbers of the prose lines past ``width``; tables, literal command lines and the pinned
+    `.local/` lookup snippet's own lines (byte-pinned by test_local_dir_rule) are exempt."""
     found = []
     for number in range(start, len(lines)):
         line = lines[number]
@@ -166,6 +171,8 @@ def too_long(lines: list[str], start: int, width: int) -> list[int]:
         if line.startswith("    ") and (
             re.match(r"/[a-z0-9-]+:[a-z0-9-]+", stripped) or stripped.startswith(("uv run", "arazzo_spec:"))
         ):
+            continue
+        if line.startswith("    ") and stripped in SNIPPET_LINES:
             continue
         if len(line) > width:
             found.append(number + 1)
@@ -189,6 +196,12 @@ def test_the_width_exemption_is_narrow():
         f"    arazzo_spec: {pad}",
     ]
     assert too_long(lines, 0, 80) == [1, 2]
+
+
+def test_the_snippet_exemption_is_exact_lines_only():
+    long_snippet = next(line.strip() for line in SNIPPET.splitlines() if len(line.strip()) > 70)
+    lines = [f"      {long_snippet}", f"      {long_snippet} and more prose {'x' * 20}", f"{long_snippet}"]
+    assert too_long(lines, 0, 80) == [2] + ([3] if len(long_snippet) > 80 else [])
 
 
 def test_profile_preflights_discover_and_hands_only_the_run():

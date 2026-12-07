@@ -388,16 +388,24 @@ def _local_dir(repo_root: Path) -> Path:
     main_local = Path(common).parent / ".local"
     if not main_local.is_dir():
         return local
-    if Path(common).name == ".git" or _git_out("--git-dir", common, "rev-parse", "--is-bare-repository") == "true":
+    if (
+        Path(common).name == ".git"
+        or _git_out("--git-dir", common, "rev-parse", "--is-bare-repository", cwd=repo_root) == "true"
+    ):
         return main_local
     return local
 
 
-def evaluate_config(plugin: str, entry: dict, *, repo_root: Path | None, home: Path) -> tuple[str, dict | None]:
+def evaluate_config(
+    plugin: str, entry: dict, *, repo_root: Path | None, home: Path, no_work_tree: bool | None = None
+) -> tuple[str, dict | None]:
+    """`no_work_tree` is the caller's one probe per run; None probes here (a lone call)."""
     status = "missing" if entry["required"] else "degraded"
     if entry["scope"] == "repo":
         if repo_root is None:
-            detail = NO_WORK_TREE if _no_work_tree() else "not inside a git repository"
+            if no_work_tree is None:
+                no_work_tree = _no_work_tree()
+            detail = NO_WORK_TREE if no_work_tree else "not inside a git repository"
             return status, _finding(plugin, "config", entry["path"], entry["why"], entry["remedy"], detail)
         scope_root = repo_root
     else:
@@ -473,6 +481,7 @@ def build_report(
         }
 
     repo_root = _git_top_level() if repo_root is None else repo_root
+    no_work_tree = _no_work_tree() if repo_root is None else False
     home = Path.home() if home is None else home
     names = [plugin_filter] if plugin_filter else sorted(declarations)
 
@@ -498,7 +507,7 @@ def build_report(
             ok_count += _bucket(status, finding, missing, degraded)
 
         for cfg in data.get("config", []):
-            status, finding = evaluate_config(name, cfg, repo_root=repo_root, home=home)
+            status, finding = evaluate_config(name, cfg, repo_root=repo_root, home=home, no_work_tree=no_work_tree)
             ok_count += _bucket(status, finding, missing, degraded)
 
         for auth in data.get("auth", []):

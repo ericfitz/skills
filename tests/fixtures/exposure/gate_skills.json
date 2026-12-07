@@ -46,7 +46,7 @@
    "id": "refresh-gh",
    "entry_point": "refresh_gh_projects.py",
    "evidence": [
-    "issues/scripts/refresh_gh_projects.py:316",
+    "issues/scripts/refresh_gh_projects.py:346",
     "README.md:88"
    ],
    "expect_resolved": true,
@@ -60,7 +60,7 @@
    "id": "env-check",
    "entry_point": "/environment:check",
    "evidence": [
-    "environment/scripts/env_check.py:633",
+    "environment/scripts/env_check.py:652",
     "README.md:88"
    ],
    "expect_resolved": true,

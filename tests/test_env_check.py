@@ -985,3 +985,54 @@ class TestMain(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGitCallsAreBoundedAndAnchored(unittest.TestCase):
+    """Review of #179: one no-work-tree probe per run, and every git call runs with -C beside its siblings."""
+
+    def test_the_no_work_tree_probe_runs_once_for_many_repo_entries(self):
+        entries = [
+            {"path": f".local/t{i}.json", "scope": "repo", "required": False, "why": "x", "remedy": "y"}
+            for i in range(5)
+        ]
+        calls = []
+
+        def fake(cmd, **kwargs):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch.object(ec.subprocess, "run", side_effect=fake),
+            mock.patch.object(ec, "_git_top_level", return_value=None),
+            mock.patch.object(ec, "discover", return_value={"p": ("1", Path(d) / "r.json")}),
+            mock.patch.object(ec, "discover_undeclared", return_value=[]),
+        ):
+            (Path(d) / "r.json").write_text(json.dumps({"config": entries}))
+            ec.build_report(Path(d), home=Path(d))
+        probes = [c for c in calls if "--is-inside-work-tree" in c]
+        self.assertEqual(len(probes), 1, probes)
+
+    def test_the_bare_repository_call_is_anchored_with_dash_c(self):
+        calls = []
+
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d).resolve()
+            (base / ".local").mkdir()
+            (base / "wt").mkdir()
+            out = {"--git-dir": str(base / "wt.git"), "--git-common-dir": str(base / "bare")}
+
+            def fake(cmd, **kwargs):
+                calls.append(cmd)
+                for key, value in out.items():
+                    if key in cmd and "--path-format=absolute" in cmd:
+                        return subprocess.CompletedProcess(cmd, 0, stdout=value + "\n", stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout="true\n", stderr="")
+
+            with mock.patch.object(ec.subprocess, "run", side_effect=fake):
+                result = ec._local_dir(base / "wt")
+        self.assertEqual(result, base / ".local")
+        bare = [c for c in calls if "--is-bare-repository" in c]
+        self.assertTrue(bare)
+        for cmd in bare:
+            self.assertEqual(cmd[:2], ["git", "-C"], cmd)
