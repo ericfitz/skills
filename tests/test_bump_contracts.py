@@ -155,6 +155,23 @@ class TestAdvisoryProse(unittest.TestCase):
     def test_contracts_alerts_row_reads_every_open_alert(self):
         self.assertIn("every open alert", self.row("| `alerts` |"))
 
+    def test_docs_describe_how_categorize_places_no_fix_and_replaced_advisories(self):
+        skill = self.text("SKILL.md")
+        contracts = self.text("reference", "contracts.md")
+        self.assertNotIn("never updated or reported", skill)
+        self.assertEqual(skill.count("reported in Needs Plan as a replaced module"), 3)
+        for needle in (
+            "an advisory with no fixed version beside an update leaves the update a plain update",
+            "a package can appear twice",
+            "keeps an advisory with no fixed version apart from those with one",
+            "two versions of one release are ordered by their pre-release",
+        ):
+            self.assertIn(needle, skill, needle)
+        row = self.row("| `meta` |")
+        self.assertIn("merge apart", row)
+        self.assertIn("only where `fixed` is empty", row)
+        self.assertIn("a replaced module is Skipped without its advisory", contracts)
+
     def test_skill_states_meta_and_audit_failure(self):
         text = self.text("SKILL.md")
         for needle in (

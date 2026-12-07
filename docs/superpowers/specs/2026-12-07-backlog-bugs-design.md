@@ -317,6 +317,7 @@ item is in `securityFixes` as `security fix (GO-2024-2631)`.
 on its own, with today's rules. The part with a fix drops `meta.fixNote` (the note only describes an empty
 `fixed`); the part without one keeps it. `merged` holds up to two advisories per key, the one with a fix first.
 A record consumes only the one with a fix; the other is always placed by `_place_advisory`.
+Agent call (not a human decision): both parts take the group's first known `current`, so a part whose own advisories lack one still shows it. Advisories marked `meta.needsPlan` go to the plan-only part with the no-fix ones, so they never hide a plain fix.
 
 Tests (fail before):
 

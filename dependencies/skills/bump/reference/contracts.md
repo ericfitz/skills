@@ -73,7 +73,7 @@ Represents a security vulnerability found by audit tools.
 | `summary` | string | no | (default: "") Human-readable description of the vulnerability |
 | `source` | string | no | (default: "") Source of the advisory (e.g., "pip-audit", "govulncheck", "dependabot", "audit") |
 | `location` | string | no | (default: "") Manifest or lockfile the advisory was found in, relative to the repo root (Python/uv audit: the project's `uv.lock`, e.g. `writing/skills/boring/uv.lock`; Dependabot: the alert's `manifest_path`). A path whose directory no detected project covers marks a separate project the run does not cover |
-| `meta` | dict | no | (default: {}) Adapter notes, all keys optional. `needsPlan` (string, Go): the advisory cannot be resolved by applying a version, and the value is the reason (standard library and toolchain findings). `fixNote` (string, Node npm and Python): what is known about a fix when `fixed` is empty, such as `fix available; npm audit does not name the version` or `pip-audit lists no fix at or above <current>; highest listed fix <version>`. `level` (string, Go): `symbol`, `package` or `module`, the highest level at which govulncheck reported the module. `fixVia` (string, Node npm): `name@version` of the direct dependency npm proposes to change to resolve the advisory, which can be a downgrade. `categorize` reads `needsPlan` and `fixNote`; `level` and `fixVia` travel in the item's `advisory` for the report. When advisories merge, the first advisory's value is kept for a key set more than once |
+| `meta` | dict | no | (default: {}) Adapter notes, all keys optional. `needsPlan` (string, Go): the advisory cannot be resolved by applying a version, and the value is the reason (standard library and toolchain findings). `fixNote` (string, Node npm and Python): what is known about a fix when `fixed` is empty, such as `fix available; npm audit does not name the version` or `pip-audit lists no fix at or above <current>; highest listed fix <version>`. `level` (string, Go): `symbol`, `package` or `module`, the highest level at which govulncheck reported the module. `fixVia` (string, Node npm): `name@version` of the direct dependency npm proposes to change to resolve the advisory, which can be a downgrade. `categorize` reads `needsPlan` and `fixNote`; `level` and `fixVia` travel in the item's `advisory` for the report. When advisories merge, the first advisory's value is kept for a key set more than once. Advisories for one package with a fix and without one merge apart (the one with a fix first), and `fixNote` is kept only where `fixed` is empty |
 
 **Example Advisory (JSON):**
 ```json
@@ -133,7 +133,7 @@ Represents the outcome of the categorization pass: buckets for security fixes, s
 | `securityFixes` | list | no | (default: []) List of UpdateRecord objects addressing known vulnerabilities |
 | `safe` | list | no | (default: []) List of UpdateRecord objects classified as safe (patch/minor from stable source) |
 | `needsPlan` | list | no | (default: []) List of UpdateRecord objects requiring review (major bump, transitive, etc.) |
-| `skipped` | list | no | (default: []) List of UpdateRecord objects that cannot or should not be updated |
+| `skipped` | list | no | (default: []) List of UpdateRecord objects that cannot or should not be updated; a replaced module is Skipped without its advisory, which goes to `needsPlan` as a replaced module |
 
 **Example Categories (JSON):**
 ```json
