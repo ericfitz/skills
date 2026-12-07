@@ -124,6 +124,22 @@ class TestPickFix(unittest.TestCase):
         (adv,) = py.parse_audit(text)
         self.assertEqual(adv.fixed, "")
 
+    def test_parse_audit_rejects_a_vulns_that_is_not_a_list_of_objects(self):
+        for vulns in ("x", None, ["x"], [None], {"id": "X"}, 3):
+            text = json.dumps({"dependencies": [{"name": "d", "version": "1.0", "vulns": vulns}]})
+            with self.subTest(vulns=vulns), self.assertRaises(ValueError):
+                py.parse_audit(text)
+
+    def test_parse_audit_rejects_fix_versions_that_is_not_a_list(self):
+        text = json.dumps(
+            {"dependencies": [{"name": "d", "version": "1.0", "vulns": [{"id": "X", "fix_versions": "1.2.3"}]}]}
+        )
+        with self.assertRaises(ValueError):
+            py.parse_audit(text)
+
+    def test_parse_audit_accepts_a_missing_vulns_key(self):
+        self.assertEqual(py.parse_audit(json.dumps({"dependencies": [{"name": "d", "version": "1.0"}]})), [])
+
 
 class TestParseTreeOutdated(unittest.TestCase):
     """`uv tree --outdated --frozen --all-groups` text, recorded from this repo's two
@@ -653,6 +669,14 @@ class TestAuditAgainstLockfile(_Repo):
             py.handle("audit", [])
         self.assertIn("pip-audit failed in .", str(cm.exception))
         self.assertIn("no lockfiles found", str(cm.exception))
+
+    def test_a_rejected_report_names_the_reason_and_the_unrelated_stderr(self):
+        report = json.dumps({"dependencies": [{"name": "d", "version": "1", "vulns": ["x"]}]})
+        with self._fail_with({"pip-audit": (1, report, "Collecting data")}), self.assertRaises(RuntimeError) as cm:
+            py.handle("audit", [])
+        self.assertIn("pip-audit failed in .", str(cm.exception))
+        self.assertIn("not an object", str(cm.exception))
+        self.assertIn("Collecting data", str(cm.exception))
 
     def test_a_banner_is_an_error_not_a_clean_audit(self):
         """Offline, or pip-audit unavailable: a banner is not a clean result."""

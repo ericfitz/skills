@@ -255,8 +255,13 @@ def parse_audit(json_text: str) -> list:
         if not isinstance(dep, dict):
             raise ValueError("not a pip-audit report: a dependency entry is not an object")
         current = dep.get("version", "")
-        for v in dep.get("vulns", []):
+        vulns = dep.get("vulns", [])
+        if not isinstance(vulns, list) or not all(isinstance(v, dict) for v in vulns):
+            raise ValueError("not a pip-audit report: `vulns` is not a list of objects")
+        for v in vulns:
             fixes = v.get("fix_versions") or []
+            if not isinstance(fixes, list):
+                raise ValueError("not a pip-audit report: `fix_versions` is not a list")
             fixed = pick_fix(current, fixes)
             meta = {}
             readable = [f for f in fixes if isinstance(f, str) and release_key(f) is not None]
@@ -287,8 +292,9 @@ def _audited(result, what: str, where: str = "") -> list:
     try:
         return parse_audit(result.stdout)
     except ValueError as e:
-        tail = error_tail(result) or str(e)
-        raise RuntimeError(f"{what} failed{where} (exit {result.returncode}): {tail}") from e
+        tail = error_tail(result)
+        detail = f"{e}: {tail}" if tail else str(e)
+        raise RuntimeError(f"{what} failed{where} (exit {result.returncode}): {detail}") from e
 
 
 class _AuditFailed(Exception):
