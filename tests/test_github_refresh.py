@@ -499,16 +499,22 @@ class TestSharedWorktreeCache(unittest.TestCase):
                 )
                 for cwd in (main, wt)
             ]
-            # each process is blocked in its first gh call, so two started files mean both have read the cache
-            deadline = time.monotonic() + 30
-            while len(list(gate.glob("started.*"))) < 2 and time.monotonic() < deadline:
-                time.sleep(0.05)
-            self.assertGreaterEqual(len(list(gate.glob("started.*"))), 2, "both processes reached gh")
-            (gate / "go").write_text("")
-            for proc in procs:
-                _, err = proc.communicate(timeout=60)
-                self.assertEqual(proc.returncode, 0, err)
-                self.assertIn("gh-projects.json: rewritten", err)
+            try:
+                # each process is blocked in its first gh call, so two started files mean both have read the cache
+                deadline = time.monotonic() + 30
+                while len(list(gate.glob("started.*"))) < 2 and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertGreaterEqual(len(list(gate.glob("started.*"))), 2, "both processes reached gh")
+                (gate / "go").write_text("")
+                for proc in procs:
+                    _, err = proc.communicate(timeout=60)
+                    self.assertEqual(proc.returncode, 0, err)
+                    self.assertIn("gh-projects.json: rewritten", err)
+            finally:
+                for proc in procs:
+                    if proc.poll() is None:
+                        proc.kill()
+                    proc.communicate()
             self.assertEqual(sorted(json.loads(cache.read_text())), names)
             self.assertEqual([p.name for p in cache.parent.iterdir()], ["gh-projects.json"])
 
