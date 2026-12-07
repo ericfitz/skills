@@ -1,0 +1,1 @@
+ERROR:pip_audit._cli:no lockfiles found in /scratch/emptydir

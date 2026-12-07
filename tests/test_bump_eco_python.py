@@ -16,6 +16,7 @@ from bumplib.ecosystems import python as py
 BASE = Path(__file__).resolve().parents[1]
 FIX = BASE / "tests" / "fixtures" / "bump"
 UV = {"packageManager": "uv", "present": True, "projects": [{"dir": ".", "members": ["."]}]}
+PIP = {"packageManager": "pip", "present": True}
 NESTED = "writing/skills/boring"
 TWO = {
     "packageManager": "uv",
@@ -190,6 +191,9 @@ def _export_path(call):
     return Path(call[call.index("-o") + 1])
 
 
+CLEAN_AUDIT = '{"dependencies": [], "fixes": []}'
+
+
 class _Repo(unittest.TestCase):
     """A real temp directory as cwd, with the subprocess boundary faked."""
 
@@ -219,7 +223,7 @@ class _Repo(unittest.TestCase):
         for marker, (rc, out) in self.responses.items():
             if marker in args:
                 return mock.Mock(returncode=rc, stdout=out, stderr="boom" if rc else "")
-        return mock.Mock(returncode=0, stdout="{}", stderr="")
+        return mock.Mock(returncode=0, stdout=CLEAN_AUDIT if "pip-audit" in args else "{}", stderr="")
 
     def _shell(self, cmd, cwd=None):
         self.calls.append(cmd)
@@ -289,6 +293,18 @@ class TestOutdatedFromLockfile(_Repo):
             recs = py.handle("outdated", [])
         self.assertEqual({r.location for r in recs}, {f"{NESTED}/uv.lock"})
         self.assertIn("uv tree --outdated", err.getvalue())
+
+    def test_failed_tree_warning_masks_a_url_credential(self):
+        def record(args, env=None, cwd=None):
+            return mock.Mock(returncode=1, stdout="", stderr="fetch https://user:pw@idx.example/simple failed")
+
+        with (
+            mock.patch("bumplib.ecosystems.python._run", side_effect=record),
+            contextlib.redirect_stderr(io.StringIO()) as err,
+        ):
+            py.handle("outdated", [])
+        self.assertIn("://***@idx.example", err.getvalue())
+        self.assertNotIn("pw@", err.getvalue())
 
     def test_pip_manager_path_unchanged(self):
         with mock.patch("bumplib.ecosystems.python.detect", return_value={"packageManager": "pip", "present": True}):
@@ -609,17 +625,37 @@ class TestAuditAgainstLockfile(_Repo):
         advs = py.handle("audit", [])
         self.assertTrue(any("PYSEC" in (a.ids[0] if a.ids else "") for a in advs))
 
-    def test_export_failure_degrades_to_empty(self):
-        """No lockfile, or a stale one under --frozen: report nothing rather than
-        falling back to the environment mode that silently passes."""
-        self.responses["export"] = (2, "")
-        self.assertEqual(py.handle("audit", []), [])
-        self.assertFalse(any("pip-audit" in c for c in self.calls))
+    def _fail_with(self, rc_by_marker):
+        """Fake `_run` giving each marker (rc, stdout, stderr)."""
 
-    def test_non_json_output_degrades_to_empty(self):
-        """Offline, or pip-audit unavailable: a usage banner must not crash the run."""
+        def record(args, env=None, cwd=None):
+            for marker, (rc, out, err) in rc_by_marker.items():
+                if marker in args:
+                    return mock.Mock(returncode=rc, stdout=out, stderr=err)
+            return mock.Mock(returncode=0, stdout=CLEAN_AUDIT, stderr="")
+
+        return mock.patch("bumplib.ecosystems.python._run", side_effect=record)
+
+    def test_a_failed_uv_export_is_an_error(self):
+        err = (FIX / "uv_export_fail_no_lockfile.stderr.txt").read_text()
+        with self._fail_with({"export": (2, "", err)}), self.assertRaises(RuntimeError) as cm:
+            py.handle("audit", [])
+        self.assertIn("uv export failed in .", str(cm.exception))
+        self.assertIn("Unable to find lockfile", str(cm.exception))
+
+    def test_unusable_pip_audit_output_is_an_error(self):
+        err = (FIX / "pip_audit_fail_no_lockfiles.stderr.txt").read_text()
+        with self._fail_with({"pip-audit": (1, "", err)}), self.assertRaises(RuntimeError) as cm:
+            py.handle("audit", [])
+        self.assertIn("pip-audit failed in .", str(cm.exception))
+        self.assertIn("no lockfiles found", str(cm.exception))
+
+    def test_a_banner_is_an_error_not_a_clean_audit(self):
+        """Offline, or pip-audit unavailable: a banner is not a clean result."""
         self.responses["pip-audit"] = (1, "error: failed to fetch pip-audit\n")
-        self.assertEqual(py.handle("audit", []), [])
+        with self.assertRaises(RuntimeError) as cm:
+            py.handle("audit", [])
+        self.assertIn("pip-audit failed in .", str(cm.exception))
 
     def test_pip_manager_path_unchanged(self):
         with mock.patch("bumplib.ecosystems.python.detect", return_value={"packageManager": "pip", "present": True}):
@@ -688,17 +724,60 @@ class TestAuditEveryProject(_Repo):
         self.assertEqual(exports[1].relative_to(run_dir), Path("work/bump/1/pylock.toml"))
         self.assertEqual(len(_run_dirs()), 1)
 
-    def test_one_projects_failed_export_does_not_hide_the_other(self):
-        results = iter([(2, ""), (0, ""), (1, (FIX / "pip_audit.json").read_text())])
+    def test_one_projects_failed_export_fails_the_audit_after_trying_both(self):
+        err = (FIX / "uv_export_fail_no_lockfile.stderr.txt").read_text()
+        results = iter([(0, ""), (1, (FIX / "pip_audit.json").read_text()), (2, "")])
+        log = []
 
         def record(args, env=None, cwd=None):
+            log.append(list(args))
             rc, out = next(results)
-            return mock.Mock(returncode=rc, stdout=out, stderr="")
+            return mock.Mock(returncode=rc, stdout=out, stderr=err if rc == 2 else "")
 
-        with mock.patch("bumplib.ecosystems.python._run", side_effect=record):
-            advs = py.handle("audit", [])
-        self.assertTrue(advs)
-        self.assertEqual({a.location for a in advs}, {f"{NESTED}/uv.lock"})
+        with mock.patch("bumplib.ecosystems.python._run", side_effect=record), self.assertRaises(RuntimeError) as cm:
+            py.handle("audit", [])
+        msg = str(cm.exception)
+        self.assertIn(f"uv export failed in {NESTED}", msg)
+        self.assertNotIn("failed in .", msg)
+        self.assertEqual(len([c for c in log if "export" in c]), 2)  # both were tried
+
+
+class TestPipAuditFailure(_Repo):
+    manager = PIP
+
+    def _run_with(self, rc, out, err):
+        return mock.patch(
+            "bumplib.ecosystems.python._run", return_value=mock.Mock(returncode=rc, stdout=out, stderr=err)
+        )
+
+    def test_failed_run_with_no_output_is_an_error(self):
+        err = (FIX / "pip_audit_fail_invalid_requirements.stderr.txt").read_text()
+        with self._run_with(1, "", err), self.assertRaises(RuntimeError) as cm:
+            py.handle("audit", [])
+        self.assertIn("pip-audit failed (exit 1)", str(cm.exception))
+        self.assertIn("invalid requirements input", str(cm.exception))
+
+    def test_exit_1_with_findings_still_gives_them(self):
+        with self._run_with(1, (FIX / "pip_audit.json").read_text(), ""):
+            self.assertTrue(py.handle("audit", []))
+
+    def test_a_credential_in_the_failure_is_masked(self):
+        with (
+            self._run_with(1, "", "ERROR: https://user:pw@idx.example/simple unreachable"),
+            self.assertRaises(RuntimeError) as cm,
+        ):
+            py.handle("audit", [])
+        self.assertNotIn("pw@", str(cm.exception))
+
+
+class TestParseAuditIsStrict(unittest.TestCase):
+    def test_non_audit_documents_are_rejected(self):
+        for text in ("", "{}", "[]", "null", '{"dependencies": "x"}', "not json"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                py.parse_audit(text)
+
+    def test_an_empty_dependency_list_is_a_clean_audit(self):
+        self.assertEqual(py.parse_audit(CLEAN_AUDIT), [])
 
 
 class TestApplyReportsFailure(_LockRepo):

@@ -30,6 +30,13 @@ class TestErrorTail(unittest.TestCase):
         self.assertNotIn("pw@", tail)
         self.assertNotIn("abc123", tail)
 
+    def test_masks_every_query_credential_name(self):
+        for name in ("token", "access_token", "key", "password", "secret"):
+            with self.subTest(name=name):
+                tail = failures.error_tail(_done("", f"Get https://host/x?a=1&{name}=hunter2: 401"))
+                self.assertIn(f"{name}=***", tail)
+                self.assertNotIn("hunter2", tail)
+
 
 class TestWarn(unittest.TestCase):
     def test_writes_exactly_one_warning_line_to_stderr(self):

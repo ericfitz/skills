@@ -11,7 +11,7 @@ import runfiles
 from .. import contracts as c
 from .. import projects as proj
 from ..categorize import classify_bump
-from ..failures import warn
+from ..failures import error_tail, warn
 from ..gitfiles import changed_files
 
 BUMP_SCRIPT = Path(__file__).resolve().parents[2] / "bump.py"
@@ -243,10 +243,17 @@ def pick_fix(current: str, fix_versions: list) -> str:
 
 
 def parse_audit(json_text: str) -> list:
-    """Parse pip-audit --format json output."""
-    data = json.loads(json_text or "{}")
+    """Parse pip-audit --format json output.
+
+    Raises ValueError unless the text is a JSON object holding a `dependencies` list:
+    anything else (empty output, a banner, an error object) is not an audit result."""
+    data = json.loads(json_text)
+    if not isinstance(data, dict) or not isinstance(data.get("dependencies"), list):
+        raise ValueError("not a pip-audit report: no `dependencies` list")
     advs = []
-    for dep in data.get("dependencies", []):
+    for dep in data["dependencies"]:
+        if not isinstance(dep, dict):
+            raise ValueError("not a pip-audit report: a dependency entry is not an object")
         current = dep.get("version", "")
         for v in dep.get("vulns", []):
             fixes = v.get("fix_versions") or []
@@ -271,6 +278,26 @@ def parse_audit(json_text: str) -> list:
                 )
             )
     return advs
+
+
+def _audited(result, what: str, where: str = "") -> list:
+    """Advisories from a finished pip-audit run. pip-audit exits non-zero when it finds
+    something, so the exit code says nothing: the output must be a report. Anything else
+    is a failed run, never a clean audit."""
+    try:
+        return parse_audit(result.stdout)
+    except ValueError as e:
+        tail = error_tail(result) or str(e)
+        raise RuntimeError(f"{what} failed{where} (exit {result.returncode}): {tail}") from e
+
+
+class _AuditFailed(Exception):
+    """One project's audit could not run; `reason` names the failing step."""
+
+    def __init__(self, project: str, reason: str):
+        super().__init__(reason)
+        self.project = project
+        self.reason = reason
 
 
 def _audit_uv(root: Path, project: str, work: Path) -> list:
@@ -310,7 +337,9 @@ def _audit_uv(root: Path, project: str, work: Path) -> list:
         ]
     )
     if exported.returncode != 0:
-        return []  # no lockfile, or stale under --frozen: report nothing found
+        raise _AuditFailed(
+            project, f"uv export failed in {project} (exit {exported.returncode}): {error_tail(exported)}"
+        )
     out = _run(
         [
             "uv",
@@ -325,7 +354,10 @@ def _audit_uv(root: Path, project: str, work: Path) -> list:
             "off",
         ]
     )
-    advs = _parse_audit_lenient(out.stdout)
+    try:
+        advs = _audited(out, "pip-audit", f" in {project}")
+    except RuntimeError as e:
+        raise _AuditFailed(project, str(e)) from e
     for a in advs:
         a.location = proj.join(project, "uv.lock")
     return advs
@@ -342,19 +374,9 @@ def _outdated_uv(root: Path, project: str) -> list:
     """
     r = _run(["uv", "tree", "--outdated", "--frozen", "--all-groups", "--project", str(root / project)])
     if r.returncode != 0:
-        warn(f"`uv tree --outdated` failed in {project}; no records for it: {(r.stderr or r.stdout).strip()[-300:]}")
+        warn(f"`uv tree --outdated` failed in {project}; no records for it: {error_tail(r)}")
         return []
     return parse_tree_outdated(r.stdout, proj.join(project, "uv.lock"))
-
-
-def _parse_audit_lenient(text: str) -> list:
-    """pip-audit exits non-zero when it finds something, so returncode says nothing about
-    whether stdout is JSON. Offline or missing, it prints a banner instead -- degrade to
-    'nothing found' the way every other optional-tool path here does."""
-    try:
-        return parse_audit(text)
-    except ValueError:
-        return []
 
 
 def _run(args, env=None, cwd=None):
@@ -441,9 +463,16 @@ def handle(verb, argv):
                 return []
             run = runfiles.open_run(root, skill="dependencies:bump", script=BUMP_SCRIPT)
             scratch = runfiles.scratch(run, "bump")
-            return [a for n, p in enumerate(det["projects"]) for a in _audit_uv(root, p["dir"], scratch / str(n))]
-        out = _run(["pip-audit", "--format", "json"])
-        return parse_audit(out.stdout)
+            found, failed = [], []
+            for n, p in enumerate(det["projects"]):  # every project is tried before any failure is raised
+                try:
+                    found += _audit_uv(root, p["dir"], scratch / str(n))
+                except _AuditFailed as e:
+                    failed.append(e.reason)
+            if failed:
+                raise RuntimeError("; ".join(failed))
+            return found
+        return _audited(_run(["pip-audit", "--format", "json"]), "pip-audit")
     if verb in ("apply", "validate"):
         project, argv = proj.split_project(argv)
         _known_project(root, project, mgr)
