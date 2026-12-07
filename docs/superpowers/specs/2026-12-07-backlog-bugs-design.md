@@ -317,7 +317,7 @@ item is in `securityFixes` as `security fix (GO-2024-2631)`.
 on its own, with today's rules. The part with a fix drops `meta.fixNote` (the note only describes an empty
 `fixed`); the part without one keeps it. `merged` holds up to three advisories per key: the plain fixed one first, then the `needsPlan` one with a fix, then the one with no fix.
 A record consumes only the plain fixed one; the others are always placed by `_place_advisory`.
-Agent call (not a human decision): both parts take the group's first known `current`, so a part whose own advisories lack one still shows it. Agent call (branch review of batch 2): `_merge` splits three ways (not plan-only, plan-only with a fix, no fix). A `meta.needsPlan` advisory never hides a plain fix, and a no-fix advisory never merges into a `needsPlan` advisory that has a fix (the Go stdlib pair).
+Agent call (not a human decision): every part takes the group's first known `current`, so a part whose own advisories lack one still shows it. Agent call (branch review of batch 2): `_merge` splits three ways (not plan-only, plan-only with a fix, no fix). A `meta.needsPlan` advisory never hides a plain fix, and a no-fix advisory never merges into a `needsPlan` advisory that has a fix (the Go stdlib pair).
 
 Tests (fail before):
 
