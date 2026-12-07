@@ -36,7 +36,7 @@ to but cannot write *validly* is worth reporting as such.
 
 **Standalone invocation:** if you were not handed one, invoke `discover:stack`, handing it `--run <run_id>` and the target, and use
 its output. If `discover` is unavailable, locate schema sources yourself using the
-tables in `references/state-and-fixtures.md`.
+tables in `${CLAUDE_PLUGIN_ROOT}/references/state-and-fixtures.md`.
 
 ## Output location
 

@@ -50,7 +50,7 @@ one `access-matrix.json`; a second pass needs a new run.
 
 1. Find where authorization is decided: middleware, guards, decorators and annotations,
    policy files, role and permission tables, gateway configuration, row-level security.
-   Where to look is in `references/access-sources.md`. Record every source you read in
+   Where to look is in `${CLAUDE_PLUGIN_ROOT}/references/access-sources.md`. Record every source you read in
    `sources_read`.
 2. For each journey whose status is `kept`, locate the check on its entry point and the
    roles or conditions it tests. Map those to personas through each persona's `roles[]`
@@ -59,7 +59,7 @@ one `access-matrix.json`; a second pass needs a new run.
    contract's requirements.
 4. Fill one cell for every persona and every kept journey, working cluster by cluster.
    Trimmed journeys get no cell. Decide each cell with the table in
-   `references/access-sources.md`.
+   `${CLAUDE_PLUGIN_ROOT}/references/access-sources.md`.
 5. Where documentation and code disagree, record both readings in `doc_code_conflict`,
    set `access` to what the code enforces, and do not adjudicate.
 6. Draft the contract as Output location says and validate it:

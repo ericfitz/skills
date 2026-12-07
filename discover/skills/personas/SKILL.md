@@ -55,7 +55,7 @@ one `personas.json`; a second pass needs a new run.
    workflows, service accounts and workload identities, webhook and integration
    handlers, scheduled jobs, API client and SDK credentials (API keys,
    client-credential grants), agents and bots. Where to look is in
-   `references/persona-sources.md`.
+   `${CLAUDE_PLUGIN_ROOT}/references/persona-sources.md`.
 4. Merge names that mean one persona, name each in the project's own vocabulary, and
    assign ids `P1`, `P2`, and so on.
 5. Attach `file:line` evidence and use cases to each persona. A persona inferred without

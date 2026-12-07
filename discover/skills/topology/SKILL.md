@@ -47,7 +47,7 @@ contract as `stack.json` in the same run.
 
 1. From the `stack` contract's `inventory`, read every path under `containers`,
    `iac`, `ci`, and `entrypoints`. Those files are your primary evidence.
-2. Match against the signature table in `references/deployment-shapes.md` to set `shape`.
+2. Match against the signature table in `${CLAUDE_PLUGIN_ROOT}/references/deployment-shapes.md` to set `shape`.
 3. Enumerate `components` — each independently deployable or independently runnable
    unit, with the evidence that shows it exists.
 4. Enumerate `real_dependencies` — infrastructure the system genuinely needs (database,

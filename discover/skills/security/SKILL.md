@@ -87,7 +87,7 @@ write into the target repo.
    `file:line`; names only) alongside `findings.secret_shaped_keys` — the scanner records key names and
    locations and deliberately never captures a value; the `file:line` of each
    record goes straight into `evidence`. Filter on `path_class` (see
-   `references/running-discovery.md`): `test`, `docs`, `vendored` and
+   `${CLAUDE_PLUGIN_ROOT}/references/running-discovery.md`): `test`, `docs`, `vendored` and
    `generated` hits are rarely real credentials.
 2. Read IAM, RBAC, and policy files under `files.iac` and `files.k8s` for
    grants, roles, and scopes.
@@ -105,7 +105,7 @@ write into the target repo.
    the credential is read.
 8. If the scan's `coverage.skipped` is non-empty, record one assumption per
    skipped language, naming the language and what went unscanned.
-9. Set `lifecycle` per `references/definitions.md`: `run` for a credential the
+9. Set `lifecycle` per `${CLAUDE_PLUGIN_ROOT}/references/definitions.md`: `run` for a credential the
    deployed service reads (Kubernetes `secretKeyRef`, runtime env, mounted
    secret); `build` for one needed only to build or test. A secret referenced
    only from CI workflows (`.github/workflows/`, e.g. `secrets.X`) is `build`:

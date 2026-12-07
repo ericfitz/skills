@@ -98,7 +98,7 @@ write into the target repo.
    service resources.
 4. Read `findings.url_literals` (the URL is in `value`) and
    `findings.host_port_literals`, keeping `path_class: first-party` (see
-   `references/running-discovery.md`), for services
+   `${CLAUDE_PLUGIN_ROOT}/references/running-discovery.md`), for services
    the config files do not declare, and the manifests from the `package`
    category for client libraries that imply one. **Filter out registry and
    lockfile URLs before reading `url_literals`.** A package-download URL

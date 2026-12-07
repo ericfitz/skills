@@ -85,7 +85,7 @@ write into the target repo.
 
 1. Read `findings.env_refs` — each is a `{name, file, line}` triple; that is your
    primary evidence and the `file:line` goes straight into `evidence`. Skip `path_class: test` records
-   (see `references/running-discovery.md`). Go struct-tag keys (`env:"X"`) carry `mechanism`.
+   (see `${CLAUDE_PLUGIN_ROOT}/references/running-discovery.md`). Go struct-tag keys (`env:"X"`) carry `mechanism`.
 2. Read every file under `files.env` for declared keys and their presence, and
    every config loader in the repository for keys the literal scan missed.
    The scan sees only literal names, so prefer a committed generated config

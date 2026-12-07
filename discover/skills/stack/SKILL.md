@@ -59,12 +59,12 @@ new run.
      account for goes in `unknowns[]` and caps `confidence` at `partial` (step 6).
    - `partial` or `low` — the script found things it could not classify. Go to step 3.
 
-3. **Fallback reading.** Follow the order in `references/ecosystems.md` under
+3. **Fallback reading.** Follow the order in `${CLAUDE_PLUGIN_ROOT}/references/ecosystems.md` under
    "When the script comes back low-confidence". Read the repo yourself. Correct
    or extend the script's findings; never discard them silently.
 
 4. Determine `runtimes` and `build_commands` from the version files and build-command
-   tables in `references/ecosystems.md`. Prefer a command actually present in a
+   tables in `${CLAUDE_PLUGIN_ROOT}/references/ecosystems.md`. Prefer a command actually present in a
    Makefile, justfile, or CI workflow over the ecosystem default.
 
 5. Determine `monorepo`: true when manifests appear in two or more distinct

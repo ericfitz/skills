@@ -85,7 +85,7 @@ write into the target repo.
 
 1. Read `findings.host_port_literals` and `findings.url_literals` (the URL is
    in `value`) — both carry `file:line`, which goes straight into `evidence`,
-   and `path_class`: keep `first-party`, see `references/running-discovery.md`. **Filter out registry and
+   and `path_class`: keep `first-party`, see `${CLAUDE_PLUGIN_ROOT}/references/running-discovery.md`. **Filter out registry and
    lockfile URLs before doing anything else with `url_literals`.** A
    package-download URL (`files.pythonhosted.org`, `registry.npmjs.org`, a Go
    module proxy, and the like) inside `uv.lock`, `package-lock.json`, `go.sum`,

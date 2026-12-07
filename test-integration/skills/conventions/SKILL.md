@@ -32,7 +32,7 @@ what CI actually runs, because guides go stale and CI does not.
 
 **Standalone invocation:** if you were not handed one, invoke the `discover:stack`
 skill, handing it `--run <run_id>` and the target, and use its output. If the `discover` plugin is not available, read the repo
-directly using the fingerprint tables in `references/test-frameworks.md`, and say
+directly using the fingerprint tables in `${CLAUDE_PLUGIN_ROOT}/references/test-frameworks.md`, and say
 in your summary that you ran without an inventory.
 
 Never invoke `discover`'s inventory script by path. Inventory data reaches this

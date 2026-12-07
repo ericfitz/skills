@@ -53,7 +53,7 @@ one `journeys.json`; a second pass needs a new run.
 
 1. **Draft.** Start from the `docs` contract's `journey_evidence[]` and each persona's
    `use_cases[]`, then work down the remaining priority order in
-   `references/journey-sources.md`. Record every source you used in `sources_read`,
+   `${CLAUDE_PLUGIN_ROOT}/references/journey-sources.md`. Record every source you used in `sources_read`,
    including `corpus_id` references from the `docs` contract. Do not re-read documents
    `discover:docs` already read. Each candidate needs an actor, an intention, and an
    observable outcome; apply the "What is not a journey" filter. Give every candidate a
