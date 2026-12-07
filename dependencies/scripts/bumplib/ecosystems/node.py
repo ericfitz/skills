@@ -11,6 +11,7 @@ from pathlib import Path
 from .. import contracts as c
 from .. import projects as proj
 from ..categorize import classify_bump
+from ..failures import error_tail
 from ..gitfiles import changed_files
 
 # Directories that never hold a workspace manifest. node_modules is the one that
@@ -146,8 +147,24 @@ def parse_outdated(json_text: str, manager: str, declared: dict | None = None) -
     return recs
 
 
+def _audit_failure_detail(data: dict) -> str:
+    """npm's two failure shapes: `error` {code, summary} and a top-level `message`."""
+    err = data.get("error")
+    parts = [err.get("code"), err.get("summary")] if isinstance(err, dict) else []
+    parts.append(data.get("message"))
+    return "; ".join(p for p in parts if isinstance(p, str) and p)
+
+
 def parse_audit(json_text: str, manager: str, installed: dict | None = None) -> list:
-    data = json.loads(json_text or "{}")
+    """Raises ValueError when the text is not an audit document: a failed audit must not read as clean."""
+    if not json_text.strip():
+        raise ValueError("no output")
+    data = json.loads(json_text)
+    if not isinstance(data, dict):
+        raise ValueError("output is not a JSON object")
+    if not isinstance(data.get("advisories"), dict) and not isinstance(data.get("vulnerabilities"), dict):
+        detail = _audit_failure_detail(data)
+        raise ValueError(detail or "output has neither advisories nor vulnerabilities")
     advs = []
     if isinstance(data.get("advisories"), dict):  # pnpm / npm-v6 bulk shape
         for adv in data["advisories"].values():
@@ -593,7 +610,10 @@ def handle(verb, argv):
             except (OSError, ValueError):  # unreadable or not UTF-8: current stays unknown
                 lock_text = ""
             installed = lock_versions(lock_text)
-        return parse_audit(out.stdout, mgr, installed)
+        try:
+            return parse_audit(out.stdout, mgr, installed)
+        except ValueError as e:
+            raise RuntimeError(f"{mgr} audit failed ({e}); exited {out.returncode}: {error_tail(out)}") from e
     if verb == "apply":
         declared = dep_index(root)
         lock = "pnpm-lock.yaml" if mgr == "pnpm" else "package-lock.json"

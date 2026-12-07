@@ -1010,5 +1010,68 @@ class TestNpmAuditVerbReadsTheLockfile(unittest.TestCase):
                 os.chdir(old)
 
 
+class TestNodeAuditFailure(unittest.TestCase):
+    def _audit(self, mgr, stdout, stderr="", rc=1):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            _write(root / "package.json", {"name": "fixture"})
+            if mgr == "pnpm":
+                (root / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n")
+            else:
+                (root / "package-lock.json").write_text("{}")
+            old = os.getcwd()
+            os.chdir(root)
+            try:
+                with (
+                    mock.patch("bumplib.ecosystems.node.shutil.which", return_value="/bin/x"),
+                    mock.patch("bumplib.ecosystems.node.detect", return_value={"packageManager": mgr}),
+                    mock.patch(
+                        "bumplib.ecosystems.node._run",
+                        return_value=subprocess.CompletedProcess([], rc, stdout, stderr),
+                    ),
+                ):
+                    return node.handle("audit", [])
+            finally:
+                os.chdir(old)
+
+    def test_npm_enolock_is_an_error(self):
+        with self.assertRaises(RuntimeError) as cm:
+            self._audit("npm", (FIX / "npm_audit_fail_enolock.json").read_text())
+        for part in ("npm audit failed", "ENOLOCK", "exited 1"):
+            self.assertIn(part, str(cm.exception))
+
+    def test_npm_endpoint_failure_is_an_error(self):
+        with self.assertRaises(RuntimeError) as cm:
+            self._audit("npm", (FIX / "npm_audit_fail_endpoint.json").read_text())
+        self.assertIn("npm audit failed", str(cm.exception))
+        self.assertIn("ECONNREFUSED", str(cm.exception))
+
+    def test_pnpm_empty_stdout_is_an_error(self):
+        err = (FIX / "pnpm_audit_fail_no_lockfile.stderr.txt").read_text()
+        with self.assertRaises(RuntimeError) as cm:
+            self._audit("pnpm", "", err)
+        self.assertIn("pnpm audit failed", str(cm.exception))
+        self.assertIn("ERR_PNPM_AUDIT_NO_LOCKFILE", str(cm.exception))
+
+    def test_empty_stdout_with_exit_zero_is_an_error(self):
+        with self.assertRaises(RuntimeError):
+            self._audit("npm", "", rc=0)
+
+    def test_a_pnpm_project_with_no_dependencies_is_clean(self):
+        out = self._audit("pnpm", (FIX / "pnpm_audit_empty_project.json").read_text(), rc=0)
+        self.assertEqual(out, [])
+
+    def test_an_audit_with_findings_still_parses_at_exit_one(self):
+        audit, _ = _v7("npm_audit_v7_express_lodash")
+        self.assertTrue(self._audit("npm", audit))
+        self.assertTrue(self._audit("pnpm", (FIX / "pnpm_audit.json").read_text()))
+
+    def test_parse_audit_rejects_documents_that_are_not_audits(self):
+        for bad in ("", "   ", "[]", "{}", '{"metadata": {}}', "{not json", '"x"'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                node.parse_audit(bad, "npm")
+
+
 if __name__ == "__main__":
     unittest.main()
