@@ -2,6 +2,7 @@ import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from bumplib.gitfiles import changed_files
 
@@ -71,6 +72,29 @@ class TestChangedFiles(unittest.TestCase):
         (self.root / "vendor-other").mkdir()
         (self.root / "vendor-other" / "x").write_text("x")
         self.assertEqual(changed_files(["vendor/"], cwd=self.root), [])
+
+    def test_the_directory_match_is_by_whole_path_component(self):
+        # git's own pathspec already filters a sibling out, so stub git: the prefix test in
+        # changed_files must not treat "vendor-other/x" as lying under "vendor/".
+        def fake(cmd, **kw):
+            out = "" if "--show-prefix" in cmd else " M vendor-other/x\n M vendor/y\n"
+            return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+        with mock.patch("bumplib.gitfiles.subprocess.run", side_effect=fake):
+            self.assertEqual(changed_files(["vendor/"], cwd="."), ["vendor/"])
+        only_sibling = " M vendor-other/x\n"
+        with mock.patch(
+            "bumplib.gitfiles.subprocess.run",
+            side_effect=lambda cmd, **kw: subprocess.CompletedProcess(
+                cmd, 0, stdout="" if "--show-prefix" in cmd else only_sibling, stderr=""
+            ),
+        ):
+            self.assertEqual(changed_files(["vendor/", "vendor-other/x"], cwd="."), ["vendor-other/x"])
+
+    def test_a_dot_slash_candidate_is_normalized(self):
+        self._commit_vendor()
+        (self.root / "vendor" / "modules.txt").write_text("changed\n")
+        self.assertEqual(changed_files(["./vendor/", "./go.mod"], cwd=self.root), ["./vendor/"])
 
     def test_non_repo_falls_back_to_candidates(self):
         with TemporaryDirectory() as plain:

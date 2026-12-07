@@ -486,6 +486,16 @@ class TestApplyReadsBack(_ApplyBase):
         self.assertTrue(res["error"].startswith("go mod vendor: "), res["error"])
         self.assertEqual(res["applied"], [])
 
+    def test_a_failed_go_work_vendor_is_an_error_result_listing_its_files(self):
+        self._vendored(workspace=True)
+        self.fail_on = "vendor"
+        with mock.patch("bumplib.ecosystems.go.changed_files", return_value=["vendor/"]) as cf:
+            res = go.handle("apply", [TEXT])
+        self.assertTrue(res["error"].startswith("go work vendor: "), res["error"])
+        self.assertEqual(res["applied"], [])
+        self.assertEqual(res["filesModified"], ["vendor/"])
+        self.assertEqual(cf.call_args.args[0], ["go.mod", "go.sum", "vendor/"])
+
     def test_a_bare_module_path_stays_applied(self):
         res = self._apply(["golang.org/x/text"], stdout="")
         self.assertEqual(res["applied"], ["golang.org/x/text"])
