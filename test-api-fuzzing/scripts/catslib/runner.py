@@ -184,6 +184,7 @@ class RunResult:
     dead_fixtures: list[tuple[Fixture, str]] = field(default_factory=list)
     pruned: list[Path] = field(default_factory=list)
     pruned_bytes: int = 0
+    pruned_reports: list[Path] = field(default_factory=list)
 
     @property
     def contamination_reasons(self) -> list[str]:
@@ -688,6 +689,84 @@ def _prune_report_companions(results_dir: Path, run_id: str) -> None:
             logger.warning("prune_run_dbs: failed to delete companion %s, continuing: %s", companion, exc)
 
 
+def _orphan_reports(results_dir: Path, keep: int, now: float) -> list[tuple[str, Path]]:
+    """The ``(run_id, raw report directory)`` pairs of runs that have no database and are beyond the window (#160).
+
+    A run is any id, in either name form, that has a database or a real raw report directory; runs sort newest first.
+    An orphan is a raw report directory whose id has no database. It qualifies when at least *keep* runs are newer and
+    ``may_be_running`` is false for it (a value it cannot judge keeps the directory). A link named like a raw report
+    is nobody's run and is neither counted nor listed.
+    """
+    if keep <= 0:
+        return []
+    try:
+        entries = list(results_dir.iterdir())
+    except OSError as exc:
+        logger.warning("prune_orphan_reports: could not list %s, skipping: %s", results_dir, exc)
+        return []
+    db_ids = {run_id for entry in entries if (run_id := results.run_id_of(entry.name))}
+    raws: dict[str, Path] = {}
+    for entry in entries:
+        run_id = results.raw_run_id_of(entry.name)
+        if run_id is None:
+            continue
+        try:
+            is_real_dir = stat.S_ISDIR(entry.lstat().st_mode)
+        except OSError:
+            continue
+        if is_real_dir:
+            raws[run_id] = entry
+    # Both id forms sort chronologically by their leading timestamp (see ``_plan_prune``).
+    runs = sorted(db_ids | raws.keys(), reverse=True)
+    found = []
+    for rank, run_id in enumerate(runs):
+        if rank < keep or run_id in db_ids or run_id not in raws:
+            continue
+        try:
+            if results.may_be_running(results_dir, run_id, now=now, also=results.companions(results_dir, run_id)):
+                continue
+        except results.ResultsError:
+            continue
+        found.append((run_id, raws[run_id]))
+    return found
+
+
+def prune_orphan_reports(
+    results_dir: Path, keep: int, *, now: float | None = None, dry_run: bool = False
+) -> list[Path]:
+    """Remove the raw reports of runs that have no database once *keep* newer runs exist (#160).
+
+    A crashed run, a ``--skip-parse`` run and a run that failed before parse leave a raw report and no database, so
+    ``prune_run_dbs`` never reaches it. See ``_orphan_reports`` for the rule. An orphan never takes a database's place
+    in the window, so no database is pruned earlier than it was. A run that may be in progress
+    (``results.may_be_running``) keeps its report. The HTML report and marker of the run go with the directory.
+
+    Nothing is followed through a link: the directory is checked with ``lstat`` before ``shutil.rmtree`` and a link
+    among the companions is left alone. Returns the report directories removed (or, under *dry_run*, that would be);
+    never raises. *keep* <= 0 disables it.
+    """
+    to_delete = _orphan_reports(results_dir, keep, time.time() if now is None else now)
+    if dry_run:
+        return [raw for _, raw in to_delete]
+    removed: list[Path] = []
+    for run_id, raw in to_delete:
+        try:
+            if not stat.S_ISDIR(raw.lstat().st_mode):
+                continue
+            shutil.rmtree(raw)
+        except OSError as exc:
+            logger.warning("prune_orphan_reports: failed to delete %s, continuing: %s", raw, exc)
+            continue
+        removed.append(raw)
+        for companion in results.companions(results_dir, run_id):
+            try:
+                if stat.S_ISREG(companion.lstat().st_mode):
+                    companion.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("prune_orphan_reports: failed to delete %s, continuing: %s", companion, exc)
+    return removed
+
+
 def _size_or_zero(path: Path) -> int:
     """The size of *path*, or 0 when another prune removed it first."""
     try:
@@ -1025,5 +1104,6 @@ def _execute_marked(
         sizes = {p: _size_or_zero(p) for p in planned}
         result.pruned = prune_run_dbs(config.results_dir, config.keep_runs, protect=protect, now=now)
         result.pruned_bytes = sum(sizes.get(p, 0) for p in result.pruned)
+        result.pruned_reports = prune_orphan_reports(config.results_dir, config.keep_runs, now=now)
 
     return result

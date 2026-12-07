@@ -816,6 +816,61 @@ done
         self.assertEqual(len(list(c.results_dir.glob("cats-results.*.db"))), 2)
 
 
+class TestOrphanReportPruning(unittest.TestCase):
+    """#160: `execute` prunes raw reports of runs without a database, only behind the trust gate."""
+
+    OLD = "20200101T000000Z-aaaaaa"
+
+    def setUp(self):
+        self.server = _LiveServer()
+        self.addCleanup(self.server.stop)
+        self.bindir = tempfile.mkdtemp()
+        self._path_patch = mock.patch.dict(os.environ, {"PATH": f"{self.bindir}:{os.environ['PATH']}"})
+        self._path_patch.start()
+        self.addCleanup(self._path_patch.stop)
+
+    def _config(self):
+        body = CONFIG.replace("http://localhost:8080", self.server.url)
+        c = make_config(self, body.replace("identities:", "keep_runs: 1\nidentities:"))
+        step_clock(self)
+        c.results_dir.mkdir(parents=True, exist_ok=True)
+        raw = c.results_dir / f"cats-report.{self.OLD}.raw"
+        raw.mkdir()
+        (raw / "Test1.json").write_text("{}")
+        old = time.time() - 25 * 3600
+        os.utime(raw / "Test1.json", (old, old))
+        os.utime(raw, (old, old))
+        return c, raw
+
+    def test_a_clean_run_removes_an_old_orphan_and_reports_it(self):
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+        c, raw = self._config()
+        result = run.execute(c)
+        self.assertEqual(result.pruned_reports, [raw])
+        self.assertFalse(raw.exists())
+
+    def test_a_contaminated_run_removes_no_orphan(self):
+        _with_fake_cats(Path(self.bindir), _FAKE_CONTAMINATED)
+        c, raw = self._config()
+        result = run.execute(c)
+        self.assertTrue(result.contaminated)
+        self.assertEqual(result.pruned_reports, [])
+        self.assertTrue(raw.is_dir())
+
+    def test_a_skip_parse_run_removes_no_orphan(self):
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+        c, raw = self._config()
+        result = run.execute(c, skip_parse=True)
+        self.assertEqual(result.pruned_reports, [])
+        self.assertTrue(raw.is_dir())
+
+    def test_no_prune_removes_no_orphan(self):
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+        c, raw = self._config()
+        self.assertEqual(run.execute(c, no_prune=True).pruned_reports, [])
+        self.assertTrue(raw.is_dir())
+
+
 class TestStaleHeaders(unittest.TestCase):
     """A starting run removes the token-bearing headers files that earlier runs of this target left behind (#160)."""
 

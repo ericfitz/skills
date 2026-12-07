@@ -26,6 +26,7 @@ LATEST = "latest.db"
 _LEGACY_PATTERN = r"\d{8}T\d{6}Z"
 _LEGACY_ID = re.compile(_LEGACY_PATTERN, re.ASCII)
 _LEGACY_DB = re.compile(rf"cats-results-({_LEGACY_PATTERN})\.db", re.ASCII)
+_LEGACY_RAW = re.compile(rf"report-({_LEGACY_PATTERN})", re.ASCII)  # the legacy form of ``raw_dir``
 
 
 class ResultsError(Exception):
@@ -149,6 +150,19 @@ def run_id_of(name: str) -> str | None:
         return match.group(1)
     key, run_id = runfiles.key_of(name)
     return run_id if key == DB_KEY else None
+
+
+def raw_run_id_of(name: str) -> str | None:
+    """The run id of a raw report directory name in either form; None for every other name.
+
+    ``cats-report.<id>.raw`` or, for a legacy id, ``report-<id>`` exactly: ``report-<id>-annotated`` and the HTML
+    report are nobody's raw report.
+    """
+    match = _LEGACY_RAW.fullmatch(name)
+    if match is not None:
+        return match.group(1)
+    key, run_id = runfiles.key_of(name)
+    return run_id if key == RAW_KEY else None
 
 
 def companions(directory: Path, run_id: str) -> list[Path]:

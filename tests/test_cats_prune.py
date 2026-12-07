@@ -474,3 +474,175 @@ class TestPruneNeverRemovesARunInProgress(unittest.TestCase):
         self.assertEqual(run.prune_run_dbs(self.root, keep=1, protect=self.protect, now=later), [paths[0]])
         for path in paths:
             self.assertFalse(path.exists(), path.name)
+
+
+class TestPruneOrphanReports(unittest.TestCase):
+    """#160: a raw report whose run has no database is pruned beyond keep_runs, never displacing a database."""
+
+    A = "20260101T000000Z-aaaaaa"
+    B = "20260102T000000Z-bbbbbb"
+    C = "20260103T000000Z-cccccc"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+
+    def _db(self, run_id):
+        return make_db(self.root / f"cats-results.{run_id}.db", run_id=run_id)
+
+    def _orphan(self, run_id, *, aged=True, html=True):
+        raw = self.root / f"cats-report.{run_id}.raw"
+        raw.mkdir()
+        (raw / "Test1.json").write_text("{}")
+        paths = [raw]
+        if html:
+            page = self.root / f"cats-report.{run_id}.html"
+            page.write_text("<html>")
+            paths.append(page)
+        if aged:
+            old = time.time() - HOURS_25
+            for path in paths:
+                if path.is_dir():
+                    for child in path.iterdir():
+                        os.utime(child, (old, old))
+                os.utime(path, (old, old))
+        return paths
+
+    def test_an_aged_orphan_beyond_the_window_is_removed_with_its_html_report(self):
+        raw, page = self._orphan(self.A)
+        self._db(self.B)
+        self.assertEqual(run.prune_orphan_reports(self.root, keep=1), [raw])
+        self.assertFalse(raw.exists())
+        self.assertFalse(page.exists())
+
+    def test_an_orphan_changed_a_minute_ago_is_kept(self):
+        raw, page = self._orphan(self.A, aged=False)
+        self._db(self.B)
+        os.utime(raw, (time.time() - 60, time.time() - 60))
+        self.assertEqual(run.prune_orphan_reports(self.root, keep=1), [])
+        self.assertTrue(raw.is_dir())
+        self.assertTrue(page.is_file())
+
+    def test_an_orphan_that_is_the_newest_run_is_kept(self):
+        raw, _ = self._orphan(self.B)
+        self._db(self.A)
+        self.assertEqual(run.prune_orphan_reports(self.root, keep=1), [])
+        self.assertTrue(raw.is_dir())
+
+    def test_an_orphan_inside_the_window_keeps_and_displaces_no_database(self):
+        raw, _ = self._orphan(self.B)
+        self._db(self.A)
+        self._db(self.C)
+        self.assertEqual(run.prune_orphan_reports(self.root, keep=2), [])
+        self.assertTrue(raw.is_dir())
+        self.assertEqual(run.prune_run_dbs(self.root, keep=2), [])
+        self.assertTrue((self.root / f"cats-results.{self.A}.db").exists())
+
+    def test_the_window_counts_runs_without_a_database_too(self):
+        # Two newer orphans fill keep=2 for the oldest orphan, though no database is newer.
+        raw_old, _ = self._orphan(self.A)
+        self._orphan(self.B)
+        self._orphan(self.C)
+        self.assertEqual(run.prune_orphan_reports(self.root, keep=2), [raw_old])
+
+    def test_a_raw_report_that_has_a_database_is_never_an_orphan(self):
+        self._db(self.A)
+        raw, _ = self._orphan(self.A)
+        self._db(self.B)
+        self.assertEqual(run.prune_orphan_reports(self.root, keep=1), [])
+        self.assertTrue(raw.is_dir())
+
+    def test_a_symlink_named_like_a_raw_report_is_not_followed_or_removed(self):
+        victim = self.root / "elsewhere"
+        victim.mkdir()
+        (victim / "keep.txt").write_text("x")
+        link = self.root / f"cats-report.{self.A}.raw"
+        link.symlink_to(victim, target_is_directory=True)
+        old = time.time() - HOURS_25
+        os.utime(link, (old, old), follow_symlinks=False)
+        self._db(self.B)
+        self.assertEqual(run.prune_orphan_reports(self.root, keep=1, dry_run=True), [])
+        self.assertEqual(run.prune_orphan_reports(self.root, keep=1), [])
+        self.assertTrue(link.is_symlink())
+        self.assertTrue((victim / "keep.txt").exists())
+
+    def test_a_symlink_swapped_in_after_planning_is_not_followed(self):
+        raw, _ = self._orphan(self.A)
+        self._db(self.B)
+        victim = self.root / "elsewhere"
+        victim.mkdir()
+        (victim / "keep.txt").write_text("x")
+        real = run._orphan_reports
+
+        def swap(*args, **kwargs):
+            planned = real(*args, **kwargs)
+            shutil.rmtree(raw)
+            raw.symlink_to(victim, target_is_directory=True)
+            return planned
+
+        with mock.patch.object(run, "_orphan_reports", swap):
+            self.assertEqual(run.prune_orphan_reports(self.root, keep=1), [])
+        self.assertTrue(raw.is_symlink())
+        self.assertTrue((victim / "keep.txt").exists())
+
+    def test_a_run_that_may_be_in_progress_keeps_its_orphan(self):
+        raw, _ = self._orphan(self.A)
+        self._db(self.B)
+        marker = self.root / f"cats-results.{self.A}.running"
+        marker.touch()
+        self.assertEqual(run.prune_orphan_reports(self.root, keep=1), [])
+        self.assertTrue(raw.is_dir())
+
+    def test_a_run_whose_marker_aged_out_is_pruned_with_the_marker(self):
+        raw, page = self._orphan(self.A)
+        self._db(self.B)
+        marker = self.root / f"cats-results.{self.A}.running"
+        marker.touch()
+        old = time.time() - HOURS_25
+        os.utime(marker, (old, old))
+        self.assertEqual(run.prune_orphan_reports(self.root, keep=1), [raw])
+        self.assertFalse(marker.exists())
+        self.assertFalse(page.exists())
+
+    def test_dry_run_deletes_nothing_and_returns_the_same_list(self):
+        raw, page = self._orphan(self.A)
+        self._db(self.B)
+        planned = run.prune_orphan_reports(self.root, keep=1, dry_run=True)
+        self.assertEqual(planned, [raw])
+        self.assertTrue(raw.is_dir())
+        self.assertTrue(page.is_file())
+        self.assertEqual(run.prune_orphan_reports(self.root, keep=1), planned)
+
+    def test_keep_zero_disables_it(self):
+        raw, _ = self._orphan(self.A)
+        self._db(self.B)
+        self.assertEqual(run.prune_orphan_reports(self.root, keep=0), [])
+        self.assertTrue(raw.is_dir())
+
+    def test_a_legacy_orphan_follows_the_same_rule(self):
+        legacy, newer = "20260101T000000Z", "20260102T000000Z"
+        raw = self.root / f"report-{legacy}"
+        raw.mkdir()
+        (raw / "Test1.json").write_text("{}")
+        page = self.root / f"report-{legacy}.html"
+        page.write_text("<html>")
+        old = time.time() - HOURS_25
+        for path in (raw / "Test1.json", raw, page):
+            os.utime(path, (old, old))
+        make_db(self.root / f"cats-results-{newer}.db", run_id=newer)
+        self.assertEqual(run.prune_orphan_reports(self.root, keep=1), [raw])
+        self.assertFalse(page.exists())
+
+    def test_the_annotated_directory_is_nobodys(self):
+        legacy, newer = "20260101T000000Z", "20260102T000000Z"
+        annotated = self.root / f"report-{legacy}-annotated"
+        annotated.mkdir()
+        old = time.time() - HOURS_25
+        os.utime(annotated, (old, old))
+        make_db(self.root / f"cats-results-{newer}.db", run_id=newer)
+        self.assertEqual(run.prune_orphan_reports(self.root, keep=1), [])
+        self.assertTrue(annotated.is_dir())
+
+    def test_an_unlistable_directory_returns_nothing(self):
+        self.assertEqual(run.prune_orphan_reports(self.root / "missing", keep=1), [])

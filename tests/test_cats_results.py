@@ -451,3 +451,22 @@ def test_finished_waits_for_the_wal_writer_to_close(tmp_path):
     finally:
         conn.close()
     assert results.finished(db) is True
+
+
+class TestRawRunIdOf:
+    def test_both_forms_name_their_run(self):
+        assert results.raw_run_id_of("cats-report.20260101T000000Z-aaaaaa.raw") == "20260101T000000Z-aaaaaa"
+        assert results.raw_run_id_of("report-20260101T000000Z") == "20260101T000000Z"
+
+    def test_every_other_name_is_nobodys(self):
+        for name in (
+            "report-20260101T000000Z-annotated",
+            "report-20260101T000000Z.html",
+            "cats-report.20260101T000000Z-aaaaaa.html",
+            "cats-results.20260101T000000Z-aaaaaa.db",
+            "cats-report.20260101T000000Z.raw",
+            "xreport-20260101T000000Z",
+            "report-2026",
+            "latest.db",
+        ):
+            assert results.raw_run_id_of(name) is None, name

@@ -40,6 +40,7 @@ from catslib.runner import (
     RunResult,
     checks,
     execute,
+    prune_orphan_reports,
     prune_run_dbs,
     spared_runs,
 )
@@ -366,6 +367,9 @@ def cmd_run(args: argparse.Namespace) -> None:
             f"{_human_bytes(result.pruned_bytes)} (keep_runs: {config.keep_runs})"
         )
 
+    if result.pruned_reports:
+        print(f"Removed {len(result.pruned_reports)} raw report(s) of runs without a database")
+
     _note_unignored(config.results_dir)
 
     reasons = result.contamination_reasons
@@ -385,6 +389,18 @@ def cmd_run(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 # prune
 # ---------------------------------------------------------------------------
+
+
+def _tree_size(path: Path) -> int:
+    """The sum of the sizes of the files under *path*; links are counted as links and never followed."""
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(root, name)).st_size
+            except OSError:
+                continue
+    return total
 
 
 def cmd_prune(args: argparse.Namespace) -> None:
@@ -411,10 +427,14 @@ def cmd_prune(args: argparse.Namespace) -> None:
         except OSError:
             sizes[p] = 0
 
+    planned_reports = prune_orphan_reports(config.results_dir, keep, dry_run=True, now=now)
+    report_sizes = {p: _tree_size(p) for p in planned_reports}
+
     deleted = planned if args.dry_run else prune_run_dbs(config.results_dir, keep, now=now)
+    deleted_reports = planned_reports if args.dry_run else prune_orphan_reports(config.results_dir, keep, now=now)
     spared = spared_runs(config.results_dir, keep, now=now)
 
-    if not deleted:
+    if not deleted and not deleted_reports:
         note = f"; {len(spared)} run(s) spared as possibly in progress" if spared else ""
         print(f"Nothing to prune (keep_runs: {keep}{note}).")
         return
@@ -422,8 +442,17 @@ def cmd_prune(args: argparse.Namespace) -> None:
     verb = "Would delete" if args.dry_run else "Deleted"
     for p in deleted:
         print(f"{verb} {p.name} ({_human_bytes(sizes.get(p, 0))})")
-    total_bytes = sum(sizes.get(p, 0) for p in deleted)
-    print(f"\nTotal: {len(deleted)} database(s), {_human_bytes(total_bytes)} (keep_runs: {keep})")
+    if deleted:
+        total_bytes = sum(sizes.get(p, 0) for p in deleted)
+        print(f"\nTotal: {len(deleted)} database(s), {_human_bytes(total_bytes)} (keep_runs: {keep})")
+    for p in deleted_reports:
+        print(f"{verb} {p.name} ({_human_bytes(report_sizes.get(p, 0))})")
+    if deleted_reports:
+        report_bytes = sum(report_sizes.get(p, 0) for p in deleted_reports)
+        print(
+            f"\nTotal: {len(deleted_reports)} raw report(s) without a database, "
+            f"{_human_bytes(report_bytes)} (keep_runs: {keep})"
+        )
 
 
 # ---------------------------------------------------------------------------

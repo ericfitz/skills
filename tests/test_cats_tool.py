@@ -5,6 +5,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -1156,3 +1157,79 @@ class TestCmdParse(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestOrphanReportsInTheTool(unittest.TestCase):
+    """#160: `run` counts and `prune` lists the raw reports of runs without a database."""
+
+    A = "20260101T000000Z-aaaaaa"
+    B = "20260102T000000Z-bbbbbb"
+
+    def _orphan(self, config):
+        config.results_dir.mkdir(parents=True, exist_ok=True)
+        make_meta_db(config.results_dir / f"cats-results.{self.B}.db", run_id=self.B)
+        raw = config.results_dir / f"cats-report.{self.A}.raw"
+        raw.mkdir()
+        (raw / "Test1.json").write_text("x" * 2048)
+        old = time.time() - 25 * 3600
+        os.utime(raw / "Test1.json", (old, old))
+        os.utime(raw, (old, old))
+        return raw
+
+    def _prune(self, config, **over):
+        out = io.StringIO()
+        args = argparse.Namespace(**{"keep": 1, "dry_run": False, **over})
+        with mock.patch.object(CT, "load", return_value=config), redirect_stdout(out):
+            CT.cmd_prune(args)
+        return out.getvalue()
+
+    def test_prune_lists_each_removed_report_directory_with_its_size_and_a_total(self):
+        config = make_config(self)
+        raw = self._orphan(config)
+        text = self._prune(config)
+        self.assertIn(f"Deleted {raw.name} (2.0 KB)", text)
+        self.assertIn("Total: 1 raw report(s) without a database, 2.0 KB (keep_runs: 1)", text)
+        self.assertFalse(raw.exists())
+        self.assertNotIn("Nothing to prune", text)
+
+    def test_prune_dry_run_names_the_directory_and_removes_nothing(self):
+        config = make_config(self)
+        raw = self._orphan(config)
+        text = self._prune(config, dry_run=True)
+        self.assertIn(f"Would delete {raw.name} (2.0 KB)", text)
+        self.assertTrue(raw.is_dir())
+
+    def test_prune_reports_what_the_real_pass_removed(self):
+        config = make_config(self)
+        raw = self._orphan(config)
+        with mock.patch.object(CT, "prune_orphan_reports", side_effect=[[raw], []]):
+            text = self._prune(config)
+        self.assertIn("Nothing to prune", text)
+
+    def test_prune_with_nothing_old_says_so(self):
+        config = make_config(self)
+        config.results_dir.mkdir(parents=True, exist_ok=True)
+        self.assertIn("Nothing to prune", self._prune(config))
+
+    def _run_text(self, config, **over):
+        helper = TestCmdRunPruning()
+        db = make_db(self, config)
+        result = helper._result(config, db, **over)
+        out = io.StringIO()
+        with (
+            mock.patch.object(CT, "load", return_value=config),
+            mock.patch.object(CT, "execute", return_value=result),
+            redirect_stdout(out),
+            self.assertRaises(SystemExit),
+        ):
+            CT.cmd_run(helper._args())
+        return out.getvalue()
+
+    def test_run_prints_the_count_of_removed_raw_reports(self):
+        config = make_config(self)
+        text = self._run_text(config, pruned_reports=[config.results_dir / "a", config.results_dir / "b"])
+        self.assertIn("Removed 2 raw report(s) of runs without a database", text)
+
+    def test_run_prints_nothing_when_no_raw_report_was_removed(self):
+        text = self._run_text(make_config(self))
+        self.assertNotIn("raw report(s)", text)
