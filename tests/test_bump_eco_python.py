@@ -675,7 +675,7 @@ class TestAuditAgainstLockfile(_Repo):
         with self._fail_with({"pip-audit": (1, report, "Collecting data")}), self.assertRaises(RuntimeError) as cm:
             py.handle("audit", [])
         self.assertIn("pip-audit failed in .", str(cm.exception))
-        self.assertIn("not an object", str(cm.exception))
+        self.assertIn("not a list of objects", str(cm.exception))
         self.assertIn("Collecting data", str(cm.exception))
 
     def test_a_banner_is_an_error_not_a_clean_audit(self):
