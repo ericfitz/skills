@@ -525,7 +525,7 @@ This is one commit: the conformance test compares every reader with the resolver
 
 **Interfaces (`runner.py`):**
 - `LOCK_NAME = "cats-run.lock"`.
-- `_hold_run_lock(scratch: Path) -> int | None`: opens `scratch / LOCK_NAME` with `O_CREAT | O_RDWR | O_NOFOLLOW`, mode `0o600`, sets it inheritable, takes `fcntl.flock(fd, fcntl.LOCK_EX)` and returns the descriptor; returns `None` (after a warning that names the path) when `fcntl` cannot be imported or `flock` raises `OSError`.
+- `_hold_run_lock(scratch: Path) -> int | None`: opens `scratch / LOCK_NAME` with `O_CREAT | O_RDWR | O_NOFOLLOW`, mode `0o600`, sets it inheritable, takes `fcntl.flock(fd, fcntl.LOCK_EX)` and returns the descriptor; returns `None` (after a warning that names the path) when `fcntl` cannot be imported or `flock` raises `OSError`. Amendment 2026-12-07 (batch 5 review): the lock is `LOCK_EX | LOCK_NB`; a failed lock (including busy) warns and returns `None`, the sweep falls back to the age rule, and a lock file this call created is unlinked on that failure.
 - `_run_is_dead(scratch: Path) -> bool | None`: `True` when `LOCK_EX | LOCK_NB` on that file is granted (released again at once), `False` on `BlockingIOError`, `None` when the file is missing, is not a regular file, or anything else fails.
 
 - [ ] **Step 1: Write the harness and its own tests.** `cats_fixtures.hold_lock(path) -> subprocess.Popen`: a child (`sys.executable -c ...`) that opens the file, takes `flock`, prints `locked` and waits on stdin. Tests of the helper: it prints `locked`; while it lives `_run_is_dead` is `False`; after `kill()` and `wait()` it is `True`; the helper is always reaped in a `finally`.

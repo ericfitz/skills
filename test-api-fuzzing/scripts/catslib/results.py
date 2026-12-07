@@ -27,6 +27,7 @@ _LEGACY_PATTERN = r"\d{8}T\d{6}Z"
 _LEGACY_ID = re.compile(_LEGACY_PATTERN, re.ASCII)
 _LEGACY_DB = re.compile(rf"cats-results-({_LEGACY_PATTERN})\.db", re.ASCII)
 _LEGACY_RAW = re.compile(rf"report-({_LEGACY_PATTERN})", re.ASCII)  # the legacy form of ``raw_dir``
+_LEGACY_HTML = re.compile(rf"report-({_LEGACY_PATTERN})\.html", re.ASCII)  # the legacy HTML report name
 
 
 class ResultsError(Exception):
@@ -132,10 +133,11 @@ def read_only_uri(db: Path) -> str:
     ``finished`` is true. Anything else, a missing file included, gets the plain ``mode=ro`` and the caller's
     ``sqlite3.connect`` reports the problem.
 
-    A race remains and is accepted: ``fp classify`` (which writes) may commit a first page to the ``-wal`` of a finished
-    run just after the size check above, and a reader that already chose ``immutable=1`` then misses that page. It
-    reads the file as it was, which is consistent (nothing torn), and the next read sees the change; closing the gap
-    would take a lock on a file this function must not touch, which is the point of the immutable open.
+    A race remains and is accepted: ``fp classify`` (which writes) may commit to the ``-wal`` of a finished run just
+    after the size check above. A reader that already opened with ``immutable=1`` is not protected against that: it can
+    miss the change, read torn data, or raise ``database disk image is malformed``, because it ignores the WAL and
+    locks while a non-dry classify writes the same run. A fresh reader is always right. Closing the gap would take a
+    lock on a file this function must not touch, which is the point of the immutable open.
     """
     resolved = db.resolve()
     uri = f"{resolved.as_uri()}?mode=ro"
@@ -200,6 +202,12 @@ def raw_run_id_of(name: str) -> str | None:
         return match.group(1)
     key, run_id = runfiles.key_of(name)
     return run_id if key == RAW_KEY else None
+
+
+def legacy_html_run_id_of(name: str) -> str | None:
+    """The run id of a legacy HTML report file name (``report-<id>.html``); None for every other name."""
+    match = _LEGACY_HTML.fullmatch(name)
+    return match.group(1) if match is not None else None
 
 
 def companions(directory: Path, run_id: str) -> list[Path]:

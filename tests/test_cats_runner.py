@@ -1,5 +1,6 @@
 import http.server
 import contextlib
+import errno
 import json
 import os
 import shutil
@@ -1158,6 +1159,21 @@ class TestStaleHeaders(unittest.TestCase):
         self.assertFalse(path.exists())
         self.assertTrue(lock.exists())
 
+    def test_a_run_whose_flock_failed_leaves_no_lock_so_the_next_sweep_keeps_its_fresh_headers(self):
+        for exc in (BlockingIOError(errno.EWOULDBLOCK, "busy"), OSError(errno.ENOLCK, "no locks")):
+            with self.subTest(errno=exc.errno):
+                c = self._config()
+                earlier, path = self._earlier_run(c, age_seconds=5)
+                scratch = runfiles.scratch(earlier, "run")
+
+                def flock(_fd, _op, exc=exc):
+                    raise exc
+
+                with mock.patch.object(run.fcntl, "flock", flock), self.assertLogs("catslib.runner", "WARNING"):
+                    self.assertIsNone(run._hold_run_lock(scratch))
+                self._execute(c)
+                self.assertTrue(path.exists())  # seconds old and no lock to ask: the 24-hour rule keeps it
+
     def test_a_live_runs_file_is_kept_even_when_everything_is_old(self):
         c = self._config()
         earlier, path = self._earlier_run(c, age_seconds=25 * 3600)
@@ -1470,6 +1486,30 @@ class TestRunLock(unittest.TestCase):
             signal.signal(signal.SIGALRM, previous)
             reap(child)
         self.assertTrue(any(str(self.lock) in line for line in logs.output))
+
+    def _failing_flock(self, exc):
+        def flock(_fd, _op):
+            raise exc
+
+        return mock.patch.object(run.fcntl, "flock", flock)
+
+    def test_a_flock_that_fails_leaves_no_lock_file_so_the_sweep_uses_the_age_rule(self):
+        for exc in (BlockingIOError(errno.EWOULDBLOCK, "busy"), OSError(errno.ENOLCK, "no locks")):
+            with self.subTest(exc=type(exc).__name__, errno=exc.errno):
+                self.lock.unlink(missing_ok=True)
+                with self._failing_flock(exc), self.assertLogs("catslib.runner", level="WARNING"):
+                    self.assertIsNone(run._hold_run_lock(self.dir))
+                self.assertFalse(self.lock.exists())
+                self.assertIsNone(run._run_is_dead(self.dir))
+
+    def test_a_lock_file_that_was_already_there_is_kept_when_flock_fails(self):
+        self.lock.write_text("")
+        with (
+            self._failing_flock(BlockingIOError(errno.EWOULDBLOCK, "busy")),
+            self.assertLogs("catslib.runner", "WARNING"),
+        ):
+            self.assertIsNone(run._hold_run_lock(self.dir))
+        self.assertTrue(self.lock.exists())
 
     def test_a_lock_file_that_is_a_link_is_not_followed_and_the_run_goes_unlocked(self):
         target = self.dir / "target"

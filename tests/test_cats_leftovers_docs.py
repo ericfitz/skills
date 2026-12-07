@@ -36,7 +36,7 @@ def test_run_says_a_lock_tells_whether_an_earlier_run_is_alive():
     text = flat(SKILLS / "run" / "SKILL.md")
     assert "holds an exclusive lock on `cats-run.lock` in its scratch directory while it works" in text
     assert "The lock file stays in the scratch directory after the run ends" in text
-    assert "A daemon that CATS spawned and that outlives CATS keeps the lock" in text
+    assert "A process that inherited the lock descriptor and outlives CATS keeps the lock" in text
     assert "(its own lifetime, not the 24-hour rule)" in text
     assert "no 24-hour cap applies while the lock is held" in text
     assert "The 24-hour rule applies only to a run without a usable lock" in text

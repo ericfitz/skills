@@ -193,9 +193,9 @@ as that run is no longer alive: a run holds an exclusive lock on
 `cats-run.lock` in its scratch directory while it works, and the kernel drops
 it when the run dies, even when it is killed. The lock file stays in the
 scratch directory after the run ends; the lock, not the file, says a run is
-alive. A daemon that CATS spawned and that outlives CATS keeps the lock, so the
-run stays counted as alive until that daemon exits (its own lifetime, not the
-24-hour rule): a held lock, a leaked CATS daemon's included, keeps the earlier
+alive. A process that inherited the lock descriptor and outlives CATS keeps the lock, so the
+run stays counted as alive until that process exits (its own lifetime, not the
+24-hour rule): a held lock, a leaked process's included, keeps the earlier
 run's headers file until that process exits, and no 24-hour cap applies while
 the lock is held. The 24-hour rule applies only to a run without a usable lock:
 it may still be in progress when any of its files, the `.running` marker

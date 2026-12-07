@@ -680,7 +680,7 @@ hours old goes. Second run: nothing left to remove. Overlap: `unlink(missing_ok=
 ### #164 a liveness lock for the headers file (Human decision 2)
 
 - **Holding it.** `_execute_marked` (`runner.py:1078-1131`) opens `<scratch>/cats-run.lock` (create, mode
-  0600) and takes `fcntl.flock(fd, LOCK_EX)` **before** `write_headers_file`, and closes it in the `finally`
+  0600) and takes `fcntl.flock(fd, LOCK_EX | LOCK_NB)` (see the amendment below) **before** `write_headers_file`, and closes it in the `finally`
   that unlinks the headers file (`runner.py:1129-1131`), after the unlink. The descriptor is passed to the CATS
   child (`pass_fds`), so the lock outlives a killed `cats_tool.py` for as long as CATS itself runs (agent call,
   unconfirmed: it serves both readings of "the running CATS process"). Any exit of both processes, SIGKILL
@@ -691,6 +691,11 @@ hours old goes. Second run: nothing left to remove. Overlap: `unlink(missing_ok=
   - `EWOULDBLOCK`: the run is live; nothing is removed, whatever its age.
   - No lock file (a run from before this change), `fcntl` missing, or any other `OSError`: the 24-hour rule of
     #159 decides, as today.
+- **Amendment 2026-12-07 (batch 5 review, supersedes the blocking `flock` wording above and in the plan).** The
+  runner takes `LOCK_EX | LOCK_NB`, never blocking. When the lock cannot be taken (busy, `ENOLCK`, any `OSError`),
+  it logs a warning naming the path and runs unlocked, and the sweep falls back to the 24-hour age rule. A lock
+  file that call created is unlinked again on that failure (`O_EXCL` tells it apart from one already there, which
+  is left alone), so the next sweep finds no lock to ask rather than an unlocked file that reads as a dead run.
 - The lock file is empty, stays in the scratch and is pruned with the run. The sweep still matches names itself,
   never recurses and never follows a link; the lock file is opened with `O_NOFOLLOW`.
 
@@ -703,7 +708,7 @@ checks.
 
 Second run, overlap, leftovers: the sweep takes a lock only for a run that has a headers file, and a run writes
 its headers only after it holds its lock, so a sweep never takes a starting run's lock away from it; the
-runner's `flock` blocks, so a sweep that holds the lock for a moment only delays it. A killed sweep releases
+runner's `flock` is non-blocking (see the amendment above), so a sweep that holds the lock for a moment makes the run go unlocked. A killed sweep releases
 the lock with its process. What remains: the file is removed when the **next** run starts, not at the kill.
 
 ### Documents
