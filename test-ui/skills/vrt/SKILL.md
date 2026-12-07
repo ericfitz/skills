@@ -22,9 +22,12 @@ if top=$(git rev-parse --show-toplevel 2>/dev/null); then
 else
   LOCAL=$PWD/.local
 fi
+printf '%s\n' "$LOCAL"
 ```
 
-If `"$LOCAL/repos.json"` is missing or the current project isn't found, the skill falls back to whatever `gh` is configured to use.
+Run it once, note the absolute path it prints, and use that path literally as `<local>` in every later step: never write a bare `$LOCAL` in a later, separate command, because shell variables do not persist between commands.
+
+If `"<local>/repos.json"` is missing or the current project isn't found, the skill falls back to whatever `gh` is configured to use.
 
 ```jsonc
 {
@@ -35,7 +38,7 @@ If `"$LOCAL/repos.json"` is missing or the current project isn't found, the skil
 }
 ```
 
-The skill identifies the current project by matching the git top level, or the directory holding `$LOCAL` (the main checkout, in a linked worktree), to an entry's `path` value; the matching entry's key is `<name>`.
+The skill identifies the current project by matching the git top level, or the directory holding `<local>` (the main checkout, in a linked worktree), to an entry's `path` value; the matching entry's key is `<name>`.
 
 A skill-specific config file `.claude/visual-regression.config.json` is supported but optional:
 
@@ -64,8 +67,8 @@ Before examining images, understand what the user is working on:
 2. `git log --oneline -5` — recent commits; look for issue numbers and Conventional Commit types.
 3. If commits or branch name reference an issue number `#N`, look up the issue:
    ```bash
-   OWNER=$(jq -r --arg n "$NAME" '.[$n].github.owner // empty' "$LOCAL/repos.json")  # $NAME = matched key
-   REPO=$(jq -r --arg n "$NAME" '.[$n].github.repo // empty' "$LOCAL/repos.json")
+   OWNER=$(jq -r --arg n "$NAME" '.[$n].github.owner // empty' "<local>/repos.json")  # $NAME = matched key
+   REPO=$(jq -r --arg n "$NAME" '.[$n].github.repo // empty' "<local>/repos.json")
    gh issue view "$N" --repo "$OWNER/$REPO" --json title,body
    ```
    If `OWNER`/`REPO` are unavailable, run `gh issue view "$N"` with no `--repo` flag.

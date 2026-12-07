@@ -212,9 +212,10 @@ def test_the_snippet_outside_a_repository_names_the_working_directory(tmp_path):
     assert Path(done.stdout) == tmp_path / ".local"
 
 
-def _snippet_in(text: str) -> str | None:
-    """The snippet's lines as a skill file carries them, common indentation removed; None when absent."""
+def _snippets_in(text: str) -> list[str]:
+    """Every snippet in a skill file, as the file carries it with the common indentation removed."""
     lines = text.splitlines()
+    found = []
     for start, line in enumerate(lines):
         if line.lstrip().startswith("if top=$(git rev-parse --show-toplevel"):
             indent = line[: len(line) - len(line.lstrip())]
@@ -222,13 +223,18 @@ def _snippet_in(text: str) -> str | None:
                 if lines[end] == f"{indent}fi":
                     block = lines[start : end + 1]
                     margin = min(len(b) - len(b.lstrip()) for b in block if b.strip())
-                    return "\n".join(b[margin:] for b in block) + "\n"
-    return None
+                    found.append("\n".join(b[margin:] for b in block) + "\n")
+                    break
+            else:
+                found.append("")
+    return found
 
 
 @pytest.mark.parametrize("name", SNIPPET_FILES)
 def test_the_lookup_snippet_is_identical_everywhere(name):
-    assert _snippet_in((REPO / name).read_text(encoding="utf-8")) == SNIPPET
+    found = _snippets_in((REPO / name).read_text(encoding="utf-8"))
+    assert found
+    assert all(each == SNIPPET for each in found)
 
 
 def _collapsed(text: str) -> str:

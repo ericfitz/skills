@@ -21,8 +21,10 @@ containing the working directory.
 
 `.local/` is the directory of that name at the git top level. When a linked
 worktree has none, it is the main checkout's, whole; with neither, the top
-level's is named. Find it first, and use `$LOCAL` below:
+level's is named. Find it first, in the target repository: when `path` is
+given, put the `cd` line before the lookup, in the same command.
 
+    cd "<path>"   # only when path is given
     if top=$(git rev-parse --show-toplevel 2>/dev/null); then
       LOCAL=$top/.local
       if [ ! -d "$LOCAL" ]; then
@@ -33,8 +35,13 @@ level's is named. Find it first, and use `$LOCAL` below:
     else
       LOCAL=$PWD/.local
     fi
+    printf '%s\n' "$LOCAL"
 
-1. **Idempotence.** If `"$LOCAL/openapi/config.yaml"` already exists, print its
+Run it once, note the absolute path it prints, and use that path literally
+as `<local>` in every later step: never write a bare `$LOCAL` in a later,
+separate command, because shell variables do not persist between commands.
+
+1. **Idempotence.** If `"<local>/openapi/config.yaml"` already exists, print its
    contents and stop (exit 0). Point the user at editing the file directly if
    they want to change it.
 
@@ -51,7 +58,7 @@ level's is named. Find it first, and use `$LOCAL` below:
    and prints JSON findings, best candidates first. Do not read arbitrary repo
    files yourself looking for specs; the script is the search.
 
-   If `"$LOCAL/cats/config.yaml"` exists, read its spec path as an
+   If `"<local>/cats/config.yaml"` exists, read its spec path as an
    additional hint and verify it the same way. Never invoke the
    test-api-fuzzing plugin's scripts.
 
@@ -72,8 +79,8 @@ level's is named. Find it first, and use `$LOCAL` below:
    path as `arazzo_spec`. Otherwise default to `arazzo.yaml` at the repo
    root, the Arazzo specification's recommended entry-document name.
 
-5. **Write.** Create `"$LOCAL/openapi/"` (when `.local/` exists nowhere,
-   `$LOCAL` is the top level's, which this step creates) and write
+5. **Write.** Create `"<local>/openapi/"` (when `.local/` exists nowhere,
+   the path is the top level's, which this step creates) and write
    `config.yaml` with the two keys. Ensure `.local/` is covered by the
    repo's `.gitignore`; append a `.local/` entry if it is missing.
 

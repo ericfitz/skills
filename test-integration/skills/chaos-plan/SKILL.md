@@ -66,11 +66,11 @@ and hyphens, never a path.
    `synthesis.json`, so that it does not run `discover:synthesize` again, and seals `exposure.json` in the run, which
    `generate` then reads. Without an exposure contract, say in the summary that scenarios are ordered by status alone.
 
-4. **Environment profile.** When the user gave `--profile <name>`, read `.local/chaos/profiles/<name>.json` (the same
-   `.local/`), still ask the questions it leaves empty, and, if any answer is added, write a new `profile.json` in
-   the run holding the file's contents plus the answers and `"run_id": "<run_id>"`: claim it with `runfiles.py draft
-   [path] --run <run_id> profile.json`, write it into the path printed, then `runfiles.py seal [path] --run <run_id>
-   profile.json`.
+4. **Environment profile.** When the user gave `--profile <name>`, read `.local/chaos/profiles/<name>.json` (`.local/`
+   at the git top level; the main checkout's in a linked worktree), still ask the questions it leaves empty, and, if
+   any answer is added, write a new `profile.json` in the run holding the file's contents plus the answers and
+   `"run_id": "<run_id>"`: claim it with `runfiles.py draft [path] --run <run_id> profile.json`, write it into the
+   path printed, then `runfiles.py seal [path] --run <run_id> profile.json`.
    Never change the user's file, and do not pass `--profile` to the generator then: it refuses a run that already
    holds a profile. With no answer added, pass `--profile <name>` and the generator copies the file into the run. A
    profile never replaces the

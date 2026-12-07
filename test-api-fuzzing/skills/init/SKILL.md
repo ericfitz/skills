@@ -15,10 +15,11 @@ do for you, and finishes with a `doctor` check.
 uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py init
 ```
 
-`init` may be run from any directory of the repository: it writes
-`.local/` at the git top level; the main checkout's in a linked worktree,
-never in the directory you are in. If `.local/cats/config.yaml` already exists, this prints a message and exits 0
-without changing anything — pass `--force` to overwrite.
+`init` may be run from any directory of the repository. It never writes in
+the directory you are in: it writes `.local/` at the git top level; the
+main checkout's in a linked worktree. If `.local/cats/config.yaml` already
+exists, this prints a message and exits 0 without changing anything — pass
+`--force` to overwrite.
 
 Useful flags (all optional):
 
