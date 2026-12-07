@@ -31,6 +31,33 @@ class TestSemver(unittest.TestCase):
     def test_parse_trims_prerelease(self):
         self.assertEqual(cat.parse_semver("2.0.0-rc.1"), (2, 0, 0))
 
+    def test_same_release_is_ordered_by_its_pre_release_tail(self):
+        pseudo_old = "v0.0.0-20200116001909-b77594299b42"
+        pseudo_new = "v0.0.0-20220412211240-33da011f77ad"
+        for current, latest, expected in [
+            (pseudo_old, pseudo_new, "patch"),
+            (pseudo_new, pseudo_old, "none"),
+            ("1.2.3-rc.1", "1.2.3", "patch"),
+            ("2.0.0rc1", "2.0.0", "patch"),
+            ("1.2.3-rc.9", "1.2.3-rc.10", "patch"),
+            ("2.0.0rc1", "2.0.0rc2", "patch"),
+            ("1.0.0-alpha", "1.0.0-beta", "patch"),
+            ("1.0.0.dev1", "1.0.0a1", "patch"),
+            ("1.0.0a1", "1.0.0b1", "patch"),
+            ("1.0.0b1", "1.0.0rc1", "patch"),
+            ("1.2.3", "1.2.3-rc.1", "none"),
+            ("2.0.0", "2.0.0rc1", "none"),
+            ("2.0.0rc2", "2.0.0rc1", "none"),
+            ("v2.0.0+incompatible", "v2.0.0", "none"),
+            ("1.0.0", "1.0.0.post1", "none"),
+            ("1.0", "1.0.0", "none"),
+        ]:
+            with self.subTest(current=current, latest=latest):
+                self.assertEqual(cat.classify_bump(current, latest), expected)
+
+    def test_a_string_with_no_digits_has_no_pre_release_tail(self):
+        self.assertEqual(cat.classify_bump("next", "rc"), "none")
+
     def test_classify(self):
         self.assertEqual(cat.classify_bump("1.2.3", "2.0.0"), "major")
         self.assertEqual(cat.classify_bump("1.2.3", "1.5.0"), "minor")
@@ -596,6 +623,17 @@ class TestAdvisoryMeta(unittest.TestCase):
                 [item] = out.skipped
                 self.assertTrue(item["reason"].startswith("advisory already fixed"))
                 self.assertEqual(out.needsPlan, [])
+
+    def test_a_record_ordered_by_its_pseudo_version_takes_the_advisory_as_a_security_fix(self):
+        old = "v0.0.0-20200116001909-b77594299b42"
+        new = "v0.0.0-20220412211240-33da011f77ad"
+        r = rec("golang.org/x/sys", old, new)
+        self.assertEqual(r.bump, "patch")
+        a = adv("golang.org/x/sys", old, new, ids=["GO-2022-0493"], ecosystem="go")
+        out = cat.categorize([r], [a], [], {}, set())
+        [item] = out.securityFixes
+        self.assertEqual(item["reason"], "security fix (GO-2022-0493)")
+        self.assertEqual(out.safe + out.needsPlan + out.skipped, [])
 
     def test_an_advisory_on_an_up_to_date_record_is_placed(self):
         pseudo = "v0.0.0-20200116001909-b77594299b42"

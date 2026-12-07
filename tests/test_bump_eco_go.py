@@ -26,6 +26,15 @@ class TestGoOutdated(unittest.TestCase):
         # up-to-date line must be excluded
         self.assertNotIn("golang.org/x/sys", names)
 
+    def test_a_pseudo_version_update_is_a_patch_not_up_to_date(self):
+        line = "golang.org/x/sys v0.0.0-20200116001909-b77594299b42 [v0.0.0-20220412211240-33da011f77ad]\n"
+        [r] = go.parse_outdated(line, {"golang.org/x/sys": "indirect"})
+        self.assertEqual(r.bump, "patch")
+        out = cat.categorize([r], [], [], {}, set())
+        [item] = out.safe
+        self.assertEqual(item["reason"], "patch update")
+        self.assertEqual(out.skipped, [])
+
     def test_replace_and_pinned(self):
         gomod = (
             "module x\nrequire (\n\tgithub.com/foo/bar v1.2.3 // pinned: compat\n)\n"

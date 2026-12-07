@@ -16,28 +16,65 @@ _SEMVER2 = re.compile(r"(\d+)\.(\d+)")
 _SEMVER1 = re.compile(r"(\d+)")
 
 
+def _release(v: str):
+    """((major, minor, patch), end): the triple `parse_semver` reads and where its match ends
+    in `v`. `end` is 0 when the string holds no digits."""
+    s = v or ""
+    for pattern, width in ((_SEMVER, 3), (_SEMVER2, 2), (_SEMVER1, 1)):
+        m = pattern.search(s)
+        if m:
+            parts = [int(g) for g in m.groups()]
+            return tuple(parts + [0] * (3 - width)), m.end()
+    return (0, 0, 0), 0
+
+
 def parse_semver(v: str):
     """Return (major, minor, patch). Strips leading 'v', trailing pre-release/build.
 
     Missing trailing components read as 0, so '26.2' is (26, 2, 0) -- the same value a
     PEP 440 or semver reading gives it. Anything with no digits at all stays (0, 0, 0).
     """
-    s = v or ""
-    m = _SEMVER.search(s)
+    return _release(v)[0]
+
+
+# A PEP 440 pre-release marker right after the release: optional separator, the marker
+# (not followed by another letter, so `rcx` and `post` do not match), an optional number.
+_PEP440_PRE = re.compile(r"[._-]?(dev|alpha|a|beta|b|rc|c|preview|pre)(?![a-z])[._-]?(\d+)?", re.IGNORECASE)
+_PEP440_RANK = {"dev": 0, "a": 1, "alpha": 1, "b": 2, "beta": 2, "c": 3, "rc": 3, "pre": 3, "preview": 3}
+_RELEASE_KEY = (1,)
+
+
+def _tail_key(version: str) -> tuple:
+    """Order of what follows the `MAJOR.MINOR.PATCH` prefix: `(1,)` for a release and
+    `(0, ...)` for a pre-release, which is below its release.
+
+    A tail starting with `-` is a semver pre-release (Go pseudo-versions and npm): the
+    part before any `+` splits on `.`, numeric identifiers below text and compared as
+    numbers. A PEP 440 marker (`rc1`, `.dev2`, `a1`) ranks dev < a < b < rc, then by its
+    number. Anything else (empty, `+build`, `.post1`, a fourth component) is the release.
+    """
+    end = _release(version)[1]
+    if end == 0:
+        return _RELEASE_KEY
+    tail = (version or "")[end:]
+    if tail.startswith("-"):
+        ids = tail[1:].split("+", 1)[0].split(".")
+        return (0, 0, tuple((0, int(i), "") if i.isdigit() else (1, 0, i) for i in ids))
+    m = _PEP440_PRE.match(tail)
     if m:
-        return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
-    m = _SEMVER2.search(s)
-    if m:
-        return (int(m.group(1)), int(m.group(2)), 0)
-    m = _SEMVER1.search(s)
-    if m:
-        return (int(m.group(1)), 0, 0)
-    return (0, 0, 0)
+        return (0, 1, _PEP440_RANK[m.group(1).lower()], int(m.group(2) or 0))
+    return _RELEASE_KEY
 
 
 def classify_bump(current: str, latest: str) -> str:
     cur, lat = parse_semver(current), parse_semver(latest)
-    if lat == cur or lat < cur:
+    if lat == cur:
+        # Same release: only a newer pre-release tail (pseudo-version timestamp, rc number,
+        # or the final release after its rc) makes it an update, the smallest class.
+        if current.lstrip("v") != latest.lstrip("v") and _tail_key(latest) > _tail_key(current):
+            return c.BUMP_PATCH
+        return c.BUMP_NONE
+    if lat < cur:
         return c.BUMP_NONE
     if lat[0] > cur[0]:
         return c.BUMP_MAJOR
@@ -156,7 +193,7 @@ def _place_advisory(out, adv, project, covered, exclude, holds, replace_targets)
         out.needsPlan.append(_item(rec, reason, adv, project))
     elif not adv.current:
         out.needsPlan.append(_item(rec, f"current version unknown; fixed in {adv.fixed}", adv, project))
-    elif bump == c.BUMP_NONE and _unordered(adv.current, adv.fixed):
+    elif _unordered(adv.current, adv.fixed):
         out.needsPlan.append(_item(rec, f"cannot order {adv.current} and fix {adv.fixed}", adv, project))
     elif bump == c.BUMP_NONE:
         out.skipped.append(_item(rec, f"advisory already fixed ({adv.current} >= {adv.fixed})", adv, project))
