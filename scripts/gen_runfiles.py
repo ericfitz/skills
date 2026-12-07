@@ -2,15 +2,19 @@
 """Copy the canonical resolver ``scripts/runfiles.py`` into each plugin that uses it (#156).
 
 Plugins carry byte-identical copies at ``<plugin>/scripts/runfiles.py`` so each installs on its own. A copy is
-written only when missing or different, so a second run changes nothing; a run killed midway leaves at most one
-``.runfiles.py.staging`` beside a copy, which the next run overwrites by name. ``--check`` writes nothing and exits 1
+written only when missing or different, so a second run changes nothing. Each process stages under its own name
+(``.runfiles.py.<random>.staging``), so concurrent generators never collide and all end with byte-identical copies; a
+run killed midway leaves one staging file, which a later run that writes that copy removes once it is older than 60
+seconds (a younger one may belong to a live run and is left alone). ``--check`` writes nothing and exits 1
 naming every copy that is missing or differs. ``--repo DIR`` points at another tree with the same layout.
 """
 
 import argparse
 import os
+import secrets
 import shutil
 import sys
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -24,19 +28,33 @@ PLUGINS = (
     "localization",
 )
 CANONICAL = Path("scripts") / "runfiles.py"
+STALE_STAGING_SECONDS = 60
 SYMLINK = "is a symlink; replace it with a regular file"
 NOT_REGULAR = "is not a regular file; remove it"
+
+
+def _remove_stale_staging(target: Path) -> None:
+    """Unlink sibling staging files (any name ``.<name>*.staging``) older than 60 seconds, whatever their mode."""
+    cutoff = time.time() - STALE_STAGING_SECONDS
+    for leftover in target.parent.glob(f".{target.name}*.staging"):
+        try:
+            if leftover.lstat().st_mtime < cutoff:
+                leftover.unlink(missing_ok=True)
+        except OSError:
+            continue  # another generator removed or renamed it first
 
 
 def _write_atomically(target: Path, content: bytes) -> None:
     """Stage beside the copy and rename over it, so a final name never holds a partial file.
 
-    The staged name is fixed (``.<name>.staging``), so a run killed midway leaves one file that the next run removes
-    and rewrites by name. An existing copy's mode is kept.
+    The staged name is per process (``.<name>.<random>.staging``), so concurrent generators do not collide; each
+    renames a complete file over the copy and they all write the same bytes. Staging files older than 60 seconds
+    (a killed run's, or the old fixed ``.<name>.staging``) are removed first; younger ones are left alone. An
+    existing copy's mode is kept.
     """
-    staged = target.with_name(f".{target.name}.staging")
+    _remove_stale_staging(target)
+    staged = target.with_name(f".{target.name}.{secrets.token_hex(4)}.staging")
     try:
-        staged.unlink(missing_ok=True)  # a killed run's leftover, whatever its mode
         staged.write_bytes(content)
         if target.exists():
             shutil.copymode(target, staged)

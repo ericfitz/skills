@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -221,11 +222,58 @@ def test_a_rewritten_copy_keeps_the_mode_the_old_copy_had(tmp_path, mode):
     assert (target.stat().st_mode & 0o777) == mode
 
 
-def test_a_killed_run_leaves_a_staged_file_the_next_run_overwrites_by_name(tmp_path):
+def _age(path: Path, seconds: int) -> None:
+    then = time.time() - seconds
+    os.utime(path, (then, then))
+
+
+def test_a_killed_run_leaves_a_staged_file_the_next_run_removes(tmp_path):
     repo = fake_repo(tmp_path)
     leftover = repo / "discover" / "scripts" / ".runfiles.py.staging"
     leftover.write_bytes(b"half a copy from a killed run")
     os.chmod(leftover, 0o400)
+    _age(leftover, 120)
     assert generate("--repo", str(repo)).returncode == 0
     assert (repo / "discover/scripts/runfiles.py").read_bytes() == CANONICAL.read_bytes()
     assert [p.name for p in (repo / "discover" / "scripts").iterdir()] == ["runfiles.py"]
+
+
+def test_a_fresh_foreign_staging_file_is_left_alone(tmp_path):
+    repo = fake_repo(tmp_path)
+    foreign = repo / "discover" / "scripts" / ".runfiles.py.abc123.staging"
+    foreign.write_bytes(b"another generator is writing this")
+    _age(foreign, 1)
+    assert generate("--repo", str(repo)).returncode == 0
+    assert foreign.read_bytes() == b"another generator is writing this"
+
+
+def test_an_old_staging_file_is_removed(tmp_path):
+    repo = fake_repo(tmp_path)
+    scripts = repo / "discover" / "scripts"
+    old = [scripts / ".runfiles.py.abc123.staging", scripts / ".runfiles.py.staging"]
+    for path in old:
+        path.write_bytes(b"leftover")
+        _age(path, 120)
+    assert generate("--repo", str(repo)).returncode == 0
+    assert [p.name for p in scripts.iterdir()] == ["runfiles.py"]
+
+
+def test_concurrent_generators_all_succeed(tmp_path):
+    repo = fake_repo(tmp_path)
+    for round_number in range(10):
+        for plugin in PLUGINS:
+            (repo / plugin / "scripts" / "runfiles.py").write_bytes(b"stale %d\n" % round_number)
+        procs = [
+            subprocess.Popen(
+                [sys.executable, str(GENERATOR), "--repo", str(repo)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            for _ in range(8)
+        ]
+        results = [(p.wait(), p.stderr.read() if p.stderr else "") for p in procs]
+        assert all(code == 0 for code, _ in results), results
+        for plugin in PLUGINS:
+            assert (repo / plugin / "scripts" / "runfiles.py").read_bytes() == CANONICAL.read_bytes()
+        assert not list(repo.rglob("*.staging"))
