@@ -114,6 +114,10 @@ def load_journeys(run: runfiles.Run) -> tuple[str, list[dict]]:
     except (FileNotFoundError, NotADirectoryError):
         text = None
     except runfiles.NotRegularFile as exc:
+        if confirmed.is_symlink():
+            raise JourneyInputError(
+                f"{CONFIRMED_DOC} is a symbolic link; the run reads only regular files: point it at the file itself"
+            ) from exc
         raise JourneyInputError(f"{CONFIRMED_DOC}: exists but is not a regular file") from exc
     except (OSError, UnicodeDecodeError) as exc:
         raise JourneyInputError(f"{CONFIRMED_DOC}: cannot be read ({exc})") from exc

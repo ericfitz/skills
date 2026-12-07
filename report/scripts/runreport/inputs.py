@@ -143,6 +143,7 @@ _BY_KEYS = sorted(
 class InputSpec:
     path: Path
     schema: Path | None = None
+    follow_links: bool = False  # only a spec the repository's local config names
 
 
 @dataclass
@@ -223,11 +224,17 @@ def _reject_constant(value: str) -> None:
     raise ValueError(f"nonstandard numeric constant {value!r}")
 
 
-def _read(path: Path) -> tuple[Path, str]:
+def _read(path: Path, *, follow_links: bool = False) -> tuple[Path, str]:
+    """The path and text of a regular file. A link is refused unless ``follow_links``: only a spec path that the
+    repository's OpenAPI config names (kept inside the repository) is the user's to link."""
     try:
-        resolved = path.resolve()
-        return resolved, runfiles.read_regular_text(resolved)  # one descriptor: checked as a regular file, then read
+        target = path.resolve() if follow_links else path.absolute()
+        return target, runfiles.read_regular_text(target)  # one descriptor: checked as a regular file, then read
     except runfiles.NotRegularFile:
+        if path.is_symlink():
+            raise ReportInputError(
+                f"{path} is a symbolic link; the run reads only regular files: point it at the file itself"
+            ) from None
         raise ReportInputError(f"{path}: not a regular file") from None
     except UnicodeDecodeError as exc:
         raise ReportInputError(f"{path}: invalid UTF-8: {exc}") from exc
@@ -344,7 +351,7 @@ def _load_one(spec: InputSpec) -> LoadedInput | Path:
         except (OSError, RuntimeError) as exc:
             raise ReportInputError(f"{path}: cannot read input: {exc}") from exc
         return path
-    resolved, text = _read(path)
+    resolved, text = _read(path, follow_links=spec.follow_links)
     if suffix == ".md":
         if key_of(name)[0] == "journeys.md":
             data = _last_json_block(text, name)
@@ -383,7 +390,7 @@ def _load_one(spec: InputSpec) -> LoadedInput | Path:
 
 
 def _load_openapi(path: Path) -> LoadedInput:
-    resolved, text = _read(path)
+    resolved, text = _read(path, follow_links=True)
     name = path.name
     data = _parse_yaml(text, name) if path.suffix.lower() in _YAML_SUFFIXES else _parse_json(text, name)
     if not isinstance(data, dict):

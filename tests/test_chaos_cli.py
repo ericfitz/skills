@@ -772,5 +772,5 @@ def test_a_named_profile_that_is_a_symlink_is_refused(tmp_path):
     link = real.parent / "staging.json"
     link.symlink_to(real)
     message = assert_json_error(w.generate("--profile", "staging"))
-    assert "not a regular file" in message
+    assert f"{link} is a symbolic link; the run reads only regular files: point it at the file itself" in message
     assert not w.plan.exists() and not w.sealed("profile.json").exists()

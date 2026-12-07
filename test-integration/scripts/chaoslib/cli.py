@@ -48,6 +48,10 @@ def read_json_object(path: Path, label: str) -> dict:
             parse_float=_finite_float,
         )
     except runfiles.NotRegularFile as exc:
+        if path.is_symlink():
+            raise ChaosError(
+                f"{label}: {path} is a symbolic link; the run reads only regular files: point it at the file itself"
+            ) from exc
         raise ChaosError(f"{prefix}not a regular file") from exc
     except OSError as exc:
         raise ChaosError(f"{prefix}cannot be read ({exc})") from exc

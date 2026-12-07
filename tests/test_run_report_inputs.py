@@ -627,3 +627,25 @@ def test_an_input_is_read_from_the_checked_descriptor(tmp_path, monkeypatch):
 
     monkeypatch.setattr(os, "stat", no_path_stat)
     assert "stack" in load_bundle([InputSpec(tmp_path / "stack.json")]).inputs
+
+
+def test_a_symlinked_journeys_document_is_refused_and_the_message_names_the_link(tmp_path):
+    copy_full(tmp_path / "real", ["journeys.md"])
+    link = tmp_path / "docs" / "journeys.md"
+    link.parent.mkdir()
+    link.symlink_to(tmp_path / "real" / "journeys.md")
+    with pytest.raises(ReportInputError) as raised:
+        load_bundle([InputSpec(link)])
+    message = str(raised.value)
+    assert f"{link} is a symbolic link" in message
+    assert "the run reads only regular files: point it at the file itself" in message
+
+
+def test_a_symlinked_openapi_spec_is_still_followed(tmp_path):
+    # a spec path comes from .local/openapi/config.yaml, which keeps it inside the repository: a link there is the user's
+    copy_full(tmp_path / "real", ["openapi.yaml"])
+    link = tmp_path / "api" / "openapi.yaml"
+    link.parent.mkdir()
+    link.symlink_to(tmp_path / "real" / "openapi.yaml")
+    bundle = load_bundle([], link)
+    assert bundle.inputs["openapi"].name == "openapi.yaml"

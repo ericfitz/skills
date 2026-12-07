@@ -437,8 +437,11 @@ def test_a_confirmed_document_that_is_a_symlink_is_refused(tmp_path):
     real.write_text(_md_with(fixture_journeys()), encoding="utf-8")
     (run.scan_root / "docs").mkdir(parents=True, exist_ok=True)
     (run.scan_root / "docs" / "journeys.md").symlink_to(real)
-    with pytest.raises(JourneyInputError, match="not a regular file"):
+    with pytest.raises(JourneyInputError) as raised:
         load_journeys(run)
+    assert "docs/journeys.md is a symbolic link; the run reads only regular files: point it at the file itself" in str(
+        raised.value
+    )
 
 
 def test_a_confirmed_document_is_read_from_the_checked_descriptor(tmp_path, monkeypatch):

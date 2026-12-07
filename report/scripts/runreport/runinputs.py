@@ -130,7 +130,7 @@ def load_run_bundle(run: runfiles.Run) -> Bundle:
     arazzo = _spec(config, "arazzo_spec", target)
     if arazzo is not None:
         if arazzo.is_file():
-            loaded = _load_one(InputSpec(arazzo, None))
+            loaded = _load_one(InputSpec(arazzo, None, follow_links=True))
             if isinstance(loaded, LoadedInput) and loaded.kind == "arazzo":
                 inputs["arazzo"] = loaded
             else:
