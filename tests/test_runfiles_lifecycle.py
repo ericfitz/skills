@@ -954,6 +954,17 @@ def test_sibling_scratch_leaves_out_what_is_not_a_sibling_of_this_target(tmp_pat
     assert runfiles.sibling_scratch(me, "run") == []
 
 
+def test_sibling_scratch_skips_a_directory_whose_name_is_not_a_run_id_even_with_a_manifest(repo):
+    me = new_run(repo)
+    real = new_run(repo)
+    odd = "not-a-run"
+    body = json.loads(manifest_path(real).read_text(encoding="utf-8"))
+    body["run_id"] = odd  # a manifest that _read_run accepts under this name, so only the name check stops it
+    (me.directory.parent / odd / "work" / "run").mkdir(parents=True)
+    (me.directory.parent / odd / f"run.{odd}.json").write_text(json.dumps(body), encoding="utf-8")
+    assert runfiles.sibling_scratch(me, "run") == []
+
+
 def test_sibling_scratch_skips_a_run_directory_that_is_a_symlink(repo):
     me = new_run(repo)
     real = new_run(repo)

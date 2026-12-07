@@ -23,8 +23,8 @@ pruned in the same order. A retained raw report with no database (a
 `--skip-parse` run, or one that failed before parse) is not left behind: a raw
 report with no database is pruned once it is beyond `keep_runs` and a day old
 (the window counts databases and such reports together, but a report never
-displaces a database), together with its HTML report. If a historical query needs to look back further than
-that window, raise `keep_runs` (or set it to `0` to disable pruning
+displaces a database), together with its HTML report. If a historical query
+needs to look back further than that window, raise `keep_runs` (or set it to `0` to disable pruning
 entirely) before the runs you want to keep are produced — pruning cannot be
 undone retroactively for runs it already removed.
 

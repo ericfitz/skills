@@ -333,13 +333,23 @@ def write_headers_file(directory: Path, header: str, value: str, extra: dict[str
     return path
 
 
+def _cats_executable() -> str:
+    """The CATS binary as an absolute path, or the bare name when ``which`` finds none.
+
+    CATS is spawned in the run's scratch, so a relative ``PATH`` entry that ``which`` resolved against the caller's
+    directory must not be left for the scratch to resolve again (#160).
+    """
+    found = shutil.which("cats")
+    return os.path.abspath(found) if found else "cats"
+
+
 def build_cats_argv(
     config: Config, *, headers_file: Path, report_dir: Path, path_filter: str | None, rate: int | None, blackbox: bool
 ) -> list[str]:
     """Build the CATS invocation as an argv list (never shell=True — see module docstring)."""
     opts = config.cats
     argv = [
-        "cats",
+        _cats_executable(),
         f"--contract={config.spec}",
         f"--server={config.server}",
         f"--headers={headers_file}",
@@ -371,6 +381,34 @@ def build_cats_argv(
         argv.append(f"--paths={path_filter}")
     argv.extend(opts.extra_args)
     return argv
+
+
+def _relative_file_args(config: Config) -> list[tuple[str, Path]]:
+    """The ``extra_args`` that name a file by a relative path that exists under the repository root (#160).
+
+    Returns ``(the argument as written, the absolute path to use)``. A value is the part after ``=`` of ``--opt=value``,
+    or a bare word that follows a ``--opt`` without ``=``. Absolute paths and values that are not files under the
+    repository root are fine.
+    """
+    found: list[tuple[str, Path]] = []
+    option: str | None = None
+    for arg in config.cats.extra_args:
+        text = str(arg)
+        if text.startswith("-"):
+            if "=" in text:
+                shown, value = text, text.split("=", 1)[1]
+                option = None
+            else:
+                option = text
+                continue
+        elif option is not None:
+            shown, value = f"{option} {text}", text
+            option = None
+        else:
+            continue
+        if value and not os.path.isabs(value) and (config.repo_root / value).is_file():
+            found.append((shown, config.repo_root / value))
+    return found
 
 
 def checks(config: Config, *, allow_port_forward: bool | None = None) -> list[tuple[str, bool, str]]:
@@ -432,6 +470,17 @@ def checks(config: Config, *, allow_port_forward: bool | None = None) -> list[tu
         version = _cats_version()
         results.append(("cats binary", True, version or f"found at {cats_path} (version unknown)"))
 
+    relative = _relative_file_args(config)
+    if relative:
+        detail = "; ".join(
+            f"cats.extra_args {shown!r} is a relative path to a file that exists under {config.repo_root}, but CATS "
+            f"runs in the run's scratch directory and would not find it there: use the absolute path {absolute}"
+            for shown, absolute in relative
+        )
+        results.append(("extra_args", False, detail))
+    else:
+        results.append(("extra_args", True, "no relative file path in cats.extra_args"))
+
     try:
         rules = load_rules(config.false_positives)
     except RuleError as exc:
@@ -475,8 +524,8 @@ def checks(config: Config, *, allow_port_forward: bool | None = None) -> list[tu
 def preflight(config: Config, *, allow_port_forward: bool | None = None) -> None:
     """Verify the environment is ready to run CATS; raise PreflightError with an
     actionable message naming what's wrong and how to fix it, on the first failing
-    check from `checks()` (spec, then server path, then cats binary, then rules,
-    then server health)."""
+    check from `checks()` (spec, then server path, then cats binary, then
+    extra_args, then rules, then server health)."""
     for _name, ok, detail in checks(config, allow_port_forward=allow_port_forward):
         if not ok:
             raise PreflightError(detail)
@@ -513,7 +562,7 @@ def _cats_version() -> str | None:
     """
     try:
         proc = subprocess.run(
-            ["cats", "--version"],
+            [_cats_executable(), "--version"],
             capture_output=True,
             text=True,
             check=True,
@@ -702,8 +751,6 @@ def spared_orphans(results_dir: Path, keep: int, *, now: float | None = None) ->
 def _orphan_plan(results_dir: Path, keep: int, now: float) -> tuple[list[tuple[str, Path]], list[str]]:
     """The orphans to remove and the beyond-window orphan ids spared as possibly running (#160).
 
-    An orphan is a run that has no database and is beyond the window.
-
     A run is any id, in either name form, that has a database or a real raw report directory; runs sort newest first.
     An orphan is a raw report directory whose id has no database. It qualifies when at least *keep* runs are newer and
     ``may_be_running`` is false for it (a value it cannot judge keeps the directory). A link named like a raw report
@@ -745,21 +792,53 @@ def _orphan_plan(results_dir: Path, keep: int, now: float) -> tuple[list[tuple[s
     return found, spared
 
 
+def _stale_markers(results_dir: Path, now: float) -> list[Path]:
+    """The markers of runs with neither a database nor a raw report, once such a run may not be running (#160).
+
+    A run killed before it wrote either leaves only ``cats-results.<id>.running``. Only a regular file is listed, and
+    ``results.may_be_running`` (the marker and the run's companions count) must say no.
+    """
+    try:
+        entries = list(results_dir.iterdir())
+    except OSError as exc:
+        logger.warning("prune_orphan_reports: could not list %s, skipping markers: %s", results_dir, exc)
+        return []
+    known = {
+        run_id for entry in entries if (run_id := results.run_id_of(entry.name) or results.raw_run_id_of(entry.name))
+    }
+    stale: list[Path] = []
+    for entry in entries:
+        key, run_id = runfiles.key_of(entry.name)
+        if key != results.MARKER_KEY or run_id is None or run_id in known:
+            continue
+        try:
+            if not stat.S_ISREG(entry.lstat().st_mode):
+                continue
+            if results.may_be_running(results_dir, run_id, now=now, also=results.companions(results_dir, run_id)):
+                continue
+        except (OSError, results.ResultsError):
+            continue
+        stale.append(entry)
+    return stale
+
+
 def prune_orphan_reports(
     results_dir: Path, keep: int, *, now: float | None = None, dry_run: bool = False
 ) -> list[Path]:
     """Remove the raw reports of runs that have no database once *keep* newer runs exist (#160).
 
     A crashed run, a ``--skip-parse`` run and a run that failed before parse leave a raw report and no database, so
-    ``prune_run_dbs`` never reaches it. See ``_orphan_reports`` for the rule. An orphan never takes a database's place
+    ``prune_run_dbs`` never reaches it. See ``_orphan_plan`` for the rule. An orphan never takes a database's place
     in the window, so no database is pruned earlier than it was. A run that may be in progress
     (``results.may_be_running``) keeps its report. The HTML report and marker of the run go with the directory.
+    The same pass removes a marker whose run has neither a database nor a raw report, once that run may not be running.
 
     Nothing is followed through a link: the directory is checked with ``lstat`` before ``shutil.rmtree`` and a link
     among the companions is left alone. Returns the report directories removed (or, under *dry_run*, that would be);
     never raises. *keep* <= 0 disables it.
     """
-    to_delete = _orphan_reports(results_dir, keep, time.time() if now is None else now)
+    moment = time.time() if now is None else now
+    to_delete = _orphan_reports(results_dir, keep, moment)
     if dry_run:
         return [raw for _, raw in to_delete]
     removed: list[Path] = []
@@ -778,6 +857,12 @@ def prune_orphan_reports(
                     companion.unlink(missing_ok=True)
             except OSError as exc:
                 logger.warning("prune_orphan_reports: failed to delete %s, continuing: %s", companion, exc)
+    if keep > 0:
+        for marker in _stale_markers(results_dir, moment):
+            try:
+                marker.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("prune_orphan_reports: failed to delete %s, continuing: %s", marker, exc)
     return removed
 
 
@@ -846,7 +931,7 @@ def sweep_stale_headers(run: runfiles.Run, results_dir: Path, *, now: float | No
                     continue
                 if results.may_be_running(results_dir, run_id, now=moment, also=[path]):
                     continue
-                path.unlink()
+                path.unlink(missing_ok=True)
             except (OSError, results.ResultsError) as exc:
                 logger.warning("stale headers sweep: kept %s: %s", path, exc)
                 continue
@@ -877,11 +962,13 @@ def execute(
     point, `report_dir` (the raw CATS report) is deliberately left in place —
     it's the evidence needed to debug why parsing or classification failed.
 
-    Pruning of old per-run databases (`prune_run_dbs`) runs last, after the
+    Pruning of old per-run databases (`prune_run_dbs`) and of the raw reports
+    of runs without a database (`prune_orphan_reports`) runs last, after the
     post_run hook and raw-report cleanup, and only for a run that is itself
     trustworthy — see the guard at the call site below for the exact
-    conditions. `no_prune=True` (CLI: `run --no-prune`) skips it for this
-    invocation without touching `config.keep_runs`.
+    conditions. `no_prune=True` (CLI: `run --no-prune`) skips both for this
+    invocation without touching `config.keep_runs`. The stale headers sweep
+    at the start is not behind that gate.
     """
     started_at = datetime.now(UTC)
     preflight(config, allow_port_forward=allow_port_forward or config.allow_port_forward)
@@ -895,11 +982,12 @@ def execute(
     )
     run_id = run.run_id
     config.results_dir.mkdir(parents=True, exist_ok=True)
-    sweep_stale_headers(run, config.results_dir)
+    for swept in sweep_stale_headers(run, config.results_dir):
+        logger.info("removed stale headers file %s", swept)
 
     # The run is in progress until this function returns, not until it stamps finished_at: validity stats, fixture
     # gate 2, point_latest and the post_run hook all follow the stamp. The marker tells every pruner so (#159); a
-    # killed run leaves it behind, and it ages out like the run's other files.
+    # killed run leaves it behind, and the orphan cleanup removes it once the run ages out.
     marker = results.mark_running(config.results_dir, run_id)
     try:
         return _execute_marked(

@@ -183,15 +183,23 @@ between campaigns), use `uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py
 prune [--keep N] [--dry-run]` directly.
 
 A crash can leave files that retention above does not reach, so two more
-cleanups run. `run` removes the `cats-headers*` files of earlier runs
-of the same target at start (they hold the bearer token), unless that run may still be
-in progress (its `.running` marker, or a change within 24 hours). And a raw
-CATS report with no database (a `--skip-parse` run, or one that failed before
-parse) is removed together with its HTML report once it is beyond the
-`keep_runs` window, counting databases and such reports together, and it may no
-longer be in progress; such a report never displaces a database from the
-window. The first cleanup is silent; `run` prints the count of removed raw
-reports on its own line, and `prune` lists them.
+cleanups run, with different gates. `run` removes the `cats-headers*` files of
+earlier runs of the same target at start (they hold the bearer token), unless
+that run may still be in progress. This sweep runs on every run, even with
+`--no-prune` or `keep_runs: 0`. A run may still be in progress when any of its
+files, the `.running` marker included, changed within 24 hours; a marker older
+than that spares nothing.
+
+And a raw CATS report with no database (a `--skip-parse` run, or one that
+failed before parse) is removed together with its HTML report once it is beyond
+the `keep_runs` window, counting databases and such reports together, and it may
+no longer be in progress; such a report never displaces a database from the
+window. A `.running` marker whose run has neither a database nor a raw report
+goes the same way. This cleanup shares the pruning gate: it is skipped by
+`--no-prune`, by `keep_runs: 0`, by a run with `--skip-parse` and by a
+contaminated run. The sweep prints nothing (it logs one line per removed file);
+`run` prints the count of removed raw reports on its own line, and `prune` lists
+them.
 
 ## Working directory
 

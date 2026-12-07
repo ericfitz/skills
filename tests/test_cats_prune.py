@@ -605,6 +605,31 @@ class TestPruneOrphanReports(unittest.TestCase):
         self.assertFalse(marker.exists())
         self.assertFalse(page.exists())
 
+    def test_an_orphan_whose_html_report_changed_a_minute_ago_is_kept(self):
+        raw, page = self._orphan(self.A)
+        self._db(self.B)
+        fresh = time.time() - 60
+        os.utime(page, (fresh, fresh))
+        self.assertEqual(run.prune_orphan_reports(self.root, keep=1), [])
+        self.assertEqual(run.spared_orphans(self.root, keep=1), [self.A])
+        self.assertTrue(raw.is_dir())
+        self.assertTrue(page.is_file())
+
+    def test_a_link_named_like_the_html_report_is_left_alone_when_its_orphan_goes(self):
+        raw, page = self._orphan(self.A)
+        self._db(self.B)
+        victim = self.root / "victim.html"
+        victim.write_text("keep")
+        page.unlink()
+        page.symlink_to(victim)
+        old = time.time() - HOURS_25
+        os.utime(page, (old, old), follow_symlinks=False)
+        os.utime(victim, (old, old))
+        self.assertEqual(run.prune_orphan_reports(self.root, keep=1), [raw])
+        self.assertFalse(raw.exists())
+        self.assertTrue(page.is_symlink())
+        self.assertTrue(victim.exists())
+
     def test_dry_run_deletes_nothing_and_returns_the_same_list(self):
         raw, page = self._orphan(self.A)
         self._db(self.B)
@@ -646,3 +671,96 @@ class TestPruneOrphanReports(unittest.TestCase):
 
     def test_an_unlistable_directory_returns_nothing(self):
         self.assertEqual(run.prune_orphan_reports(self.root / "missing", keep=1), [])
+
+
+class TestPruneStaleMarkers(unittest.TestCase):
+    """#160: a marker whose run has neither a database nor a raw report is removed once it may not be running."""
+
+    A = "20260101T000000Z-aaaaaa"
+    B = "20260102T000000Z-bbbbbb"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+
+    def _marker(self, run_id, *, aged=True):
+        marker = self.root / f"cats-results.{run_id}.running"
+        marker.touch()
+        if aged:
+            old = time.time() - HOURS_25
+            os.utime(marker, (old, old))
+        return marker
+
+    def test_an_aged_marker_alone_is_removed(self):
+        marker = self._marker(self.A)
+        self.assertEqual(run.prune_orphan_reports(self.root, keep=1), [])
+        self.assertFalse(marker.exists())
+
+    def test_a_marker_touched_a_minute_ago_is_kept(self):
+        marker = self._marker(self.A, aged=False)
+        run.prune_orphan_reports(self.root, keep=1)
+        self.assertTrue(marker.exists())
+
+    def test_a_marker_whose_run_has_a_database_is_not_this_passs(self):
+        marker = self._marker(self.A)
+        database = make_db(self.root / f"cats-results.{self.A}.db", run_id=self.A)
+        old = time.time() - HOURS_25
+        os.utime(database, (old, old))
+        run.prune_orphan_reports(self.root, keep=1)
+        self.assertTrue(marker.exists())
+
+    def test_a_marker_whose_run_has_a_raw_report_is_left_to_the_orphan_rule(self):
+        marker = self._marker(self.A)
+        raw = self.root / f"cats-report.{self.A}.raw"
+        raw.mkdir()
+        old = time.time() - HOURS_25
+        os.utime(raw, (old, old))
+        make_db(self.root / f"cats-results.{self.B}.db", run_id=self.B)
+        self.assertEqual(run.prune_orphan_reports(self.root, keep=1), [raw])
+        self.assertFalse(marker.exists())
+
+    def test_a_marker_is_kept_while_the_runs_html_report_is_fresh(self):
+        marker = self._marker(self.A)
+        page = self.root / f"cats-report.{self.A}.html"
+        page.write_text("<html>")
+        run.prune_orphan_reports(self.root, keep=1)
+        self.assertTrue(marker.exists())
+        self.assertTrue(page.exists())
+
+    def test_an_html_report_alone_is_never_removed(self):
+        page = self.root / f"cats-report.{self.A}.html"
+        page.write_text("<html>")
+        old = time.time() - HOURS_25
+        os.utime(page, (old, old))
+        run.prune_orphan_reports(self.root, keep=1)
+        self.assertTrue(page.exists())
+
+    def test_a_marker_that_is_not_a_regular_file_is_kept(self):
+        victim = self.root / "victim"
+        victim.write_text("keep")
+        link = self.root / f"cats-results.{self.A}.running"
+        link.symlink_to(victim)
+        old = time.time() - HOURS_25
+        os.utime(link, (old, old), follow_symlinks=False)
+        folder = self.root / f"cats-results.{self.B}.running"
+        folder.mkdir()
+        os.utime(folder, (old, old))
+        run.prune_orphan_reports(self.root, keep=1)
+        self.assertTrue(link.is_symlink())
+        self.assertTrue(victim.exists())
+        self.assertTrue(folder.is_dir())
+
+    def test_dry_run_and_keep_zero_remove_nothing(self):
+        marker = self._marker(self.A)
+        run.prune_orphan_reports(self.root, keep=1, dry_run=True)
+        run.prune_orphan_reports(self.root, keep=0)
+        self.assertTrue(marker.exists())
+
+    def test_a_look_alike_name_is_never_removed(self):
+        other = self.root / f"cats-results.{self.A}.running.bak"
+        other.touch()
+        old = time.time() - HOURS_25
+        os.utime(other, (old, old))
+        run.prune_orphan_reports(self.root, keep=1)
+        self.assertTrue(other.exists())

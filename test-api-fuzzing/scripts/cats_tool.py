@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sqlite3
@@ -405,12 +406,12 @@ def _tree_size(path: Path) -> int:
 
 
 def cmd_prune(args: argparse.Namespace) -> None:
-    """Standalone pruning of old per-run databases, outside a `run` invocation.
+    """Standalone pruning of old run databases and of raw reports without a database, outside a `run` invocation.
 
     Uses the same candidate regex and latest.db-target protection as the
     pruning `run` does automatically after a successful campaign (see
-    `runner.prune_run_dbs`) — this is just a manually-triggered pass over
-    whatever `results_dir` already holds.
+    `runner.prune_run_dbs` and `runner.prune_orphan_reports`) — this is just
+    a manually-triggered pass over whatever `results_dir` already holds.
     """
     config = load()
     keep = args.keep if args.keep is not None else config.keep_runs
@@ -479,6 +480,10 @@ def cmd_parse(args: argparse.Namespace) -> None:
             f"Report directory not found: {report_dir}. A run leaves its raw report only with "
             "`retain_raw_report: true`, with `run --skip-parse`, or after a failed parse."
         )
+
+    # A concurrent prune spares a report that changed within 24 hours: mark this one in use before reading it (#160).
+    with contextlib.suppress(OSError):
+        os.utime(report_dir, follow_symlinks=False)
 
     run = runfiles.open_run(config.repo_root, skill="test-api-fuzzing:run", script=Path(__file__).resolve())
     db_path = runfiles.sealed_path(run, results.DB_KEY)
@@ -728,7 +733,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor = sub.add_parser("doctor", help="Check the environment is ready to fuzz")
     p_doctor.set_defaults(func=cmd_doctor)
 
-    p_prune = sub.add_parser("prune", help="Delete old run databases beyond keep_runs")
+    p_prune = sub.add_parser(
+        "prune", help="Delete old run databases, and raw reports without a database, beyond keep_runs"
+    )
     p_prune.add_argument("--keep", type=int, help="Override config.yaml's keep_runs for this run")
     p_prune.add_argument("--dry-run", action="store_true")
     p_prune.set_defaults(func=cmd_prune)

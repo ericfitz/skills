@@ -2,6 +2,7 @@ import argparse
 import io
 import json
 import os
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -1027,6 +1028,20 @@ class TestCmdPrune(unittest.TestCase):
         self.assertIn(f"Deleted cats-results-{ids[0]}.db", out.getvalue())
         self.assertNotIn(ids[2], out.getvalue())
 
+    def test_prune_reports_the_databases_the_real_pass_removed_not_the_planned_ones(self):
+        config = make_config(self)
+        ids = self._seed(config, 3)
+        planned = config.results_dir / f"cats-results-{ids[0]}.db"
+        out = io.StringIO()
+        with (
+            mock.patch.object(CT, "load", return_value=config),
+            mock.patch.object(CT, "prune_run_dbs", side_effect=[[planned], []]),
+            redirect_stdout(out),
+        ):
+            CT.cmd_prune(self._args(keep=1))
+        self.assertIn("Nothing to prune", out.getvalue())
+        self.assertNotIn("Deleted", out.getvalue())
+
     def test_nothing_to_prune_message(self):
         config = make_config(self)
         config.results_dir.mkdir(parents=True, exist_ok=True)
@@ -1083,6 +1098,18 @@ class TestCmdParse(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT run_id FROM run_meta").fetchone()[0], fields["run_id"])
         finally:
             conn.close()
+
+    def test_parse_marks_the_source_in_use_so_a_concurrent_prune_spares_it(self):
+        config = make_config(self)
+        raw = self._raw(config, f"cats-report.{self.SOURCE}.raw")
+        old = time.time() - 25 * 3600
+        os.utime(raw / "Test1.json", (old, old))
+        os.utime(raw, (old, old))
+        self.assertFalse(results.may_be_running(config.results_dir, self.SOURCE, now=time.time()))
+        code, _, _ = self._parse(config, self.SOURCE)
+        self.assertEqual(code, 0)
+        self.assertTrue(results.may_be_running(config.results_dir, self.SOURCE, now=time.time()))
+        self.assertTrue(raw.is_dir())
 
     def test_parse_reads_a_legacy_report_directory(self):
         config = make_config(self)
@@ -1201,6 +1228,16 @@ class TestOrphanReportsInTheTool(unittest.TestCase):
         with mock.patch.object(CT, "prune_orphan_reports", side_effect=[[raw], []]):
             text = self._prune(config)
         self.assertIn("Nothing to prune", text)
+
+    def test_a_link_in_a_raw_report_counts_as_a_link_not_as_its_target(self):
+        config = make_config(self)
+        raw = self._orphan(config)
+        big = Path(tempfile.mkdtemp()) / "big"
+        self.addCleanup(shutil.rmtree, big.parent, True)
+        big.write_bytes(b"x" * 500_000)
+        link = raw / "big-link"
+        link.symlink_to(big)
+        self.assertEqual(CT._tree_size(raw), 2048 + os.lstat(link).st_size)
 
     def test_prune_with_nothing_old_says_so(self):
         config = make_config(self)

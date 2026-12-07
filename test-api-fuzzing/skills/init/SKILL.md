@@ -63,16 +63,17 @@ token, and the fuzz run's HTTP calls will look correctly unauthenticated or
 malformed. Ask how this repo issues bearer tokens for automated testing before
 guessing.
 
-**`cats.extra_args`** — extra flags passed to CATS. CATS runs in the run's
-scratch directory, not the repository, so a file named in `cats.extra_args`
-must be an absolute path (a relative one no longer resolves against the
-directory the command was run from).
-
 `identities` is a map, not a single entry — `init` only ever writes `default`,
 but if the user needs to fuzz as more than one identity (e.g. an admin and a
 regular user), add more entries under `identities:` with their own
 `token_cmd`, and select among them with `default_identity:` or per-run via
 `cats_tool.py run --identity NAME`.
+
+**`cats.extra_args`** — extra flags passed to CATS. CATS runs in the run's
+scratch directory, not the repository, so a file named in `cats.extra_args`
+must be an absolute path. `run` refuses a relative value (after `=`, or the
+word after a `--option`) that names a file under the repository root, before
+any hook runs, and prints the absolute path to use instead.
 
 **`hooks.seed`** — a shell command to seed the database or environment with
 fixture data before fuzzing starts (e.g. so paths like `GET /widgets/{id}`

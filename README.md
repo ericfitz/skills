@@ -160,7 +160,7 @@ Results live in `.local/cats/results/` and are found by run id
 (`--run <id>|latest`), never by path. Portable across repos: setup is gitignored and repo-local; false-positive
 rules are committed.
 
-Existing users, note four changes:
+Existing users, note five changes:
 
 - A config that still has `results_dir` is rejected. Delete that line; the error prints the command that moves your
   earlier results once into `.local/cats/results/`.
@@ -169,7 +169,11 @@ Existing users, note four changes:
 - The config is looked up at the git top level (the main checkout's `.local/` in a linked worktree), not in the
   working directory's parents. A project in no repository runs from its root.
 - CATS now runs in the run's scratch directory instead of the directory you started it from. A relative file path in
-  `cats.extra_args` now resolves against the run's scratch, so make it absolute.
+  `cats.extra_args` now resolves against the run's scratch, so `run` refuses one that names a file under the
+  repository root, before any hook runs; make it absolute.
+- A raw CATS report with no database (a `--skip-parse` run, a crash or a failed parse), including ones that built up
+  before this change and ones you kept for `parse --run`, is now deleted by the next trusted `run` or by `prune` once it
+  is beyond `keep_runs` and a day old.
 
 ### discover — project and dependency discovery
 

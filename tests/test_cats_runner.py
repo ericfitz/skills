@@ -1,4 +1,5 @@
 import http.server
+import json
 import os
 import shutil
 import sqlite3
@@ -137,12 +138,26 @@ class TestBuildArgv(unittest.TestCase):
         )
 
     def test_core_flags_present(self):
-        argv = self._argv()
+        with mock.patch("shutil.which", return_value=None):
+            argv = self._argv()
         self.assertEqual(argv[0], "cats")
         self.assertIn("--server=http://localhost:8080", argv)
         self.assertIn("--headers=/tmp/h.yml", argv)
         self.assertIn("--output=/tmp/rep", argv)
         self.assertIn("--maxRequestsPerMinute=500", argv)
+
+    def test_the_binary_is_the_absolute_path_which_found(self):
+        # CATS runs from the run's scratch, so a relative PATH entry must not be left for it to resolve (#160).
+        with tempfile.TemporaryDirectory() as caller:
+            _with_fake_cats(Path(caller) / ".", "")
+            old = Path.cwd()
+            os.chdir(caller)
+            try:
+                with mock.patch.dict(os.environ, {"PATH": "."}):
+                    argv = self._argv()
+            finally:
+                os.chdir(old)
+            self.assertEqual(argv[0], str(Path(caller).resolve() / "cats"))
 
     def test_token_never_appears_in_argv(self):
         self.assertNotIn("secret-token", " ".join(self._argv()))
@@ -416,6 +431,69 @@ class TestPreflight(unittest.TestCase):
                 run.preflight(c)  # must not raise
 
 
+class TestRelativeExtraArgs(unittest.TestCase):
+    """#160: CATS runs in the run's scratch, so a relative file path in `cats.extra_args` is refused up front."""
+
+    def setUp(self):
+        self.server = _LiveServer()
+        self.addCleanup(self.server.stop)
+        self.bindir = tempfile.mkdtemp()
+        self._path_patch = mock.patch.dict(os.environ, {"PATH": f"{self.bindir}:{os.environ['PATH']}"})
+        self._path_patch.start()
+        self.addCleanup(self._path_patch.stop)
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+
+    def _config(self, extra_args, hooks=""):
+        body = CONFIG.replace("http://localhost:8080", self.server.url)
+        body = body.replace('extra_args: ["--printExecutionStatistics"]', f"extra_args: {json.dumps(extra_args)}")
+        if hooks:
+            body = body.replace("identities:", f"{hooks}identities:")
+        return make_config(self, body)
+
+    def _failing(self, c):
+        return [(name, detail) for name, ok, detail in run.checks(c) if not ok]
+
+    def test_an_equals_form_path_that_exists_in_the_repository_fails_preflight_before_pre_run(self):
+        mark = Path(self.bindir) / "pre-run-ran"
+        c = self._config(["--correlations=rel.yml"], f'hooks:\n  pre_run: "touch {mark}"\n')
+        (c.repo_root / "rel.yml").write_text("x: 1\n")
+        failing = self._failing(c)
+        self.assertEqual([name for name, _ in failing], ["extra_args"])
+        message = failing[0][1]
+        self.assertIn("--correlations=rel.yml", message)
+        self.assertIn(str(c.repo_root / "rel.yml"), message)
+        with self.assertRaises(run.PreflightError) as ctx:
+            run.execute(c)
+        self.assertEqual(str(ctx.exception), message)
+        self.assertFalse(mark.exists())
+
+    def test_the_two_argument_form_fails_too(self):
+        c = self._config(["--correlations", "rel.yml"])
+        (c.repo_root / "rel.yml").write_text("x: 1\n")
+        failing = self._failing(c)
+        self.assertEqual([name for name, _ in failing], ["extra_args"])
+        self.assertIn("--correlations rel.yml", failing[0][1])
+        self.assertIn(str(c.repo_root / "rel.yml"), failing[0][1])
+
+    def test_an_absolute_path_passes(self):
+        c = self._config(["--correlations", "/abs.yml", "--refData=/abs2.yml"])
+        (c.repo_root / "abs.yml").write_text("x: 1\n")
+        self.assertEqual(self._failing(c), [])
+        absolute = c.repo_root / "rel.yml"
+        absolute.write_text("x: 1\n")
+        c = self._config([f"--correlations={absolute}", "--refData", str(absolute)])
+        self.assertEqual(self._failing(c), [])
+
+    def test_a_value_that_is_not_a_file_in_the_repository_passes(self):
+        c = self._config(["--max-requests-per-minute=100", "--printExecutionStatistics", "--correlations=missing.yml"])
+        self.assertEqual([name for name, _ in self._failing(c)], [])
+
+    def test_a_directory_with_the_value_s_name_passes(self):
+        c = self._config(["--mutators=dir"])
+        (c.repo_root / "dir").mkdir()
+        self.assertEqual(self._failing(c), [])
+
+
 # --- execute ---------------------------------------------------------------
 
 
@@ -507,6 +585,21 @@ class TestExecute(unittest.TestCase):
         self.assertTrue((scratch / "replay.env.example").exists())
         self.assertFalse((caller / "replay.env.example").exists())
         self.assertFalse((c.repo_root / "replay.env.example").exists())
+
+    def test_a_relative_path_entry_finds_cats_from_the_scratch(self):
+        # `shutil.which` resolves "bin" against the caller's directory; CATS is spawned in the scratch (#160).
+        caller = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, caller, True)
+        (caller / "bin").mkdir()
+        _with_fake_cats(caller / "bin", _FAKE_CATS_RUN)
+        c = self._config()
+        old = Path.cwd()
+        os.chdir(caller)
+        self.addCleanup(os.chdir, old)
+        with mock.patch.dict(os.environ, {"PATH": f"bin:{os.environ['PATH']}"}):
+            result = run.execute(c)
+        self.assertTrue(result.db_path.exists())
+        self.assertEqual(result.cats_exit_code, 0)
 
     def test_successful_run_parses_classifies_and_stamps_finished_at(self):
         _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
@@ -870,6 +963,18 @@ class TestOrphanReportPruning(unittest.TestCase):
         self.assertEqual(result.pruned_reports, [raw])
         self.assertFalse(raw.exists())
 
+    def test_the_database_and_orphan_passes_share_one_clock(self):
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+        c, _ = self._config()
+        with (
+            mock.patch.object(run, "prune_run_dbs", wraps=run.prune_run_dbs) as dbs,
+            mock.patch.object(run, "prune_orphan_reports", wraps=run.prune_orphan_reports) as orphans,
+        ):
+            run.execute(c)
+        moments = {call.kwargs.get("now") for call in [*dbs.call_args_list, *orphans.call_args_list]}
+        self.assertEqual(len(moments), 1)
+        self.assertIsNotNone(moments.pop())
+
     def test_a_contaminated_run_removes_no_orphan(self):
         _with_fake_cats(Path(self.bindir), _FAKE_CONTAMINATED)
         c, raw = self._config()
@@ -1057,6 +1162,40 @@ class TestStaleHeaders(unittest.TestCase):
         self.assertTrue(any(str(path) in line for line in logs.output))
         self.assertNotIn(self.SECRET, "\n".join(logs.output))
         self.assertNotIn("sweep-secret-token", "\n".join(logs.output))
+
+    def test_a_file_another_run_removed_first_is_silent_and_not_kept(self):
+        c = self._config()
+        _, path = self._earlier_run(c, age_seconds=2 * 86400)
+        current = self._current_run(c)
+        real = results.may_be_running
+
+        def lose_the_race(*args, **kwargs):
+            verdict = real(*args, **kwargs)
+            path.unlink()
+            return verdict
+
+        with (
+            mock.patch.object(results, "may_be_running", lose_the_race),
+            self.assertNoLogs("catslib.runner", level="WARNING"),
+        ):
+            run.sweep_stale_headers(current, c.results_dir)
+        self.assertFalse(path.exists())
+
+    def test_each_removed_file_is_logged_by_path_only(self):
+        c = self._config()
+        _, path = self._earlier_run(c, age_seconds=2 * 86400)
+        with self.assertLogs("catslib.runner", level="INFO") as logs:
+            self._execute(c)
+        self.assertIn(f"INFO:catslib.runner:removed stale headers file {path}", logs.output)
+        self.assertNotIn("sweep-secret-token", "\n".join(logs.output))
+
+    def test_nothing_removed_logs_no_sweep_line(self):
+        c = self._config()
+        _, path = self._earlier_run(c, age_seconds=60)
+        with self.assertLogs("catslib.runner", level="INFO") as logs:
+            self._execute(c)
+        self.assertTrue(path.exists())
+        self.assertFalse(any("removed stale headers file" in line for line in logs.output))
 
 
 class TestHookOrder(unittest.TestCase):
