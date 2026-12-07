@@ -406,7 +406,13 @@ def _relative_file_args(config: Config) -> list[tuple[str, Path]]:
             option = None
         else:
             continue
-        if value and not os.path.isabs(value) and (config.repo_root / value).is_file():
+        if not value or os.path.isabs(value):
+            continue
+        try:
+            is_file = (config.repo_root / value).is_file()
+        except OSError:
+            is_file = True  # unknowable (permission denied): refuse it rather than let CATS resolve it elsewhere
+        if is_file:
             found.append((shown, config.repo_root / value))
     return found
 

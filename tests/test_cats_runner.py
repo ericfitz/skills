@@ -493,6 +493,13 @@ class TestRelativeExtraArgs(unittest.TestCase):
         (c.repo_root / "dir").mkdir()
         self.assertEqual(self._failing(c), [])
 
+    def test_a_path_that_cannot_be_checked_fails_preflight_with_a_message_not_a_traceback(self):
+        c = self._config(["--correlations=rel.yml"])
+        with mock.patch.object(Path, "is_file", side_effect=PermissionError("denied")):
+            failing = self._failing(c)
+        self.assertEqual([name for name, _ in failing], ["extra_args"])
+        self.assertIn("--correlations=rel.yml", failing[0][1])
+
 
 # --- execute ---------------------------------------------------------------
 

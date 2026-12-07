@@ -152,7 +152,8 @@ Each run opens a resolver run for its id, and its database is
 removed them automatically before this — a results directory could
 grow without bound. After a **successful, valid** run (same gate as the
 `latest.db` update above: parsed, classified, and not contaminated), `run`
-prunes old run databases down to the `keep_runs` most recent
+prunes old run databases, and raw reports of runs without one, down to the
+`keep_runs` most recent
 (`config.yaml`'s `keep_runs`, default 5), always keeping whichever one
 `latest.db` points at. A run that may still be in progress is never pruned:
 a run counts as finished only when its database's `run_meta.finished_at` is

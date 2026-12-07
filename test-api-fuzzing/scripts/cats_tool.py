@@ -700,7 +700,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument(
         "--no-prune",
         action="store_true",
-        help="Skip pruning old run databases for this invocation, regardless of keep_runs",
+        help="Skip pruning old run databases and orphan raw reports for this invocation, regardless of keep_runs",
     )
     p_run.set_defaults(func=cmd_run)
 
