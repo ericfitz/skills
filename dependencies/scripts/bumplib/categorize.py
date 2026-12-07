@@ -148,6 +148,13 @@ def _place_advisory(out, adv, project, covered, exclude, holds):
         out.securityFixes.append(_item(rec, f"transitive security fix ({sev})", adv, project))
 
 
+def _plan_only(adv) -> bool:
+    """True when an advisory can never be applied as an update: it has no fixed version,
+    or its adapter marked it `meta.needsPlan`. A record does not consume such an advisory."""
+    note = adv.meta.get("needsPlan")
+    return not adv.fixed or (isinstance(note, str) and bool(note))
+
+
 def categorize(updates, advisories, exclude, holds, replace_targets, projects=None) -> c.Categories:
     """Bucket updates and advisories. A package is matched per project: two projects
     locking the same package at different versions each get their own advisory.
@@ -176,7 +183,14 @@ def categorize(updates, advisories, exclude, holds, replace_targets, projects=No
             if not adv.current:
                 merged[(rec.name, project, "")] = replace(adv, current=rec.current)
             continue
-        recorded.add((rec.name, project))
+        if adv is not None and _plan_only(adv):
+            # The advisory is placed by `_place_advisory` below, so the record is
+            # bucketed as a plain update and the pair is not recorded.
+            if not adv.current:
+                merged[(rec.name, project, "")] = replace(adv, current=rec.current)
+            adv = None
+        else:
+            recorded.add((rec.name, project))
         if rec.name in replace_targets or rec.bump == c.BUMP_NONE:
             out.skipped.append(
                 _item(rec, "replace directive" if rec.name in replace_targets else "up to date", adv, project)

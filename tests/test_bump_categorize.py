@@ -1,7 +1,12 @@
 import unittest
 
+from pathlib import Path
+
 from bumplib import categorize as cat
 from bumplib import contracts as c
+from bumplib.ecosystems import go
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "bump"
 
 
 def rec(name, current, latest, **kw):
@@ -385,13 +390,27 @@ class TestRenamed(unittest.TestCase):
     def test_renamed_keeps_advisory_and_beats_security_and_major(self):
         adv = [
             c.Advisory(
-                package="github.com/google/cel-go", ecosystem="go", severity="HIGH", current="", fixed="", ids=["GO-1"]
+                package="github.com/google/cel-go",
+                ecosystem="go",
+                severity="HIGH",
+                current="",
+                fixed="v0.32.0",
+                ids=["GO-1"],
             )
         ]
         out = cat.categorize([self._renamed(cur="v0.1.0")], adv, [], {}, set())
         self.assertEqual(out.securityFixes, [])
         self.assertEqual(out.needsPlan[0]["advisory"]["ids"], ["GO-1"])
         self.assertTrue(out.needsPlan[0]["reason"].startswith("Renamed ("))
+
+    def test_renamed_with_a_no_fix_advisory_is_a_plain_rename(self):
+        a = adv("github.com/google/cel-go", "", "", ids=["GO-1"], ecosystem="go")
+        out = cat.categorize([self._renamed(cur="v0.1.0")], [a], [], {}, set())
+        renamed, no_fix = sorted(out.needsPlan, key=lambda i: i["advisory"] is not None)
+        self.assertTrue(renamed["reason"].startswith("Renamed ("))
+        self.assertIsNone(renamed["advisory"])
+        self.assertEqual(no_fix["reason"], "security advisory with no fixed version")
+        self.assertEqual(no_fix["current"], "v0.1.0")
 
     def test_renamed_replace_target_and_up_to_date_still_skipped(self):
         out = cat.categorize([self._renamed()], [], [], {}, {"github.com/google/cel-go"})
@@ -405,6 +424,63 @@ class TestAdvisoryMeta(unittest.TestCase):
     """`meta` notes route an advisory; versions that cannot be ordered are planned."""
 
     NOTE = "Go toolchain advisory; raise the go or toolchain directive"
+
+    def _no_fix_advisory(self):
+        [a] = go.parse_vuln((FIXTURES / "govulncheck_finding_no_fix.json").read_text())
+        return a
+
+    def _go_rec(self, name, current, latest):
+        r = rec(name, current, latest)
+        r.ecosystem = "go"
+        return r
+
+    def test_an_update_with_a_no_fix_advisory_is_a_plain_update(self):
+        a = self._no_fix_advisory()
+        r = self._go_rec("gopkg.in/square/go-jose.v2", "v2.6.0", "v2.6.3")
+        self.assertEqual(r.bump, "patch")
+        out = cat.categorize([r], [a], [], {}, set())
+        self.assertEqual(out.securityFixes, [])
+        [safe] = out.safe
+        self.assertEqual(safe["reason"], "patch update")
+        self.assertIsNone(safe["advisory"])
+        [plan] = out.needsPlan
+        self.assertEqual(plan["reason"], "security advisory with no fixed version")
+        self.assertEqual(plan["advisory"]["ids"], ["GO-2024-2631"])
+        self.assertEqual(plan["current"], "v2.6.0")
+
+    def test_a_major_update_with_a_no_fix_advisory_is_a_plain_major(self):
+        a = self._no_fix_advisory()
+        r = self._go_rec("gopkg.in/square/go-jose.v2", "v2.6.0", "v3.0.0")
+        self.assertEqual(r.bump, "major")
+        out = cat.categorize([r], [a], [], {}, set())
+        self.assertEqual(out.securityFixes, [])
+        self.assertEqual(out.safe, [])
+        major, no_fix = sorted(out.needsPlan, key=lambda i: i["advisory"] is not None)
+        self.assertEqual(major["reason"], "Major (v2.6.0 -> v3.0.0)")
+        self.assertIsNone(major["advisory"])
+        self.assertEqual(no_fix["reason"], "security advisory with no fixed version")
+
+    def test_a_needs_plan_note_is_read_on_the_record_path(self):
+        a = adv("p", "", "1.2.4", meta={"needsPlan": "note"})
+        out = cat.categorize([rec("p", "1.2.3", "1.2.4")], [a], [], {}, set())
+        self.assertEqual(out.securityFixes, [])
+        [safe] = out.safe
+        self.assertIsNone(safe["advisory"])
+        [plan] = out.needsPlan
+        self.assertEqual(plan["reason"], "note (1.2.3 -> 1.2.4)")
+
+    def test_a_fix_note_is_read_on_the_record_path(self):
+        a = adv("p", "1.2.3", "", meta={"fixNote": "why"})
+        out = cat.categorize([rec("p", "1.2.3", "1.2.4")], [a], [], {}, set())
+        self.assertEqual(out.securityFixes, [])
+        self.assertEqual(out.needsPlan[0]["reason"], "why")
+
+    def test_an_advisory_with_a_fix_beside_a_patch_record_is_still_a_security_fix(self):
+        a = adv("p", "1.2.3", "1.2.4", ids=["GHSA-x"])
+        out = cat.categorize([rec("p", "1.2.3", "1.2.4")], [a], [], {}, set())
+        [item] = out.securityFixes
+        self.assertEqual(item["reason"], "security fix (GHSA-x)")
+        self.assertEqual((out.safe, out.needsPlan), ([], []))
 
     def test_needs_plan_note_routes_a_patch_fix_to_needs_plan(self):
         a = adv("stdlib", "v1.26.4", "v1.26.6", ecosystem="go", meta={"needsPlan": self.NOTE})
