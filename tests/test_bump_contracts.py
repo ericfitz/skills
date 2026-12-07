@@ -177,6 +177,39 @@ class TestAdvisoryProse(unittest.TestCase):
         self.assertIn("state=open", text)
         self.assertNotIn('"repos/{owner}/{repo}/dependabot/alerts"]', text)
 
+    def test_skill_no_failure_reads_as_empty(self):
+        text = self.text("SKILL.md")
+        self.assertNotIn("some failures still return empty", text)
+        self.assertNotIn("empty is not proof", text)
+        for needle in (
+            "an `npm audit` or `pnpm audit` that printed nothing or an error object",
+            "a failed `uv export`",
+            "unusable `pip-audit` output on either path",
+            "a failed `gh api`",
+            "a failed `gh pr list`",
+            "a tool that ran and failed is an error, never empty",
+            "yields the empty contract shape (`[]`, empty `Context`",
+        ):
+            self.assertIn(needle, text)
+        bullet = next(line for line in text.splitlines() if line.startswith("- **A `warning: ` line"))
+        self.assertIn("warning: ", bullet)
+        self.assertIn("final report", bullet)
+
+    def test_contracts_say_a_failed_tool_is_an_error(self):
+        text = self.text("reference", "contracts.md")
+        self.assertNotIn("audits as `[]`", text)
+        self.assertNotIn("Returns `[]` if tool (gh) not installed or `gh api` exits non-zero", text)
+        self.assertIn("a non-zero `gh api` exit is an error", text)
+        self.assertIn("a non-zero `gh pr list` exit is an error", text)
+        self.assertIn("a non-zero `gh issue list` exit is an error", text)
+        self.assertIn("`warning: gh not found; ", text)
+
+    def test_adding_adapters_has_no_stale_known_gaps(self):
+        text = self.text("reference", "adding-adapters.md")
+        self.assertNotIn("known gaps", text)
+        self.assertNotIn("python.py:312-313", text)
+        self.assertIn("warn(", text)
+
 
 if __name__ == "__main__":
     unittest.main()

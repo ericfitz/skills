@@ -117,7 +117,7 @@ Every verb must return **exactly** the shape defined in `contracts.md` for that 
 - Use dict for `detect`, `default-branch`, `open-pr`, `pr-status`, `merge-pr`, `validate`, `cache-clear`
 - Use list `[]` for empty `outdated` or `audit` results
 
-An `audit` adapter reports the tool's verdict on this build, not the tool's reference data: only a vulnerability the build is affected by becomes an `Advisory`, with `current` and `fixed` filled from that verdict. When the tool exits non-zero without a result, raise (`bump.py` exits 1 with a JSON error); returning `[]` would read as "no advisories". Some paths still return `[]` on failure and are known gaps: an absent tool, Python's uv path when `uv export` fails or pip-audit output is unreadable (`python.py:312-313`, `python.py:358-361`), a uv project list with no detected projects, and `alerts` when `gh api` exits non-zero. New adapters should raise instead.
+An `audit` adapter reports the tool's verdict on this build, not the tool's reference data: only a vulnerability the build is affected by becomes an `Advisory`, with `current` and `fixed` filled from that verdict. When the tool exits non-zero without a result, raise (`bump.py` exits 1 with a JSON error); returning `[]` would read as "no advisories". No failed run returns `[]`: an `audit`, `alerts`, `prs` or `issues` whose tool ran and failed raises. The `[]` paths that remain are an absent tool, which prints `warning: <tool> not found; <verb> skipped` through `failures.warn`, and a uv project list with no detected projects (nothing to audit).
 
 **Do not** add extra fields or invent new shapes. The orchestrator and categorizer depend on precise contracts.
 
@@ -286,6 +286,7 @@ def handle(verb, argv):
     if verb == "audit":
         # Guard: if tool not installed, return empty contract shape
         if shutil.which("pip-audit") is None:
+            warn("pip-audit not found; audit skipped")  # bumplib.failures.warn
             return []  # Empty Advisory list, no error
 
         result = _run(["pip-audit", "--format", "json"])
@@ -369,6 +370,7 @@ def handle(verb, argv):
     
     if verb == "verb2":
         if shutil.which("<external_tool>") is None:
+            warn("<external_tool> not found; verb2 skipped")
             return []  # Graceful degradation: tool not installed
         result = _run(["<external_tool>", "--arg"])
         return parse_verb2(result.stdout)
@@ -461,7 +463,7 @@ python bump.py ecosystem python outdated | jq '.[0]'
 - [ ] Verbs return exact contract shapes (UpdateRecord, Advisory, Context, or dict)
 - [ ] All subprocess calls use `_run(list)` with no `shell=True` for user/package data
 - [ ] `_run_shell()` helper exists and is used ONLY for fixed config strings
-- [ ] External tools guarded with `shutil.which()`, return empty shape if not installed
+- [ ] External tools guarded with `shutil.which()`: return the empty shape and `warn(...)` if not installed; raise if the tool ran and failed
 - [ ] Tests in `tests/test_bump_<axis>_<name>.py` with fixtures and parse-function tests
 - [ ] `.bump-config.json` updated if needed
 - [ ] Verified JSON output matches contract shapes (`contracts.md`)
