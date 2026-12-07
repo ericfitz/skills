@@ -57,6 +57,19 @@ class TestSemver(unittest.TestCase):
 
     def test_a_string_with_no_digits_has_no_pre_release_tail(self):
         self.assertEqual(cat.classify_bump("next", "rc"), "none")
+        # Without the guard "rc" reads as a pre-release of "next" (a release), so this is "patch".
+        self.assertEqual(cat.classify_bump("rc", "next"), "none")
+
+    def test_a_non_ascii_digit_in_a_tail_does_not_raise(self):
+        self.assertEqual(cat.classify_bump("1.0.0-1", "1.0.0-\u00b2"), "patch")
+
+    def test_the_newest_of_two_same_release_fixes_wins_whatever_the_order(self):
+        old, new = "v0.0.0-20210101000000-aaaaaaaaaaaa", "v0.0.0-20220101000000-bbbbbbbbbbbb"
+        for fixes in ((old, new), (new, old)):
+            advs = [adv("m", "v0.0.0-20200101000000-cccccccccccc", f, ids=[f"A{i}"]) for i, f in enumerate(fixes)]
+            out = cat.categorize([], advs, [], {}, set())
+            [item] = out.needsPlan
+            self.assertEqual(item["advisory"]["fixed"], new)
 
     def test_classify(self):
         self.assertEqual(cat.classify_bump("1.2.3", "2.0.0"), "major")
@@ -186,7 +199,7 @@ class TestAdvisoryWithoutUpdateRecord(unittest.TestCase):
         gin = go.parse_vuln((FIXTURES / "govulncheck_findings_gin.json").read_text())
         first, second = [a for a in gin if a.package == "golang.org/x/sys"]
         self.assertEqual((first.ids, second.ids), (["GO-2022-0493"], ["GO-2026-5024"]))
-        return [dataclasses.replace(first, fixed=""), second]
+        return [dataclasses.replace(first, fixed="", meta=dict(first.meta)), second]
 
     def _django_pair(self):
         note = "pip-audit lists no fix at or above 4.1.0; highest listed fix 3.2.16"
@@ -194,6 +207,27 @@ class TestAdvisoryWithoutUpdateRecord(unittest.TestCase):
             adv("django", "4.1.0", "", ids=["PYSEC-1"], location="uv.lock", meta={"fixNote": note}),
             adv("django", "", "3.2.16", ids=["GHSA-d"], location="uv.lock", ecosystem="python"),
         ]
+
+    def test_a_fixed_advisory_never_keeps_a_fix_note(self):
+        note = {"fixNote": "stale"}
+        for advs in (
+            [adv("p", "1.0.0", "1.0.1", ids=["A"], meta=note)],
+            [adv("p", "1.0.0", "1.0.1", ids=["A"], meta=note), adv("p", "1.0.0", "1.0.2", ids=["B"], meta=note)],
+        ):
+            out = cat.categorize([rec("p", "1.0.0", "1.0.2")], advs, [], {}, set())
+            [fix] = out.securityFixes
+            self.assertNotIn("fixNote", fix["advisory"]["meta"])
+
+    def test_a_needs_plan_advisory_does_not_hide_a_plain_fix(self):
+        plan = adv("p", "1.0.0", "1.0.1", ids=["A"], meta={"needsPlan": "toolchain"})
+        plain = adv("p", "1.0.0", "1.0.2", ids=["B"])
+        for advs in ([plan, plain], [plain, plan]):
+            out = cat.categorize([rec("p", "1.0.0", "1.0.2")], advs, [], {}, set())
+            [fix] = out.securityFixes
+            self.assertEqual(fix["advisory"]["ids"], ["B"])
+            [item] = out.needsPlan
+            self.assertEqual(item["advisory"]["ids"], ["A"])
+            self.assertTrue(item["reason"].startswith("toolchain"))
 
     def test_two_ids_on_one_module_one_unfixed(self):
         out = cat.categorize([], self._two_sys_advisories(), [], {}, set())
@@ -678,28 +712,33 @@ class TestAdvisoryMeta(unittest.TestCase):
         [item] = out.skipped
         self.assertEqual(item["reason"], "replace directive")
         self.assertIsNone(item["advisory"])
-        self._check_replaced_plan(out, "(v1.6.3 -> v1.9.1)")
+        self._check_replaced_plan(out, "; advisory not applied (v1.6.3 -> v1.9.1)")
 
     def test_a_finding_on_a_replaced_module_without_a_record_is_planned(self):
         out = cat.categorize([], [self._gin()], [], {}, {self.GIN})
         self.assertEqual(out.skipped, [])
-        self._check_replaced_plan(out, "(v1.6.3 -> v1.9.1)")
+        self._check_replaced_plan(out, "; advisory not applied (v1.6.3 -> v1.9.1)")
+
+    def test_a_replaced_advisory_without_current_borrows_the_records_version(self):
+        a = adv(self.GIN, "", "v1.9.1", ids=["GO-2023-1737"], ecosystem="go")
+        out = cat.categorize([rec(self.GIN, "v1.6.3", "v1.7.0")], [a], [], {}, {self.GIN})
+        self._check_replaced_plan(out, "; advisory not applied (v1.6.3 -> v1.9.1)")
 
     def test_a_replaced_module_with_no_fix_says_so(self):
         out = cat.categorize([], [self._gin(fixed="")], [], {}, {self.GIN})
-        self._check_replaced_plan(out, "(v1.6.3 -> no fixed version)")
+        self._check_replaced_plan(out, "; advisory not applied (v1.6.3 -> no fixed version)")
 
     def test_a_replaced_module_with_a_record_and_no_fix_is_planned(self):
         out = cat.categorize([rec(self.GIN, "v1.6.3", "v1.7.0")], [self._gin(fixed="")], [], {}, {self.GIN})
         self.assertEqual(len(out.skipped), 1)
-        self._check_replaced_plan(out, "(v1.6.3 -> no fixed version)")
+        self._check_replaced_plan(out, "; advisory not applied (v1.6.3 -> no fixed version)")
 
     def test_a_replaced_up_to_date_record_is_skipped_without_the_advisory(self):
         out = cat.categorize([rec(self.GIN, "v1.6.3", "v1.6.3")], [self._gin()], [], {}, {self.GIN})
         [item] = out.skipped
         self.assertEqual(item["reason"], "replace directive")
         self.assertIsNone(item["advisory"])
-        self._check_replaced_plan(out, "(v1.6.3 -> v1.9.1)")
+        self._check_replaced_plan(out, "; advisory not applied (v1.6.3 -> v1.9.1)")
 
     def test_a_replaced_module_without_an_advisory_is_skipped_as_before(self):
         out = cat.categorize([rec(self.GIN, "v1.6.3", "v1.7.0")], [], [], {}, {self.GIN})

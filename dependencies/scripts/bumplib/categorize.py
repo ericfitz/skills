@@ -59,11 +59,16 @@ def _tail_key(version: str) -> tuple:
     tail = (version or "")[end:]
     if tail.startswith("-"):
         ids = tail[1:].split("+", 1)[0].split(".")
-        return (0, 0, tuple((0, int(i), "") if i.isdigit() else (1, 0, i) for i in ids))
+        return (0, 0, tuple((0, int(i), "") if i.isdecimal() else (1, 0, i) for i in ids))
     m = _PEP440_PRE.match(tail)
     if m:
         return (0, 1, _PEP440_RANK[m.group(1).lower()], int(m.group(2) or 0))
     return _RELEASE_KEY
+
+
+def _version_key(v: str) -> tuple:
+    """Total order of two versions: the release triple, then the pre-release tail."""
+    return parse_semver(v), _tail_key(v)
 
 
 def classify_bump(current: str, latest: str) -> str:
@@ -132,7 +137,7 @@ def _merge_part(advs, current) -> c.Advisory:
         ecosystem=next((a.ecosystem for a in advs if a.ecosystem), ""),
         severity=max((a.severity for a in advs), key=lambda s: _SEVERITY_RANK.get(s.upper(), 0)),
         current=current,
-        fixed=max(fixes, key=parse_semver) if fixes else "",
+        fixed=max(fixes, key=_version_key) if fixes else "",
         ids=ids,
         summary=next((a.summary for a in advs if a.summary), ""),
         source=", ".join(dict.fromkeys(a.source for a in advs if a.source)),
@@ -143,11 +148,12 @@ def _merge_part(advs, current) -> c.Advisory:
 
 def _merge(advs) -> list:
     """Zero, one or two advisories for one group, the one with a fix first. An advisory
-    with no fixed version is kept apart from those with one, so a fix never hides it.
+    with no fixed version, or marked `meta.needsPlan`, is kept apart from the plain
+    fixed ones, so neither hides the other.
     Both parts share the group's first known current version."""
     current = next((a.current for a in advs if a.current), "")
-    fixed = [a for a in advs if a.fixed]
-    unfixed = [a for a in advs if not a.fixed]
+    fixed = [a for a in advs if not _plan_only(a)]
+    unfixed = [a for a in advs if _plan_only(a)]
     return [_merge_part(part, current) for part in (fixed, unfixed) if part]
 
 
@@ -180,8 +186,8 @@ def _place_advisory(out, adv, project, covered, exclude, holds, replace_targets)
     elif adv.package in replace_targets:
         # A replace directive overrides the module, so no update can fix the finding.
         reason = (
-            f"replaced module: a replace directive overrides {adv.package} "
-            f"({adv.current or 'unknown'} -> {adv.fixed or 'no fixed version'})"
+            f"replaced module: a replace directive overrides {adv.package}; "
+            f"advisory not applied ({adv.current or 'unknown'} -> {adv.fixed or 'no fixed version'})"
         )
         out.needsPlan.append(_item(rec, reason, adv, project))
     elif isinstance(note := adv.meta.get("needsPlan"), str) and note:
