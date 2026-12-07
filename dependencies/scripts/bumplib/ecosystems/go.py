@@ -424,6 +424,7 @@ def handle(verb, argv):
         return recs
     if verb == "audit":
         if shutil.which("govulncheck") is None:
+            warn("govulncheck not found; go audit skipped")
             return []
         out = _run(["govulncheck", "-json", "./..."])
         try:

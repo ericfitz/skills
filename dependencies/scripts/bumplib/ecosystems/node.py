@@ -11,7 +11,7 @@ from pathlib import Path
 from .. import contracts as c
 from .. import projects as proj
 from ..categorize import classify_bump
-from ..failures import error_tail
+from ..failures import error_tail, warn
 from ..gitfiles import changed_files
 
 # Directories that never hold a workspace manifest. node_modules is the one that
@@ -148,9 +148,10 @@ def parse_outdated(json_text: str, manager: str, declared: dict | None = None) -
 
 
 def _audit_failure_detail(data: dict) -> str:
-    """npm's two failure shapes: `error` {code, summary} and a top-level `message`."""
+    """npm's two failure shapes: `error` {code, summary} and a top-level `message`; pnpm's
+    `error` {code, message}."""
     err = data.get("error")
-    parts = [err.get("code"), err.get("summary")] if isinstance(err, dict) else []
+    parts = [err.get("code"), err.get("summary"), err.get("message")] if isinstance(err, dict) else []
     parts.append(data.get("message"))
     return "; ".join(p for p in parts if isinstance(p, str) and p)
 
@@ -601,6 +602,7 @@ def handle(verb, argv):
         return parse_outdated(out.stdout, mgr, dep_index(root))
     if verb == "audit":
         if shutil.which(mgr) is None:
+            warn(f"{mgr} not found; node audit skipped")
             return []
         out = _run(["pnpm", "audit", "--json"] if mgr == "pnpm" else ["npm", "audit", "--json"])
         installed = None

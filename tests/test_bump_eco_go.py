@@ -259,8 +259,10 @@ class TestGoParseVuln(unittest.TestCase):
         self.assertTrue(go.parse_vuln(text)[0].meta["needsPlan"])
 
     def test_audit_returns_empty_when_govulncheck_missing(self):
-        with mock.patch.object(go.shutil, "which", return_value=None):
+        err = io.StringIO()
+        with mock.patch.object(go.shutil, "which", return_value=None), contextlib.redirect_stderr(err):
             self.assertEqual(go.handle("audit", []), [])
+        self.assertIn("warning: govulncheck not found; go audit skipped", err.getvalue())
 
 
 class _ApplyBase(unittest.TestCase):

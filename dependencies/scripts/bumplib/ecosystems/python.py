@@ -457,6 +457,7 @@ def handle(verb, argv):
     if verb == "audit":
         probe = "uv" if mgr == "uv" else "pip-audit"
         if shutil.which(probe) is None:
+            warn(f"{probe} not found; python audit skipped")
             return []
         if mgr == "uv":
             if not det["projects"]:

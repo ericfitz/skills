@@ -78,16 +78,20 @@ class TestPython(unittest.TestCase):
         with (
             mock.patch("bumplib.ecosystems.python.shutil.which", return_value=None),
             mock.patch("bumplib.ecosystems.python.detect", return_value=UV),
+            contextlib.redirect_stderr(io.StringIO()) as err,
         ):
             self.assertEqual(py.handle("audit", []), [])
+        self.assertIn("warning: uv not found; python audit skipped", err.getvalue())
 
     def test_audit_missing_binary_pip(self):
         """Regression test: audit verb should return [] when pip-audit binary is missing (pip manager)."""
         with (
             mock.patch("bumplib.ecosystems.python.shutil.which", return_value=None),
             mock.patch("bumplib.ecosystems.python.detect", return_value={"packageManager": "pip"}),
+            contextlib.redirect_stderr(io.StringIO()) as err,
         ):
             self.assertEqual(py.handle("audit", []), [])
+        self.assertIn("warning: pip-audit not found; python audit skipped", err.getvalue())
 
 
 class TestPickFix(unittest.TestCase):

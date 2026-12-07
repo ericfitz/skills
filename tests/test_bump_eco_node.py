@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -49,9 +51,52 @@ class TestNode(unittest.TestCase):
 
     def test_audit_missing_binary(self):
         """Regression test: audit verb should return [] when binary is missing."""
-        with mock.patch("bumplib.ecosystems.node.shutil.which", return_value=None):
+        err = io.StringIO()
+        with (
+            mock.patch("bumplib.ecosystems.node.shutil.which", return_value=None),
+            mock.patch("bumplib.ecosystems.node.detect", return_value={"packageManager": "npm"}),
+            contextlib.redirect_stderr(err),
+        ):
             result = node.handle("audit", [])
-            self.assertEqual(result, [])
+        self.assertEqual(result, [])
+        self.assertIn("warning: npm not found; node audit skipped", err.getvalue())
+
+    def test_audit_missing_pnpm_warns_naming_pnpm(self):
+        err = io.StringIO()
+        with (
+            mock.patch("bumplib.ecosystems.node.shutil.which", return_value=None),
+            mock.patch("bumplib.ecosystems.node.detect", return_value={"packageManager": "pnpm"}),
+            contextlib.redirect_stderr(err),
+        ):
+            self.assertEqual(node.handle("audit", []), [])
+        self.assertIn("warning: pnpm not found; node audit skipped", err.getvalue())
+
+    def test_audit_failure_detail_includes_the_pnpm_error_message(self):
+        data = {"error": {"code": "ERR_PNPM_AUDIT_BAD_RESPONSE", "message": "The audit endpoint responded 500"}}
+        detail = node._audit_failure_detail(data)
+        self.assertIn("ERR_PNPM_AUDIT_BAD_RESPONSE", detail)
+        self.assertIn("The audit endpoint responded 500", detail)
+
+    def test_a_pnpm_error_object_reaches_the_audit_error(self):
+        text = json.dumps({"error": {"code": "ERR_PNPM_X", "message": "registry unreachable"}})
+        with TemporaryDirectory() as tmp, self.assertRaises(RuntimeError) as cm:
+            root = Path(tmp).resolve()
+            (root / "package.json").write_text("{}")
+            old = os.getcwd()
+            os.chdir(root)
+            try:
+                with (
+                    mock.patch("bumplib.ecosystems.node.shutil.which", return_value="/bin/x"),
+                    mock.patch("bumplib.ecosystems.node.detect", return_value={"packageManager": "pnpm"}),
+                    mock.patch(
+                        "bumplib.ecosystems.node._run",
+                        return_value=subprocess.CompletedProcess([], 1, text, ""),
+                    ),
+                ):
+                    node.handle("audit", [])
+            finally:
+                os.chdir(old)
+        self.assertIn("(ERR_PNPM_X; registry unreachable)", str(cm.exception))
 
     def test_outdated_missing_binary(self):
         """Regression test: outdated verb should return [] when binary is missing."""
