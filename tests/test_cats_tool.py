@@ -1155,10 +1155,6 @@ class TestCmdParse(unittest.TestCase):
         self.assertEqual(len(list(config.results_dir.glob("cats-results.*.db"))), 2)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestOrphanReportsInTheTool(unittest.TestCase):
     """#160: `run` counts and `prune` lists the raw reports of runs without a database."""
 
@@ -1233,3 +1229,16 @@ class TestOrphanReportsInTheTool(unittest.TestCase):
     def test_run_prints_nothing_when_no_raw_report_was_removed(self):
         text = self._run_text(make_config(self))
         self.assertNotIn("raw report(s)", text)
+
+    def test_prune_counts_an_orphan_spared_as_possibly_in_progress(self):
+        config = make_config(self)
+        raw = self._orphan(config)
+        fresh = time.time()
+        os.utime(raw, (fresh, fresh))
+        text = self._prune(config)
+        self.assertTrue(raw.is_dir())
+        self.assertIn("Nothing to prune (keep_runs: 1; 1 run(s) spared as possibly in progress).", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

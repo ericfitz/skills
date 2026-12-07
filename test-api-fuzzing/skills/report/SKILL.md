@@ -19,7 +19,11 @@ unfinished run (no `run_meta.finished_at`), or one still holding its
 after its last change. Each pruned database takes its companions
 (`cats-report.<run_id>.raw/` and `cats-report.<run_id>.html`) with it, and
 databases from before this change (`cats-results-<YYYYMMDDTHHMMSSZ>.db`) are
-pruned in the same order. If a historical query needs to look back further than
+pruned in the same order. A retained raw report with no database (a
+`--skip-parse` run, or one that failed before parse) is not left behind: a raw
+report with no database is pruned once it is beyond `keep_runs` and a day old
+(the window counts databases and such reports together, but a report never
+displaces a database), together with its HTML report. If a historical query needs to look back further than
 that window, raise `keep_runs` (or set it to `0` to disable pruning
 entirely) before the runs you want to keep are produced — pruning cannot be
 undone retroactively for runs it already removed.

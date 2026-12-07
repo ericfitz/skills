@@ -42,6 +42,7 @@ from catslib.runner import (
     execute,
     prune_orphan_reports,
     prune_run_dbs,
+    spared_orphans,
     spared_runs,
 )
 
@@ -432,7 +433,10 @@ def cmd_prune(args: argparse.Namespace) -> None:
 
     deleted = planned if args.dry_run else prune_run_dbs(config.results_dir, keep, now=now)
     deleted_reports = planned_reports if args.dry_run else prune_orphan_reports(config.results_dir, keep, now=now)
-    spared = spared_runs(config.results_dir, keep, now=now)
+    spared = [
+        *spared_runs(config.results_dir, keep, now=now),
+        *spared_orphans(config.results_dir, keep, now=now),
+    ]
 
     if not deleted and not deleted_reports:
         note = f"; {len(spared)} run(s) spared as possibly in progress" if spared else ""

@@ -181,3 +181,22 @@ remove. Pass `--no-prune` to skip pruning for a single invocation without
 changing `keep_runs`. To prune outside of a run (e.g. to reclaim space
 between campaigns), use `uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py
 prune [--keep N] [--dry-run]` directly.
+
+A crash can leave files that retention above does not reach, so two more
+cleanups run. `run` removes the `cats-headers*` files of earlier runs
+of the same target at start (they hold the bearer token), unless that run may still be
+in progress (its `.running` marker, or a change within 24 hours). And a raw
+CATS report with no database (a `--skip-parse` run, or one that failed before
+parse) is removed together with its HTML report once it is beyond the
+`keep_runs` window, counting databases and such reports together, and it may no
+longer be in progress; such a report never displaces a database from the
+window. The first cleanup is silent; `run` prints the count of removed raw
+reports on its own line, and `prune` lists them.
+
+## Working directory
+
+CATS itself runs with the run's scratch (`work/run/`) as its working directory,
+so files it writes there (such as `replay.env.example`) are removed with the
+run instead of landing in the directory the command was started from. Hooks
+(`pre_run`, `seed`, `post_run`, `token_cmd`) still run in the repository root. A file
+named in `cats.extra_args` must therefore be an absolute path.

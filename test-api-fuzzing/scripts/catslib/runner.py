@@ -690,7 +690,19 @@ def _prune_report_companions(results_dir: Path, run_id: str) -> None:
 
 
 def _orphan_reports(results_dir: Path, keep: int, now: float) -> list[tuple[str, Path]]:
-    """The ``(run_id, raw report directory)`` pairs of runs that have no database and are beyond the window (#160).
+    """The ``(run_id, raw report directory)`` pairs ``_orphan_plan`` would remove (#160)."""
+    return _orphan_plan(results_dir, keep, now)[0]
+
+
+def spared_orphans(results_dir: Path, keep: int, *, now: float | None = None) -> list[str]:
+    """The run ids of orphan raw reports a prune leaves alone only because they may be in progress (#160)."""
+    return _orphan_plan(results_dir, keep, time.time() if now is None else now)[1]
+
+
+def _orphan_plan(results_dir: Path, keep: int, now: float) -> tuple[list[tuple[str, Path]], list[str]]:
+    """The orphans to remove and the beyond-window orphan ids spared as possibly running (#160).
+
+    An orphan is a run that has no database and is beyond the window.
 
     A run is any id, in either name form, that has a database or a real raw report directory; runs sort newest first.
     An orphan is a raw report directory whose id has no database. It qualifies when at least *keep* runs are newer and
@@ -698,12 +710,12 @@ def _orphan_reports(results_dir: Path, keep: int, now: float) -> list[tuple[str,
     is nobody's run and is neither counted nor listed.
     """
     if keep <= 0:
-        return []
+        return [], []
     try:
         entries = list(results_dir.iterdir())
     except OSError as exc:
         logger.warning("prune_orphan_reports: could not list %s, skipping: %s", results_dir, exc)
-        return []
+        return [], []
     db_ids = {run_id for entry in entries if (run_id := results.run_id_of(entry.name))}
     raws: dict[str, Path] = {}
     for entry in entries:
@@ -718,17 +730,19 @@ def _orphan_reports(results_dir: Path, keep: int, now: float) -> list[tuple[str,
             raws[run_id] = entry
     # Both id forms sort chronologically by their leading timestamp (see ``_plan_prune``).
     runs = sorted(db_ids | raws.keys(), reverse=True)
-    found = []
+    found: list[tuple[str, Path]] = []
+    spared: list[str] = []
     for rank, run_id in enumerate(runs):
         if rank < keep or run_id in db_ids or run_id not in raws:
             continue
         try:
             if results.may_be_running(results_dir, run_id, now=now, also=results.companions(results_dir, run_id)):
+                spared.append(run_id)
                 continue
         except results.ResultsError:
             continue
         found.append((run_id, raws[run_id]))
-    return found
+    return found, spared
 
 
 def prune_orphan_reports(

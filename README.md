@@ -160,7 +160,7 @@ Results live in `.local/cats/results/` and are found by run id
 (`--run <id>|latest`), never by path. Portable across repos: setup is gitignored and repo-local; false-positive
 rules are committed.
 
-Existing users, note three changes:
+Existing users, note four changes:
 
 - A config that still has `results_dir` is rejected. Delete that line; the error prints the command that moves your
   earlier results once into `.local/cats/results/`.
@@ -168,6 +168,8 @@ Existing users, note three changes:
   a run, and `classify --dry-run --draft` with the draft rules on standard input.
 - The config is looked up at the git top level (the main checkout's `.local/` in a linked worktree), not in the
   working directory's parents. A project in no repository runs from its root.
+- CATS now runs in the run's scratch directory instead of the directory you started it from. A relative file path in
+  `cats.extra_args` now resolves against the run's scratch, so make it absolute.
 
 ### discover — project and dependency discovery
 
