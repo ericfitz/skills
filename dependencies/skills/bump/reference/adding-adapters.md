@@ -80,7 +80,8 @@ def handle(verb, argv):
     if verb == "apply":
         # argv: list of specs to apply (e.g., ["requests==2.31.0", "flask==3.0.0"])
         # Return: {"applied": [spec, ...], "notApplied": [...], "filesModified": [path, ...]}
-        # On failure: {"applied": [], "filesModified": [], "error": "<failed command>: <output tail>"}
+        # On failure: {"applied": [], "filesModified": [<files the failed batch left changed>], "error": "<failed command>: <output tail>"}
+        # (git-verified like a success: the caller resets exactly these files; [] here brings #165 back.)
         # filesModified must list only files that actually changed (git-verified).
         # Never echo argv as applied unverified: read the result back, and a spec whose target
         # did not land goes in "notApplied": [{"spec", "installed", "reason"}] (reasons:

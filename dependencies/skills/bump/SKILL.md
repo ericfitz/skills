@@ -253,13 +253,11 @@ Apply the auto-apply buckets (security fixes first, then safe updates) per ecosy
 
 **Group by ecosystem and item `project`.** Each (ecosystem, project) pair is one apply/validate unit: pass `--project <dir>` with the items' `project` value (`.` for the root; Python/uv is the only ecosystem with other values, Go and Node accept only `.`). A bump never mixes projects in one `apply`, and each unit is validated and bisected on its own.
 
-**Before the first apply, record what is already dirty:** run `git status --porcelain` and `git ls-files --others --exclude-standard` once and keep both lists. A path on the first list was already dirty when Phase 7 began; a path on the second was already untracked when Phase 7 began. Phase 2 stashes only in `MODE=pr` and never takes untracked files, so in `MODE=direct` such a file holds the user's own work and a reset must never discard or delete it.
+**Preflight, before the first apply.** A bump writes only the paths an `apply` result can list in `filesModified`: each detected project's manifest and lockfile (Go `go.mod` and `go.sum`; the Node manifest, workspace member manifests and lockfile; Python `pyproject.toml` and `uv.lock`, or `requirements.txt`), and for Go also `go.work`, `go.work.sum`, each in-repository member's `go.mod` and `go.sum`, and `vendor/`. Run `git status --porcelain --untracked-files=all -- <those paths>` once, over every detected project. If any path is modified, staged or untracked, **stop the run before any apply**: touch nothing, name each path, and say "commit or stash these first". Unrelated dirty files are allowed; the run neither resets nor commits them. This is the only protection for a user's own edit to a file the bump writes, so a reset can never discard it and a commit can never carry it. It also covers the leftovers of a killed run: a lockfile, a manifest or a `vendor/` change left behind makes the next run stop here, in `MODE=direct` and in `MODE=pr` started on the base branch alike (Phase 2 stashes only on the branch-switch path, which leaves the tree clean); the user commits or discards them and runs again.
 
-**Reset this unit's files.** Every reset below means this unit's `filesModified` (the list its latest `apply` result returned, including an `error` result), one entry at a time, never the whole tree:
+**Reset this unit's files.** Every reset below means this unit's `filesModified` (the list its latest `apply` result returned, including an `error` result), one entry at a time, never the whole tree. The preflight guarantees none of these paths held the user's work:
 1. When git tracks the entry (`git ls-files --error-unmatch -- <entry>` exits 0; a directory holding tracked files counts): `git checkout -- <entry>`.
-2. Then `git clean -fdq -- <entry>` removes what the step created (a new lockfile, new files under `vendor/`), unless that entry, or anything under a directory entry, was already untracked when Phase 7 began.
-
-An entry that was already dirty when Phase 7 began (on the `git status --porcelain` list, or holding a path on it) is skipped by both steps: leave it alone, name it in the report, and say its bump change is still in the tree (for example a pip `requirements.txt` the user had edited). The same entry is left out of the Phase 8 staging and named in the report, so the dropped spec's change is never committed with the user's edit.
+2. Then `git clean -fdq -- <entry>` removes what the step created (a new lockfile, new files under `vendor/`).
 
 Run the two steps per entry; never pass several entries to one `git checkout`: one untracked entry makes it exit 1 and restore nothing. Run nothing when the list is empty. A reset never names a path from another unit's `filesModified`.
 
@@ -310,9 +308,9 @@ Commits to the **current working branch** — the bump branch when `MODE=pr`, th
 - `MODE=pr`: do not create an empty PR. `git checkout "$BASE_BRANCH" && git branch -D "$BUMP_BRANCH"`; record that no PR was opened; skip Phase 9; continue to Phases 10/11.
 - `MODE=direct`: report nothing to update; continue to Phases 10/11.
 
-Otherwise a unit with an empty `filesModified` changed nothing: a unit with an empty `filesModified` is left out of the commit message, and its `applied` specs are reported as already at their target. After staging, `git diff --cached --quiet` exiting 0 means nothing is staged and is treated as the same guard. One commit per run.
+Otherwise a unit with an empty `filesModified` changed nothing: a unit with an empty `filesModified` is left out of the commit message, and its `applied` specs are reported as having changed no tracked file (uv: the lock already held the target; pip: it installs into the environment and edits no file, so a pip bump is never committed). One commit per run, limited to the passing units' paths so a user's own staged work is never committed.
 
-1. **Stage** manifests + lockfiles using the `filesModified` lists from successful `apply` results, across every project (these are git-verified and repo-relative, e.g. `writing/skills/boring/uv.lock`; a directory entry such as `vendor/` stages the whole directory; an `apply` that returned `error` contributes nothing). Stage exactly those paths; do not glob manifest names, which would miss or over-reach in a nested project. Then unstage (`git reset -q -- <path>`) every path that was already untracked or already dirty when Phase 7 began (the Phase 7 snapshot), such as a user's own file under `vendor/`, so the commit never takes the user's work; name each in the report.
+1. **Stage** manifests + lockfiles using the `filesModified` lists from successful `apply` results, across every project (these are git-verified and repo-relative, e.g. `writing/skills/boring/uv.lock`; a directory entry such as `vendor/` stages the whole directory; an `apply` that returned `error` contributes nothing). Collect them as `<paths>` and run `git add -- <paths>`; do not glob manifest names, which would miss or over-reach in a nested project. If `git diff --cached --quiet -- <paths>` exits 0, nothing of the bump is staged: treat it as the guard above (no empty commit or PR) and report "nothing to commit". A path outside `<paths>` that the user staged stays staged and uncommitted.
 2. **Compose** a detailed message listing every updated package grouped by ecosystem, security fixes called out with CVE/severity, and a "Reverted (caused build/test failures)" section if bisect dropped any:
    ```
    chore(deps): bump dependencies
@@ -329,7 +327,7 @@ Otherwise a unit with an empty `filesModified` changed nothing: a unit with an e
    Reverted (caused build/test failures):
    - github.com/baz/qux v2.0.0 (build error)
    ```
-3. `git commit -m "<message>"`.
+3. `git commit -m "<message>" -- <paths>` (the same `<paths>`; the pathspec keeps a user's own staged work out of the commit).
 
 ### Phase 9: Pull Request Flow (MODE=pr only)
 

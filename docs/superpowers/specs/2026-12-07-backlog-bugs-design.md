@@ -455,6 +455,37 @@ branch (`MODE=direct`) does not stash, today or after this change: leftovers in 
 over and committed with that unit, and a user's own uncommitted edit to a failing unit's lockfile is lost by the
 reset. Before this change the reset lost every uncommitted edit in the tree. Listed in the closing comment.
 
+**Update 2026-12-07 (batch 3 branch review; supersedes the sentences above on leftovers, the `:429-431` skip
+rule and the Phase 8 sentence "already at their target").** Two controller rulings changed the mechanism after
+Task 15 (agent calls, reported to Eric): first a snapshot of dirty and untracked paths taken before Phase 7, skipped
+by the reset and unstaged in Phase 8; then, because the branch review showed no skip or unstage rule can handle a
+user's edit to a file the apply also changes (a failed unit left half reset and then bisected wrongly; a
+partial-unit commit whose message names a bump it lacks), a preflight in its place. What landed:
+
+- Preflight: before the first apply, `git status --porcelain --untracked-files=all` over every path a bump may
+  write (each detected project's manifest and lockfile, `go.work`, `go.work.sum`, in-repository workspace
+  members, `vendor/`). Any modified, staged or untracked path stops the run before any apply, names the paths and
+  says to commit or stash them first. Unrelated dirty files are allowed. The snapshot, the skip in the reset and
+  the Phase 8 unstage are removed.
+- Resets touch only the failing unit's `filesModified` (Human decision 6, unchanged); the guarantee that none of
+  those paths held the user's work comes from the preflight.
+- Phase 8 stages the passing units' `filesModified`, runs `git diff --cached --quiet -- <paths>` as the
+  no-empty-commit guard and commits with `git commit -m <message> -- <paths>`, so a user's own staged work is
+  never committed. One commit per run.
+- Go workspaces: `go.work`, `go.work.sum` and each member's `go.mod` and `go.sum` are candidates, a member inside
+  the repository only. A member outside it (`use ../x`) is not this repository's file, so it is neither reset,
+  staged nor reported; the in-repository limit is a known limit (a submodule member is not handled separately).
+  `changed_files` raises when `git status` fails inside a repository, so an apply never returns unverified
+  candidates.
+- Leftovers of a killed run in `MODE=direct` (and in `MODE=pr` started on the base branch, where Phase 2 does not
+  stash): the leftover manifest, lockfile or `vendor/` change is on the preflight list, so the next run stops
+  there before applying anything, and so does every later run until the user commits or discards it. Nothing is
+  bumped over, committed or lost. This replaces the earlier text above ("bumped over and committed", "lost by the
+  reset"), and the first interim behavior (a "nothing to update" report with the bumps left uncommitted in the
+  tree). When a run switches to the base branch, Phase 2 still stashes the leftovers first.
+- Cost if the ruling is wrong: a run refuses until the user commits or stashes the named files.
+- The closing comment for #165 describes this behavior.
+
 ### #167, the dependencies items (the issue stays open until batch 6)
 
 | Bullet | Change | Test |
@@ -801,6 +832,8 @@ batch 3 re-runs every Go test on the new ones.
 9. #165: an `error` result lists the files it dirtied; the per-entry reset recipe (`git checkout` for a tracked
    entry, `git clean -fdq` for what the step created, a file untracked before Phase 7 left alone); a unit with
    no changed file is left out of the commit message; the `git diff --cached --quiet` check.
+   Updated 2026-12-07: the untracked-before-Phase-7 rule became the preflight (a dirty write path stops the run
+   before any apply), and Phase 8 commits with a pathspec of the passing units' paths; see the #165 update.
 10. #167: an epoch leads `release_key`; the `(rank, number)` stage; an optional `go` tool in
     `requirements.json`; which fifteen lines get the plugin-root prefix and which fourteen stay.
 11. #179: the refresher exits 0 on a refusal; only `local_dir` refuses, not `resolve_target`; the `HANDOFF.md`

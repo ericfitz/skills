@@ -101,7 +101,7 @@ class TestApplyProse(unittest.TestCase):
             "already locked",
             "lands in neither list",
             "(pnpm `from`, npm `resolved`)",
-            "after the last step (`go mod tidy`, and `go work sync` in a workspace)",
+            "after the last step: `go mod tidy`, then `go work sync` in a workspace, then for a vendored module `go mod vendor`",
             "uv reads `uv.lock` before and after; pip reads `pip list --format json` after the install",
             "(landed or exceeded; Node uses the release line",
             "-r update",
@@ -291,36 +291,63 @@ class TestUnitScopedReset(unittest.TestCase):
     def test_phase_7_gives_the_per_entry_reset_recipe(self):
         p7 = self.phase("### Phase 7", "### Phase 8")
         for needle in (
-            "git ls-files --others --exclude-standard",
             "git ls-files --error-unmatch -- <entry>",
             "git checkout -- <entry>",
             "git clean -fdq -- <entry>",
-            "was already untracked when Phase 7 began",
             "never pass several entries to one `git checkout`",
         ):
             self.assertIn(needle, p7, needle)
-        self.assertIn("name it in the report", p7)
-        self.assertIn("git status --porcelain", p7)
-        self.assertIn("was already dirty when Phase 7 began", p7)
-        self.assertIn("never discard or delete it", p7)
+        for gone in ("Phase 7 snapshot", "is skipped by both steps", "left out of the Phase 8 staging"):
+            self.assertNotIn(gone, p7, gone)
+        self.assertNotIn("was already untracked when Phase 7 began", p7)
+
+    def test_phase_7_preflight_stops_before_any_apply_on_dirty_write_paths(self):
+        p7 = self.phase("### Phase 7", "### Phase 8")
+        pre = p7[p7.index("**Preflight") : p7.index("**Reset this unit's files.**")]
+        for needle in (
+            "git status --porcelain --untracked-files=all",
+            "modified, staged or untracked",
+            "go.work.sum",
+            "`vendor/`",
+            "manifest and lockfile",
+            "stop the run before any apply",
+            "commit or stash these first",
+            "Unrelated dirty files are allowed",
+            "leftovers of a killed run",
+        ):
+            self.assertIn(needle, pre, needle)
 
     def test_phase_8_guard_keys_on_files_modified(self):
         p8 = self.phase("### Phase 8", "### Phase 9")
         guard = p8[: p8.index("Otherwise")]
         self.assertIn("`filesModified`", guard)
-        self.assertIn("`git diff --cached --quiet`", p8)
+        self.assertIn("`git diff --cached --quiet -- <paths>`", p8)
         self.assertIn("a unit with an empty `filesModified` is left out of the commit message", p8)
         self.assertIn("One commit per run", p8)
 
-    def test_phase_8_leaves_out_what_phase_7_protects(self):
+    def test_phase_8_commits_only_the_passing_units_paths(self):
         p8 = self.phase("### Phase 8", "### Phase 9")
         for needle in (
-            "git reset -q -- <path>",
-            "already untracked or already dirty when Phase 7 began",
-            "name each in the report",
+            "git add -- <paths>",
+            'git commit -m "<message>" -- <paths>',
+            "git diff --cached --quiet -- <paths>",
+            "a user's own staged work",
+            "One commit per run",
         ):
             self.assertIn(needle, p8, needle)
-        self.assertIn("left out of the Phase 8 staging", self.phase("### Phase 7", "### Phase 8"))
+        for gone in ("git reset -q -- <path>", "Phase 7 snapshot", "already dirty when Phase 7 began"):
+            self.assertNotIn(gone, p8, gone)
+
+    def test_error_failure_template_lists_the_changed_files(self):
+        text = self.text("reference", "adding-adapters.md")
+        self.assertNotIn('"filesModified": [], "error"', text)
+        self.assertIn('"filesModified": [<files the failed batch left changed>], "error"', text)
+
+    def test_skill_prose_matches_the_flow(self):
+        text = self.text("SKILL.md")
+        self.assertNotIn("Phase 2 stashes only in `MODE=pr`", text)
+        self.assertNotIn("the user had edited)", text)
+        self.assertNotIn("already at their target", text)
 
     def test_vendor_directory_is_listed_beside_the_lockfiles(self):
         text = self.text("SKILL.md")
