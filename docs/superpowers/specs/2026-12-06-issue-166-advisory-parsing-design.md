@@ -187,7 +187,7 @@ without `meta` still loads. The keys, all optional:
 | `needsPlan` | string | Go | The advisory cannot be resolved by applying a version. The value is the reason. |
 | `fixNote` | string | Node (npm), Python | What is known about a fix when `fixed` is empty. Replaces the "no fixed version" reason. |
 | `level` | string | Go | `symbol`, `package` or `module`: the highest level at which govulncheck reported the module. |
-| `fixVia` | string | Node (npm) | `name@version` of the direct dependency npm would upgrade to resolve this advisory. |
+| `fixVia` | string | Node (npm) | `name@version` of the direct dependency npm proposes to change to resolve this advisory, which can be a downgrade. |
 
 `categorize` reads `needsPlan` and `fixNote` only. `level` and `fixVia` travel in the item's `advisory` for the
 skill to report. `fixNote` and `fixVia` are **agent calls, unconfirmed**.

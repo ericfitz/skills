@@ -117,7 +117,7 @@ Every verb must return **exactly** the shape defined in `contracts.md` for that 
 - Use dict for `detect`, `default-branch`, `open-pr`, `pr-status`, `merge-pr`, `validate`, `cache-clear`
 - Use list `[]` for empty `outdated` or `audit` results
 
-An `audit` adapter reports the tool's verdict on this build, not the tool's reference data: only a vulnerability the build is affected by becomes an `Advisory`, with `current` and `fixed` filled from that verdict. When the tool exits non-zero without a result, raise (`bump.py` exits 1 with a JSON error); returning `[]` would read as "no advisories". An absent tool returns `[]`, and so does Python's uv path when `uv export` fails (`python.py:312-313`, `python.py:358-361`).
+An `audit` adapter reports the tool's verdict on this build, not the tool's reference data: only a vulnerability the build is affected by becomes an `Advisory`, with `current` and `fixed` filled from that verdict. When the tool exits non-zero without a result, raise (`bump.py` exits 1 with a JSON error); returning `[]` would read as "no advisories". Some paths still return `[]` on failure and are known gaps: an absent tool, Python's uv path when `uv export` fails or pip-audit output is unreadable (`python.py:312-313`, `python.py:358-361`), a uv project list with no detected projects, and `alerts` when `gh api` exits non-zero. New adapters should raise instead.
 
 **Do not** add extra fields or invent new shapes. The orchestrator and categorizer depend on precise contracts.
 
