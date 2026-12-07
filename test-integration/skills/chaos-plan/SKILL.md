@@ -9,10 +9,10 @@ argument-hint: "[path] [--ref <branch>] [--run <id>] [--profile <name>] [--accep
 Turn the `resilience` and `synthesis` contracts (and, optionally, the `exposure` contract) into a
 chaos test plan: for every dependency and failure mode, what to break, how, what an operator should
 see, and in what order to test. **This skill generates a plan and executes nothing.** No fault is
-started, no environment is contacted, and it writes only under `.local/chaos/` in the project root: the plan
-and its report live there as project data, because a later, separate executing agent edits the plan and
-refreshes the report long after this run is pruned. The run protocol embedded in the plan is what that agent
-follows.
+started, no environment is contacted, and it writes only under `.local/chaos/` (at the git top level; the main
+checkout's in a linked worktree): the plan and its report live there as project data, because a later, separate
+executing agent edits the plan and refreshes the report long after this run is pruned. The run protocol embedded
+in the plan is what that agent follows.
 
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/chaos-plan.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/chaos-plan.example.json`
@@ -66,10 +66,11 @@ and hyphens, never a path.
    `synthesis.json`, so that it does not run `discover:synthesize` again, and seals `exposure.json` in the run, which
    `generate` then reads. Without an exposure contract, say in the summary that scenarios are ordered by status alone.
 
-4. **Environment profile.** When the user gave `--profile <name>`, read `.local/chaos/profiles/<name>.json`, still ask
-   the questions it leaves empty, and, if any answer is added, write a new `profile.json` in the run holding the
-   file's contents plus the answers and `"run_id": "<run_id>"`: claim it with `runfiles.py draft [path] --run
-   <run_id> profile.json`, write it into the path printed, then `runfiles.py seal [path] --run <run_id> profile.json`.
+4. **Environment profile.** When the user gave `--profile <name>`, read `.local/chaos/profiles/<name>.json` (the same
+   `.local/`), still ask the questions it leaves empty, and, if any answer is added, write a new `profile.json` in
+   the run holding the file's contents plus the answers and `"run_id": "<run_id>"`: claim it with `runfiles.py draft
+   [path] --run <run_id> profile.json`, write it into the path printed, then `runfiles.py seal [path] --run <run_id>
+   profile.json`.
    Never change the user's file, and do not pass `--profile` to the generator then: it refuses a run that already
    holds a profile. With no answer added, pass `--profile <name>` and the generator copies the file into the run. A
    profile never replaces the
@@ -92,7 +93,8 @@ and hyphens, never a path.
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py generate [path] --run <run_id> [--profile <name>]
 
    It reads the run's sealed inputs and `profile.json` when the run holds one, and writes the plan to
-   `.local/chaos/chaos-plan.<run_id>.json` in the project root. It prints one JSON summary line (`plan`,
+   `.local/chaos/chaos-plan.<run_id>.json` (at the git top level; the main checkout's in a linked
+   worktree). It prints one JSON summary line (`plan`,
    `scenarios`, `by_status`, `journey_ordering`, `skipped_proposed`, `unresolved_targets`, `no_injection_method`). An
    existing plan of this run is refused (exit 2, naming `--force`): confirm with the user that it may be replaced,
    because it can hold results an agent filled in, then add `--force` and drop `--profile` (the run

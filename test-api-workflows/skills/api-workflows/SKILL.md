@@ -12,9 +12,21 @@ needed, then generate the workflows.
 
 ## Steps
 
-1. Invoke `test-api-workflows:init`, only if `.local/openapi/config.yaml` is
-   missing or has no `openapi_spec`. Otherwise say that this step was
-   skipped.
+1. Invoke `test-api-workflows:init`, only if `"$LOCAL/openapi/config.yaml"` is
+   missing or has no `openapi_spec`, with `$LOCAL` found by:
+
+       if top=$(git rev-parse --show-toplevel 2>/dev/null); then
+         LOCAL=$top/.local
+         if [ ! -d "$LOCAL" ]; then
+           main=$(git rev-parse --path-format=absolute --git-common-dir)
+           main=$(dirname "$main")/.local
+           if [ -d "$main" ]; then LOCAL=$main; fi
+         fi
+       else
+         LOCAL=$PWD/.local
+       fi
+
+   Otherwise say that this step was skipped.
 2. Invoke `test-api-workflows:arazzo` with the same `[path]` and `--run <id>`
    when one was given. It reads the journeys doc from `docs/journeys.md`.
    Its own preflight offers apply.

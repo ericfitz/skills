@@ -23,11 +23,27 @@ read from the local cache `.local/gh-projects.json`, provisioned out-of-band by
 
 ## Configuration & cache
 
-- `.local/repos.json` (walk up from `pwd`) is a JSON object **keyed by name**:
+- `.local/` is the directory of that name at the git top level. When a linked worktree has none, it
+  is the main checkout's, whole; with neither, the top level's is named. The lookup:
+
+  ```bash
+  if top=$(git rev-parse --show-toplevel 2>/dev/null); then
+    LOCAL=$top/.local
+    if [ ! -d "$LOCAL" ]; then
+      main=$(git rev-parse --path-format=absolute --git-common-dir)
+      main=$(dirname "$main")/.local
+      if [ -d "$main" ]; then LOCAL=$main; fi
+    fi
+  else
+    LOCAL=$PWD/.local
+  fi
+  ```
+
+- `$LOCAL/repos.json` is a JSON object **keyed by name**:
   `{ "<name>": { "path": "...", "github": { "owner", "repo", "project", "wiki_path" } } }`.
   `github.project` is a Project **title**; `""` means "no associated project — file a plain
   issue"; absent/null means "not yet resolved".
-- `.local/gh-projects.json` (keyed by `<name>`) holds the resolved
+- `$LOCAL/gh-projects.json` (keyed by `<name>`) holds the resolved
   ids/fields/milestones/labels/issue types.
 
 Both files are provisioned by `~/Scripts/provision-repo-config.py`, run once per repo. This skill
@@ -37,12 +53,12 @@ reads them and never writes or refreshes them.
 
 ### 1. Resolve the project & cache (cheap checks first)
 
-1. Read the `<target>` entry from `.local/repos.json` (`jq '.["<target>"]'`). If the file or the
+1. Read the `<target>` entry from `"$LOCAL/repos.json"` (`jq '.["<target>"]'`). If the file or the
    entry is missing, tell the user to run `~/Scripts/provision-repo-config.py` in this repo, then
    **stop**.
 2. Branch on `github.project`:
    - **`""`** → create a plain repo issue (skip project add/status).
-   - **non-empty title** → load `.local/gh-projects.json` and look up the `<target>` key. If the
+   - **non-empty title** → load `"$LOCAL/gh-projects.json"` and look up the `<target>` key. If the
      cache file or that key is **missing**, tell the user to run
      `~/Scripts/provision-repo-config.py` in this repo, then **stop**.
    - **absent / null** (unresolved) → the project has not been provisioned. Tell the user to run

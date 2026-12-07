@@ -109,6 +109,48 @@ def _repo_state(case: local_dir_fixtures.Case, tmp_path: Path) -> Path:
     return case.expected
 
 
+SNIPPET = """\
+if top=$(git rev-parse --show-toplevel 2>/dev/null); then
+  LOCAL=$top/.local
+  if [ ! -d "$LOCAL" ]; then
+    main=$(git rev-parse --path-format=absolute --git-common-dir)
+    main=$(dirname "$main")/.local
+    if [ -d "$main" ]; then LOCAL=$main; fi
+  fi
+else
+  LOCAL=$PWD/.local
+fi
+"""
+PHRASE = "main checkout's in a linked worktree"
+SNIPPET_FILES = [
+    "issues/skills/create-issue/SKILL.md",
+    "test-ui/skills/vrt/SKILL.md",
+    "test-api-workflows/skills/init/SKILL.md",
+    "test-api-workflows/skills/api-workflows/SKILL.md",
+    "test-api-workflows/skills/arazzo/SKILL.md",
+]
+PHRASE_FILES = [
+    "test-api-fuzzing/skills/init/SKILL.md",
+    "test-integration/skills/chaos-plan/SKILL.md",
+    "test-api-fuzzing/skills/api-fuzz/SKILL.md",
+    "test-api-fuzzing/skills/analyze/SKILL.md",
+    "test-api-fuzzing/skills/run/SKILL.md",
+]
+
+
+def _run_snippet(cwd: Path) -> subprocess.CompletedProcess:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    script = SNIPPET + 'printf %s "$LOCAL"'
+    return subprocess.run(["bash", "-e", "-c", script], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
+
+
+def _snippet(case: local_dir_fixtures.Case, tmp_path: Path) -> Path:
+    """The lookup snippet the skills carry, run under ``bash -e``: it must exit 0 in every case."""
+    done = _run_snippet(case.cwd)
+    assert done.returncode == 0, done.stderr
+    return Path(done.stdout)
+
+
 CASE_NAMES = [
     "main",
     "main-subdir",
@@ -118,7 +160,13 @@ CASE_NAMES = [
     "worktree-neither",
     "bare-worktree",
 ]
-READERS = {"resolver": _resolver, "env_check": _env_check, "refresher": _refresher, "repo_state": _repo_state}
+READERS = {
+    "resolver": _resolver,
+    "env_check": _env_check,
+    "refresher": _refresher,
+    "repo_state": _repo_state,
+    "snippet": _snippet,
+}
 # a reader that may rewrite its marker gets a fixture of its own, marked with its own file name
 MARKERS = {"refresher": "gh-projects.json", "repo_state": "state-checks.sh"}
 SCRIPT_BODY = '#!/bin/bash\necho "LOCAL=$(cd "$(dirname "$0")" && pwd -P)"\n'
@@ -156,3 +204,132 @@ def test_the_fixture_is_what_it_claims(cases):
     assert cases["worktree-own-empty-local"].expected == cases["worktree-own-empty-local"].cwd / ".local"
     assert cases["worktree-neither"].expected == cases["worktree-neither"].cwd / ".local"
     assert cases["bare-worktree"].expected.parent.name == "bare"
+
+
+def test_the_snippet_outside_a_repository_names_the_working_directory(tmp_path):
+    done = _run_snippet(tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert Path(done.stdout) == tmp_path / ".local"
+
+
+def _snippet_in(text: str) -> str | None:
+    """The snippet's lines as a skill file carries them, common indentation removed; None when absent."""
+    lines = text.splitlines()
+    for start, line in enumerate(lines):
+        if line.lstrip().startswith("if top=$(git rev-parse --show-toplevel"):
+            indent = line[: len(line) - len(line.lstrip())]
+            for end in range(start + 1, len(lines)):
+                if lines[end] == f"{indent}fi":
+                    block = lines[start : end + 1]
+                    margin = min(len(b) - len(b.lstrip()) for b in block if b.strip())
+                    return "\n".join(b[margin:] for b in block) + "\n"
+    return None
+
+
+@pytest.mark.parametrize("name", SNIPPET_FILES)
+def test_the_lookup_snippet_is_identical_everywhere(name):
+    assert _snippet_in((REPO / name).read_text(encoding="utf-8")) == SNIPPET
+
+
+def _collapsed(text: str) -> str:
+    return " ".join(text.split())
+
+
+@pytest.mark.parametrize("name", PHRASE_FILES)
+def test_prose_that_names_a_script_lookup_states_the_rule(name):
+    assert PHRASE in _collapsed((REPO / name).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("name", SNIPPET_FILES + PHRASE_FILES)
+def test_no_skill_says_walk_up(name):
+    text = (REPO / name).read_text(encoding="utf-8")
+    assert not re.search(r"walk(ed)? up from", _collapsed(text))
+
+
+@pytest.mark.parametrize("name", ["test-integration/skills/chaos-plan/SKILL.md", PHRASE_FILES[0]])
+def test_a_place_for_dot_local_comes_with_the_phrase(name):
+    """A paragraph that places ``.local/`` at the project root or top level states the rule in the same paragraph."""
+    text = (REPO / name).read_text(encoding="utf-8")
+    loose = re.compile(r"in the project root|the repository's top level", re.IGNORECASE)
+    bad = [
+        _collapsed(p)[:60]
+        for p in re.split(r"\n\s*\n", text)
+        if loose.search(_collapsed(p)) and PHRASE not in _collapsed(p)
+    ]
+    assert not bad
+
+
+RESOLVER_COPIES = [
+    f"{plugin}/scripts/runfiles.py"
+    for plugin in (
+        "dependencies",
+        "discover",
+        "localization",
+        "report",
+        "test-api-fuzzing",
+        "test-api-workflows",
+        "test-integration",
+    )
+]
+READERS_BY_FILE = {
+    "scripts/runfiles.py": "the resolver, the reference",
+    **dict.fromkeys(RESOLVER_COPIES, "generated copy of the resolver"),
+    "environment/scripts/env_check.py": "applies the rule to a repo-scope .local path",
+    "issues/scripts/refresh_gh_projects.py": "finds the project cache by the rule",
+    "issues/skills/create-issue/SKILL.md": "prose reader, carries the snippet",
+    "test-ui/skills/vrt/SKILL.md": "prose reader, carries the snippet",
+    "test-api-workflows/skills/init/SKILL.md": "prose reader and writer, carries the snippet",
+    "test-api-workflows/skills/api-workflows/SKILL.md": "prose check, carries the snippet",
+    "test-api-workflows/skills/arazzo/SKILL.md": "prose check, carries the snippet",
+    "session/scripts/repo-state.sh": "finds state-checks.sh by the whole-directory rule",
+    "session/skills/go/SKILL.md": "describes state-checks.sh, follows repo-state.sh",
+    "test-api-fuzzing/scripts/cats_tool.py": "finds the config through local_dir",
+    "test-api-fuzzing/scripts/catslib/config.py": "derives the results directory from the config's .local",
+    "test-api-fuzzing/scripts/catslib/results.py": "finds the results through local_dir",
+    "test-api-workflows/scripts/arazzo_lint.py": "finds the config through local_dir",
+    "test-api-fuzzing/skills/init/SKILL.md": "prose reader, carries the phrase",
+    "test-api-fuzzing/skills/api-fuzz/SKILL.md": "prose reader, carries the phrase",
+    "test-api-fuzzing/skills/analyze/SKILL.md": "prose reader, carries the phrase",
+    "test-api-fuzzing/skills/run/SKILL.md": "prose reader, carries the phrase",
+    "test-integration/skills/chaos-plan/SKILL.md": "prose reader, carries the phrase",
+}
+NOT_READERS = {
+    ".claude-plugin/marketplace.json": "description",
+    ".gitignore": "ignore entry",
+    "CLAUDE.md": "description",
+    "README.md": "description",
+    "environment/references/requirements.schema.json": "description",
+    "scripts/install.sh": "comment",
+    "session/scripts/apply-title.sh": "XDG state home, ~/.local/state",
+    "session/scripts/handoff-hint.sh": "XDG state home, ~/.local/state",
+    "session/scripts/idle-handoff.sh": "XDG state home, ~/.local/state",
+    "discover/references/running-discovery.md": "describes a path a script resolves",
+    "report/skills/project/SKILL.md": "describes a path a script resolves",
+    "test-integration/skills/integration-test-plan/SKILL.md": "describes a path a script resolves",
+    "test-api-fuzzing/skills/report/SKILL.md": "describes a path a script resolves",
+    "report/scripts/project_report.py": "docstring and help text; resolves through local_dir",
+    "test-integration/scripts/chaos_plan.py": "docstring and help text; resolves through local_dir",
+    "test-integration/scripts/chaos_report.py": "docstring and help text; resolves through local_dir",
+    **{
+        f"{plugin}/requirements.json": "declares a path; env_check.py reads it"
+        for plugin in ("issues", "report", "session", "test-api-fuzzing", "test-api-workflows", "test-ui")
+    },
+}
+
+
+def test_every_file_naming_dot_local_is_accounted_for():
+    tracked = subprocess.run(
+        ["git", "ls-files"], cwd=REPO, capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+    naming = [
+        f
+        for f in tracked
+        if not f.startswith(("docs/", "tests/"))
+        and (REPO / f).is_file()
+        and re.search(r"\.local\b", (REPO / f).read_text(encoding="utf-8", errors="ignore"))
+    ]
+    assert not set(READERS_BY_FILE) & set(NOT_READERS)
+    unaccounted = [f for f in naming if f not in READERS_BY_FILE and f not in NOT_READERS]
+    assert not unaccounted, f"name .local/ but are in neither READERS_BY_FILE nor NOT_READERS: {unaccounted}"
+    stale = [f for f in [*READERS_BY_FILE, *NOT_READERS] if f not in naming]
+    assert not stale, f"listed but no longer name .local/: {stale}"

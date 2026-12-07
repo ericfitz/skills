@@ -15,9 +15,9 @@ do for you, and finishes with a `doctor` check.
 uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py init
 ```
 
-`init` may be run from any directory of the repository: it writes at the
-repository's top level, never in the directory you are in. If
-`.local/cats/config.yaml` already exists, this prints a message and exits 0
+`init` may be run from any directory of the repository: it writes
+`.local/` at the git top level; the main checkout's in a linked worktree,
+never in the directory you are in. If `.local/cats/config.yaml` already exists, this prints a message and exits 0
 without changing anything — pass `--force` to overwrite.
 
 Useful flags (all optional):
@@ -38,8 +38,8 @@ for `--spec` explicitly; no match prompts for a path (or fails under
 `--non-interactive`).
 
 A project that is in no repository runs `init` and `run` from its root: the
-config is looked up at the git top level, or the working directory when there
-is none.
+config is looked up in `.local/` at the git top level; the main checkout's in
+a linked worktree, or the working directory when there is no repository.
 
 `init` also writes the rules file (with two starter rules, `RATE_LIMIT_429` and
 `CONNECTION_ERROR_999`) if it doesn't already exist, and creates the results

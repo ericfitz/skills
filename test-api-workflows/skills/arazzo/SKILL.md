@@ -30,9 +30,22 @@ a generated file is ever passed.
 Two inputs are required. When one is missing, offer to produce it now rather
 than bailing out:
 
-- **`.local/openapi/config.yaml` missing** → offer to run
+- **`"$LOCAL/openapi/config.yaml"` missing** → offer to run
   `/test-api-workflows:init` in this session. Stop only if the user declines or
-  cancels init.
+  cancels init. `.local/` is at the git top level; the main checkout's in a
+  linked worktree. Find `$LOCAL` with:
+
+      if top=$(git rev-parse --show-toplevel 2>/dev/null); then
+        LOCAL=$top/.local
+        if [ ! -d "$LOCAL" ]; then
+          main=$(git rev-parse --path-format=absolute --git-common-dir)
+          main=$(dirname "$main")/.local
+          if [ -d "$main" ]; then LOCAL=$main; fi
+        fi
+      else
+        LOCAL=$PWD/.local
+      fi
+
 - **Journeys doc missing** (`docs/journeys.md`) → offer to run
   `/test-integration:integration-test-plan`, noting that it is a long,
   human-gated discovery workflow. Stop only if the user declines.

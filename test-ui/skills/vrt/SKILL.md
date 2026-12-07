@@ -9,18 +9,33 @@ When a Playwright visual regression test fails, present the baseline, actual, an
 
 ## Configuration (optional)
 
-Reads `.local/repos.json` (walked up from `pwd`) to look up the GitHub owner/repo for the current project so that `gh issue view` can fetch task context. If `.local/repos.json` is missing or the current project isn't found, the skill falls back to whatever `gh` is configured to use.
+Reads `repos.json` from `.local/` to look up the GitHub owner/repo for the current project so that `gh issue view` can fetch task context. `.local/` is the directory of that name at the git top level. When a linked worktree has none, it is the main checkout's, whole; with neither, the top level's is named. The lookup:
+
+```bash
+if top=$(git rev-parse --show-toplevel 2>/dev/null); then
+  LOCAL=$top/.local
+  if [ ! -d "$LOCAL" ]; then
+    main=$(git rev-parse --path-format=absolute --git-common-dir)
+    main=$(dirname "$main")/.local
+    if [ -d "$main" ]; then LOCAL=$main; fi
+  fi
+else
+  LOCAL=$PWD/.local
+fi
+```
+
+If `"$LOCAL/repos.json"` is missing or the current project isn't found, the skill falls back to whatever `gh` is configured to use.
 
 ```jsonc
 {
   "<name>": {
-    "path": "<absolute repo path matching pwd>",
+    "path": "<absolute repo path of the git top level or main checkout>",
     "github": {"owner": "...", "repo": "..."}
   }
 }
 ```
 
-The skill identifies the current project by matching `pwd` (or its parent) to an entry's `path` value; the matching entry's key is `<name>`.
+The skill identifies the current project by matching the git top level, or the directory holding `$LOCAL` (the main checkout, in a linked worktree), to an entry's `path` value; the matching entry's key is `<name>`.
 
 A skill-specific config file `.claude/visual-regression.config.json` is supported but optional:
 
@@ -49,8 +64,8 @@ Before examining images, understand what the user is working on:
 2. `git log --oneline -5` — recent commits; look for issue numbers and Conventional Commit types.
 3. If commits or branch name reference an issue number `#N`, look up the issue:
    ```bash
-   OWNER=$(jq -r --arg n "$NAME" '.[$n].github.owner // empty' .local/repos.json)  # $NAME = matched key
-   REPO=$(jq -r --arg n "$NAME" '.[$n].github.repo // empty' .local/repos.json)
+   OWNER=$(jq -r --arg n "$NAME" '.[$n].github.owner // empty' "$LOCAL/repos.json")  # $NAME = matched key
+   REPO=$(jq -r --arg n "$NAME" '.[$n].github.repo // empty' "$LOCAL/repos.json")
    gh issue view "$N" --repo "$OWNER/$REPO" --json title,body
    ```
    If `OWNER`/`REPO` are unavailable, run `gh issue view "$N"` with no `--repo` flag.
