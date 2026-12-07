@@ -15,9 +15,11 @@ needed, then generate the workflows.
 1. Invoke `test-api-workflows:init`, only if `"<local>/openapi/config.yaml"` is
    missing or has no `openapi_spec`. Find `<local>` in the target repository
    (when `[path]` is given, put the `cd` line before the lookup, in the same
-   command):
+   command; the subshell keeps the `cd` from reaching later commands, which
+   pass `[path]` exactly as the user gave it, from the original directory):
 
-       cd "<path>"   # only when path is given
+       (
+       cd "<path>" || exit 1   # only when path is given
        if top=$(git rev-parse --show-toplevel 2>/dev/null); then
          LOCAL=$top/.local
          if [ ! -d "$LOCAL" ]; then
@@ -29,6 +31,7 @@ needed, then generate the workflows.
          LOCAL=$PWD/.local
        fi
        printf '%s\n' "$LOCAL"
+       )
 
    Run it once, note the absolute path it prints, and use that path literally
    as `<local>`: never write a bare `$LOCAL` in a later, separate command.

@@ -12,6 +12,7 @@ When a Playwright visual regression test fails, present the baseline, actual, an
 Reads `repos.json` from `.local/` to look up the GitHub owner/repo for the current project so that `gh issue view` can fetch task context. `.local/` is the directory of that name at the git top level. When a linked worktree has none, it is the main checkout's, whole; with neither, the top level's is named. The lookup:
 
 ```bash
+(
 if top=$(git rev-parse --show-toplevel 2>/dev/null); then
   LOCAL=$top/.local
   if [ ! -d "$LOCAL" ]; then
@@ -23,6 +24,7 @@ else
   LOCAL=$PWD/.local
 fi
 printf '%s\n' "$LOCAL"
+)
 ```
 
 Run it once, note the absolute path it prints, and use that path literally as `<local>` in every later step: never write a bare `$LOCAL` in a later, separate command, because shell variables do not persist between commands.

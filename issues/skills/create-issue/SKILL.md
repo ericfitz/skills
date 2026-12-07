@@ -27,6 +27,7 @@ read from the local cache `.local/gh-projects.json`, provisioned out-of-band by
   is the main checkout's, whole; with neither, the top level's is named. The lookup:
 
   ```bash
+  (
   if top=$(git rev-parse --show-toplevel 2>/dev/null); then
     LOCAL=$top/.local
     if [ ! -d "$LOCAL" ]; then
@@ -38,6 +39,7 @@ read from the local cache `.local/gh-projects.json`, provisioned out-of-band by
     LOCAL=$PWD/.local
   fi
   printf '%s\n' "$LOCAL"
+  )
   ```
 
   Run it once, note the absolute path it prints, and use that path literally as `<local>` in every later

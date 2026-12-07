@@ -22,9 +22,12 @@ containing the working directory.
 `.local/` is the directory of that name at the git top level. When a linked
 worktree has none, it is the main checkout's, whole; with neither, the top
 level's is named. Find it first, in the target repository: when `path` is
-given, put the `cd` line before the lookup, in the same command.
+given, put the `cd` line before the lookup, in the same command. The
+subshell keeps the `cd` from reaching later commands, which pass `[path]`
+exactly as the user gave it, from the original directory.
 
-    cd "<path>"   # only when path is given
+    (
+    cd "<path>" || exit 1   # only when path is given
     if top=$(git rev-parse --show-toplevel 2>/dev/null); then
       LOCAL=$top/.local
       if [ ! -d "$LOCAL" ]; then
@@ -36,6 +39,7 @@ given, put the `cd` line before the lookup, in the same command.
       LOCAL=$PWD/.local
     fi
     printf '%s\n' "$LOCAL"
+    )
 
 Run it once, note the absolute path it prints, and use that path literally
 as `<local>` in every later step: never write a bare `$LOCAL` in a later,
