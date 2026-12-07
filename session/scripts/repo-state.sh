@@ -6,8 +6,9 @@
 #
 # Exit 0 whenever a report was produced; exit 2 when not inside a git repo.
 # Each external call is guarded so one failing check does not stop the report.
-# .local/state-checks.sh is looked up in the worktree root first, then in the main
-# checkout (.local/ is untracked, so a linked worktree does not have it).
+# .local/state-checks.sh is looked up by the marketplace's one .local rule: the worktree's own
+# .local/ if it is a directory, else the main checkout's (.local/ is untracked, so a linked
+# worktree may not have it). The script is looked for only in the chosen directory.
 # REPO_STATE_TIMEOUT (default 30s) bounds gh calls and .local/state-checks.sh.
 # REPO_STATE_GH (default gh) names the gh command; the self-test uses it to simulate no gh.
 # Bash 3.2 compatible (macOS /bin/bash). Run with --self-test to check.
@@ -226,12 +227,18 @@ state_scratch() {
 }
 
 state_section() {
-  local script="$ROOT/.local/state-checks.sh" dir out start elapsed rc
+  local local_dir script dir out start elapsed rc
   echo "== state-checks"
-  if [[ ! -f $script && -n $MAIN_ROOT && $MAIN_ROOT != "$ROOT" ]]; then
-    script="$MAIN_ROOT/.local/state-checks.sh"
+  # the whole-directory rule: choose the .local/ first, then look for the script only there
+  if [[ -d $ROOT/.local ]]; then
+    local_dir=$ROOT/.local
+  elif [[ -n $MAIN_ROOT && -d $MAIN_ROOT/.local ]]; then
+    local_dir=$MAIN_ROOT/.local
+  else
+    local_dir=""
   fi
-  if [[ ! -f $script ]]; then
+  script=$local_dir/state-checks.sh
+  if [[ -z $local_dir || ! -f $script ]]; then
     echo "STATE-CHECKS: not configured"
     return 0
   fi
@@ -262,8 +269,9 @@ main() {
   }
   cd "$ROOT" || exit 2
   common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=""
+  # the main checkout is the parent of the common git directory (a bare repository's worktree too)
   case "$common" in
-    */.git) MAIN_ROOT=${common%/.git} ;;
+    /*/*) MAIN_ROOT=${common%/*} ;;
     *) MAIN_ROOT="" ;;
   esac
   DEFAULT=$(default_branch)
@@ -352,6 +360,11 @@ selftest() {
   printf '#!/bin/bash\necho "DEPLOYED local: wt"\n' >"$tmp/wt/.local/state-checks.sh"
   out=$(cd "$tmp/wt" && bash "$self"); check wt-own "DEPLOYED local: wt" "$out"
   grep -qF "1.2.3" <<<"$out" && { echo "FAIL: wt-own: used main checkout script"; fails=1; }
+  rm -rf "$tmp/wt/.local"
+  # the worktree's own .local/ with no script is the whole answer: the main checkout's script does not run
+  mkdir -p "$tmp/wt/.local"
+  out=$(cd "$tmp/wt" && bash "$self"); check wt-own-empty "STATE-CHECKS: not configured" "$out"
+  grep -qF "1.2.3" <<<"$out" && { echo "FAIL: wt-own-empty: used main checkout script"; fails=1; }
   rm -rf "$tmp/wt/.local"
   # worktree and main checkout both without a script
   rm .local/state-checks.sh

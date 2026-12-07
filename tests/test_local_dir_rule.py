@@ -19,6 +19,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 REFRESHER = REPO / "issues" / "scripts" / "refresh_gh_projects.py"
 ENV_CHECK = REPO / "environment" / "scripts" / "env_check.py"
+REPO_STATE = REPO / "session" / "scripts" / "repo-state.sh"
 
 
 def _resolver(case: local_dir_fixtures.Case, tmp_path: Path) -> Path:
@@ -86,6 +87,28 @@ def _refresher(case: local_dir_fixtures.Case, tmp_path: Path) -> Path:
     return Path(named.group(1))
 
 
+def _repo_state(case: local_dir_fixtures.Case, tmp_path: Path) -> Path:
+    """The directory whose ``state-checks.sh`` ``repo-state.sh`` ran: each fixture script prints ``LOCAL=<its directory>``.
+
+    With no script to run the report says ``not configured``; that is only right when the expected directory has none.
+    """
+    gh = tmp_path / "gh"
+    gh.write_text("#!/bin/sh\nexit 1\n")
+    gh.chmod(0o755)
+    home = tmp_path / "state-home"
+    home.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update({"XDG_STATE_HOME": str(home), "REPO_STATE_GH": str(gh)})
+    done = subprocess.run(["bash", str(REPO_STATE)], cwd=case.cwd, env=env, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    named = re.search(r"^LOCAL=(.+)$", done.stdout, re.MULTILINE)
+    if named:
+        return Path(named.group(1))
+    assert "STATE-CHECKS: not configured" in done.stdout, done.stdout
+    assert not (case.expected / "state-checks.sh").exists(), "a script was there but did not run"
+    return case.expected
+
+
 CASE_NAMES = [
     "main",
     "main-subdir",
@@ -95,9 +118,10 @@ CASE_NAMES = [
     "worktree-neither",
     "bare-worktree",
 ]
-READERS = {"resolver": _resolver, "env_check": _env_check, "refresher": _refresher}
+READERS = {"resolver": _resolver, "env_check": _env_check, "refresher": _refresher, "repo_state": _repo_state}
 # a reader that may rewrite its marker gets a fixture of its own, marked with its own file name
-MARKERS = {"refresher": "gh-projects.json"}
+MARKERS = {"refresher": "gh-projects.json", "repo_state": "state-checks.sh"}
+SCRIPT_BODY = '#!/bin/bash\necho "LOCAL=$(cd "$(dirname "$0")" && pwd -P)"\n'
 
 
 @pytest.fixture(scope="module")
@@ -107,10 +131,14 @@ def cases(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def marked_cases(tmp_path_factory):
-    return {
+    built = {
         reader: local_dir_fixtures.build(tmp_path_factory.mktemp(f"local-dir-{reader}"), marker)
         for reader, marker in MARKERS.items()
     }
+    for case in built["repo_state"].values():
+        for held in case.holders:
+            (held / "state-checks.sh").write_text(SCRIPT_BODY)
+    return built
 
 
 @pytest.mark.parametrize("reader", sorted(READERS))

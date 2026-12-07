@@ -259,6 +259,27 @@ class TestSessionScripts(unittest.TestCase):
                 scratch = home / "session-plugin" / "scratch"
                 self.assertEqual(os.listdir(scratch), [])
 
+    def test_a_worktree_with_its_own_local_and_no_script_is_not_configured(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = {
+                **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@example.com",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@example.com",
+            }
+            main = self._repo_with_checks(Path(d) / "main", "echo from-main\n")
+            subprocess.run(["git", "-C", str(main), "commit", "-q", "--allow-empty", "-m", "i"], check=True, env=env)
+            wt = Path(d) / "wt"
+            subprocess.run(["git", "-C", str(main), "worktree", "add", "-q", str(wt)], check=True, env=env)
+            (wt / ".local").mkdir()
+            home = Path(d) / "home"
+            home.mkdir()
+            result = self._repo_state(wt, home)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("STATE-CHECKS: not configured", result.stdout)
+            self.assertNotIn("from-main", result.stdout)
+
     def test_hint_names_plugin_qualified_skill(self):
         text = (PLUGIN / "scripts" / "handoff-hint.sh").read_text(encoding="utf-8")
         self.assertIn("/session:go", text)
