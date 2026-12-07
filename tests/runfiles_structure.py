@@ -68,11 +68,15 @@ def found_arguments(path: Path) -> list[str]:
 
 
 def found_argv(path: Path) -> bool:
-    """True when ``path`` reads ``sys.argv`` (an attribute access, or ``from sys import argv``)."""
+    """True when ``path`` reads ``sys.argv`` (an attribute access on ``sys`` or an ``import sys as s`` alias, or
+    ``from sys import argv``)."""
     tree = ast.parse(Path(path).read_text(encoding="utf-8"), filename=str(path))
+    modules = {"sys"} | {
+        a.asname for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names if a.name == "sys" and a.asname
+    }
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr == "argv" and isinstance(node.value, ast.Name):
-            if node.value.id == "sys":
+            if node.value.id in modules:
                 return True
         elif isinstance(node, ast.ImportFrom) and node.module == "sys" and any(a.name == "argv" for a in node.names):
             return True

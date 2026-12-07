@@ -109,13 +109,15 @@ def load_journeys(run: runfiles.Run) -> tuple[str, list[dict]]:
     run discover:journeys in this run.
     """
     confirmed = run.scan_root / CONFIRMED_DOC
-    if confirmed.exists():
-        if not confirmed.is_file():
-            raise JourneyInputError(f"{CONFIRMED_DOC}: exists but is not a regular file")
-        try:
-            text = confirmed.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            raise JourneyInputError(f"{CONFIRMED_DOC}: cannot be read ({exc})") from exc
+    try:
+        text = runfiles.read_regular_text(confirmed)  # one descriptor: checked as a regular file, then read
+    except (FileNotFoundError, NotADirectoryError):
+        text = None
+    except runfiles.NotRegularFile as exc:
+        raise JourneyInputError(f"{CONFIRMED_DOC}: exists but is not a regular file") from exc
+    except (OSError, UnicodeDecodeError) as exc:
+        raise JourneyInputError(f"{CONFIRMED_DOC}: cannot be read ({exc})") from exc
+    if text is not None:
         return "confirmed", _journeys(_last_json_block(text, CONFIRMED_DOC), CONFIRMED_DOC)
     if not runfiles.sealed_path(run, SEALED_KEY).exists():
         raise JourneyInputError(

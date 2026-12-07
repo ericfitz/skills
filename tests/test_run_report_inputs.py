@@ -610,3 +610,20 @@ def test_a_ref_run_reads_the_snapshots_journeys_document_not_the_working_trees(t
     (run.scan_root / "docs" / "journeys.md").write_text(snapshot_doc, encoding="utf-8")
     doc_ids = [c["id"] for c in load_run_bundle(run).journeys()["candidates"]]
     assert "JSNAP" in doc_ids and "J1" not in doc_ids
+
+
+def test_an_input_is_read_from_the_checked_descriptor(tmp_path, monkeypatch):
+    import os
+
+    copy_full(tmp_path, ["stack.json"])
+
+    real_stat = os.stat
+    watched = (tmp_path / "stack.json").resolve()
+
+    def no_path_stat(path, *args, **kwargs):
+        if isinstance(path, (str, os.PathLike)) and Path(path) == watched:
+            raise AssertionError("a path-based stat was used on the input")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", no_path_stat)
+    assert "stack" in load_bundle([InputSpec(tmp_path / "stack.json")]).inputs

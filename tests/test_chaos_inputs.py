@@ -726,3 +726,16 @@ def test_profile_accepts_the_run_files_stamp_and_types_it():
 def test_a_named_profile_file_carries_no_run_id():
     with pytest.raises(ChaosError, match=r"^profile: \$: unknown key 'run_id'"):
         read_profile({"run_id": "20261206T141503Z-3fa9c1", "name": "x"})
+
+
+def test_a_stray_keyword_on_a_reader_is_a_programming_error_not_a_bad_document():
+    with pytest.raises(TypeError):
+        read_exposure(exposure_doc(), stamped=True, bogus=True)
+    with pytest.raises(TypeError):
+        read_exposure(exposure_doc(), bogus=True)
+
+
+def test_the_stamped_keyword_is_declared_on_every_guarded_reader():
+    import inspect
+
+    assert inspect.signature(read_profile).parameters["stamped"].kind is inspect.Parameter.KEYWORD_ONLY

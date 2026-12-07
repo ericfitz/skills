@@ -696,3 +696,22 @@ def test_link_after_enrich_is_refused(linked, res_path, exposure_path, capsys):
     error = fails(capsys, link_args(res_path))
     assert "synthesis.exposure.json" in error and "frozen" in error
     assert exposure_path.read_bytes() == before
+
+
+def test_graph_calls_json_is_staged_then_replaced_and_a_failed_replace_leaves_no_partial_file(
+    res_path, run_dir, monkeypatch
+):
+    from types import SimpleNamespace
+
+    import stagedwrite
+
+    calls_path = run_dir / "work" / "exposure" / "graph.calls.json"
+    calls_path.write_text('{"earlier": true}\n', encoding="utf-8")
+
+    def refuse(src, dst, *args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(stagedwrite, "os", SimpleNamespace(replace=refuse))  # only the helper's replace
+    assert cli(link_args(res_path)) == 2
+    assert calls_path.read_text(encoding="utf-8") == '{"earlier": true}\n'  # never a partial file under the final name
+    assert not [p.name for p in calls_path.parent.iterdir() if p.name.startswith(".")]  # and no staged leftover

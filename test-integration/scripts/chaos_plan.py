@@ -28,6 +28,7 @@ Exit codes:
 """
 
 import argparse
+import contextlib
 import json
 import re
 import subprocess
@@ -156,8 +157,11 @@ def _generate(args, parser: JsonErrorParser) -> int:
     try:
         out = runfiles.write_project_json(run, PLAN_KEY, plan, force=args.force)
     except BaseException:
-        if sealed_here:  # leave no profile this invocation sealed, so the same command can run again
-            runfiles.sealed_path(run, PROFILE_KEY).unlink(missing_ok=True)
+        # Leave no profile this invocation sealed, so the same command can run again, unless a plan now exists: an
+        # overlapping invocation derived it from that profile. A failed unlink never replaces the original error.
+        if sealed_here and not out.exists():
+            with contextlib.suppress(OSError):
+                runfiles.sealed_path(run, PROFILE_KEY).unlink(missing_ok=True)
         raise
     if _not_ignored(out):
         print(

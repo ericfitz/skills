@@ -34,10 +34,10 @@ class _Usage(argparse.ArgumentParser):
 
 _EPILOG = """\
 The run holds the inputs: every sealed contract of the run, the chaos plan of this run in .local/chaos/, the
-journeys document docs/journeys.md, and the openapi_spec and arazzo_spec files that .local/openapi/config.yaml
-names. Each contract is validated against the schema in the directory its plugin's record in the run names; a
-contract whose plugin left no record is rendered "not validated". --check-summaries validates the draft
-summaries.json of the run and seals it.
+journeys document docs/journeys.md under the scan root (the snapshot for a --ref run), and the openapi_spec and
+arazzo_spec files that .local/openapi/config.yaml names. Each contract is validated against the schema in the
+directory its plugin's record in the run names; a contract whose plugin left no record is rendered "not validated".
+--check-summaries validates the draft summaries.json of the run and seals it.
 
 Exit codes:
   Exit 0  The report was written; or, with --check-summaries, the summaries file is valid and sealed.
@@ -108,20 +108,20 @@ def _summaries(run: runfiles.Run, model) -> Prose:
 def _check_summaries(run: runfiles.Run) -> int:
     draft, sealed = runfiles.draft_path(run, SUMMARIES_KEY), runfiles.sealed_path(run, SUMMARIES_KEY)
     path = draft if draft.exists() else sealed
-    text = None
     if not path.exists():
         errors = [f"run {run.run_id}: there is no draft {draft.name}; claim it with `runfiles.py draft` and write it"]
     else:
         try:
             text = runfiles.read_regular_text(path)  # read once: what is checked below is what is sealed
-        except (OSError, UnicodeDecodeError):
-            text = None  # schema_errors reports the unreadable file
-        errors = schema_errors(path, text)
-        if not errors:
-            try:
-                runfiles.check_document(run, runfiles.TABLE[SUMMARIES_KEY], path, text)
-            except (runfiles.RunFilesError, OSError) as exc:
-                errors = [str(exc)]
+        except (OSError, UnicodeDecodeError) as exc:
+            errors = [f"{path}: cannot be read ({exc})"]  # the one read failed: nothing is checked or sealed from it
+        else:
+            errors = schema_errors(path, text)
+            if not errors:
+                try:
+                    runfiles.check_document(run, runfiles.TABLE[SUMMARIES_KEY], path, text)
+                except (runfiles.RunFilesError, OSError) as exc:
+                    errors = [str(exc)]
     if errors:
         json.dump({"errors": errors}, sys.stderr)
         sys.stderr.write("\n")

@@ -134,6 +134,7 @@ def test_plan_scratch_is_atomic_when_a_rename_fails(tmp_path, monkeypatch):
     import os
 
     import docs_fanout
+    import stagedwrite
 
     run_ = open_docs_run(tmp_path)
     work = work_of(run_)
@@ -146,7 +147,7 @@ def test_plan_scratch_is_atomic_when_a_rename_fails(tmp_path, monkeypatch):
             raise OSError("disk full")
         return real(src, dst, *a, **k)
 
-    monkeypatch.setattr(docs_fanout.os, "replace", replace)
+    monkeypatch.setattr(stagedwrite.os, "replace", replace)
     with pytest.raises(OSError, match="disk full"):
         docs_fanout.main(["plan", "--run", run_.run_id, "--budget", "20", "--batch-size", "10"])
     names = sorted(p.name for p in work.iterdir())

@@ -196,3 +196,40 @@ def test_a_failed_rerun_removes_the_previous_graph_and_health():
     assert not (graph_path(run).parent / "health.json").exists()
     code, _, err = run_health(run)
     assert code == 2 and "depgraph.py --run" in json.loads(err)["error"]
+
+
+def test_a_failed_graph_replace_leaves_no_partial_file_or_staged_leftover(monkeypatch):
+    from types import SimpleNamespace
+
+    import stagedwrite
+
+    run = build_run(six(), example("topology"))
+
+    def refuse(src, dst, *args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(stagedwrite, "os", SimpleNamespace(replace=refuse))  # only the helper's replace
+    code, _, err = run_depgraph(run)
+    assert code == 2 and "disk full" in err
+    assert not graph_path(run).exists()
+    assert not [p.name for p in graph_path(run).parent.iterdir() if p.name.startswith(".")]
+
+
+def test_a_failed_health_replace_leaves_the_earlier_health_intact(monkeypatch):
+    from types import SimpleNamespace
+
+    import stagedwrite
+
+    run = build_run(six(), example("topology"))
+    assert run_depgraph(run)[0] == 0 and run_health(run)[0] == 0
+    health_path = graph_path(run).parent / "health.json"
+    earlier = health_path.read_bytes()
+
+    def refuse(src, dst, *args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(stagedwrite, "os", SimpleNamespace(replace=refuse))  # only the helper's replace
+    code, _, err = run_health(run)
+    assert code == 2 and "disk full" in json.loads(err)["error"]
+    assert health_path.read_bytes() == earlier
+    assert not [p.name for p in health_path.parent.iterdir() if p.name.startswith(".")]

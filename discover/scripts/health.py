@@ -25,6 +25,7 @@ Exit codes:
 import json
 import sys
 
+import stagedwrite
 from depgraph import GRAPH_KEY, graph_path
 
 import runfiles
@@ -66,7 +67,7 @@ def main(argv=None):
     indent = args.indent if args.indent > 0 else None
     out = source.parent / HEALTH_KEY
     try:
-        out.write_text(json.dumps(result, indent=indent, sort_keys=True) + "\n", encoding="utf-8")
+        stagedwrite.write_text(out, json.dumps(result, indent=indent, sort_keys=True) + "\n")
     except OSError as exc:
         return _fail(f"cannot write {HEALTH_KEY}: {exc}")
     print(out)

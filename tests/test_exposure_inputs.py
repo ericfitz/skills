@@ -429,3 +429,34 @@ def test_legacy_document_is_unchanged(tmp_path):
     )
     assert journeys == expected
     assert len(journeys) == 6
+
+
+def test_a_confirmed_document_that_is_a_symlink_is_refused(tmp_path):
+    run = _run(tmp_path)
+    real = tmp_path / "elsewhere.md"
+    real.write_text(_md_with(fixture_journeys()), encoding="utf-8")
+    (run.scan_root / "docs").mkdir(parents=True, exist_ok=True)
+    (run.scan_root / "docs" / "journeys.md").symlink_to(real)
+    with pytest.raises(JourneyInputError, match="not a regular file"):
+        load_journeys(run)
+
+
+def test_a_confirmed_document_is_read_from_the_checked_descriptor(tmp_path, monkeypatch):
+    # no path-based stat or is_file between the check and the read: the check is the descriptor's own
+    run = _run(tmp_path)
+    _journeys_md(run, _md_with(fixture_journeys()))
+
+    def no_path_checks(*args, **kwargs):
+        raise AssertionError("a path-based check was used")
+
+    monkeypatch.setattr(Path, "is_file", no_path_checks)
+    monkeypatch.setattr(Path, "read_text", no_path_checks)
+    source, _ = load_journeys(run)
+    assert source == "confirmed"
+
+
+def test_a_docs_path_that_is_a_file_falls_back_to_the_runs_journeys(tmp_path):
+    run = _run(tmp_path)
+    (run.scan_root / "docs").write_text("not a directory\n", encoding="utf-8")
+    source, _ = load_journeys(run)
+    assert source == "candidate"

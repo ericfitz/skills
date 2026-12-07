@@ -698,6 +698,52 @@ def test_a_failed_plan_write_unseals_the_profile_this_invocation_sealed(tmp_path
     assert w.sealed("profile.json").exists() and w.plan.exists()
 
 
+def test_a_failed_plan_write_keeps_the_profile_when_a_plan_already_exists(tmp_path, monkeypatch, capsys):
+    # an overlapping invocation wrote the plan from the profile this one sealed: the plan embeds it, so it stays
+    sys.path.insert(0, str(SCRIPT.parent))
+    import chaos_plan
+    from chaoslib.cli import run_guarded
+
+    w = world(tmp_path)
+    w.write_profile("staging")
+
+    def other_wrote_the_plan(*args, **kwargs):
+        w.plan.parent.mkdir(parents=True, exist_ok=True)
+        w.plan.write_text("{}\n", encoding="utf-8")
+        raise OSError("exists")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(runfiles, "write_project_json", other_wrote_the_plan)
+        argv = ["generate", str(w.root), "--run", w.run_id, "--profile", "staging"]
+        assert run_guarded(chaos_plan.main, argv) == 2
+    assert w.sealed("profile.json").exists()
+
+
+def test_a_failing_unseal_does_not_replace_the_plan_write_error(tmp_path, monkeypatch, capsys):
+    sys.path.insert(0, str(SCRIPT.parent))
+    import chaos_plan
+    from chaoslib.cli import run_guarded
+
+    w = world(tmp_path)
+    w.write_profile("staging")
+    real_unlink = Path.unlink
+
+    def refuse_profile(self, *args, **kwargs):
+        if self.name.startswith("profile."):
+            raise PermissionError("read-only")
+        return real_unlink(self, *args, **kwargs)
+
+    def refuse(*args, **kwargs):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(runfiles, "write_project_json", refuse)
+        patched.setattr(Path, "unlink", refuse_profile)
+        assert run_guarded(chaos_plan.main, ["generate", str(w.root), "--run", w.run_id, "--profile", "staging"]) == 2
+    error = capsys.readouterr().err
+    assert "disk full" in error and "read-only" not in error, error
+
+
 def test_a_failed_plan_write_keeps_a_profile_sealed_before_this_invocation(tmp_path, monkeypatch):
     w = world(tmp_path)
     w.write_profile("staging")
@@ -718,3 +764,13 @@ def test_a_named_profile_file_carrying_a_run_id_is_refused(tmp_path):
 def test_the_examples_directory_still_holds_the_inputs():
     assert {name for _, name in chaos_run.INPUTS} <= {p.name for p in EXAMPLES.iterdir()}
     assert re.fullmatch(runfiles.RUN_ID_PATTERN, runfiles.EXAMPLE_RUN_ID)
+
+
+def test_a_named_profile_that_is_a_symlink_is_refused(tmp_path):
+    w = world(tmp_path)
+    real = w.write_profile("real")
+    link = real.parent / "staging.json"
+    link.symlink_to(real)
+    message = assert_json_error(w.generate("--profile", "staging"))
+    assert "not a regular file" in message
+    assert not w.plan.exists() and not w.sealed("profile.json").exists()

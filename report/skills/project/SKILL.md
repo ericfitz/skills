@@ -35,7 +35,7 @@ them, never read the target's source, and never run discovery. The report reads:
   `synthesis.json`, `synthesis.exposure.json`, `exposure.json`, `resilience.json` and
   `scenarios.json` (conventions, critique and state are not rendered);
 - the chaos plan of this run in `.local/chaos/`, when there is one;
-- the confirmed journeys document `docs/journeys.md`, when the project has one;
+- the confirmed journeys document `docs/journeys.md` under the scan root (the snapshot for a `--ref` run), when the project has one;
 - the `openapi_spec` and `arazzo_spec` files that `.local/openapi/config.yaml` names.
 
 A contract that carries another run's id is an error (exit 2). Each contract is
@@ -80,7 +80,7 @@ Hydrogen). Hand it the draft path, the run id, the target,
 `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/summaries.example.json` and this
 cite table. It reads the run's sealed files, each printed by
 `runfiles.py path [path] --run <run_id> stack.json` (and likewise for the other
-files), plus `docs/journeys.md` and the run's chaos plan under `.local/chaos/` (at the git top
+files), plus the scan root's `docs/journeys.md` (the snapshot's for a `--ref` run) and the run's chaos plan under `.local/chaos/` (at the git top
 level; the main checkout's in a linked worktree that has none) when they exist, and nothing else. It writes only the
 draft, as one JSON object that carries `"run_id": "<run_id>"`, and replies when done.
 Per-journey entries are for kept journeys; an entry for a trimmed journey is replaced

@@ -34,11 +34,13 @@ identical bytes, and a failed rerun leaves the previous copy in place.
 Exit codes: 0 done; 2 any failure, reported as one {"error": ...} JSON object on stderr.
 """
 
+import fcntl
 import json
 import os
 import sys
 from pathlib import Path
 
+import stagedwrite
 from pathguard import inside
 from validate import CONTRACTS, resolve_refs, validate
 
@@ -128,19 +130,21 @@ def resolve(args, build, version) -> int:
     _refuse_inside(graph_dir, run)
     if runfiles.sealed_path(run, EXPOSURE_KEY).exists():
         raise ExposureError(f"run {run.run_id}: {EXPOSURE_KEY} was derived from the resolution; start a new run")
-    # Every refusal above leaves the run untouched. From here one resolve at a time: the lock covers the existence
-    # check, the shared graph build and the write. A crashed resolve leaves it; the remedy is a new run.
-    lock = runfiles.scratch(run, "exposure") / LOCK_NAME
+    out = runfiles.sealed_path(run, RESOLUTION_KEY)
+    if out.exists() and not args.force:
+        raise ExposureError(f"{out} already exists and may hold edits; pass --force to replace it")
+    # Every refusal above leaves the run untouched. From here one resolve at a time: an flock on a descriptor held
+    # for the whole resolve covers the existence check, the shared graph build and the write. The kernel drops it
+    # when the process dies, so a killed resolve leaves nothing to clean up. The file stays: it is never unlinked.
+    descriptor = os.open(runfiles.scratch(run, "exposure") / LOCK_NAME, os.O_CREAT | os.O_WRONLY, 0o600)
     try:
-        os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-    except FileExistsError:
-        raise ExposureError(
-            f"run {run.run_id}: another resolve is running in this run, or one died; start a new run"
-        ) from None
-    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ExposureError(f"run {run.run_id}: another resolve is running in this run") from None
         return _resolve(args, run, build, synthesis, source, journeys, sites, tool_version, graph_dir)
     finally:
-        lock.unlink(missing_ok=True)
+        os.close(descriptor)
 
 
 def _resolve(args, run, build, synthesis, source, journeys, sites, tool_version, graph_dir) -> int:
@@ -215,7 +219,7 @@ def link(args, runner) -> int:
         # graph.calls.json is a tool file with no run id to pair, so it is not trusted: queries run on a call-only
         # copy derived here from the raw graph
         derived = runfiles.scratch(run, "exposure") / CALLS_KEY
-        derived.write_text(json.dumps(calls_graph(graph_json), sort_keys=True) + "\n", encoding="utf-8")
+        stagedwrite.write_text(derived, json.dumps(calls_graph(graph_json), sort_keys=True) + "\n")
         contract = build_contract({**resolution, "calls_graph": str(derived)}, graph, runner)
     except ResolutionError as exc:
         raise ExposureError(f"{RESOLUTION_KEY}: {exc}") from exc

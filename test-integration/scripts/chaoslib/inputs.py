@@ -139,9 +139,9 @@ def _guarded(label: str):
     """A reader raises ChaosError only: anything unexpected is converted, never leaked."""
 
     def decorate(func: Callable[..., dict]) -> Callable[..., dict]:
-        def wrapper(doc: dict, **options: bool) -> dict:
+        def wrapper(doc: dict, *, stamped: bool = False) -> dict:
             try:
-                return func(doc, **options)
+                return func(doc, stamped=True) if stamped else func(doc)
             except ChaosError:
                 raise
             except Exception as exc:

@@ -149,10 +149,11 @@ path.
      write the document to the path it prints, and seal it with `runfiles.py seal [path]
      --run <run_id> dependencies.md`.
    - Then publish it: `runfiles.py publish [path] --run <run_id> dependencies.md` copies
-     it to `docs/dependencies.md` in the target and prints that path. It prints nothing
-     and writes nothing when the run is a `--ref` run (the checked-out branch is not the
-     one the document describes, and another agent may be working in that tree), or when
-     the file already there differs from this one only in run ids.
+     it to `docs/dependencies.md` in the target and prints that path. It writes nothing
+     and prints a note on standard error instead of the path when the run is a `--ref` run
+     (the checked-out branch is not the one the document describes, and another agent may be
+     working in that tree), or when the file already there differs from this one only in its
+     run id.
 
 5. Publish the document as an Artifact only when asked to; do not publish
    one by default.

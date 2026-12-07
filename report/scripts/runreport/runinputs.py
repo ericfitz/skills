@@ -91,7 +91,8 @@ def _config(target: Path) -> tuple[dict, Path | None]:
 
 
 def load_run_bundle(run: runfiles.Run) -> Bundle:
-    """Every sealed contract of ``run``, its chaos plan, ``docs/journeys.md`` and the specs the local config names."""
+    """Every sealed contract of ``run``, its chaos plan, the scan root's ``docs/journeys.md`` (the snapshot's for a
+    ``--ref`` run) and the specs the local config names."""
     target = run.target
     inputs: dict[str, LoadedInput] = {}
     notes: list[str] = []

@@ -330,6 +330,27 @@ def test_check_summaries_seals_the_bytes_it_validated(full, monkeypatch, capsys)
     assert not draft.exists()
 
 
+def test_check_summaries_returns_the_error_when_the_first_read_fails(full, monkeypatch, capsys):
+    draft_summaries(full)
+
+    real, calls = cli.runfiles.read_regular_text, []
+
+    def unreadable(path):  # fails once; a re-read by the schema check would succeed
+        calls.append(path)
+        if len(calls) == 1:
+            raise OSError("disk error")
+        return real(path)
+
+    def never(*args, **kwargs):
+        raise AssertionError("an unread document must not be checked or sealed")
+
+    monkeypatch.setattr(cli.runfiles, "read_regular_text", unreadable)
+    monkeypatch.setattr(cli.runfiles, "check_document", never)
+    monkeypatch.setattr(cli.runfiles, "seal", never)
+    assert report(full, "--check-summaries") == 1
+    assert "disk error" in json.loads(capsys.readouterr().err)["errors"][0]
+
+
 def test_check_summaries_without_a_draft_exits_1(full, capsys):
     assert report(full, "--check-summaries") == 1
     assert "no draft summaries" in json.loads(capsys.readouterr().err)["errors"][0]

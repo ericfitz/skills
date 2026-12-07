@@ -79,6 +79,8 @@ def test_no_plugin_script_parses_argv_by_hand():
         ("from sys import argv\n", True),
         ("import sys\nsys.exit(0)\n", False),
         ("class A:\n    argv = 1\nA.argv\n", False),
+        ("import sys as s\nflags = s.argv[1:]\n", True),
+        ("import sys as s\nimport os as o\nflags = o.argv\n", False),
     ],
 )
 def test_found_argv_on_synthetic_sources(tmp_path, source, expected):
@@ -241,18 +243,32 @@ def _attribute_root(node: ast.expr) -> str | None:
     return node.id if isinstance(node, ast.Name) else None
 
 
+def _bound_roots(tree: ast.AST) -> set[str]:
+    """The names an ``os`` or ``pathlib`` import binds in ``tree``: ``import os as o``, ``from pathlib import Path as P``."""
+    roots = set(_CWD_ROOTS)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            roots |= {a.asname for a in node.names if a.name in ("os", "pathlib") and a.asname}
+        elif isinstance(node, ast.ImportFrom) and node.module in ("os", "pathlib") and node.level == 0:
+            roots |= {a.asname or a.name for a in node.names if a.name != "*"}
+    return roots
+
+
 def cwd_reads(tree: ast.AST) -> list[tuple[int, str]]:
     """Every spelling of a cwd read: a called ``X.cwd``/``getcwd``/``getcwdb`` whatever ``X`` is (an alias such as
-    ``P.cwd()`` included), an uncalled one on ``os``/``Path``/``pathlib`` (``f = os.getcwd``), and ``from os`` or
-    ``from pathlib`` importing one of the names. An uncalled attribute on anything else (``args.cwd``) is a value."""
+    ``P.cwd()`` included), an uncalled one on ``os``/``Path``/``pathlib`` or on a name an ``os``/``pathlib`` import
+    binds (``f = os.getcwd``, ``f = P.cwd``), ``from os``/``from pathlib`` importing one of the names, and a star
+    import from either. An uncalled attribute on anything else (``args.cwd``) is a value."""
     called = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    roots = _bound_roots(tree)
     hits = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr in _CWD_NAMES:
-            if id(node) in called or _attribute_root(node.value) in _CWD_ROOTS:
+            if id(node) in called or _attribute_root(node.value) in roots:
                 hits.append((node.lineno, f"reads the cwd ({node.attr})"))
         elif isinstance(node, ast.ImportFrom) and node.module in ("os", "pathlib"):
             hits += [(node.lineno, f"imports {a.name} from {node.module}") for a in node.names if a.name in _CWD_NAMES]
+            hits += [(node.lineno, f"star-imports {node.module}") for a in node.names if a.name == "*"]
     return hits
 
 
@@ -281,6 +297,10 @@ def test_no_plugin_script_imports_tempfile_or_reads_the_cwd():
         "import os\nhere = os.getcwdb()\n",
         "import os\nhere = os.getcwd()\n",
         "import os\nf = os.getcwd\n",
+        "from pathlib import Path as P\nf = P.cwd\n",
+        "import os as o\nf = o.getcwd\n",
+        "from os import *\n",
+        "from pathlib import *\n",
     ],
 )
 def test_every_cwd_spelling_is_detected(source):
@@ -293,6 +313,7 @@ def test_every_cwd_spelling_is_detected(source):
         "cwd = Path(args.cwd) if args.cwd else None\n",
         "from os import path\n",
         "import os\nos.chdir('x')\n",
+        "import os as o\nname = args.cwd\n",
     ],
 )
 def test_a_value_named_cwd_is_not_a_cwd_read(source):
@@ -311,7 +332,9 @@ def _span_of(text: str, start: int, end: int) -> tuple[int, int]:
 
 def bare_depscan_mentions(text: str) -> list[int]:
     """Offsets of ``depscan.json`` that name no run-id form: neither the same backtick span nor the same sentence
-    holds ``runfiles.py path`` or ``sealed in the run``. Whitespace in ``text`` is already collapsed."""
+    holds ``runfiles.py path`` or ``sealed in the run``. A bullet, a table row and a heading each start a sentence:
+    a line beginning ``- ``, ``* ``, ``|`` or ``#`` is split off before whitespace is collapsed."""
+    text = " ".join(re.sub(r"\n(?=[ \t]*(?:[-*] |[|#]))", " . ", text).split())
     bare = []
     for hit in re.finditer(r"depscan\.json", text):
         lo, hi = _span_of(text, hit.start(), hit.end())
@@ -338,6 +361,23 @@ def test_a_depscan_mention_needs_its_run_id_form_in_its_own_span_or_sentence():
     assert bare_depscan_mentions("Run `cat depscan.json` first.")
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "- Reads `runfiles.py path RUN stack.json`\n- Reads depscan.json",
+        "* Reads `runfiles.py path RUN stack.json`\n* Reads depscan.json",
+        "| Reads `runfiles.py path RUN stack.json` | x |\n| Reads depscan.json | y |",
+        "# Seal it with runfiles.py path\n# Reads depscan.json",
+    ],
+)
+def test_a_bullet_row_or_heading_is_its_own_sentence_for_the_depscan_rule(text):
+    assert bare_depscan_mentions(text)
+
+
+def test_a_bullet_that_carries_its_own_run_id_form_passes():
+    assert not bare_depscan_mentions("- Reads `runfiles.py path RUN depscan.json`\n- Reads sealed stack.json")
+
+
 def test_no_old_name_is_left_in_prose():
     files = [p for p in skill_files() if _plugin_of(p) in LANDING_1]
     files.append("discover/references/running-discovery.md")
@@ -345,11 +385,12 @@ def test_no_old_name_is_left_in_prose():
     banned = ("synthesis_sha256", "--synthesis", "--resilience", "--exposure", "--input")
     problems = []
     for path in files:
-        text = " ".join((ROOT / path).read_text(encoding="utf-8").split())
+        raw = (ROOT / path).read_text(encoding="utf-8")
+        text = " ".join(raw.split())
         problems += [f"{path}: {token}" for token in banned if token in text]
         # `<run_dir>` is the defined term; only a path built under it other than the graph's own directory is stale
         problems += [f"{path}: {hit}" for hit in re.findall(r"<run_dir>/(?!graphify-out/)\S*", text)]
-        problems += [f"{path}: depscan.json without a run-id form" for _ in bare_depscan_mentions(text)]
+        problems += [f"{path}: depscan.json without a run-id form" for _ in bare_depscan_mentions(raw)]
     assert not problems, problems
 
 

@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
 import re
-import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
 
+import runfiles
 from runfiles import key_of
 
 from . import contractrefs
@@ -224,20 +223,16 @@ def _reject_constant(value: str) -> None:
     raise ValueError(f"nonstandard numeric constant {value!r}")
 
 
-def _read(path: Path) -> tuple[Path, bytes, str]:
+def _read(path: Path) -> tuple[Path, str]:
     try:
         resolved = path.resolve()
-        if not stat.S_ISREG(os.stat(resolved).st_mode):  # a FIFO would block the read
-            raise ReportInputError(f"{path}: not a regular file")
-        raw = resolved.read_bytes()
-    except ReportInputError:
-        raise
-    except (OSError, RuntimeError, ValueError) as exc:
-        raise ReportInputError(f"{path}: cannot read input: {exc}") from exc
-    try:
-        return resolved, raw, raw.decode("utf-8")
+        return resolved, runfiles.read_regular_text(resolved)  # one descriptor: checked as a regular file, then read
+    except runfiles.NotRegularFile:
+        raise ReportInputError(f"{path}: not a regular file") from None
     except UnicodeDecodeError as exc:
         raise ReportInputError(f"{path}: invalid UTF-8: {exc}") from exc
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ReportInputError(f"{path}: cannot read input: {exc}") from exc
 
 
 def _parse_json(text: str, label: str) -> object:
@@ -286,7 +281,7 @@ def _last_json_block(text: str, label: str) -> object:
 
 
 def _load_schema(path: Path) -> dict:
-    _, _, text = _read(path)
+    _, text = _read(path)
     schema = _parse_json(text, str(path))
     if not isinstance(schema, dict):
         raise ReportInputError(f"{path}: a schema must be a JSON object")
@@ -349,7 +344,7 @@ def _load_one(spec: InputSpec) -> LoadedInput | Path:
         except (OSError, RuntimeError) as exc:
             raise ReportInputError(f"{path}: cannot read input: {exc}") from exc
         return path
-    resolved, _, text = _read(path)
+    resolved, text = _read(path)
     if suffix == ".md":
         if key_of(name)[0] == "journeys.md":
             data = _last_json_block(text, name)
@@ -388,7 +383,7 @@ def _load_one(spec: InputSpec) -> LoadedInput | Path:
 
 
 def _load_openapi(path: Path) -> LoadedInput:
-    resolved, _, text = _read(path)
+    resolved, text = _read(path)
     name = path.name
     data = _parse_yaml(text, name) if path.suffix.lower() in _YAML_SUFFIXES else _parse_json(text, name)
     if not isinstance(data, dict):

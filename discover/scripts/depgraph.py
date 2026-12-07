@@ -38,6 +38,8 @@ Exit codes:
 import json
 import sys
 
+import stagedwrite
+
 import runfiles
 from depgraphlib.graph import InvalidDependencyError, dedupe_components, link_graph, role_conflicts
 from depgraphlib.merge import InvalidProvenanceError, merge_envelopes
@@ -151,7 +153,7 @@ def main(argv=None):
     indent = args.indent if args.indent > 0 else None
     try:
         path = graph_path(run)
-        path.write_text(json.dumps(document, indent=indent, sort_keys=True) + "\n", encoding="utf-8")
+        stagedwrite.write_text(path, json.dumps(document, indent=indent, sort_keys=True) + "\n")
     except (runfiles.RunFilesError, OSError) as exc:
         return _fail(f"cannot write {GRAPH_KEY}: {exc}")
     print(path)

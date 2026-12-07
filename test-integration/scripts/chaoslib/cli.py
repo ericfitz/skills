@@ -3,8 +3,6 @@
 import argparse
 import json
 import math
-import os
-import stat
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -43,18 +41,14 @@ def read_json_object(path: Path, label: str) -> dict:
     """Parse a JSON file whose top level must be an object; ChaosError otherwise."""
     prefix = f"{label}: {path}: "
     try:
-        regular = stat.S_ISREG(os.stat(path).st_mode)
-    except (OSError, ValueError) as exc:
-        raise ChaosError(f"{prefix}cannot be read ({exc})") from exc
-    if not regular:  # a FIFO would block the open forever
-        raise ChaosError(f"{prefix}not a regular file")
-    try:
-        raw = Path(path).read_bytes()
+        raw = runfiles.read_regular_text(path)  # one descriptor: checked as a regular file, then read
         document = json.loads(
-            raw.decode("utf-8"),
+            raw,
             parse_constant=_reject_constant,
             parse_float=_finite_float,
         )
+    except runfiles.NotRegularFile as exc:
+        raise ChaosError(f"{prefix}not a regular file") from exc
     except OSError as exc:
         raise ChaosError(f"{prefix}cannot be read ({exc})") from exc
     except UnicodeDecodeError as exc:

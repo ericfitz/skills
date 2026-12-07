@@ -1,6 +1,8 @@
 # tests/test_exposure_resolve.py
+import fcntl
 import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -524,43 +526,118 @@ def _lock(run):
     return runfiles.scratch(run, "exposure") / "resolve.lock"
 
 
-def test_a_second_resolve_in_a_run_is_refused_while_the_lock_stands(run, capsys):
+def _hold(path):
+    """A descriptor holding the flock the way a running resolve does."""
+    descriptor = os.open(path, os.O_CREAT | os.O_WRONLY, 0o600)
+    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return descriptor
+
+
+def _can_lock(path) -> bool:
+    descriptor = os.open(path, os.O_WRONLY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    finally:
+        os.close(descriptor)
+    return True
+
+
+def test_a_second_resolve_in_a_run_is_refused_while_the_lock_is_held(run, capsys):
     lock = _lock(run)
-    lock.write_text("", encoding="utf-8")
+    held = _hold(lock)
     built = []
 
     def build(root, out_dir, run=None):
         built.append(out_dir)
         raise AssertionError("no graph may be built")
 
-    assert cli(args_for(run), build=build) == 2
-    message = error_of(capsys)
-    assert run.run_id in message and "start a new run" in message
-    assert not built and lock.exists()  # the refused call leaves the other resolve's lock alone
-    assert not runfiles.sealed_path(run, "exposure.resolution.json").exists()
+    try:
+        assert cli(args_for(run), build=build) == 2
+        message = error_of(capsys)
+        assert run.run_id in message and "another resolve is running" in message
+        assert not built and lock.exists()  # the refused call leaves the other resolve's lock alone
+        assert not _can_lock(lock)  # and still held
+        assert not runfiles.sealed_path(run, "exposure.resolution.json").exists()
+    finally:
+        os.close(held)
 
 
-def test_the_lock_is_gone_after_a_successful_resolve(run):
+def test_a_lock_file_nobody_holds_does_not_refuse_a_resolve(run):
+    _lock(run).write_text("", encoding="utf-8")  # the file a finished or killed resolve leaves
     assert cli(args_for(run)) == 0
-    assert not _lock(run).exists()
 
 
-def test_the_lock_is_gone_after_a_resolve_that_fails_in_the_graph_build(run):
+def test_the_lock_is_released_after_a_successful_resolve(run):
+    assert cli(args_for(run)) == 0
+    assert _lock(run).exists() and _can_lock(_lock(run))  # the file stays; the lock does not
+
+
+def test_the_lock_is_released_after_a_resolve_that_fails_in_the_graph_build(run):
     def build(root, out_dir, run=None):
         raise RuntimeError("boom")
 
     assert cli(args_for(run), build=build) == 2
-    assert not _lock(run).exists()
+    assert _can_lock(_lock(run))
     assert cli(args_for(run)) == 0  # the run is usable again: the lock never outlives a failure
 
 
-def test_the_lock_is_created_exclusively_with_mode_0600(run):
+HOLDER = """
+import fcntl, os, sys, time
+descriptor = os.open(sys.argv[1], os.O_CREAT | os.O_WRONLY, 0o600)
+fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+print("held", flush=True)
+time.sleep(600)
+"""
+
+
+def test_a_resolve_killed_while_holding_the_lock_leaves_the_run_usable(run, capsys):
+    holder = subprocess.Popen([sys.executable, "-c", HOLDER, str(_lock(run))], stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "held"  # the child holds the lock now
+        assert cli(args_for(run)) == 2  # refused while it lives
+        assert "another resolve is running" in error_of(capsys)
+        holder.send_signal(signal.SIGKILL)
+        holder.wait(timeout=30)
+    finally:
+        if holder.poll() is None:
+            holder.kill()
+            holder.wait()
+        holder.stdout.close()
+    assert _lock(run).exists()  # SIGKILL ran no cleanup
+    assert cli(args_for(run)) == 0  # and the next resolve succeeds
+
+
+def test_the_lock_file_has_mode_0600_and_is_held_during_the_build(run):
     seen = {}
 
     def build(root, out_dir, run=None):
         seen["mode"] = _lock(opened).stat().st_mode & 0o777
+        seen["held"] = not _can_lock(_lock(opened))
         return fake_build(root, out_dir)
 
     opened = run
     assert cli(args_for(run), build=build) == 0
-    assert seen["mode"] == 0o600
+    assert seen == {"mode": 0o600, "held": True}
+
+
+def test_an_existing_resolution_is_refused_before_the_lock_is_taken(run, capsys):
+    assert cli(args_for(run)) == 0
+    _lock(run).unlink()
+    assert cli(args_for(run)) == 2
+    assert "--force" in error_of(capsys)
+    assert not _lock(run).exists()  # the cheap pre-check refused first: no lock file was created
+
+
+def test_a_resolve_started_during_another_resolves_build_is_refused(run, capsys):
+    inner = {}
+
+    def build(root, out_dir, run=None):
+        inner["code"] = cli(args_for(opened))  # a second resolve in the same run while this one builds
+        inner["error"] = error_of(capsys)
+        return fake_build(root, out_dir)
+
+    opened = run
+    assert cli(args_for(run), build=build) == 0
+    assert inner["code"] == 2 and "another resolve is running" in inner["error"]

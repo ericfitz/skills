@@ -28,8 +28,8 @@ file they are given (`<run_dir>/graphify-out/cache/` and a temporary directory).
 Every file is read and written by the scripts through the run, so each is paired by
 run: a file that carries another run's id is refused, naming both ids. Overlapping
 runs are not supported: run one exposure session per run. `exposure.py resolve` holds an exclusive lock
-(`work/exposure/resolve.lock`) while it runs, so a second `resolve` in the same run is refused; if `resolve` crashes the
-lock stays, and the remedy is to start a new run.
+(`work/exposure/resolve.lock`) while it runs, so a second concurrent `resolve` in the same run is refused. The operating
+system drops the lock when the process ends, so a killed or timed-out `resolve` leaves nothing to clean up: run it again.
 
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/exposure.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/exposure.example.json`
