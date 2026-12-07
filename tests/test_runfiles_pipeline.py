@@ -860,7 +860,7 @@ NO_RUN_FILE_READS = {
     "discover/scripts/docs_fanout.py": "reads and writes its own scratch directory and writes docs.json; reads no run file",
     "discover/scripts/pkglifecycle.py": "reads syft.json, a tool-format file with no run_id (the pinned syft gap below)",
     "test-api-workflows/scripts/arazzo_lint.py": "reads arazzo.vacuum.json, a tool-format file with no run_id, and writes its findings",
-    "scripts/verify-marketplace.sh": "checks that each plugin's runfiles.py is a byte-identical copy of the canonical one; opens no run",
+    "scripts/verify-marketplace.sh": "checks that each plugin's runfiles.py exists (byte-identity is gen_runfiles.py --check); opens no run",
 }
 
 
@@ -877,7 +877,7 @@ LIBRARY_MODULES = {
     "discover/scripts/exposurelib/contract.py": "discover/scripts/exposure.py: reaches the resolver through a sibling module",
     "discover/scripts/exposurelib/enrich.py": "discover/scripts/exposure.py: reaches the resolver through a sibling module",
     "discover/scripts/exposurelib/journeys.py": "discover/scripts/exposure.py: uses the resolver directly",
-    "discover/scripts/resiliencelib/check.py": "discover/scripts/resilience_check.py: uses the resolver directly",
+    "discover/scripts/resiliencelib/check.py": "discover/scripts/resilience_check.py: reaches the resolver through a sibling module (import validate)",
     "discover/scripts/resiliencelib/evidence.py": "discover/scripts/resilience_evidence.py: uses the resolver directly",
     "report/scripts/runreport/apis.py": "report/scripts/project_report.py: reaches the resolver through a sibling module",
     "report/scripts/runreport/findings.py": "report/scripts/project_report.py: reaches the resolver through a sibling module",
@@ -902,8 +902,21 @@ LIBRARY_MODULES = {
 }
 
 
-# Scripts the scan skips by name: the resolver (canonical and every copy) and its generator.
-SCAN_EXEMPT_NAMES = {"runfiles.py", "gen_runfiles.py"}
+def _generator_plugins() -> tuple[str, ...]:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("gen_runfiles_for_scan", REPO / "scripts" / "gen_runfiles.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.PLUGINS
+
+
+# Scripts the scan skips, by exact repository-relative path: the canonical resolver, each generated copy (the
+# generator's own plugin list) and the generator. A same-named file elsewhere is scanned.
+SCAN_EXEMPT_PATHS = frozenset(
+    {"scripts/runfiles.py", "scripts/gen_runfiles.py", *(f"{p}/scripts/runfiles.py" for p in _generator_plugins())}
+)
 
 
 def _runfiles_importers():
@@ -911,7 +924,7 @@ def _runfiles_importers():
     (see ``uses_runfiles``), minus the resolver's copies and its generator."""
     from runfiles_structure import runfiles_scan_scripts, uses_runfiles
 
-    return [p for p in runfiles_scan_scripts() if Path(p).name not in SCAN_EXEMPT_NAMES and uses_runfiles(REPO / p)]
+    return [p for p in runfiles_scan_scripts() if p not in SCAN_EXEMPT_PATHS and uses_runfiles(REPO / p)]
 
 
 def _declared_by_command():
@@ -1083,3 +1096,9 @@ def test_a_truncated_sealed_file_is_refused_by_its_reader_with_one_json_error(tm
             torn.write_bytes(kept)
             torn.chmod(mode)
     assert not wrong, wrong
+
+
+def test_the_scan_exempts_the_resolver_by_exact_path_not_by_name():
+    assert {"scripts/runfiles.py", "scripts/gen_runfiles.py", "discover/scripts/runfiles.py"} <= SCAN_EXEMPT_PATHS
+    assert "discover/scripts/helpers/runfiles.py" not in SCAN_EXEMPT_PATHS
+    assert "discover/scripts/gen_runfiles.py" not in SCAN_EXEMPT_PATHS

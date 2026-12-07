@@ -258,6 +258,16 @@ def test_an_old_staging_file_is_removed(tmp_path):
     assert [p.name for p in scripts.iterdir()] == ["runfiles.py"]
 
 
+def test_a_staging_glob_does_not_match_a_longer_file_name(tmp_path):
+    repo = fake_repo(tmp_path)
+    scripts = repo / "discover" / "scripts"
+    other = scripts / ".runfiles.pyfoo.staging"
+    other.write_bytes(b"not ours")
+    _age(other, 120)
+    assert generate("--repo", str(repo)).returncode == 0
+    assert other.read_bytes() == b"not ours"
+
+
 def test_concurrent_generators_all_succeed(tmp_path):
     repo = fake_repo(tmp_path)
     for round_number in range(10):
@@ -272,7 +282,7 @@ def test_concurrent_generators_all_succeed(tmp_path):
             )
             for _ in range(8)
         ]
-        results = [(p.wait(), p.stderr.read() if p.stderr else "") for p in procs]
+        results = [(p.returncode, err) for p, err in ((p, p.communicate()[1]) for p in procs)]
         assert all(code == 0 for code, _ in results), results
         for plugin in PLUGINS:
             assert (repo / plugin / "scripts" / "runfiles.py").read_bytes() == CANONICAL.read_bytes()

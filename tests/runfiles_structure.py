@@ -85,9 +85,15 @@ def found_argv(path: Path) -> bool:
 
 def _is_runfiles_call(node: ast.AST) -> bool:
     """``importlib.import_module("runfiles")``, ``import_module("runfiles")`` or ``__import__("runfiles")``."""
-    if not (isinstance(node, ast.Call) and node.args):
+    if not isinstance(node, ast.Call):
         return False
-    first = node.args[0]
+    if node.args:
+        first = node.args[0]
+    else:
+        named = [k.value for k in node.keywords if k.arg == "name"]
+        if not named:
+            return False
+        first = named[0]
     if not (isinstance(first, ast.Constant) and first.value == "runfiles"):
         return False
     func = node.func
@@ -129,14 +135,14 @@ def _module_files(path: Path, level: int, parts: list[str], root: Path) -> list[
 
 def uses_runfiles(path: Path, root: Path = ROOT, _seen: set[Path] | None = None) -> bool:
     """True when ``path`` reaches the resolver: ``import runfiles``, ``from runfiles import``, a relative import of
-    it, ``importlib.import_module("runfiles")`` or ``__import__("runfiles")`` with a literal; a Python module of the
-    same tree that itself does (followed with a visited set, so an import cycle ends); or a ``.sh`` whose text names
-    ``runfiles.py``. A mention in a string or a comment is not a use."""
+    it, ``importlib.import_module("runfiles")`` or ``__import__("runfiles")`` with a literal (positional or ``name=``);
+    a Python module of the same tree that itself does (followed with a visited set, so an import cycle ends); or a
+    ``.sh`` with a non-comment line that names ``runfiles.py``. A mention in a string or a comment is not a use."""
     path = Path(path).resolve()
     root = Path(root).resolve()
     text = path.read_text(encoding="utf-8")
     if path.suffix == ".sh":
-        return "runfiles.py" in text
+        return any("runfiles.py" in line for line in text.splitlines() if not line.lstrip().startswith("#"))
     seen = set() if _seen is None else _seen
     if path in seen:
         return False

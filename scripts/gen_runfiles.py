@@ -34,9 +34,10 @@ NOT_REGULAR = "is not a regular file; remove it"
 
 
 def _remove_stale_staging(target: Path) -> None:
-    """Unlink sibling staging files (any name ``.<name>*.staging``) older than 60 seconds, whatever their mode."""
+    """Unlink sibling staging files (``.<name>.staging``, ``.<name>.<x>.staging``) older than 60 seconds."""
     cutoff = time.time() - STALE_STAGING_SECONDS
-    for leftover in target.parent.glob(f".{target.name}*.staging"):
+    patterns = (f".{target.name}.staging", f".{target.name}.*.staging")
+    for leftover in (p for pattern in patterns for p in target.parent.glob(pattern)):
         try:
             if leftover.lstat().st_mtime < cutoff:
                 leftover.unlink(missing_ok=True)

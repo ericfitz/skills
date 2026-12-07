@@ -506,6 +506,8 @@ def _tree(tmp_path, files):
         "from runfiles import cli_target\n",
         "import importlib\nrunfiles = importlib.import_module('runfiles')\n",
         "from importlib import import_module\nimport_module('runfiles')\n",
+        "import importlib\nimportlib.import_module(name='runfiles')\n",
+        "__import__(name='runfiles')\n",
         "runfiles = __import__('runfiles')\n",
         "from . import runfiles\n",
         "from .runfiles import x\n",
@@ -540,6 +542,18 @@ def test_uses_runfiles_reads_a_shell_script_that_names_the_resolver(tmp_path):
     _tree(tmp_path, {"a.sh": 'python3 "$ROOT/runfiles.py" path x\n', "b.sh": "echo hi\n"})
     assert uses_runfiles(tmp_path / "a.sh", root=tmp_path)
     assert not uses_runfiles(tmp_path / "b.sh", root=tmp_path)
+
+
+def test_uses_runfiles_ignores_a_comment_line_in_a_shell_script(tmp_path):
+    _tree(
+        tmp_path,
+        {
+            "c.sh": "# see runfiles.py\n   # python3 runfiles.py\necho hi\n",
+            "d.sh": "# see runfiles.py\npython3 runfiles.py path x\n",
+        },
+    )
+    assert not uses_runfiles(tmp_path / "c.sh", root=tmp_path)
+    assert uses_runfiles(tmp_path / "d.sh", root=tmp_path)
 
 
 def test_uses_runfiles_ignores_a_string_or_a_comment_and_ends_on_an_import_cycle(tmp_path):
