@@ -45,8 +45,9 @@ class TestInitSkill(unittest.TestCase):
         self.assertIn("apis.yaml", text)
 
     def test_init_reads_cats_config_as_hint_only(self):
-        text = INIT.read_text(encoding="utf-8")
-        self.assertIn("/cats/config.yaml", text)
+        text = " ".join(INIT.read_text(encoding="utf-8").split())
+        self.assertIn('"<local>/cats/config.yaml"', text)
+        self.assertIn("additional hint", text)
         self.assertNotIn("cats_tool.py", text)
 
 

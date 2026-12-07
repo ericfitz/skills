@@ -17,7 +17,7 @@ uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py init
 
 `init` may be run from any directory of the repository. It never writes in
 the directory you are in: it writes `.local/` at the git top level; the
-main checkout's in a linked worktree. If `.local/cats/config.yaml` already
+main checkout's in a linked worktree that has none. If `.local/cats/config.yaml` already
 exists, this prints a message and exits 0 without changing anything — pass
 `--force` to overwrite.
 
@@ -40,7 +40,7 @@ for `--spec` explicitly; no match prompts for a path (or fails under
 
 A project that is in no repository runs `init` and `run` from its root: the
 config is looked up in `.local/` at the git top level; the main checkout's in
-a linked worktree, or the working directory when there is no repository.
+a linked worktree that has none, or the working directory when there is no repository.
 
 `init` also writes the rules file (with two starter rules, `RATE_LIMIT_429` and
 `CONNECTION_ERROR_999`) if it doesn't already exist, and creates the results
@@ -51,7 +51,8 @@ directory. It never overwrites an existing rules file.
 `init` writes a config with one placeholder that must be filled in by hand
 before anything will work (`token_cmd`), plus two empty hooks worth asking
 about now while you have the user's attention. Ask about each, then edit
-`.local/cats/config.yaml` directly:
+`.local/cats/config.yaml` directly (at the git top level; the main checkout's in a
+linked worktree that has none):
 
 **`identities.default.token_cmd`** — a shell command that prints a bearer token
 on stdout and *nothing else* (no logging, no newline-wrapped JSON — just the

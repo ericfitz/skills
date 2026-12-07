@@ -13,7 +13,7 @@ query the results, and triage the findings.
 ## Steps
 
 1. Invoke `test-api-fuzzing:init`, only if `.local/cats/config.yaml` at the
-   git top level (the main checkout's in a linked worktree) is missing.
+   git top level (the main checkout's in a linked worktree that has none) is missing.
    Otherwise say that this step was skipped.
 2. Invoke `test-api-fuzzing:run` with all of the user's flags, unchanged. Wait
    for the campaign to finish. A failed validity gate is a failed step.

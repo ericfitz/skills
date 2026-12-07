@@ -204,7 +204,11 @@ Rationale for each: `docs/superpowers/specs/2026-12-06-backlog-157-162-design.md
    neither the reader table nor the list of non-readers.
 3. A skill that must itself open or create a `.local/` path carries one lookup snippet, identical wherever it
    appears. A skill that only says where a script looks carries the landing 2 phrase ("at the git top level; the
-   main checkout's in a linked worktree"). `repo-state.sh` carries the same logic as a function of its own. The
+   main checkout's in a linked worktree that has none").
+   **Controller ruling (agent, unconfirmed), Task 10 review:** the snippet is shipped as a subshell that prints the
+   path, and later steps use the printed path literally as `<local>`; the three `test-api-workflows` skills add
+   `cd "<path>" || exit 1` as the subshell's first line, so the inner lookup is identical everywhere and the wrapper
+   has two fixed forms. `tests/test_local_dir_rule.py` pins both. `repo-state.sh` carries the same logic as a function of its own. The
    conformance test holds all three.
 4. `session/scripts/repo-state.sh` moves from a per-file fallback for `.local/state-checks.sh` to the
    whole-directory rule: a worktree with its own `.local/` and no script reports "not configured".

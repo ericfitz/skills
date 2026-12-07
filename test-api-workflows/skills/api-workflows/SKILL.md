@@ -12,11 +12,12 @@ needed, then generate the workflows.
 
 ## Steps
 
-1. Invoke `test-api-workflows:init`, only if `"<local>/openapi/config.yaml"` is
+1. Invoke `test-api-workflows:init` (handing it `[path]` when given), only if `"<local>/openapi/config.yaml"` is
    missing or has no `openapi_spec`. Find `<local>` in the target repository
    (when `[path]` is given, put the `cd` line before the lookup, in the same
    command; the subshell keeps the `cd` from reaching later commands, which
-   pass `[path]` exactly as the user gave it, from the original directory):
+   pass `[path]` exactly as the user gave it, from the original directory; write
+   `<path>` as an absolute path with no `~`, because the `cd` quotes it):
 
        (
        cd "<path>" || exit 1   # only when path is given

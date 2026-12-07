@@ -24,7 +24,9 @@ worktree has none, it is the main checkout's, whole; with neither, the top
 level's is named. Find it first, in the target repository: when `path` is
 given, put the `cd` line before the lookup, in the same command. The
 subshell keeps the `cd` from reaching later commands, which pass `[path]`
-exactly as the user gave it, from the original directory.
+exactly as the user gave it, from the original directory. Write `<path>` as an
+absolute path with no `~`: the `cd` quotes it, so the shell will not expand
+a `~`.
 
     (
     cd "<path>" || exit 1   # only when path is given
@@ -86,7 +88,9 @@ separate command, because shell variables do not persist between commands.
 5. **Write.** Create `"<local>/openapi/"` (when `.local/` exists nowhere,
    the path is the top level's, which this step creates) and write
    `config.yaml` with the two keys. Ensure `.local/` is covered by the
-   repo's `.gitignore`; append a `.local/` entry if it is missing.
+   `.gitignore` of the checkout whose `.local/` is `<local>` (the main
+   checkout's when the lookup fell back to it); append a `.local/` entry if it
+   is missing.
 
 6. **Offer apis.yaml.** Offer — never assume — to also generate a committed
    `apis.yaml` at the repo root in APIs.json format, so the spec locations

@@ -67,7 +67,8 @@ and hyphens, never a path.
    `generate` then reads. Without an exposure contract, say in the summary that scenarios are ordered by status alone.
 
 4. **Environment profile.** When the user gave `--profile <name>`, read `.local/chaos/profiles/<name>.json` (`.local/`
-   at the git top level; the main checkout's in a linked worktree), still ask the questions it leaves empty, and, if
+   at the git top level of the `[path]` target; the main checkout's in a linked worktree that has
+   none), still ask the questions it leaves empty, and, if
    any answer is added, write a new `profile.json` in the run holding the file's contents plus the answers and
    `"run_id": "<run_id>"`: claim it with `runfiles.py draft [path] --run <run_id> profile.json`, write it into the
    path printed, then `runfiles.py seal [path] --run <run_id> profile.json`.
@@ -93,8 +94,8 @@ and hyphens, never a path.
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py generate [path] --run <run_id> [--profile <name>]
 
    It reads the run's sealed inputs and `profile.json` when the run holds one, and writes the plan to
-   `.local/chaos/chaos-plan.<run_id>.json` (at the git top level; the main checkout's in a linked
-   worktree). It prints one JSON summary line (`plan`,
+   `.local/chaos/chaos-plan.<run_id>.json` (at the git top level of the `[path]` target; the main checkout's in a linked
+   worktree that has none). It prints one JSON summary line (`plan`,
    `scenarios`, `by_status`, `journey_ordering`, `skipped_proposed`, `unresolved_targets`, `no_injection_method`). An
    existing plan of this run is refused (exit 2, naming `--force`): confirm with the user that it may be replaced,
    because it can hold results an agent filled in, then add `--force` and drop `--profile` (the run

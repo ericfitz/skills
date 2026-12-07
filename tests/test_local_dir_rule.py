@@ -121,7 +121,7 @@ else
   LOCAL=$PWD/.local
 fi
 """
-PHRASE = "main checkout's in a linked worktree"
+PHRASE = "main checkout's in a linked worktree that has none"
 SNIPPET_FILES = [
     "issues/skills/create-issue/SKILL.md",
     "test-ui/skills/vrt/SKILL.md",
@@ -135,6 +135,7 @@ PHRASE_FILES = [
     "test-api-fuzzing/skills/api-fuzz/SKILL.md",
     "test-api-fuzzing/skills/analyze/SKILL.md",
     "test-api-fuzzing/skills/run/SKILL.md",
+    "report/skills/project/SKILL.md",
 ]
 
 
@@ -237,6 +238,64 @@ def test_the_lookup_snippet_is_identical_everywhere(name):
     assert all(each == SNIPPET for each in found)
 
 
+PRINT_LINE = "printf '%s\\n' \"$LOCAL\"\n"
+CD_LINE = 'cd "<path>" || exit 1   # only when path is given\n'
+BLOCK_PLAIN = "(\n" + SNIPPET + PRINT_LINE + ")\n"
+BLOCK_WITH_CD = "(\n" + CD_LINE + SNIPPET + PRINT_LINE + ")\n"
+CD_FILES = [name for name in SNIPPET_FILES if name.startswith("test-api-workflows/")]
+PLAIN_FILES = [name for name in SNIPPET_FILES if name not in CD_FILES]
+
+
+def _blocks_in(text: str) -> list[str]:
+    """Every wrapped block in a skill file, from its ``(`` line to its ``)`` line, common indentation removed."""
+    lines = text.splitlines()
+    found = []
+    for start, line in enumerate(lines):
+        if line.strip() == "(":
+            for end in range(start + 1, len(lines)):
+                if lines[end].strip() == ")":
+                    block = lines[start : end + 1]
+                    margin = min(len(b) - len(b.lstrip()) for b in block if b.strip())
+                    found.append("\n".join(b[margin:] for b in block) + "\n")
+                    break
+            else:
+                found.append("")
+    return found
+
+
+def _shipped_block(name: str) -> str:
+    found = _blocks_in((REPO / name).read_text(encoding="utf-8"))
+    assert len(found) == 1, f"{name} must carry exactly one wrapped block, found {len(found)}"
+    return found[0]
+
+
+@pytest.mark.parametrize("name", PLAIN_FILES)
+def test_the_whole_shipped_block_is_pinned(name):
+    assert _shipped_block(name) == BLOCK_PLAIN
+
+
+@pytest.mark.parametrize("name", CD_FILES)
+def test_the_whole_shipped_block_with_cd_is_pinned(name):
+    assert _shipped_block(name) == BLOCK_WITH_CD
+
+
+@pytest.mark.parametrize("name", SNIPPET_FILES)
+@pytest.mark.parametrize("case_name", CASE_NAMES)
+def test_the_shipped_block_prints_the_expected_path(cases, tmp_path, name, case_name):
+    """Run the block exactly as the skill carries it, under ``bash -e``, and compare what it prints."""
+    case = cases[case_name]
+    block = _shipped_block(name)
+    cwd = case.cwd
+    if name in CD_FILES:
+        assert 'cd "<path>"' in block
+        block = block.replace("<path>", str(case.cwd))
+        cwd = tmp_path  # outside any repository: only the cd line can find the target
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    done = subprocess.run(["bash", "-e", "-c", block], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert Path(done.stdout.strip()) == case.expected
+
+
 def _collapsed(text: str) -> str:
     return " ".join(text.split())
 
@@ -298,6 +357,7 @@ READERS_BY_FILE = {
     "test-api-fuzzing/skills/analyze/SKILL.md": "prose reader, carries the phrase",
     "test-api-fuzzing/skills/run/SKILL.md": "prose reader, carries the phrase",
     "test-integration/skills/chaos-plan/SKILL.md": "prose reader, carries the phrase",
+    "report/skills/project/SKILL.md": "prose reader (the chaos plan), carries the phrase",
 }
 NOT_READERS = {
     ".claude-plugin/marketplace.json": "description",
@@ -311,7 +371,6 @@ NOT_READERS = {
     "session/scripts/handoff-hint.sh": "XDG state home, ~/.local/state",
     "session/scripts/idle-handoff.sh": "XDG state home, ~/.local/state",
     "discover/references/running-discovery.md": "describes a path a script resolves",
-    "report/skills/project/SKILL.md": "describes a path a script resolves",
     "test-integration/skills/integration-test-plan/SKILL.md": "describes a path a script resolves",
     "test-api-fuzzing/skills/report/SKILL.md": "describes a path a script resolves",
     "report/scripts/project_report.py": "docstring and help text; resolves through local_dir",

@@ -80,8 +80,8 @@ Hydrogen). Hand it the draft path, the run id, the target,
 `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/summaries.example.json` and this
 cite table. It reads the run's sealed files, each printed by
 `runfiles.py path [path] --run <run_id> stack.json` (and likewise for the other
-files), plus `docs/journeys.md` and the run's chaos plan under `.local/chaos/` when
-they exist, and nothing else. It writes only the
+files), plus `docs/journeys.md` and the run's chaos plan under `.local/chaos/` (at the git top
+level; the main checkout's in a linked worktree that has none) when they exist, and nothing else. It writes only the
 draft, as one JSON object that carries `"run_id": "<run_id>"`, and replies when done.
 Per-journey entries are for kept journeys; an entry for a trimmed journey is replaced
 like an unresolved cite.
