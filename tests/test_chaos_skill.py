@@ -640,6 +640,17 @@ def test_a_merged_profile_is_sealed_in_the_run_and_never_passed_to_the_generator
     assert "pass `--profile <name>` and the generator copies the file into the run" in step4
 
 
+def test_the_regeneration_steps_drop_the_profile_flag_once_the_run_holds_a_profile():
+    body = raw()
+    step5 = squash(re.search(r"5\. \*\*Generate\.\*\*(.*?)6\. \*\*Proposed", body, re.DOTALL).group(1))
+    step6 = squash(re.search(r"6\. \*\*Proposed modes\.\*\*(.*?)7\. \*\*Check", body, re.DOTALL).group(1))
+    step7 = squash(re.search(r"7\. \*\*Check\.\*\*(.*?)8\. \*\*Report", body, re.DOTALL).group(1))
+    assert "Pass `--profile <name>` only when step 4 left a named profile to copy" in step5
+    assert "then add `--force` and drop `--profile`" in step5
+    assert "without `--profile`" in step6
+    assert "re-run step 5 with `--force` and without `--profile`" in step7
+
+
 def test_no_injection_method_scenarios_need_a_proposed_method_and_confirmation():
     flat = text()
     assert "`no_injection_method` lists none and has no restore procedure" in flat

@@ -1,12 +1,15 @@
 # tests/test_env_declarations.py
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "environment" / "scripts"))
 
+import env_check as ec
 from schema_check import validate
 
 REPO = Path(__file__).resolve().parents[1]
@@ -108,6 +111,36 @@ class TestDeclarationInvariants(unittest.TestCase):
                 with self.subTest(declaration=rel, section="tools.install", name=label):
                     unknown = set(install.keys()) - INSTALL_KEYS
                     self.assertEqual(unknown, set(), f"unknown install key(s) {unknown} in {rel} tool entry {label!r}")
+
+
+class TestChaosProfilesDirectory(unittest.TestCase):
+    """test-integration declares .local/chaos/profiles (#158): optional, repo scope, a directory counts."""
+
+    ENTRY_PATH = ".local/chaos/profiles"
+
+    def _entry(self) -> dict:
+        data = json.loads((REPO / "test-integration" / "requirements.json").read_text(encoding="utf-8"))
+        entries = [e for e in data["config"] if e["path"] == self.ENTRY_PATH]
+        self.assertEqual(len(entries), 1)
+        return entries[0]
+
+    def test_the_entry_is_optional_repo_scoped_and_names_its_user_and_remedy(self):
+        entry = self._entry()
+        self.assertEqual(entry["scope"], "repo")
+        self.assertIs(entry["required"], False)
+        self.assertIn("chaos-plan --profile", entry["why"])
+        self.assertIn(".local/chaos/profiles/<name>.json", entry["remedy"])
+
+    def test_the_directory_satisfies_it_and_its_absence_degrades(self):
+        entry = self._entry()
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            status, finding = ec.evaluate_config("test-integration", entry, repo_root=root, home=root)
+            self.assertEqual(status, "degraded")
+            self.assertEqual(finding["section"], "config")
+            (root / ".local" / "chaos" / "profiles").mkdir(parents=True)
+            status, finding = ec.evaluate_config("test-integration", entry, repo_root=root, home=root)
+            self.assertEqual((status, finding), ("ok", None))
 
 
 if __name__ == "__main__":

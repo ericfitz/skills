@@ -63,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
         text = render_plan(plan, args.title)
     except ValueError as exc:
         raise ChaosError(f"plan: {plan_name}: {exc}") from exc
-    out = runfiles.write_project_text_for(target, REPORT_KEY, run_id, text, force=True)
+    out = runfiles.write_project_text_for(target, REPORT_KEY, run_id, text)
     print(f"Report saved: {out}")
     return 0
 

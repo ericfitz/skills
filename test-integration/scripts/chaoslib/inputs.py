@@ -41,7 +41,8 @@ _DESCRIPTOR_FIELDS = {
     "config": ("mechanism", "key"),
     "platform": ("kind", "declared_value", "source", "component"),
 }
-_PROFILE_KEYS = ("name", "cloud", "addressing", "do_not_touch", "run_id")  # run_id: the run file's stamp
+_PROFILE_KEYS = ("name", "cloud", "addressing", "do_not_touch")
+_STAMPED_PROFILE_KEYS = (*_PROFILE_KEYS, "run_id")  # a profile sealed in a run carries the run file's stamp
 
 
 def has_dot_segments(path: str) -> bool:
@@ -137,10 +138,10 @@ class _Reader:
 def _guarded(label: str):
     """A reader raises ChaosError only: anything unexpected is converted, never leaked."""
 
-    def decorate(func: Callable[[dict], dict]) -> Callable[[dict], dict]:
-        def wrapper(doc: dict) -> dict:
+    def decorate(func: Callable[..., dict]) -> Callable[..., dict]:
+        def wrapper(doc: dict, **options: bool) -> dict:
             try:
-                return func(doc)
+                return func(doc, **options)
             except ChaosError:
                 raise
             except Exception as exc:
@@ -375,12 +376,17 @@ def read_exposure(doc: dict) -> dict:
 
 
 @_guarded("profile")
-def read_profile(doc: dict) -> dict:
-    """Read an environment profile file into the contract's environment_profile object."""
+def read_profile(doc: dict, *, stamped: bool = False) -> dict:
+    """Read an environment profile into the contract's environment_profile object.
+
+    ``stamped`` is true for the run's sealed ``profile.json``, which carries ``run_id``; a named profile file
+    is the user's own and must not.
+    """
     r = _Reader("profile")
     r.obj(doc, "$")
+    allowed = _STAMPED_PROFILE_KEYS if stamped else _PROFILE_KEYS
     for key in doc:
-        if key not in _PROFILE_KEYS:
+        if key not in allowed:
             raise r.fail("$", f"unknown key {_ident(key)}")
     if "run_id" in doc:
         r.string(doc["run_id"], "$.run_id")

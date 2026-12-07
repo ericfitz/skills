@@ -378,7 +378,15 @@ NOT_READERS = {
     "test-integration/scripts/chaos_report.py": "docstring and help text; resolves through local_dir",
     **{
         f"{plugin}/requirements.json": "declares a path; env_check.py reads it"
-        for plugin in ("issues", "report", "session", "test-api-fuzzing", "test-api-workflows", "test-ui")
+        for plugin in (
+            "issues",
+            "report",
+            "session",
+            "test-api-fuzzing",
+            "test-api-workflows",
+            "test-integration",
+            "test-ui",
+        )
     },
 }
 

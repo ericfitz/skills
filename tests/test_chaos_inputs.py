@@ -718,6 +718,11 @@ def test_descriptor_whitelist_names_exist_in_the_discover_schemas_as_strings():
 
 
 def test_profile_accepts_the_run_files_stamp_and_types_it():
-    assert read_profile({"run_id": "20261206T141503Z-3fa9c1", "name": "x"})["name"] == "x"
+    assert read_profile({"run_id": "20261206T141503Z-3fa9c1", "name": "x"}, stamped=True)["name"] == "x"
     with pytest.raises(ChaosError, match=r"^profile: \$\.run_id: "):
-        read_profile({"run_id": 7})
+        read_profile({"run_id": 7}, stamped=True)
+
+
+def test_a_named_profile_file_carries_no_run_id():
+    with pytest.raises(ChaosError, match=r"^profile: \$: unknown key 'run_id'"):
+        read_profile({"run_id": "20261206T141503Z-3fa9c1", "name": "x"})

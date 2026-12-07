@@ -28,5 +28,14 @@
         "docs": "https://git-scm.com/downloads"
       }
     }
+  ],
+  "config": [
+    {
+      "path": ".local/chaos/profiles",
+      "scope": "repo",
+      "required": false,
+      "why": "chaos-plan --profile NAME copies .local/chaos/profiles/NAME.json into the run as its environment profile; without the directory the plan is generated with no profile and the executing agent asks at run time",
+      "remedy": "create .local/chaos/profiles/<name>.json in the target repo (name, cloud, addressing, do_not_touch), then pass --profile <name>"
+    }
   ]
 }

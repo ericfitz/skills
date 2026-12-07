@@ -674,6 +674,47 @@ def test_the_generators_own_check_failure_is_an_internal_error_that_writes_nothi
     assert w.plan.exists()
 
 
+def _generate_with_failing_plan_write(w, monkeypatch, *extra) -> int:
+    sys.path.insert(0, str(SCRIPT.parent))
+    import chaos_plan
+    from chaoslib.cli import run_guarded
+
+    def refuse(*args, **kwargs):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(runfiles, "write_project_json", refuse)
+        return run_guarded(chaos_plan.main, ["generate", str(w.root), "--run", w.run_id, *extra])
+
+
+def test_a_failed_plan_write_unseals_the_profile_this_invocation_sealed(tmp_path, monkeypatch, capsys):
+    w = world(tmp_path)
+    w.write_profile("staging")
+    assert _generate_with_failing_plan_write(w, monkeypatch, "--profile", "staging") == 2
+    assert "internal error: OSError" in capsys.readouterr().err
+    assert not w.sealed("profile.json").exists() and not w.plan.exists()
+    again = w.generate("--profile", "staging")  # nothing was left behind: the same command now succeeds
+    assert again.returncode == 0, again.stderr
+    assert w.sealed("profile.json").exists() and w.plan.exists()
+
+
+def test_a_failed_plan_write_keeps_a_profile_sealed_before_this_invocation(tmp_path, monkeypatch):
+    w = world(tmp_path)
+    w.write_profile("staging")
+    assert w.generate("--profile", "staging").returncode == 0
+    sealed = w.sealed("profile.json").read_bytes()
+    assert _generate_with_failing_plan_write(w, monkeypatch, "--force") == 2
+    assert w.sealed("profile.json").read_bytes() == sealed
+
+
+def test_a_named_profile_file_carrying_a_run_id_is_refused(tmp_path):
+    w = world(tmp_path)
+    w.write_profile("stamped", {**PROFILE, "run_id": w.run_id})
+    message = assert_json_error(w.generate("--profile", "stamped"))
+    assert "run_id" in message and "unknown key" in message
+    assert not w.plan.exists() and not w.sealed("profile.json").exists()
+
+
 def test_the_examples_directory_still_holds_the_inputs():
     assert {name for _, name in chaos_run.INPUTS} <= {p.name for p in EXAMPLES.iterdir()}
     assert re.fullmatch(runfiles.RUN_ID_PATTERN, runfiles.EXAMPLE_RUN_ID)

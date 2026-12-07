@@ -114,9 +114,9 @@ def _profile(run, name: str | None) -> tuple[dict | None, dict | None]:
         )
     if name is not None:
         document = read_json_object(runfiles.profile_path(run.target, name), "profile")
-        return read_profile(document), document
+        return read_profile(document), document  # a named file is the user's: it carries no run_id
     if sealed:
-        return read_profile(runfiles.read_json(run, PROFILE_KEY)), None
+        return read_profile(runfiles.read_json(run, PROFILE_KEY), stamped=True), None
     return None, None
 
 
@@ -150,9 +150,15 @@ def _generate(args, parser: JsonErrorParser) -> int:
     if errors:
         shown = "; ".join(errors[:3]) + (f" (+{len(errors) - 3} more)" if len(errors) > 3 else "")
         raise ChaosError(f"internal error: the generated plan failed its own check: {shown}")
-    if named is not None:
+    sealed_here = named is not None
+    if sealed_here:
         runfiles.write_json(run, PROFILE_KEY, named)
-    out = runfiles.write_project_json(run, PLAN_KEY, plan, force=args.force)
+    try:
+        out = runfiles.write_project_json(run, PLAN_KEY, plan, force=args.force)
+    except BaseException:
+        if sealed_here:  # leave no profile this invocation sealed, so the same command can run again
+            runfiles.sealed_path(run, PROFILE_KEY).unlink(missing_ok=True)
+        raise
     if _not_ignored(out):
         print(
             f"note: {out.parent} is not ignored by git, so the plan shows as an untracked file; "
