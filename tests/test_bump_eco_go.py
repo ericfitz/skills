@@ -495,9 +495,31 @@ class TestGoRenames(unittest.TestCase):
         self.assertEqual(set(got), {"github.com/google/cel-go@v0.32.0", "github.com/ThalesGroup/crypto11@v1.6.8"})
         self.assertTrue(got["github.com/google/cel-go@v0.32.0"].endswith("v0.32.0.mod"))
 
-    def test_parse_list_stream_tolerates_garbage(self):
+    def test_parse_list_stream_of_nothing_is_empty_and_garbage_is_an_error(self):
         self.assertEqual(go.parse_list_stream(""), {})
-        self.assertEqual(go.parse_list_stream("not json"), {})
+        with self.assertRaisesRegex(ValueError, "go list output"):
+            go.parse_list_stream("not json")
+
+    def test_a_cut_go_list_stream_is_an_error(self):
+        text = (FIX / "go_list_json_stream.txt").read_text()
+        cut = text[: text.index("{", 1) + 20]
+        with self.assertRaises(ValueError) as cm:
+            go.parse_list_stream(cut)
+        self.assertIn("go list output", str(cm.exception))
+        self.assertIn("offset", str(cm.exception))
+
+    def test_declared_paths_degrades_with_a_warning(self):
+        text = (FIX / "go_list_json_stream.txt").read_text()
+        cut = text[: text.index("{", 1) + 20]
+        err = io.StringIO()
+        with (
+            mock.patch.object(go, "_run", return_value=mock.Mock(stdout=cut, stderr="", returncode=0)),
+            contextlib.redirect_stderr(err),
+        ):
+            got = go._declared_paths(["a@v1.0.0", "b@v1.0.0"])
+        self.assertEqual(got, {})
+        self.assertIn("warning: go list output is unusable (", err.getvalue())
+        self.assertIn("rename detection skipped for 2 module(s)", err.getvalue())
 
     def test_module_line(self):
         self.assertEqual(go.module_line((FIX / "go_mod_renamed.mod").read_text()), "cel.dev/cel-go")

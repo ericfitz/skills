@@ -121,9 +121,9 @@ _TOOLCHAIN_MODULES = ("stdlib", "toolchain")
 _LEVELS = {"module": 1, "package": 2, "symbol": 3}
 
 
-def _json_stream(json_text: str):
+def _json_stream(json_text: str, what: str = "govulncheck output"):
     """Yield each object of a stream of concatenated JSON values. Content that cannot be
-    decoded raises ValueError: a truncated stream must not silently drop its tail."""
+    decoded raises ValueError naming `what`: a truncated stream must not silently drop its tail."""
     dec = json.JSONDecoder()
     idx, n = 0, len(json_text)
     while idx < n:
@@ -134,7 +134,7 @@ def _json_stream(json_text: str):
         try:
             obj, idx = dec.raw_decode(json_text, idx)
         except ValueError as e:
-            raise ValueError(f"govulncheck output has undecodable content at offset {idx}: {e}") from e
+            raise ValueError(f"{what} has undecodable content at offset {idx}: {e}") from e
         yield obj
 
 
@@ -207,18 +207,7 @@ def parse_list_stream(json_text: str) -> dict:
     Returns {"path@version": GoMod file path}; a record with an error or without a
     GoMod file is left out, so the caller treats it as unknown."""
     out = {}
-    dec = json.JSONDecoder()
-    idx, n = 0, len(json_text)
-    while idx < n:
-        while idx < n and json_text[idx].isspace():
-            idx += 1
-        if idx >= n:
-            break
-        try:
-            obj, end = dec.raw_decode(json_text, idx)
-        except ValueError:
-            break
-        idx = end
+    for obj in _json_stream(json_text, "go list output"):
         if (
             isinstance(obj, dict)
             and obj.get("Path")
@@ -255,8 +244,13 @@ def _declared_paths(specs: list) -> dict:
     if not specs:
         return {}
     r = _run(["go", "list", "-m", "-e", "-json=Path,Version,GoMod,Error", *specs])
+    try:
+        listed = parse_list_stream(r.stdout)
+    except ValueError as e:
+        warn(f"go list output is unusable ({e}); rename detection skipped for {len(specs)} module(s)")
+        return {}
     out = {}
-    for spec, gomod in parse_list_stream(r.stdout).items():
+    for spec, gomod in listed.items():
         try:
             declared = module_line(Path(gomod).read_text())
         except OSError:
