@@ -508,6 +508,22 @@ class TestGoRenames(unittest.TestCase):
         self.assertIn("go list output", str(cm.exception))
         self.assertIn("offset", str(cm.exception))
 
+    def test_a_non_object_value_in_the_go_list_stream_is_an_error(self):
+        for bad in ("[]", "3", '{"Path": "a", "Version": "v1", "GoMod": "x"}\n[]'):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "go list output"):
+                go.parse_list_stream(bad)
+
+    def test_a_failed_go_list_with_no_output_warns_and_degrades(self):
+        err = io.StringIO()
+        res = mock.Mock(stdout="", stderr="go: https://u:secret@example.invalid/x: timeout\n", returncode=1)
+        with mock.patch.object(go, "_run", return_value=res), contextlib.redirect_stderr(err):
+            got = go._declared_paths(["a@v1.0.0"])
+        self.assertEqual(got, {})
+        self.assertIn("warning: go list exited 1", err.getvalue())
+        self.assertIn("rename detection skipped for 1 module(s)", err.getvalue())
+        self.assertIn("://***@", err.getvalue())
+        self.assertNotIn("secret", err.getvalue())
+
     def test_declared_paths_degrades_with_a_warning(self):
         text = (FIX / "go_list_json_stream.txt").read_text()
         cut = text[: text.index("{", 1) + 20]

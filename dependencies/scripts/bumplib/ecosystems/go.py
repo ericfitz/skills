@@ -208,13 +208,9 @@ def parse_list_stream(json_text: str) -> dict:
     GoMod file is left out, so the caller treats it as unknown."""
     out = {}
     for obj in _json_stream(json_text, "go list output"):
-        if (
-            isinstance(obj, dict)
-            and obj.get("Path")
-            and obj.get("Version")
-            and obj.get("GoMod")
-            and not obj.get("Error")
-        ):
+        if not isinstance(obj, dict):
+            raise ValueError(f"go list output has a {type(obj).__name__} value where an object was expected")
+        if obj.get("Path") and obj.get("Version") and obj.get("GoMod") and not obj.get("Error"):
             out[f"{obj['Path']}@{obj['Version']}"] = obj["GoMod"]
     return out
 
@@ -244,6 +240,12 @@ def _declared_paths(specs: list) -> dict:
     if not specs:
         return {}
     r = _run(["go", "list", "-m", "-e", "-json=Path,Version,GoMod,Error", *specs])
+    if r.returncode != 0 and not r.stdout.strip():
+        warn(
+            f"go list exited {r.returncode} with no output ({_error_tail(r)}); "
+            f"rename detection skipped for {len(specs)} module(s)"
+        )
+        return {}
     try:
         listed = parse_list_stream(r.stdout)
     except ValueError as e:
