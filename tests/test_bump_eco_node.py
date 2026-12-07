@@ -82,20 +82,16 @@ class TestNode(unittest.TestCase):
         with TemporaryDirectory() as tmp, self.assertRaises(RuntimeError) as cm:
             root = Path(tmp).resolve()
             (root / "package.json").write_text("{}")
-            old = os.getcwd()
-            os.chdir(root)
-            try:
-                with (
-                    mock.patch("bumplib.ecosystems.node.shutil.which", return_value="/bin/x"),
-                    mock.patch("bumplib.ecosystems.node.detect", return_value={"packageManager": "pnpm"}),
-                    mock.patch(
-                        "bumplib.ecosystems.node._run",
-                        return_value=subprocess.CompletedProcess([], 1, text, ""),
-                    ),
-                ):
-                    node.handle("audit", [])
-            finally:
-                os.chdir(old)
+            with (
+                contextlib.chdir(root),
+                mock.patch("bumplib.ecosystems.node.shutil.which", return_value="/bin/x"),
+                mock.patch("bumplib.ecosystems.node.detect", return_value={"packageManager": "pnpm"}),
+                mock.patch(
+                    "bumplib.ecosystems.node._run",
+                    return_value=subprocess.CompletedProcess([], 1, text, ""),
+                ),
+            ):
+                node.handle("audit", [])
         self.assertIn("(ERR_PNPM_X; registry unreachable)", str(cm.exception))
 
     def test_outdated_missing_binary(self):
