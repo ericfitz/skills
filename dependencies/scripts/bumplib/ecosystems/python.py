@@ -11,7 +11,7 @@ import runfiles
 from .. import contracts as c
 from .. import projects as proj
 from ..categorize import classify_bump
-from ..failures import error_tail, warn
+from ..failures import error_tail, exit_note, mask, warn
 from ..gitfiles import changed_files
 
 BUMP_SCRIPT = Path(__file__).resolve().parents[2] / "bump.py"
@@ -254,6 +254,9 @@ def parse_audit(json_text: str) -> list:
     for dep in data["dependencies"]:
         if not isinstance(dep, dict):
             raise ValueError("not a pip-audit report: a dependency entry is not an object")
+        if "skip_reason" in dep:  # pip-audit could not audit this one: not clean, and not a failed run
+            warn(mask(f"pip-audit skipped {dep.get('name', '(unnamed)')}: {dep['skip_reason']}"))
+            continue
         current = dep.get("version", "")
         vulns = dep.get("vulns", [])
         if not isinstance(vulns, list) or not all(isinstance(v, dict) for v in vulns):
@@ -294,7 +297,7 @@ def _audited(result, what: str, where: str = "") -> list:
     except ValueError as e:
         tail = error_tail(result)
         detail = f"{e}: {tail}" if tail else str(e)
-        raise RuntimeError(f"{what} failed{where} (exit {result.returncode}): {detail}") from e
+        raise RuntimeError(f"{what} failed{where} (exit {result.returncode}): {mask(detail)}") from e
 
 
 class _AuditFailed(Exception):
@@ -343,9 +346,7 @@ def _audit_uv(root: Path, project: str, work: Path) -> list:
         ]
     )
     if exported.returncode != 0:
-        raise _AuditFailed(
-            project, f"uv export failed in {project} (exit {exported.returncode}): {error_tail(exported)}"
-        )
+        raise _AuditFailed(project, f"uv export failed in {project} {exit_note(exported)}")
     out = _run(
         [
             "uv",
@@ -380,7 +381,7 @@ def _outdated_uv(root: Path, project: str) -> list:
     """
     r = _run(["uv", "tree", "--outdated", "--frozen", "--all-groups", "--project", str(root / project)])
     if r.returncode != 0:
-        warn(f"`uv tree --outdated` failed in {project}; no records for it: {error_tail(r)}")
+        warn(f"`uv tree --outdated` failed in {project}; no records for it {exit_note(r)}")
         return []
     return parse_tree_outdated(r.stdout, proj.join(project, "uv.lock"))
 
@@ -461,9 +462,9 @@ def handle(verb, argv):
         out = _run(["pip", "list", "--outdated", "--format", "json"])
         return parse_outdated(out.stdout)
     if verb == "audit":
-        probe = "uv" if mgr == "uv" else "pip-audit"
-        if shutil.which(probe) is None:
-            warn(f"{probe} not found; python audit skipped")
+        # detect() picks uv only when uv is on the path, so only pip-audit can be missing here
+        if mgr != "uv" and shutil.which("pip-audit") is None:
+            warn("pip-audit not found; python audit skipped")
             return []
         if mgr == "uv":
             if not det["projects"]:

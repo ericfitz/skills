@@ -11,7 +11,7 @@ from pathlib import Path
 from .. import contracts as c
 from .. import projects as proj
 from ..categorize import classify_bump
-from ..failures import error_tail, warn
+from ..failures import exit_note, mask, warn
 from ..gitfiles import changed_files
 
 # Directories that never hold a workspace manifest. node_modules is the one that
@@ -153,7 +153,7 @@ def _audit_failure_detail(data: dict) -> str:
     err = data.get("error")
     parts = [err.get("code"), err.get("summary"), err.get("message")] if isinstance(err, dict) else []
     parts.append(data.get("message"))
-    return "; ".join(p for p in parts if isinstance(p, str) and p)
+    return mask("; ".join(p for p in parts if isinstance(p, str) and p))
 
 
 def parse_audit(json_text: str, manager: str, installed: dict | None = None) -> list:
@@ -166,6 +166,13 @@ def parse_audit(json_text: str, manager: str, installed: dict | None = None) -> 
     if not isinstance(data.get("advisories"), dict) and not isinstance(data.get("vulnerabilities"), dict):
         detail = _audit_failure_detail(data)
         raise ValueError(detail or "output has neither advisories nor vulnerabilities")
+    advs = _parse_advisories(data, manager, installed)
+    if not advs and isinstance(data.get("error"), dict):  # an error beside no findings is not a clean audit
+        raise ValueError(_audit_failure_detail(data) or "output has an error object")
+    return advs
+
+
+def _parse_advisories(data: dict, manager: str, installed: dict | None) -> list:
     advs = []
     if isinstance(data.get("advisories"), dict):  # pnpm / npm-v6 bulk shape
         for adv in data["advisories"].values():
@@ -615,7 +622,7 @@ def handle(verb, argv):
         try:
             return parse_audit(out.stdout, mgr, installed)
         except ValueError as e:
-            raise RuntimeError(f"{mgr} audit failed ({e}); exited {out.returncode}: {error_tail(out)}") from e
+            raise RuntimeError(f"{mgr} audit failed: {mask(e)} {exit_note(out)}") from e
     if verb == "apply":
         declared = dep_index(root)
         lock = "pnpm-lock.yaml" if mgr == "pnpm" else "package-lock.json"

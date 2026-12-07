@@ -5,7 +5,7 @@ import shutil
 import subprocess
 
 from .. import contracts as c
-from ..failures import error_tail, warn
+from ..failures import exit_note, warn
 
 
 def parse_issues(json_text: str) -> c.Context:
@@ -18,6 +18,10 @@ def parse_issues(json_text: str) -> c.Context:
         Context with issues list
     """
     data = json.loads(json_text or "[]")
+    if not isinstance(data, list):
+        raise ValueError(f"gh issue list output is {type(data).__name__}, not a list")
+    if not all(isinstance(i, dict) and "number" in i for i in data):
+        raise ValueError("gh issue list output has an element that is not an issue object")
     issues = [
         {
             "id": f"#{i['number']}",
@@ -66,7 +70,9 @@ def handle(verb, argv):
             ]
         )
         if r.returncode != 0:
-            raise RuntimeError(f"gh issue list failed (exit {r.returncode}): {error_tail(r)}")
+            raise RuntimeError(f"gh issue list failed {exit_note(r)}")
+        if not r.stdout.strip():
+            raise RuntimeError("gh issue list printed nothing (exit 0)")
         return parse_issues(r.stdout)
 
     raise ValueError(f"github tracker: unknown verb {verb}")

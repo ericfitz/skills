@@ -184,6 +184,33 @@ class TestGitHubCodeHost(unittest.TestCase):
         self.assertIn("gh pr list failed (exit 1)", str(cm.exception))
         self.assertIn("HTTP 502", str(cm.exception))
 
+    def _ok(self, verb, stdout):
+        done = mock.Mock(returncode=0, stdout=stdout, stderr="")
+        with (
+            mock.patch("bumplib.codehosts.github.shutil.which", return_value="/usr/bin/gh"),
+            mock.patch("bumplib.codehosts.github._run", return_value=done),
+        ):
+            return gh.handle(verb, [])
+
+    def test_exit_zero_with_empty_stdout_is_an_error(self):
+        for verb in ("alerts", "prs"):
+            for text in ("", "  \n"):
+                with self.subTest(verb=verb, text=text), self.assertRaises(RuntimeError) as cm:
+                    self._ok(verb, text)
+                self.assertIn("printed nothing (exit 0)", str(cm.exception))
+
+    def test_an_empty_list_is_still_none(self):
+        self.assertEqual(self._ok("alerts", "[]"), [])
+        self.assertEqual(self._ok("prs", "[]").pullRequests, [])
+
+    def test_a_non_list_pr_document_is_a_named_error(self):
+        for text in ('"x"', '{"message": "boom"}', "3"):
+            with self.subTest(text=text), self.assertRaises(ValueError) as cm:
+                gh.parse_prs(text)
+            self.assertIn("gh pr list output", str(cm.exception))
+        with self.assertRaises(ValueError):
+            gh.parse_prs("[3]")
+
     def test_prs_missing_gh_binary(self):
         """Regression test: prs verb should return empty Context when gh is missing."""
         with mock.patch("bumplib.codehosts.github.shutil.which", return_value=None):

@@ -5,7 +5,7 @@ import shutil
 import subprocess
 
 from .. import contracts as c
-from ..failures import error_tail, warn
+from ..failures import exit_note, warn
 
 # GitHub's package ecosystem names -> the contract's ecosystem names.
 _ECOSYSTEMS = {"pip": "python", "npm": "node", "go": "go"}
@@ -87,6 +87,10 @@ def parse_prs(json_text: str) -> c.Context:
         Context with pullRequests list
     """
     data = json.loads(json_text or "[]")
+    if not isinstance(data, list):
+        raise ValueError(f"gh pr list output is {type(data).__name__}, not a list")
+    if not all(isinstance(p, dict) and "number" in p for p in data):
+        raise ValueError("gh pr list output has an element that is not a PR object")
     prs = [
         {
             "id": f"#{p['number']}",
@@ -193,7 +197,9 @@ def handle(verb, argv):
         # gh substitutes {owner}/{repo} from the current repo automatically.
         r = _run(["gh", "api", "--paginate", "repos/{owner}/{repo}/dependabot/alerts?state=open&per_page=100"])
         if r.returncode != 0:
-            raise RuntimeError(f"gh api dependabot alerts failed (exit {r.returncode}): {error_tail(r)}")
+            raise RuntimeError(f"gh api dependabot alerts failed {exit_note(r)}")
+        if not r.stdout.strip():
+            raise RuntimeError("gh api dependabot alerts printed nothing (exit 0)")
         return parse_alerts(r.stdout)
 
     if verb == "prs":
@@ -205,7 +211,9 @@ def handle(verb, argv):
             ["gh", "pr", "list", "--label", "dependencies", "--json", "number,title,headRefName,url", "--limit", "20"]
         )
         if r.returncode != 0:
-            raise RuntimeError(f"gh pr list failed (exit {r.returncode}): {error_tail(r)}")
+            raise RuntimeError(f"gh pr list failed {exit_note(r)}")
+        if not r.stdout.strip():
+            raise RuntimeError("gh pr list printed nothing (exit 0)")
         return parse_prs(r.stdout)
 
     if verb == "open-pr":

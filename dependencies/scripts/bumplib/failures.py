@@ -4,16 +4,29 @@ import re
 import sys
 
 
+def mask(text: str) -> str:
+    """`text` with the credential of any URL and any secret query value masked: text a
+    tool printed (a mirror URL, a request line) may carry one."""
+    text = re.sub(r"://[^/\s]*@", "://***@", str(text))
+    return re.sub(r"(?i)([?&](?:token|access_token|key|password|secret)=)[^&\s\"']*", r"\1***", text)
+
+
 def error_tail(result, *, stdout_fallback: bool = True) -> str:
     """The last 300 characters of stderr (stdout when stderr is empty and
-    `stdout_fallback` is true), with the credential of any URL masked: a
-    database mirror URL may carry one."""
+    `stdout_fallback` is true), masked. Masking runs before the cut, so a cut cannot
+    split a credential out of the mask's reach."""
     text = result.stderr.strip()
     if not text and stdout_fallback:
         text = result.stdout.strip()
-    text = re.sub(r"://[^/\s]*@", "://***@", text)
-    text = re.sub(r"(?i)([?&](?:token|access_token|key|password|secret)=)[^&\s\"']*", r"\1***", text)
-    return text[-300:]
+    return mask(text)[-300:]
+
+
+def exit_note(result, tail: str | None = None) -> str:
+    """`(exit N)`, then `: <tail>` only when there is a tail: the one exit format of every
+    failure message. `tail` defaults to the result's masked error tail."""
+    if tail is None:
+        tail = error_tail(result)
+    return f"(exit {result.returncode})" + (f": {tail}" if tail else "")
 
 
 def warn(text: str) -> None:

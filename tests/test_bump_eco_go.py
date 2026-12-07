@@ -521,7 +521,7 @@ class TestGoRenames(unittest.TestCase):
         with mock.patch.object(go, "_run", return_value=res), contextlib.redirect_stderr(err):
             got = go._declared_paths(["a@v1.0.0"])
         self.assertEqual(got, {})
-        self.assertIn("warning: go list exited 1", err.getvalue())
+        self.assertIn("warning: go list failed with no output (exit 1)", err.getvalue())
         self.assertIn("rename detection skipped for 1 module(s)", err.getvalue())
         self.assertIn("://***@", err.getvalue())
         self.assertNotIn("secret", err.getvalue())
@@ -640,7 +640,7 @@ class TestGoAuditFailure(unittest.TestCase):
     def test_a_nonzero_exit_with_no_findings_raises(self):
         with self.assertRaises(RuntimeError) as cm:
             self._audit(1, "govulncheck_db_unreachable.json", stderr=self.STDERR)
-        self.assertIn("govulncheck exited 1 with no findings", str(cm.exception))
+        self.assertIn("govulncheck failed with no findings (exit 1)", str(cm.exception))
         self.assertIn("i/o timeout", str(cm.exception))
 
     def test_the_error_masks_a_url_credential(self):
@@ -688,18 +688,33 @@ class TestGoAuditFailure(unittest.TestCase):
         lines = err.getvalue().splitlines()
         self.assertEqual(len(lines), 1)
         self.assertTrue(
-            lines[0].startswith(
-                "warning: govulncheck exited 1 after reporting 4 finding(s); the scan may be incomplete: "
-            )
+            lines[0].startswith("warning: govulncheck reported 4 finding(s); the scan may be incomplete (exit 1): ")
         )
         self.assertIn("://***@", lines[0])
         self.assertNotIn("secret", lines[0])
 
-    def test_a_nonzero_exit_with_findings_and_no_stderr_says_no_error_text(self):
+    def test_a_nonzero_exit_with_findings_and_no_stderr_has_no_dangling_colon(self):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             self._audit(1, "govulncheck_findings_gin.json", stderr="")
-        self.assertTrue(err.getvalue().rstrip("\n").endswith(": no error text"), err.getvalue())
+        self.assertTrue(err.getvalue().rstrip("\n").endswith("may be incomplete (exit 1)"), err.getvalue())
+
+    def test_exit_zero_with_empty_or_foreign_stdout_is_an_error(self):
+        for text in ("", "   \n", '{"error": "boom"}', '[] 3 "x"', "[]"):
+            with self.subTest(text=text), self.assertRaises(RuntimeError) as cm:
+                self._audit(0, stdout=text)
+            self.assertIn("govulncheck output is unusable", str(cm.exception))
+
+    def test_parse_vuln_rejects_non_object_values(self):
+        for text in ("[]", "3", '"x"', '{"config": {}} 3'):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                go.parse_vuln(text)
+
+    def test_the_unusable_error_masks_the_finding_id(self):
+        text = '{"finding": {"osv": "https://u:hunter2@h/x", "trace": [{}]}}'
+        with self.assertRaises(RuntimeError) as cm:
+            self._audit(3, stdout=text)
+        self.assertNotIn("hunter2", str(cm.exception))
 
     def test_exit_zero_with_findings_does_not_warn(self):
         err = io.StringIO()
@@ -715,7 +730,7 @@ class TestGoAuditFailure(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(RuntimeError) as cm:
                 self._audit(3, stdout=text, stderr="boom")
             self.assertIn("govulncheck output is unusable", str(cm.exception))
-            self.assertIn("exited 3", str(cm.exception))
+            self.assertIn("(exit 3)", str(cm.exception))
 
     def test_a_truncated_stream_is_an_error_not_a_short_list(self):
         text = (FIX / "govulncheck_findings_gin.json").read_text()
@@ -753,7 +768,7 @@ class TestGoAuditFailure(unittest.TestCase):
         ):
             self.assertEqual(bump.main(["ecosystem", "go", "audit"]), 1)
         got = json.loads(err.getvalue().strip().splitlines()[-1])
-        self.assertTrue(got["error"].startswith("RuntimeError: govulncheck exited 1"))
+        self.assertTrue(got["error"].startswith("RuntimeError: govulncheck failed with no findings (exit 1)"))
 
     def test_the_cli_reports_a_malformed_finding_without_a_traceback(self):
         import bump

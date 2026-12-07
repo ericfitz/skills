@@ -11,7 +11,7 @@ from .. import contracts as c
 from .. import projects as proj
 from ..categorize import classify_bump, parse_semver
 from ..failures import error_tail as _error_tail
-from ..failures import warn
+from ..failures import exit_note, mask, warn
 from ..gitfiles import changed_files
 
 _OUTDATED = re.compile(r"^(\S+)\s+(\S+)\s+\[(\S+)\]")
@@ -149,9 +149,11 @@ def parse_vuln(json_text: str) -> list:
     supplies its summary and severity. A malformed finding, or a stream with undecodable
     content, raises ValueError."""
     osvs, found, module_level = {}, {}, {}
+    seen_message = False
     for obj in _json_stream(json_text):
         if not isinstance(obj, dict):
-            continue
+            raise ValueError(f"govulncheck output has a {type(obj).__name__} value where an object was expected")
+        seen_message = seen_message or any(k in obj for k in ("config", "progress", "osv", "finding"))
         osv, finding = obj.get("osv"), obj.get("finding")
         if isinstance(osv, dict) and osv.get("id"):
             osvs.setdefault(osv["id"], osv)
@@ -180,6 +182,8 @@ def parse_vuln(json_text: str) -> list:
         entry = found.setdefault((module, osv_id), {"current": "", "fixed": ""})
         entry["current"] = entry["current"] or frame.get("version", "")
         entry["fixed"] = entry["fixed"] or finding.get("fixed_version") or ""
+    if not seen_message:
+        raise ValueError("no config, progress, osv or finding message: not govulncheck output")
     advs = []
     for (module, osv_id), f in found.items():
         osv = osvs.get(osv_id, {})
@@ -241,15 +245,12 @@ def _declared_paths(specs: list) -> dict:
         return {}
     r = _run(["go", "list", "-m", "-e", "-json=Path,Version,GoMod,Error", *specs])
     if r.returncode != 0 and not r.stdout.strip():
-        warn(
-            f"go list exited {r.returncode} with no output ({_error_tail(r)}); "
-            f"rename detection skipped for {len(specs)} module(s)"
-        )
+        warn(f"go list failed with no output {exit_note(r)}; rename detection skipped for {len(specs)} module(s)")
         return {}
     try:
         listed = parse_list_stream(r.stdout)
     except ValueError as e:
-        warn(f"go list output is unusable ({e}); rename detection skipped for {len(specs)} module(s)")
+        warn(f"go list output is unusable ({mask(e)}); rename detection skipped for {len(specs)} module(s)")
         return {}
     out = {}
     for spec, gomod in listed.items():
@@ -430,16 +431,12 @@ def handle(verb, argv):
         try:
             advs = parse_vuln(out.stdout)
         except ValueError as e:
-            raise RuntimeError(
-                f"govulncheck output is unusable ({e}); exited {out.returncode}: {_error_tail(out)}"
-            ) from e
+            raise RuntimeError(f"govulncheck output is unusable ({mask(e)}) {exit_note(out)}") from e
         if out.returncode != 0 and not advs:
-            raise RuntimeError(f"govulncheck exited {out.returncode} with no findings: {_error_tail(out)}")
+            raise RuntimeError(f"govulncheck failed with no findings {exit_note(out)}")
         if out.returncode != 0:
-            warn(
-                f"govulncheck exited {out.returncode} after reporting {len(advs)} finding(s); "
-                f"the scan may be incomplete: {_error_tail(out, stdout_fallback=False) or 'no error text'}"
-            )
+            tail = _error_tail(out, stdout_fallback=False)
+            warn(f"govulncheck reported {len(advs)} finding(s); the scan may be incomplete {exit_note(out, tail)}")
         return advs
     if verb == "apply":
         steps = [["go", "get", spec] for spec in argv]  # spec e.g. "github.com/foo/bar@v1.2.3"

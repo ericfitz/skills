@@ -92,7 +92,7 @@ class TestNode(unittest.TestCase):
                 ),
             ):
                 node.handle("audit", [])
-        self.assertIn("(ERR_PNPM_X; registry unreachable)", str(cm.exception))
+        self.assertIn("audit failed: ERR_PNPM_X; registry unreachable (exit 1)", str(cm.exception))
 
     def test_outdated_missing_binary(self):
         """Regression test: outdated verb should return [] when binary is missing."""
@@ -1079,8 +1079,27 @@ class TestNodeAuditFailure(unittest.TestCase):
     def test_npm_enolock_is_an_error(self):
         with self.assertRaises(RuntimeError) as cm:
             self._audit("npm", (FIX / "npm_audit_fail_enolock.json").read_text())
-        for part in ("npm audit failed", "ENOLOCK", "exited 1"):
+        for part in ("npm audit failed", "ENOLOCK", "(exit 1)"):
             self.assertIn(part, str(cm.exception))
+
+    def test_the_tool_error_text_is_masked(self):
+        doc = json.dumps({"error": {"code": "E401", "summary": "GET https://user:hunter2@host/pkg?token=abc failed"}})
+        with self.assertRaises(RuntimeError) as cm:
+            self._audit("npm", doc)
+        self.assertNotIn("hunter2", str(cm.exception))
+        self.assertNotIn("token=abc", str(cm.exception))
+        self.assertIn("://***@host", str(cm.exception))
+
+    def test_an_error_object_beside_empty_vulnerabilities_is_an_error(self):
+        doc = json.dumps({"error": {"code": "EAUDIT", "summary": "bad"}, "vulnerabilities": {}})
+        with self.assertRaises(RuntimeError) as cm:
+            self._audit("npm", doc)
+        self.assertIn("EAUDIT", str(cm.exception))
+
+    def test_the_exit_format_has_no_dangling_colon(self):
+        with self.assertRaises(RuntimeError) as cm:
+            self._audit("npm", "", "", rc=2)
+        self.assertTrue(str(cm.exception).endswith("(exit 2)"), str(cm.exception))
 
     def test_npm_endpoint_failure_is_an_error(self):
         with self.assertRaises(RuntimeError) as cm:

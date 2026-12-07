@@ -73,15 +73,16 @@ class TestPython(unittest.TestCase):
             if a.fixed:
                 self.assertGreaterEqual(py.release_key(a.fixed), py.release_key(a.current), a.ids)
 
-    def test_audit_missing_binary_uv(self):
-        """Regression test: audit verb should return [] when uv binary is missing (uv manager)."""
-        with (
-            mock.patch("bumplib.ecosystems.python.shutil.which", return_value=None),
-            mock.patch("bumplib.ecosystems.python.detect", return_value=UV),
-            contextlib.redirect_stderr(io.StringIO()) as err,
-        ):
-            self.assertEqual(py.handle("audit", []), [])
-        self.assertIn("warning: uv not found; python audit skipped", err.getvalue())
+    def test_a_skipped_dependency_warns_and_is_not_an_error(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            advs = py.parse_audit((FIX / "pip_audit_skipped.json").read_text())
+        self.assertEqual(advs, [])
+        self.assertEqual(
+            err.getvalue(),
+            "warning: pip-audit skipped internal-lib: Dependency not found on PyPI and could not be audited: "
+            "internal-lib (1.0.0)\n",
+        )
 
     def test_audit_missing_binary_pip(self):
         """Regression test: audit verb should return [] when pip-audit binary is missing (pip manager)."""
@@ -692,8 +693,11 @@ class TestAuditAgainstLockfile(_Repo):
 
 
 class TestAuditOpensNoUselessRun(_Repo):
-    def test_uv_missing_opens_no_run(self):
-        with mock.patch("bumplib.ecosystems.python.shutil.which", return_value=None):
+    def test_audit_tool_missing_opens_no_run(self):
+        with (
+            mock.patch("bumplib.ecosystems.python.shutil.which", return_value=None),
+            mock.patch("bumplib.ecosystems.python.detect", return_value={"packageManager": "pip", "present": True}),
+        ):
             self.assertEqual(py.handle("audit", []), [])
         self.assertEqual(_run_dirs(), [])
         self.assertEqual(self.calls, [])

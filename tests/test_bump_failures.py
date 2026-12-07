@@ -38,6 +38,29 @@ class TestErrorTail(unittest.TestCase):
                 self.assertNotIn("hunter2", tail)
 
 
+class TestMask(unittest.TestCase):
+    def test_masks_a_credential_url_and_a_token_query(self):
+        out = failures.mask("GET https://user:hunter2@host/?token=abc failed")
+        self.assertNotIn("hunter2", out)
+        self.assertNotIn("abc", out)
+        self.assertIn("://***@host", out)
+        self.assertIn("token=***", out)
+
+    def test_leaves_plain_text_alone(self):
+        self.assertEqual(failures.mask("ENOLOCK: no lockfile"), "ENOLOCK: no lockfile")
+
+
+class TestExitNote(unittest.TestCase):
+    def test_with_a_tail(self):
+        self.assertEqual(failures.exit_note(_done("", "boom")), "(exit 1): boom")
+
+    def test_empty_tail_has_no_dangling_colon(self):
+        self.assertEqual(failures.exit_note(_done("", "")), "(exit 1)")
+
+    def test_explicit_tail_overrides(self):
+        self.assertEqual(failures.exit_note(_done("o", "e"), tail=""), "(exit 1)")
+
+
 class TestWarn(unittest.TestCase):
     def test_writes_exactly_one_warning_line_to_stderr(self):
         err, out = io.StringIO(), io.StringIO()
