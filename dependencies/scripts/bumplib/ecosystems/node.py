@@ -402,13 +402,16 @@ def _real_name(key: str, child: dict, mgr: str) -> str:
     return match.group(1) if match else key
 
 
-def installed_versions(json_text: str, mgr: str = "pnpm"):
+def installed_versions(json_text: str, mgr: str):
     """name -> every version found in `pnpm ls -r --json` / `npm ls --all --json` output.
 
     Both shapes nest packages under dependency maps keyed by name, each entry carrying its
     `version`; pnpm wraps one such tree per importer in a list. None when the output is not
-    a JSON tree at all, which callers treat as 'cannot verify'.
+    a JSON tree at all, which callers treat as 'cannot verify'. `mgr` is `pnpm` or `npm`
+    (it decides whether `from` names the real package); any other value raises ValueError.
     """
+    if mgr not in ("pnpm", "npm"):
+        raise ValueError(f"unknown package manager {mgr!r}: expected pnpm or npm")
     try:
         data = json.loads(json_text or "")
     except ValueError:

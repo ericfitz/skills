@@ -399,6 +399,11 @@ class TestApplyReadsBack(_ApplyBase):
         )
         self.assertEqual(res["notApplied"], [{"spec": TEXT, "installed": ["../local/text"], "reason": "replaced"}])
 
+    def test_a_replace_with_neither_version_nor_path_is_replaced(self):
+        res = self._apply([TEXT], {"Path": "golang.org/x/text", "Version": "v1.0.0", "Replace": {"Dir": "../x"}})
+        self.assertEqual(res["applied"], [])
+        self.assertEqual(res["notApplied"], [{"spec": TEXT, "installed": [""], "reason": "replaced"}])
+
     def test_an_error_record_or_a_missing_record_is_not_installed(self):
         res = self._apply(
             [NET, TEXT],

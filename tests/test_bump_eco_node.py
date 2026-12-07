@@ -419,19 +419,19 @@ class TestInstalledVersions(unittest.TestCase):
     """Reading `pnpm ls -r --json` / `npm ls --all --json` output, recorded from real runs (#138)."""
 
     def test_pnpm10_after_a_mixed_update_still_holds_the_old_transitive(self):
-        found = node.installed_versions((FIX / "pnpm10_ls_transitive_stale.json").read_text())
+        found = node.installed_versions((FIX / "pnpm10_ls_transitive_stale.json").read_text(), "pnpm")
         self.assertEqual(found["cross-spawn"], {"7.0.6"})
         self.assertEqual(found["ms"], {"2.1.3"})
 
     def test_pnpm10_and_pnpm12_after_a_transitive_update(self):
         for fixture in ("pnpm10_ls_transitive_moved.json", "pnpm12_ls_transitive_moved.json"):
             with self.subTest(fixture=fixture):
-                found = node.installed_versions((FIX / fixture).read_text())
+                found = node.installed_versions((FIX / fixture).read_text(), "pnpm")
                 self.assertEqual(found["cross-spawn"], {"7.1.2"})
                 self.assertEqual(found["ms"], {"2.1.3"})
 
     def test_npm_shape(self):
-        found = node.installed_versions((FIX / "npm_ls_transitive.json").read_text())
+        found = node.installed_versions((FIX / "npm_ls_transitive.json").read_text(), "npm")
         self.assertEqual(found["cross-spawn"], {"7.1.2"})
         self.assertEqual(found["ms"], {"2.1.1"})
 
@@ -439,7 +439,7 @@ class TestInstalledVersions(unittest.TestCase):
         text = json.dumps(
             [{"devDependencies": {"a": {"version": "1.0.0"}}, "optionalDependencies": {"b": {"version": "2.0.0"}}}]
         )
-        self.assertEqual(node.installed_versions(text), {"a": {"1.0.0"}, "b": {"2.0.0"}})
+        self.assertEqual(node.installed_versions(text, "pnpm"), {"a": {"1.0.0"}, "b": {"2.0.0"}})
 
     def test_a_pnpm_alias_counts_under_its_real_name(self):
         text = json.dumps(
@@ -452,7 +452,7 @@ class TestInstalledVersions(unittest.TestCase):
                 }
             ]
         )
-        found = node.installed_versions(text)
+        found = node.installed_versions(text, "pnpm")
         self.assertEqual(found, {"semver": {"6.3.0", "7.6.0"}})
         self.assertNotIn("sem-old", found)
 
@@ -475,7 +475,7 @@ class TestInstalledVersions(unittest.TestCase):
     def test_an_npm_alias_counts_under_the_name_in_resolved(self):
         def one(key, version, resolved):
             return node.installed_versions(
-                json.dumps({"dependencies": {key: {"version": version, "resolved": resolved}}})
+                json.dumps({"dependencies": {key: {"version": version, "resolved": resolved}}}), "npm"
             )
 
         self.assertEqual(
@@ -494,10 +494,17 @@ class TestInstalledVersions(unittest.TestCase):
         self.assertEqual(one("local", "1.0.0", "file:../local"), {"local": {"1.0.0"}})
         self.assertEqual(one("g", "1.0.0", "git+ssh://git@github.com/o/g.git#abc"), {"g": {"1.0.0"}})
 
+    def test_the_manager_is_required_and_must_be_pnpm_or_npm(self):
+        with self.assertRaises(TypeError):
+            node.installed_versions("{}")
+        for mgr in ("yarn", "", None):
+            with self.subTest(mgr=mgr), self.assertRaisesRegex(ValueError, "yarn|''|None"):
+                node.installed_versions("{}", mgr)
+
     def test_unreadable_output_is_none(self):
         for text in ("", "not json", "42", '"x"'):
             with self.subTest(text=text):
-                self.assertIsNone(node.installed_versions(text))
+                self.assertIsNone(node.installed_versions(text, "pnpm"))
 
 
 class TestReached(unittest.TestCase):

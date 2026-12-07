@@ -884,6 +884,27 @@ class TestReleaseKey(unittest.TestCase):
         self.assertEqual(k("2.0"), k("2.0.0"))
         self.assertIsNone(k("abc"))
 
+    def test_a_word_after_the_release_is_not_a_pre_release(self):
+        k = py.release_key
+        self.assertEqual(k("1.0.0.build5"), k("1.0.0"))
+        self.assertEqual(k("1.0.0-abc"), k("1.0.0"))
+
+    def test_pre_release_stages_order(self):
+        k = py.release_key
+        self.assertLess(k("2.0.0a1"), k("2.0.0b1"))
+        self.assertLess(k("2.0.0b1"), k("2.0.0rc1"))
+        self.assertLess(k("2.0.0rc1"), k("2.0.0rc2"))
+        self.assertLess(k("2.0.0rc2"), k("2.0.0"))
+        self.assertLess(k("1.0.dev1"), k("1.0a1"))
+        self.assertEqual(k("2.0.0c1"), k("2.0.0rc1"))
+        self.assertEqual(k("2.0.0preview1"), k("2.0.0rc1"))
+
+    def test_an_epoch_leads(self):
+        k = py.release_key
+        self.assertGreater(k("1!1.0"), k("2.0"))
+        self.assertEqual(k("0!1.0"), k("1.0"))
+        self.assertIsNone(k("1!abc"))
+
 
 class TestLockedVersions(unittest.TestCase):
     TEXT = lock_text(("Requests", "2.31.0"), ("typing_extensions", "4.1"), ("typing-extensions", "4.12"))
@@ -956,6 +977,23 @@ class TestUvApplyReadsBack(_LockRepo):
     def test_a_missing_lock_before_reads_as_empty(self):
         self.on_lock = lambda: (self.root / "uv.lock").write_text(lock_text(("requests", "2.32.4")))
         self.assertEqual(self.apply("requests==2.32.4")["applied"], ["requests==2.32.4"])
+
+    def test_a_lock_at_an_earlier_pre_release_is_below_target(self):
+        self.set_locks([("x", "1.0.0")], [("x", "2.0.0rc1")])
+        res = self.apply("x==2.0.0rc2")
+        self.assertEqual(res["applied"], [])
+        self.assertEqual(
+            res["notApplied"], [{"spec": "x==2.0.0rc2", "installed": ["2.0.0rc1"], "reason": "below target"}]
+        )
+
+    def test_a_fork_with_an_unreadable_version_below_target_is_unreadable(self):
+        self.set_locks([("x", "1.0")], [("x", "weird"), ("x", "1.0")])
+        res = self.apply("x==2.0")
+        self.assertEqual(res["applied"], [])
+        self.assertEqual(
+            res["notApplied"],
+            [{"spec": "x==2.0", "installed": ["1.0", "weird"], "reason": "installed versions unreadable"}],
+        )
 
     def test_a_spec_that_is_not_pinned_stays_applied(self):
         self.set_locks([("requests", "2.31.0")], [("requests", "2.32.4")])

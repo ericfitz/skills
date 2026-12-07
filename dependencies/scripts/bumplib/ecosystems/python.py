@@ -10,7 +10,7 @@ import runfiles
 
 from .. import contracts as c
 from .. import projects as proj
-from ..categorize import classify_bump
+from ..categorize import _PEP440_PRE, _PEP440_RANK, classify_bump
 from ..failures import error_tail, exit_note, mask, warn
 from ..gitfiles import changed_files
 
@@ -23,7 +23,7 @@ except ImportError:  # Python 3.10: declared() falls back to scanning the text
 
 
 _RELEASE = re.compile(r"\d+(?:\.\d+)*")
-_PRE = re.compile(r"[._-]?(?:alpha|beta|pre|rc|dev|a|b)", re.IGNORECASE)
+_EPOCH = re.compile(r"(\d+)!")
 _PINNED = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s=]+)$")
 
 
@@ -33,19 +33,28 @@ def normalize(name: str) -> str:
 
 
 def release_key(v: str):
-    """Sortable key `(release padded to three, 0 if a pre/dev marker follows else 1)`.
+    """Sortable key `(epoch, release padded to three, stage)`.
 
-    None when `v` has no leading integer. Post-releases and local parts sort with the
-    final release, which is the order that matters for "has the target been reached".
+    `stage` is `(rank, number)`: dev 0, a/alpha 1, b/beta 2, c/rc/pre/preview 3, and `(4, 0)`
+    for a release. The marker grammar is `categorize._PEP440_PRE`: a word merely starting
+    with a marker letter (`build5`, `-abc`) is not a pre-release. Post-releases and local
+    parts sort with the final release, which is the order that matters for "has the target
+    been reached". None when `v` has no leading integer after an optional `N!` epoch.
     """
-    m = _RELEASE.match(v.strip())
+    text = v.strip()
+    e = _EPOCH.match(text)
+    epoch = int(e.group(1)) if e else 0
+    text = text[e.end() :] if e else text
+    m = _RELEASE.match(text)
     if not m:
         return None
     parts = [int(n) for n in m.group(0).split(".")]
     while len(parts) > 3 and parts[-1] == 0:
         parts.pop()
     parts += [0] * (3 - len(parts))
-    return tuple(parts), 0 if _PRE.match(v.strip()[m.end() :]) else 1
+    pre = _PEP440_PRE.match(text[m.end() :])
+    stage = (_PEP440_RANK[pre.group(1).lower()], int(pre.group(2) or 0)) if pre else (4, 0)
+    return epoch, tuple(parts), stage
 
 
 def _scan_lock(text: str):
