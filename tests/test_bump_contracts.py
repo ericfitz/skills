@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 import unittest
 
@@ -262,6 +263,61 @@ class TestAdvisoryProse(unittest.TestCase):
         self.assertNotIn("if result.returncode != 0:\n            return []", text)
         self.assertIn('warn("gh not found; alerts skipped")', text)
         self.assertIn("never []", text)
+
+
+class TestUnitScopedReset(unittest.TestCase):
+    """Phase 7 resets only the failing unit; Phase 8 guards on filesModified (#165, #163)."""
+
+    ROOT = Path(__file__).resolve().parent.parent / "dependencies" / "skills" / "bump"
+
+    def text(self, *parts):
+        return (self.ROOT.joinpath(*parts)).read_text()
+
+    def phase(self, start, end):
+        text = self.text("SKILL.md")
+        return text[text.index(start) : text.index(end)]
+
+    def test_no_whole_tree_checkout_anywhere(self):
+        text = self.text("SKILL.md")
+        self.assertIsNone(re.search(r"git checkout -- \.(?=[ `\n]|$)", text))
+
+    def test_phase_7_resets_this_units_files_in_every_case(self):
+        p7 = self.phase("### Phase 7", "### Phase 8")
+        self.assertGreaterEqual(p7.count("this unit's `filesModified`"), 4)
+        for case in ("an `error` field", "If `applied` is empty", "1. Reset", "**revert that spec**"):
+            self.assertIn(case, p7, case)
+        self.assertIn("A reset never names a path from another unit's `filesModified`", p7)
+
+    def test_phase_7_gives_the_per_entry_reset_recipe(self):
+        p7 = self.phase("### Phase 7", "### Phase 8")
+        for needle in (
+            "git ls-files --others --exclude-standard",
+            "git ls-files --error-unmatch -- <entry>",
+            "git checkout -- <entry>",
+            "git clean -fdq -- <entry>",
+            "was already untracked when Phase 7 began",
+            "never pass several entries to one `git checkout`",
+        ):
+            self.assertIn(needle, p7, needle)
+        self.assertIn("name it in the report", p7)
+        self.assertIn("git status --porcelain", p7)
+        self.assertIn("was already dirty when Phase 7 began", p7)
+        self.assertIn("never discard or delete it", p7)
+
+    def test_phase_8_guard_keys_on_files_modified(self):
+        p8 = self.phase("### Phase 8", "### Phase 9")
+        guard = p8[: p8.index("Otherwise")]
+        self.assertIn("`filesModified`", guard)
+        self.assertIn("`git diff --cached --quiet`", p8)
+        self.assertIn("a unit with an empty `filesModified` is left out of the commit message", p8)
+        self.assertIn("One commit per run", p8)
+
+    def test_vendor_directory_is_listed_beside_the_lockfiles(self):
+        text = self.text("SKILL.md")
+        self.assertRegex(text, r"`filesModified`[^\n]*`vendor/`[^\n]*vendored Go module")
+        row = next(ln for ln in self.text("reference", "contracts.md").splitlines() if ln.startswith("| `apply`"))
+        self.assertIn("an `error` result's `filesModified` lists the files the failed batch left changed", row)
+        self.assertIn("Go adds `vendor/`", row)
 
 
 if __name__ == "__main__":

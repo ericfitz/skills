@@ -253,6 +253,16 @@ Apply the auto-apply buckets (security fixes first, then safe updates) per ecosy
 
 **Group by ecosystem and item `project`.** Each (ecosystem, project) pair is one apply/validate unit: pass `--project <dir>` with the items' `project` value (`.` for the root; Python/uv is the only ecosystem with other values, Go and Node accept only `.`). A bump never mixes projects in one `apply`, and each unit is validated and bisected on its own.
 
+**Before the first apply, record what is already dirty:** run `git status --porcelain` and `git ls-files --others --exclude-standard` once and keep both lists. A path on the first list was already dirty when Phase 7 began; a path on the second was already untracked when Phase 7 began. Phase 2 stashes only in `MODE=pr` and never takes untracked files, so in `MODE=direct` such a file holds the user's own work and a reset must never discard or delete it.
+
+**Reset this unit's files.** Every reset below means this unit's `filesModified` (the list its latest `apply` result returned, including an `error` result), one entry at a time, never the whole tree:
+1. When git tracks the entry (`git ls-files --error-unmatch -- <entry>` exits 0; a directory holding tracked files counts): `git checkout -- <entry>`.
+2. Then `git clean -fdq -- <entry>` removes what the step created (a new lockfile, new files under `vendor/`), unless that entry, or anything under a directory entry, was already untracked when Phase 7 began.
+
+An entry that was already dirty when Phase 7 began (on the `git status --porcelain` list, or holding a path on it) is skipped by both steps: leave it alone, name it in the report, and say its bump change is still in the tree (for example a pip `requirements.txt` the user had edited).
+
+Run the two steps per entry; never pass several entries to one `git checkout`: one untracked entry makes it exit 1 and restore nothing. Run nothing when the list is empty. A reset never names a path from another unit's `filesModified`.
+
 **Apply all at once, then validate:**
 ```bash
 bump.py ecosystem <eco> apply --project <dir> <spec> <spec> ...   # -> {"applied":[...], "filesModified":[...]}  (paths repo-relative; every ecosystem also returns "notApplied" on success)
@@ -260,7 +270,7 @@ bump.py ecosystem <eco> validate --project <dir>                   # -> {"build"
 ```
 `validate` returns per-step `pass`/`fail` plus truncated `_output` (Go/Node run build+test+lint; Python runs test+lint only — no build step). Python/uv runs only what the project declares: a step whose tool the project's `pyproject.toml` does not name (pytest, ruff) comes back `"skipped"` with `<step>_output` saying none is declared. `"skipped"` is neither a pass nor a failure: report it, never bisect on it. **Config override:** if `.bump-config.json` sets `ecosystems.<eco>.{build,test,lint}` commands, run those shell commands directly instead of `validate` (the CLI's `validate` uses only the adapter defaults).
 
-**If `apply` returns an `error` field:** nothing was durably applied (the tree may hold partial changes). Run `git checkout -- .` to reset, record every spec in the batch as problematic with the error tail, and fall through to the one-at-a-time re-apply below to isolate which spec (if any) can land — a spec whose solo `apply` also errors is recorded with its error and skipped. Never proceed to validate or commit on an `error` result. If the Go result carries `renamed` (`[{"required": old, "declared": new}]`), the failure is a module rename that `outdated` did not catch: record that package as Renamed (Needs Plan) with both paths instead of re-applying it alone.
+**If `apply` returns an `error` field:** nothing was durably applied (the tree may hold partial changes). Reset this unit's `filesModified` (the `error` result lists it), record every spec in the batch as problematic with the error tail, and fall through to the one-at-a-time re-apply below to isolate which spec (if any) can land — a spec whose solo `apply` also errors is recorded with its error and skipped. Never proceed to validate or commit on an `error` result. If the Go result carries `renamed` (`[{"required": old, "declared": new}]`), the failure is a module rename that `outdated` did not catch: record that package as Renamed (Needs Plan) with both paths instead of re-applying it alone.
 
 **If a result carries a non-empty `notApplied`** (`[{"spec", "installed", "reason"}]`; every ecosystem returns it): the command succeeded but the result does not hold that spec's target (`below target`, `not installed`, `installed versions unreadable`, or Go's `replaced`). The spec did not land: leave it out of the commit message and the "Successfully applied" count, and record it as Needs Plan with its installed versions and reason. The remedy depends on the ecosystem and reason:
 - **Node `below target`:** a transitive security fix needs a manual override (`overrides` in `pnpm-workspace.yaml` or `package.json`) because its fixed version is outside what its dependents allow; put that in the Phase 10 plan.
@@ -269,19 +279,19 @@ bump.py ecosystem <eco> validate --project <dir>                   # -> {"build"
 - **Python `below target`:** uv moved the package as far as its constraints allow (a target outside them is not an `error`); name the constraint that caps it (a dependent's requirement or a pin in `pyproject.toml`); lifting it is a manual change for the Phase 10 plan.
 - **`not installed` or `installed versions unreadable`, any ecosystem:** record the reason as given; nothing can be inferred about the tree.
 
-The specs in `applied` proceed as usual. A uv spec whose target the lock already held is in neither list; it needs no entry, is not a failure, and triggers no reset. If `applied` is empty, run `git checkout -- .` before going on: the lockfile may still hold partial movement (a package moved within range but short of its target), and nothing in it is worth committing. When some specs did apply, keep the tree as is: any partial movement of a `notApplied` package stays inside its dependents' declared range and is committed with the batch. Never re-apply a `notApplied` spec during bisection.
+The specs in `applied` proceed as usual. A uv spec whose target the lock already held is in neither list; it needs no entry, is not a failure, and triggers no reset. If `applied` is empty, reset this unit's `filesModified` before going on: the lockfile may still hold partial movement (a package moved within range but short of its target), and nothing in it is worth committing. When some specs did apply, keep the tree as is: any partial movement of a `notApplied` package stays inside its dependents' declared range and is committed with the batch. Never re-apply a `notApplied` spec during bisection.
 
 **If neither build nor test is `fail`:** proceed to Phase 8 (Commit). (A lint-only failure does **not** trigger bisect — see below; a `skipped` step is not a failure.)
 
 **If build or test is `fail` — bisect (that project only):**
-1. Revert everything: `git checkout -- .`.
+1. Reset this unit's `filesModified` (from the batch's `apply` result).
 2. Re-apply updates ONE AT A TIME in priority order (security fixes, then patch, then minor). For each single spec:
    ```bash
    bump.py ecosystem <eco> apply --project <dir> <one spec>
    bump.py ecosystem <eco> validate --project <dir>
    ```
    - If neither build nor test is `fail`: **keep** it, move on.
-   - If either fails: **revert that spec** (`git checkout -- .` then re-apply the kept set, or re-apply the good subset), record it as problematic, move on.
+   - If either fails: **revert that spec** (reset this unit's `filesModified` from that spec's solo `apply` result, then re-apply the kept set, or re-apply the good subset), record it as problematic, move on.
 3. Report:
    ```
    Bisection Results:
@@ -296,13 +306,13 @@ The specs in `applied` proceed as usual. A uv spec whose target the lock already
 
 Commits to the **current working branch** — the bump branch when `MODE=pr`, the user's branch when `MODE=direct`.
 
-**No-change guard:** if nothing was applied (or bisection reverted everything):
+**No-change guard:** if no surviving `apply` result has a non-empty `filesModified` (nothing was applied, or bisection reverted everything):
 - `MODE=pr`: do not create an empty PR. `git checkout "$BASE_BRANCH" && git branch -D "$BUMP_BRANCH"`; record that no PR was opened; skip Phase 9; continue to Phases 10/11.
 - `MODE=direct`: report nothing to update; continue to Phases 10/11.
 
-Otherwise:
+Otherwise a unit with an empty `filesModified` changed nothing: a unit with an empty `filesModified` is left out of the commit message, and its `applied` specs are reported as already at their target. After staging, `git diff --cached --quiet` exiting 0 means nothing is staged and is treated as the same guard. One commit per run.
 
-1. **Stage** manifests + lockfiles using the `filesModified` lists from successful `apply` results, across every project (these are git-verified and repo-relative, e.g. `writing/skills/boring/uv.lock`; an `apply` that returned `error` contributes nothing). Stage exactly those paths; do not glob manifest names, which would miss or over-reach in a nested project.
+1. **Stage** manifests + lockfiles using the `filesModified` lists from successful `apply` results, across every project (these are git-verified and repo-relative, e.g. `writing/skills/boring/uv.lock`; a directory entry such as `vendor/` stages the whole directory; an `apply` that returned `error` contributes nothing). Stage exactly those paths; do not glob manifest names, which would miss or over-reach in a nested project.
 2. **Compose** a detailed message listing every updated package grouped by ecosystem, security fixes called out with CVE/severity, and a "Reverted (caused build/test failures)" section if bisect dropped any:
    ```
    chore(deps): bump dependencies
@@ -469,7 +479,7 @@ The `Pull Request:` line reflects the actual outcome:
 ## Implementation Notes
 
 1. **Transitive dependencies**: Python/uv `outdated` lists transitive packages too (`kind: "transitive"`, applied as a lockfile refresh within their dependents' constraints; a target outside them lands in `notApplied` as `below target`); for the other ecosystems `outdated` lists direct dependencies and transitive vulnerabilities surface through `audit`/`alerts`, and `categorize` turns each into a `transitive` record (see Phase 5). The Python/uv audit exports every extra and dependency group, so a package reached only through an optional extra is audited too. For Node, transitive versions can also be pinned via overrides.
-2. **Lockfiles**: `go.sum`, `pnpm-lock.yaml`, `package-lock.json`, `uv.lock` (one per Python project) change as a result of `apply` (see `filesModified`) and must be committed.
+2. **Lockfiles**: `go.sum`, `pnpm-lock.yaml`, `package-lock.json`, `uv.lock` (one per Python project) change as a result of `apply` (see `filesModified`, which also lists `vendor/` beside them for a vendored Go module: the adapter runs `go mod vendor`, or `go work vendor` in a workspace) and must be committed.
 3. **Go replace directives**: always skipped — pass replace-target module paths as `replaceTargets` so the categorizer routes them to Skipped; an advisory on one is reported in Needs Plan as a replaced module. Never auto-modify them.
 4. **Go workspaces**: when `detect` reports `workspace: true` (`go.work`), the Go adapter's `outdated`/`audit`/`apply` operate across the workspace.
 5. **Coordinated ecosystem updates**: some packages must move together (e.g. Angular core + router). Group them in the Phase 10 plan (identified via exclusion patterns).
