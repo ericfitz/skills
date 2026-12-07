@@ -309,9 +309,35 @@ class TestApplyReportsFailure(_ApplyBase):
         self.fail_on = "get"
         res = go.handle("apply", ["github.com/foo/bar@v9.9.9"])
         self.assertEqual(res["applied"], [])
-        self.assertEqual(res["filesModified"], [])
+        self.assertEqual(res["filesModified"], ["go.mod", "go.sum"])  # the stub echoes the candidates
         self.assertIn("unknown revision", res["error"])
         self.assertFalse(any("tidy" in c for c in self.calls))
+
+    def test_error_names_the_files_the_failed_step_left_changed(self):
+        self.fail_on = "tidy"
+        with mock.patch("bumplib.ecosystems.go.changed_files", return_value=["go.mod"]) as cf:
+            res = go.handle("apply", ["github.com/foo/bar@v1.2.3"])
+        self.assertEqual(res["applied"], [])
+        self.assertIn("error", res)
+        self.assertEqual(res["filesModified"], ["go.mod"])
+        self.assertEqual(cf.call_args.args[0], ["go.mod", "go.sum"])
+
+    def test_error_on_a_clean_tree_lists_nothing(self):
+        self.fail_on = "get"
+        with mock.patch("bumplib.ecosystems.go.changed_files", return_value=[]):
+            res = go.handle("apply", ["github.com/foo/bar@v9.9.9"])
+        self.assertIn("error", res)
+        self.assertEqual(res["filesModified"], [])
+
+    def test_error_in_a_vendored_module_considers_vendor(self):
+        (self.root / "vendor").mkdir()
+        (self.root / "vendor" / "modules.txt").write_text("")
+        self.enterContext(mock.patch("bumplib.ecosystems.go.proj.enter_root", return_value=self.root))
+        self.fail_on = "vendor"
+        with mock.patch("bumplib.ecosystems.go.changed_files", return_value=["vendor/"]) as cf:
+            res = go.handle("apply", ["github.com/foo/bar@v1.2.3"])
+        self.assertEqual(res["filesModified"], ["vendor/"])
+        self.assertEqual(cf.call_args.args[0], ["go.mod", "go.sum", "vendor/"])
 
     def test_error_return_has_no_notapplied(self):
         self.fail_on = "get"

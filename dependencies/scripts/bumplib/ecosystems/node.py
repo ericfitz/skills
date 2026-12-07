@@ -633,7 +633,8 @@ def handle(verb, argv):
             if r.returncode != 0:
                 return {
                     "applied": [],
-                    "filesModified": [],
+                    # the lockfile and every manifest touched so far (#165)
+                    "filesModified": changed_files(sorted(modified), cwd=root),
                     "error": f"{' '.join(cmd)}: " + (r.stdout + r.stderr)[-4000:],
                 }
             return None

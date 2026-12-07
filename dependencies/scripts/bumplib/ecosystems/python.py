@@ -505,7 +505,7 @@ def handle(verb, argv):
             if r.returncode != 0:
                 return {
                     "applied": [],
-                    "filesModified": [],
+                    "filesModified": changed_files(candidates, cwd=root),  # what the failed step left (#165)
                     "error": f"{' '.join(cmd)}: " + (r.stdout + r.stderr)[-4000:],
                 }
         modified = changed_files(candidates, cwd=root)

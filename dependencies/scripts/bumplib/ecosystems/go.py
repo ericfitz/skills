@@ -450,11 +450,18 @@ def handle(verb, argv):
         vendored = (root / "vendor" / "modules.txt").exists()
         if vendored:
             steps.append(["go", "work", "vendor"] if workspace else ["go", "mod", "vendor"])
+        candidates = ["go.mod", "go.sum", *(["vendor/"] if vendored else [])]
         for cmd in steps:
             r = _run(cmd)
             if r.returncode != 0:
                 text = (r.stdout + r.stderr)[-4000:]
-                res = {"applied": [], "filesModified": [], "error": f"{' '.join(cmd)}: " + text}
+                # An error result still names what the failed step left changed (#165): the
+                # skill resets exactly those files and no others.
+                res = {
+                    "applied": [],
+                    "filesModified": changed_files(candidates, cwd=root),
+                    "error": f"{' '.join(cmd)}: " + text,
+                }
                 if renamed := parse_renamed(text):
                     res["renamed"] = renamed
                 return res
@@ -462,7 +469,7 @@ def handle(verb, argv):
         return {
             "applied": applied,
             "notApplied": not_applied,
-            "filesModified": changed_files(["go.mod", "go.sum", *(["vendor/"] if vendored else [])], cwd=root),
+            "filesModified": changed_files(candidates, cwd=root),
         }
     if verb == "validate":
         results = {}

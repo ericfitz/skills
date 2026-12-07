@@ -357,9 +357,25 @@ class TestApplyReportsFailure(unittest.TestCase):
         self.fail_on = "update"
         res = node.handle("apply", ["eslint@10.8.0"])
         self.assertEqual(res["applied"], [])
-        self.assertEqual(res["filesModified"], [])
+        self.assertEqual(res["filesModified"], ["package-lock.json", "package.json"])  # the stub echoes the candidates
         self.assertIn("ERESOLVE", res["error"])
         self.assertFalse(any(c[-1:] == ["install"] for c in self.calls))  # stops before final install
+
+    def test_error_names_the_files_the_failed_step_left_changed(self):
+        self.fail_on = "install"
+        with mock.patch("bumplib.ecosystems.node.changed_files", return_value=["package-lock.json"]) as cf:
+            res = node.handle("apply", ["eslint@10.8.0"])
+        self.assertEqual(res["applied"], [])
+        self.assertIn("error", res)
+        self.assertEqual(res["filesModified"], ["package-lock.json"])
+        self.assertEqual(cf.call_args.args[0], ["package-lock.json", "package.json"])
+
+    def test_error_on_a_clean_tree_lists_nothing(self):
+        self.fail_on = "update"
+        with mock.patch("bumplib.ecosystems.node.changed_files", return_value=[]):
+            res = node.handle("apply", ["eslint@10.8.0"])
+        self.assertIn("error", res)
+        self.assertEqual(res["filesModified"], [])
 
     def test_error_return_has_no_notapplied(self):
         self.fail_on = "update"

@@ -826,9 +826,25 @@ class TestApplyReportsFailure(_LockRepo):
         self.responses["lock"] = (1, "")
         res = py.handle("apply", ["tqdm==4.70.0"])
         self.assertEqual(res["applied"], [])
-        self.assertEqual(res["filesModified"], [])
+        self.assertEqual(res["filesModified"], ["pyproject.toml", "uv.lock"])  # the stub echoes the candidates
         self.assertIn("error", res)
         self.assertFalse(any("sync" in c for c in self.calls))  # stops at first failure
+
+    def test_error_names_the_files_the_failed_step_left_changed(self):
+        self.responses["sync"] = (1, "")
+        with mock.patch("bumplib.ecosystems.python.changed_files", return_value=["uv.lock"]) as cf:
+            res = py.handle("apply", ["tqdm==4.70.0"])
+        self.assertEqual(res["applied"], [])
+        self.assertIn("error", res)
+        self.assertEqual(res["filesModified"], ["uv.lock"])
+        self.assertEqual(cf.call_args.args[0], ["pyproject.toml", "uv.lock"])
+
+    def test_error_on_a_clean_tree_lists_nothing(self):
+        self.responses["lock"] = (1, "")
+        with mock.patch("bumplib.ecosystems.python.changed_files", return_value=[]):
+            res = py.handle("apply", ["tqdm==4.70.0"])
+        self.assertIn("error", res)
+        self.assertEqual(res["filesModified"], [])
 
     def test_error_return_has_no_notapplied(self):
         self.responses["lock"] = (1, "")
