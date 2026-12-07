@@ -150,3 +150,18 @@ class TestTruePositiveCapNotice(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestReaderLeavesNoSidecars(unittest.TestCase):
+    def test_summary_of_a_finished_run_creates_no_wal_or_shm(self):
+        import tempfile
+        from pathlib import Path
+
+        import runfiles
+        from cats_fixtures import finished_wal_db
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = finished_wal_db(Path(tmp), runfiles.EXAMPLE_RUN_ID)
+            before = sorted(p.name for p in db.parent.iterdir())
+            Rep.summary(db)
+            self.assertEqual(sorted(p.name for p in db.parent.iterdir()), before)

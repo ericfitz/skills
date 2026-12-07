@@ -470,3 +470,80 @@ class TestRawRunIdOf:
             "latest.db",
         ):
             assert results.raw_run_id_of(name) is None, name
+
+
+# ---------------------------------------------------------------------------
+# read_only_uri (#181)
+# ---------------------------------------------------------------------------
+
+
+def _uri_db(tmp_path, run_id=NEW, *, finished=True):
+    from cats_fixtures import finished_wal_db
+
+    return finished_wal_db(tmp_path / "results", run_id, finished=finished)
+
+
+def test_read_only_uri_is_immutable_for_a_finished_run_without_a_marker(tmp_path):
+    db = _uri_db(tmp_path)
+    assert results.read_only_uri(db).endswith("?mode=ro&immutable=1")
+    legacy = _uri_db(tmp_path, LEGACY)
+    assert results.read_only_uri(legacy).endswith("&immutable=1")
+
+
+@pytest.mark.parametrize("run_id", [NEW, LEGACY])
+def test_read_only_uri_is_plain_beside_a_marker(tmp_path, run_id):
+    db = _uri_db(tmp_path, run_id)
+    (db.parent / _marker_name(run_id)).touch()
+    assert results.read_only_uri(db).endswith("?mode=ro")
+
+
+def test_read_only_uri_is_plain_for_an_unfinished_run(tmp_path):
+    assert results.read_only_uri(_uri_db(tmp_path, finished=False)).endswith("?mode=ro")
+
+
+def test_read_only_uri_is_plain_beside_a_non_empty_wal(tmp_path):
+    db = _uri_db(tmp_path)
+    writer = sqlite3.connect(db)
+    try:
+        writer.execute("CREATE TABLE late (x)")
+        writer.commit()
+        assert os.path.getsize(f"{db}-wal") > 0
+        assert results.read_only_uri(db).endswith("?mode=ro")
+    finally:
+        writer.close()
+
+
+def test_read_only_uri_is_plain_for_a_name_that_is_no_run_database(tmp_path):
+    db = _uri_db(tmp_path)
+    other = db.with_name("something.db")
+    shutil.copy(db, other)
+    assert results.read_only_uri(other).endswith("?mode=ro")
+
+
+def test_read_only_uri_never_raises_for_a_missing_file(tmp_path):
+    assert results.read_only_uri(tmp_path / "cats-results.20261206T141504Z-aaaaaa.db").endswith("?mode=ro")
+
+
+def test_read_only_uri_follows_latest_to_the_run(tmp_path):
+    finished_db = _uri_db(tmp_path, NEW)
+    unfinished_db = _uri_db(tmp_path, NEW2, finished=False)
+    latest = finished_db.parent / results.LATEST
+    os.symlink(finished_db.name, latest)
+    assert results.read_only_uri(latest).endswith("&immutable=1")
+    latest.unlink()
+    os.symlink(unfinished_db.name, latest)
+    assert results.read_only_uri(latest).endswith("?mode=ro")
+
+
+def _listing(directory):
+    return sorted(p.name for p in directory.iterdir())
+
+
+def test_check_run_meta_on_a_finished_database_leaves_no_sidecars(root):
+    from cats_fixtures import finished_wal_db
+
+    db = finished_wal_db(results.results_dir(root), NEW)
+    before = _listing(db.parent)
+    results.resolve(root, NEW)
+    assert _listing(db.parent) == before
+    assert not any(n.endswith(("-wal", "-shm")) for n in before)

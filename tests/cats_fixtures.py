@@ -41,6 +41,19 @@ def make_db(path: Path, *, run_id: str, finished: bool = True) -> Path:
     return path
 
 
+def finished_wal_db(directory: Path, run_id: str, *, finished: bool = True, records: int = 1) -> Path:
+    """A cleanly closed WAL results database named for ``run_id`` in *directory*; ``finished`` sets ``finished_at``."""
+    from catslib import results
+
+    report = _module_tmp_dir()
+    for i in range(records):
+        (report / f"Test{i + 1}.json").write_text(json.dumps(cats_json(testId=f"Test {i + 1}")))
+    directory.mkdir(parents=True, exist_ok=True)
+    db = directory / (f"cats-results-{run_id}.db" if results.is_legacy_id(run_id) else f"cats-results.{run_id}.db")
+    P.parse_report(report, db, {"run_id": run_id, "finished_at": "2026-01-01T00:00:00Z" if finished else None})
+    return db
+
+
 def cats_json(**over: Any) -> dict[str, Any]:
     """Build one CATS report record; override any top-level field via kwargs.
 

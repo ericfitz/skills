@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .results import read_only_uri
 from .rules import Rule, classify_record
 
 
@@ -152,8 +153,7 @@ def _is_first_pass(conn: sqlite3.Connection) -> bool:
 
 def classify_db(db_path: Path, rules: list[Rule], *, allow_5xx: bool, dry_run: bool = False) -> ClassifyResult:
     """Classify every candidate row. A dry run opens the database read-only and writes nothing."""
-    # The read-only URI form is the one cats_tool.open_results_db uses: as_uri() percent-encodes reserved characters.
-    conn = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True) if dry_run else sqlite3.connect(db_path)
+    conn = sqlite3.connect(read_only_uri(db_path), uri=True) if dry_run else sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     result = ClassifyResult()
     counts = {rule.id: 0 for rule in rules}

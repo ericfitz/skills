@@ -157,11 +157,8 @@ def open_results_db(path: Path) -> sqlite3.Connection:
     `latest.db` — that other commands depend on.
     """
     try:
-        # Path.as_uri() percent-encodes reserved characters (spaces, '?', '#', ...)
-        # that a raw f-string would pass through unescaped and sqlite3's URI parser
-        # would then misinterpret as query-string syntax.
-        uri = path.resolve().as_uri() + "?mode=ro"
-        conn = sqlite3.connect(uri, uri=True)
+        # read_only_uri percent-encodes reserved characters and adds immutable=1 only for a finished run.
+        conn = sqlite3.connect(results.read_only_uri(path), uri=True)
         conn.row_factory = sqlite3.Row
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     except sqlite3.Error as exc:

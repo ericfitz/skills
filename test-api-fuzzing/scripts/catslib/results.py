@@ -114,6 +114,35 @@ def finished(db: Path) -> bool:
     return row is not None and row[0] is not None
 
 
+def read_only_uri(db: Path) -> str:
+    """The URI every read-only open of a results database uses (#181): ``?mode=ro``, plus ``&immutable=1`` for a run
+    known to be finished.
+
+    A plain read-only open of a cleanly closed WAL database creates ``-wal``/``-shm`` files. ``immutable=1`` avoids that
+    but cannot see a row still only in the WAL, so it is used only when all hold for the resolved file: its name is a
+    run database's and no in-progress marker of that run sits beside it; no non-empty ``-wal`` sits beside it; and
+    ``finished`` is true. Anything else, a missing file included, gets the plain ``mode=ro`` and the caller's
+    ``sqlite3.connect`` reports the problem.
+    """
+    resolved = db.resolve()
+    uri = f"{resolved.as_uri()}?mode=ro"
+    run_id = run_id_of(resolved.name)
+    if run_id is None:
+        return uri
+    if runfiles.is_run_id(run_id):
+        marker = resolved.with_name(_sealed(MARKER_KEY, run_id))
+    else:
+        marker = resolved.with_name(f"cats-results-{run_id}.running")
+    if os.path.lexists(marker):
+        return uri
+    try:
+        if os.lstat(resolved.with_name(resolved.name + "-wal")).st_size > 0:
+            return uri
+    except OSError:
+        pass
+    return f"{uri}&immutable=1" if finished(resolved) else uri
+
+
 def may_be_running(directory: Path, run_id: str, *, now: float, also: Sequence[Path] = ()) -> bool:
     """Whether run *run_id* in *directory* may still be in progress (#159).
 
@@ -227,7 +256,7 @@ def _latest_target(directory: Path) -> Path:
 def _check_run_meta(path: Path, run_id: str) -> None:
     """Refuse a database whose ``run_meta.run_id`` is not the id in its name. An unreadable one is the caller's."""
     try:
-        conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        conn = sqlite3.connect(read_only_uri(path), uri=True)
     except sqlite3.Error:
         return
     try:

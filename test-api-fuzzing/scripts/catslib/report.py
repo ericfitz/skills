@@ -17,6 +17,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from .results import read_only_uri
+
 # Individual true positives can run in the tens of thousands on a real fuzzing
 # campaign; without a cap the report itself becomes the 100MB+ file this plugin
 # exists to avoid. The path-grouped table is the "whole story" view, so it gets a
@@ -34,8 +36,7 @@ def _connect(db_path: Path) -> sqlite3.Connection:
     (it's a library, not a CLI command), so an invalid database surfaces here as a
     plain sqlite3.Error instead of a clean exit-2 message.
     """
-    uri = db_path.resolve().as_uri() + "?mode=ro"
-    conn = sqlite3.connect(uri, uri=True)
+    conn = sqlite3.connect(read_only_uri(db_path), uri=True)
     conn.row_factory = sqlite3.Row
     return conn
 

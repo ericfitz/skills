@@ -352,3 +352,18 @@ class TestDryRun(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDryRunSidecars(unittest.TestCase):
+    def test_a_dry_run_of_a_finished_run_creates_no_wal_or_shm(self):
+        import tempfile
+        from pathlib import Path
+
+        import runfiles
+        from cats_fixtures import finished_wal_db
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = finished_wal_db(Path(tmp), runfiles.EXAMPLE_RUN_ID)
+            before = sorted(p.name for p in db.parent.iterdir())
+            C.classify_db(db, write_rules(ONE_RULE), allow_5xx=False, dry_run=True)
+            self.assertEqual(sorted(p.name for p in db.parent.iterdir()), before)

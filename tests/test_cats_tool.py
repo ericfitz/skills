@@ -204,6 +204,32 @@ class TestOpenResultsDb(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 2)
         self.assertIn("no run_meta table", err.getvalue())
 
+    def test_a_finished_run_opens_without_creating_sidecars(self):
+        from cats_fixtures import finished_wal_db
+
+        directory = _tmp_dir(self)
+        db = finished_wal_db(directory, runfiles.EXAMPLE_RUN_ID)
+        before = sorted(p.name for p in directory.iterdir())
+        CT.open_results_db(db).close()
+        self.assertEqual(sorted(p.name for p in directory.iterdir()), before)
+
+    def test_a_reader_of_an_unfinished_run_sees_the_wal(self):
+        from cats_fixtures import finished_wal_db
+
+        db = finished_wal_db(_tmp_dir(self), runfiles.EXAMPLE_RUN_ID, finished=False)
+        writer = sqlite3.connect(db)
+        try:
+            writer.execute("CREATE TABLE late (x)")
+            writer.execute("INSERT INTO late VALUES (7)")
+            writer.commit()
+            conn = CT.open_results_db(db)
+            try:
+                self.assertEqual(conn.execute("SELECT x FROM late").fetchone()[0], 7)
+            finally:
+                conn.close()
+        finally:
+            writer.close()
+
     def test_valid_db_opens_read_only(self):
         config = make_config(self)
         db = make_db(self, config)
