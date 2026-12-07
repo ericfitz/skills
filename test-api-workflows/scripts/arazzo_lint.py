@@ -375,10 +375,14 @@ def _run(argv):
     parser.add_argument(
         "target", nargs="?", default=None, help="the project holding .local/openapi (default: this one)"
     )
-    parser.add_argument("--run", required=True, help="run id of the arazzo skill's run, or latest")
+    parser.add_argument(
+        "--run", required=True, help="run id of the arazzo skill's run (latest is refused: name the run)"
+    )
     parser.add_argument("--force", action="store_true", help="replace this run's findings file")
     args = parser.parse_args(argv)
 
+    if args.run == "latest":
+        raise LintError("--run latest is not accepted here; pass the run id of the arazzo skill's run")
     target = runfiles.cli_target(args.target)
     run = runfiles.join_run(target, args.run, script=__file__)
     final = runfiles.sealed_path(run, FINDINGS_KEY)

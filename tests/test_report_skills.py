@@ -68,7 +68,7 @@ def test_project_flags_are_the_ones_the_parser_accepts():
         text=True,
         check=True,
     ).stdout
-    accepted = set(re.findall(r"--[a-z][a-z-]*", help_text)) | {"--no-open", "--script"}
+    accepted = set(re.findall(r"--[a-z][a-z-]*", help_text)) | {"--no-open", "--script", "--kind"}
     used = set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", PROJECT.read_text(encoding="utf-8")))
     assert used and used <= accepted, used - accepted
     for removed in ("--input", "--schema", "--openapi", "--summaries", "--out"):

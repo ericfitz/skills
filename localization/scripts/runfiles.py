@@ -203,6 +203,7 @@ def _build_table() -> dict[str, Row]:
 
 
 TABLE: dict[str, Row] = _build_table()
+_KINDS = frozenset({"contract", "index", "rendering", "tool"})
 
 
 # ---------- pure helpers ----------
@@ -952,16 +953,25 @@ def _describe(target: Path, ref: dict | None) -> str:
 
 
 def join_run(
-    target, run: str, *, ref=None, need=(), lacks: str | None = None, script=None, root: Path | None = None
+    target, run: str, *, ref=None, need=(), lacks: str | None = None, kinds=(), script=None, root: Path | None = None
 ) -> Run:
     """The run ``run`` (an id, or ``latest``) for ``target``; ``latest`` is the newest run that qualifies.
 
     A run qualifies when it is this resolver's, is for this target and ref (a commit), holds a sealed file for every
-    ``need`` and holds neither a sealed file nor a draft of ``lacks`` (a rendering is exempt: it is rewritten in place).
+    ``need``, holds neither a sealed file nor a draft of ``lacks`` (a rendering is exempt: it is rewritten in place)
+    and, when ``kinds`` is not empty, holds a sealed file of one of those kinds. An explicit id ignores ``kinds`` as it
+    ignores ``need``.
     """
     need = tuple(need)
     for key in need:
         _lookup(key)
+    kinds = tuple(kinds)
+    unknown = sorted({kind for kind in kinds if kind not in _KINDS}, key=str)
+    if unknown:
+        raise RunFilesError(
+            f"unknown kind {', '.join(map(repr, unknown))}; permitted kinds: {', '.join(sorted(_KINDS))}"
+        )
+    kind_rows = [row for row in TABLE.values() if row.kind in kinds]
     own = _lookup(lacks) if lacks is not None else None
     if run != "latest":
         _check_run_id(run)
@@ -978,6 +988,8 @@ def join_run(
                 f"not {_describe(resolved, ref_record)}; start a new run for it"
             )
         return found
+    if _inside(Path(os.path.realpath(base_path)), resolved) or _inside(base_path.absolute(), resolved):
+        raise RunFilesError(f"root {base_path} lies inside the target {resolved}; set TMPDIR outside the target")
     runs = _runs_dir(base_path)
     base = base_path
     for name in sorted(os.listdir(runs) if runs is not None else (), reverse=True):
@@ -991,14 +1003,19 @@ def join_run(
             continue
         if any(not sealed_path(candidate, key).exists() for key in need):
             continue
+        if kind_rows and not any(sealed_path(candidate, row.key).exists() for row in kind_rows):
+            continue
         holds_own = own is not None and own.kind != "rendering"
         if holds_own and (sealed_path(candidate, own.key).exists() or draft_path(candidate, own.key).exists()):
             continue
         _record_plugin(candidate, script)
         return candidate
-    wants = f"holds {', '.join(need)}" if need else "exists"
+    clauses = [f"holds {', '.join(need)}"] if need else []
+    if kinds:
+        clauses.append(f"holds a sealed file of kind {' or '.join(kinds)}")
     if own is not None and own.kind != "rendering":
-        wants += f"{' and ' if need else ' with '}no {own.key}"
+        clauses.append(f"has no {own.key}")
+    wants = " and ".join(clauses) if clauses else "exists"
     raise RunFilesError(f"no run for {_describe(resolved, ref_record)} {wants}; start a new run")
 
 
@@ -1275,6 +1292,7 @@ def _build_parser() -> argparse.ArgumentParser:
     joiner.add_argument("--ref", default=None)
     joiner.add_argument("--need", action="append", default=[])
     joiner.add_argument("--lacks", default=None)
+    joiner.add_argument("--kind", action="append", default=[])
     for verb, helptext in (
         ("path", "print the path of a sealed file"),
         ("publish", "copy a sealed file to its fixed path in the target"),
@@ -1314,7 +1332,11 @@ def _run_verb(args: argparse.Namespace) -> int:
         _emit_run(open_run(args.target, skill=args.skill, ref=args.ref, script=script))
         return 0
     if args.verb == "join":
-        _emit_run(join_run(args.target, args.run, ref=args.ref, need=args.need, lacks=args.lacks, script=script))
+        _emit_run(
+            join_run(
+                args.target, args.run, ref=args.ref, need=args.need, lacks=args.lacks, kinds=args.kind, script=script
+            )
+        )
         return 0
     given = resolve_target(args.target_arg, Path.cwd())
     run = load_run(args.run, script=script)

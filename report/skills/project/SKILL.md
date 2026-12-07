@@ -21,8 +21,8 @@ file: this skill finds its inputs by run id.
 
 Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `run_id` it
 prints as `<run_id>`. This skill cannot produce its inputs, so it never opens a run: with
-no `--run` it defaults to `--run latest`, so run `runfiles.py join [path] --run latest`
-(the newest run for the target), use its `run_id` and say which run it used. When that
+no `--run` it defaults to `--run latest`, so run `runfiles.py join [path] --run latest --kind contract`
+(the newest run for the target that holds a contract), use its `run_id` and say which run it used. When that
 exits 2 because no run exists, tell the user to run the producing skill first, and stop.
 
 ## Inputs

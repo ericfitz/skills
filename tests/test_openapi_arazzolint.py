@@ -457,6 +457,12 @@ def test_a_run_that_does_not_exist_is_exit_two_with_a_remedy(project):
     assert "20261206T141503Z-3fa9c1" in _error(proc) and "new run" in _error(proc)
 
 
+def test_latest_is_refused_asking_for_the_run_id(project):
+    proc = _cli(project.root, "--run", "latest")
+    assert proc.returncode == 2
+    assert "run id" in _error(proc) and "latest" in _error(proc)
+
+
 def test_a_run_for_another_target_is_refused(project, tmp_path):
     other = tmp_path / "elsewhere"
     other.mkdir()

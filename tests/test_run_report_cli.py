@@ -414,3 +414,11 @@ def test_usage_errors_print_no_traceback_even_when_asked(monkeypatch, capsys):
     assert cli.main(["--bogus"]) == 2
     err = capsys.readouterr().err.strip().splitlines()
     assert len(err) == 1 and "Traceback" not in err[0] and "usage" in json.loads(err[0])["error"]
+
+
+def test_latest_reports_on_the_newest_run_that_holds_a_contract(target):
+    older = copy_full(new_run(target), ["stack.json"])
+    scratch_only = runfiles.open_run(target, skill="test-api-fuzzing:run")
+    runfiles.scratch(scratch_only, "run")
+    assert cli.main([str(target), "--run", "latest"]) == 0
+    assert page_of(older).is_file() and not page_of(scratch_only).exists()

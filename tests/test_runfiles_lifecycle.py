@@ -1196,3 +1196,57 @@ def test_project_file_refuses_the_top_level(repo, value):
 
 def test_project_file_still_returns_a_named_directory(repo):
     assert runfiles.project_file(repo, "docs", label="x") == repo / "docs"
+
+
+# ---------- join latest: the root check and the kinds filter (#158) ----------
+
+
+def test_latest_reports_a_root_inside_the_target_not_no_run(repo):
+    inside = repo / "estack-root"
+    runfiles.open_run(repo, skill="discover:synthesize", root=repo.parent / "outside")
+    shutil.copytree(repo.parent / "outside", inside)  # runs that name this target, under a root inside it
+    with pytest.raises(runfiles.RunFilesError, match="lies inside the target"):
+        runfiles.join_run(repo, "latest", root=inside)
+    with pytest.raises(runfiles.RunFilesError, match="lies inside the target"):
+        runfiles.join_run(repo, "latest", root=repo / "not-yet-created")
+
+
+def _older_with_contract_newer_without(repo, newer_key=None):
+    older = new_run(repo)
+    install(older, "stack.json", {})
+    newer = new_run(repo, skill="test-api-fuzzing:run")
+    runfiles.scratch(newer, "run")
+    if newer_key is not None:
+        runfiles.write_text(newer, newer_key, "plan", force=True)
+    return older, newer
+
+
+@pytest.mark.parametrize("newer_key", [None, "dedupe-plan.txt"])
+def test_latest_with_kinds_skips_a_newer_run_without_a_contract(repo, newer_key):
+    older, newer = _older_with_contract_newer_without(repo, newer_key)
+    assert runfiles.join_run(repo, "latest").run_id == newer.run_id
+    assert runfiles.join_run(repo, "latest", kinds=("contract",)).run_id == older.run_id
+
+
+def test_latest_with_kinds_names_the_kind_when_no_run_qualifies(repo):
+    new_run(repo)
+    with pytest.raises(runfiles.RunFilesError, match=r"no run for.*kind contract"):
+        runfiles.join_run(repo, "latest", kinds=("contract",))
+
+
+def test_an_explicit_run_id_ignores_kinds(repo):
+    _, newer = _older_with_contract_newer_without(repo)
+    assert runfiles.join_run(repo, newer.run_id, kinds=("contract",)).run_id == newer.run_id
+
+
+def test_an_unknown_kind_is_refused(repo):
+    new_run(repo)
+    with pytest.raises(runfiles.RunFilesError, match="bogus"):
+        runfiles.join_run(repo, "latest", kinds=("bogus",))
+
+
+def test_join_cli_takes_a_repeatable_kind(repo):
+    older, _ = _older_with_contract_newer_without(repo)
+    done = cli("join", repo, "--run", "latest", "--kind", "contract", "--kind", "index")
+    assert json.loads(done.stdout)["run_id"] == older.run_id
+    assert "bogus" in error_of(cli("join", repo, "--run", "latest", "--kind", "bogus"))

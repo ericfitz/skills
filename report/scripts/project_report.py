@@ -133,7 +133,7 @@ def _run(argv: list[str] | None) -> int:
     args = _parser().parse_args(argv)
     try:
         target = runfiles.cli_target(args.target)
-        run = runfiles.join_run(target, args.run, lacks=REPORT_KEY, script=__file__)
+        run = runfiles.join_run(target, args.run, lacks=REPORT_KEY, kinds=("contract",), script=__file__)
         if args.check_summaries:
             return _check_summaries(run)
         model = build_model(load_run_bundle(run))
