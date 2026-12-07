@@ -1006,7 +1006,8 @@ def join_run(
 
 
 def _manifest_of(directory: Path) -> tuple[str, dict | None]:
-    """``("missing", None)``, ``("ours", manifest)``, ``("foreign", manifest)`` or ``("unparseable", None)``."""
+    """``("missing", None)``, ``("ours", manifest)``, ``("foreign", manifest)``, ``("mismatched", manifest)`` or
+    ``("unparseable", None)``; "mismatched" is this layout's manifest that names another run than its directory."""
     path = directory / _manifest_name(directory.name)
     try:
         manifest = parse_json(_read_regular(path))
@@ -1016,9 +1017,9 @@ def _manifest_of(directory: Path) -> tuple[str, dict | None]:
         return "unparseable", None
     if not isinstance(manifest, dict):
         return "unparseable", None
-    if manifest.get("layout") == LAYOUT and manifest.get("run_id") == directory.name:
-        return "ours", manifest
-    return "foreign", manifest
+    if manifest.get("layout") != LAYOUT:
+        return "foreign", manifest
+    return ("ours" if manifest.get("run_id") == directory.name else "mismatched"), manifest
 
 
 def _newest_change(directory: Path) -> float:
@@ -1052,9 +1053,9 @@ def _remove(path: Path, failed: list[str]) -> bool:
 def prune(root: Path, target: Path, *, now: float | None = None) -> list[str]:
     """Retention: the paths (with reasons) that could not be deleted; it never raises for a failed delete.
 
-    Runs of ``target`` beyond the five newest go, as does a run directory without a parseable manifest; a manifest of
-    another layout is never touched, and nothing changed within 24 hours is deleted. A snapshot goes when no remaining
-    run's manifest names its commit and nothing in it changed within 24 hours.
+    Runs of ``target`` beyond the five newest go, as does a run directory without a parseable manifest or whose manifest
+    names another run; a manifest of another layout is never touched, and nothing changed within 24 hours is deleted.
+    A snapshot goes when no remaining run's manifest names its commit and nothing in it changed within 24 hours.
     """
     now = datetime.now(timezone.utc).timestamp() if now is None else now  # noqa: UP017 - datetime.UTC is 3.11+
     runs = Path(root) / "runs"
@@ -1067,7 +1068,7 @@ def prune(root: Path, target: Path, *, now: float | None = None) -> list[str]:
         if entry.is_symlink() or not entry.is_dir() or not is_run_id(entry.name):
             continue
         status, manifest = _manifest_of(entry)
-        if status in ("missing", "unparseable"):
+        if status in ("missing", "unparseable", "mismatched"):
             junk.append(entry)
         elif status == "ours" and manifest is not None and manifest.get("target") == str(target):
             ours.append(entry)

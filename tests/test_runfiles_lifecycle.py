@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -354,6 +356,100 @@ def test_a_directory_without_a_manifest_is_pruned_and_a_foreign_layout_never(rep
     new_run(repo)
     assert not bare.exists() and not garbage.exists()
     assert foreign.is_dir()
+
+
+def _planted_run(root: Path, name: str, body: dict) -> Path:
+    directory = root / "runs" / name
+    directory.mkdir(mode=0o700)
+    (directory / f"run.{name}.json").write_text(json.dumps(body), encoding="utf-8")
+    return directory
+
+
+def test_a_manifest_naming_another_run_is_pruned_when_old_and_kept_when_recent(repo):
+    first = new_run(repo)
+    old = _planted_run(first.root, "20200101T000000Z-aaaaaa", {"layout": 1, "run_id": "20200101T000009Z-zzzzzz"})
+    recent = _planted_run(first.root, "20200101T000001Z-bbbbbb", {"layout": 1, "run_id": "20200101T000009Z-zzzzzz"})
+    foreign = _planted_run(first.root, "20200101T000002Z-cccccc", {"layout": 2, "run_id": "20200101T000009Z-zzzzzz"})
+    age(old)
+    age(foreign)
+    age(recent, seconds=3600)
+    new = new_run(repo)
+    assert not old.exists() and new.unpruned == ()
+    assert recent.is_dir() and foreign.is_dir()
+
+
+def test_a_symlink_named_like_a_run_id_is_not_followed_by_prune(tmp_path, repo):
+    first = new_run(repo)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep", encoding="utf-8")
+    os.chmod(outside / "keep.txt", 0o400)
+    os.chmod(outside, 0o500)
+    link = first.root / "runs" / "20200101T000000Z-aaaaaa"
+    link.symlink_to(outside, target_is_directory=True)
+    stamp = time.time() - 2 * DAY
+    os.utime(link, (stamp, stamp), follow_symlinks=False)
+    os.utime(outside / "keep.txt", (stamp, stamp))
+    os.utime(outside, (stamp, stamp))  # old enough that only the symlink check keeps prune away
+    try:
+        new_run(repo)
+        assert link.is_symlink()
+        assert (outside / "keep.txt").read_text(encoding="utf-8") == "keep"
+        assert stat.S_IMODE(os.stat(outside / "keep.txt").st_mode) == 0o400
+        assert stat.S_IMODE(os.stat(outside).st_mode) == 0o500
+    finally:
+        os.chmod(outside, 0o700)
+
+
+def test_a_symlink_inside_a_doomed_run_is_not_followed(tmp_path, repo):
+    runs = old_runs(repo, 7)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "keep.txt"
+    secret.write_text("keep", encoding="utf-8")
+    os.chmod(secret, 0o400)
+    os.chmod(outside, 0o500)
+    (runs[0].directory / "escape").symlink_to(outside, target_is_directory=True)
+    (runs[0].directory / "escape-file").symlink_to(secret)
+    age(runs[0].directory)
+    try:
+        new = new_run(repo)
+        assert not runs[0].directory.exists() and new.unpruned == ()
+        assert secret.read_text(encoding="utf-8") == "keep"
+        assert stat.S_IMODE(os.stat(secret).st_mode) == 0o400
+        assert stat.S_IMODE(os.stat(outside).st_mode) == 0o500
+    finally:
+        os.chmod(outside, 0o700)
+
+
+def _prune_worker(root, target, barrier, results):
+    try:
+        barrier.wait(timeout=30)
+        results.put(runfiles.prune(Path(root), Path(target)))
+    except BaseException as exc:  # reported to the parent, which fails the test
+        results.put(f"{type(exc).__name__}: {exc}")
+
+
+def test_two_processes_pruning_one_root_at_once_both_succeed(repo):
+    runs = old_runs(repo, 8)
+    root = runs[0].root
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(2, timeout=30)
+    results = context.Queue()
+    procs = [context.Process(target=_prune_worker, args=(str(root), str(repo), barrier, results)) for _ in range(2)]
+    try:
+        for proc in procs:
+            proc.start()
+        got = [results.get(timeout=60) for _ in procs]
+        for proc in procs:
+            proc.join(timeout=30)
+    finally:
+        for proc in procs:
+            if proc.is_alive():
+                proc.terminate()
+                proc.join(timeout=10)
+    assert got == [[], []]
+    assert surviving(root) == {r.run_id for r in runs[-5:]}
 
 
 def test_a_directory_without_a_manifest_that_is_recent_is_kept(repo):
