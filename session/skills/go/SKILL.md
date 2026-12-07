@@ -34,7 +34,9 @@ root, and use that absolute path.
    WORKTREES, UNMERGED BRANCHES, OPEN PRS (mine), MAIN CI, then whatever `.local/state-checks.sh`
    emits (typically `DEPLOYED ...` and `IMAGE ...` lines) and a final `STATE-CHECKS:` line.
    `.local/state-checks.sh` is an optional, machine-local, untracked script, found in `.local/` by the
-   marketplace's one rule (the top level's own `.local/`, else the main checkout's from a linked worktree of a normal checkout or a bare repository; a submodule uses its own), that prints
+   marketplace's one rule (the top level's own `.local/`, else the main checkout's from a linked worktree of a
+   normal checkout or a bare repository; a submodule and a separate git directory use their own top level, and with
+   no work tree, inside `.git/` or in a bare repository, `repo-state.sh` exits 2), that prints
    `DEPLOYED <site>: <version>` / `IMAGE ...` lines; when it is missing the output says `STATE-CHECKS: not configured`.
    Degraded labels to recognize: `UPSTREAM: none`, `GITHUB: unavailable (<reason>)`,
    `OPEN PRS (mine): unavailable (...)`, `MAIN CI: unavailable (...)`, and

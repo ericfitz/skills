@@ -133,11 +133,11 @@ Existing users, note four changes:
 ### issues
 
 - **backlog** — Pick the next GitHub issue to work on: fetches open issues, applies exclusion rules, prioritizes by status/security/dependencies, and recommends one.
-- **create-issue** — File a detailed issue (bug, feature, task, chore) against a repo, optionally adding it to a GitHub Project (v2) with milestone and initial status, using the locally-provisioned metadata cache (`.local/gh-projects.json`, found by the one `.local/` rule: the git top level's, or the main checkout's in a linked worktree that has none).
+- **create-issue** — File a detailed issue (bug, feature, task, chore) against a repo, optionally adding it to a GitHub Project (v2) with milestone and initial status, using the locally-provisioned metadata cache (`.local/gh-projects.json`, found by the one `.local/` rule: the git top level's, or the main checkout's in a linked worktree (of a normal checkout or of a bare repository) that has none).
 
 ### test-ui
 
-- **vrt** — Triage Playwright visual-regression (screenshot) failures: presents baseline, actual, and diff images framed against the current task context to decide bug vs. expected change. It reads `.local/repos.json` by the one `.local/` rule: the git top level's, or the main checkout's in a linked worktree that has none.
+- **vrt** — Triage Playwright visual-regression (screenshot) failures: presents baseline, actual, and diff images framed against the current task context to decide bug vs. expected change. It reads `.local/repos.json` by the one `.local/` rule: the git top level's, or the main checkout's in a linked worktree (of a normal checkout or of a bare repository) that has none.
 
 ### dependencies
 
@@ -166,8 +166,10 @@ Existing users, note five changes:
   earlier results once into `.local/cats/results/`.
 - `--db`, `--out`, `--results-dir`, `parse --report` and `classify --rules` are gone. Use `--run <id>|latest` to pick
   a run, and `classify --dry-run --draft` with the draft rules on standard input.
-- The config is looked up at the git top level (the main checkout's `.local/` in a linked worktree of a normal checkout or of a bare repository), not in the
-  working directory's parents. A project in no repository runs from its root.
+- The config is looked up at the git top level (the main checkout's `.local/` in a linked worktree of a normal
+  checkout or of a bare repository; a submodule and a separate git directory never fall back), not in the working
+  directory's parents. Inside `.git/` or a bare repository, with no work tree, the lookup refuses. A project in no
+  repository runs from its root.
 - CATS now runs in the run's scratch directory instead of the directory you started it from. A relative file path in
   `cats.extra_args` now resolves against the run's scratch, so `run` refuses one that names a file under the
   repository root, before any hook runs; make it absolute.
@@ -248,12 +250,14 @@ Prose-driven with human gates; validators are used when installed. `arazzo` read
 
 Existing users, note one change: repo-scope config files are looked up at the git top level, not the working
 directory, so outside a repository they are reported not found. A path under `.local/` follows the
-one `.local/` rule: the top level's `.local/`, or in a linked worktree (of a normal checkout or of a bare repository) without one, the main checkout's. A submodule and a separate git directory use their own top level; inside `.git/` or a bare repository, with no work tree, the lookup refuses.
+one `.local/` rule: the top level's `.local/`, or in a linked worktree (of a normal checkout or of a bare
+repository) without one, the main checkout's. A submodule and a separate git directory use their own top level;
+inside `.git/` or a bare repository, with no work tree, the lookup refuses.
 
 ### session — session continuity
 
 - **handoff** — End or checkpoint a session: rewrite a machine-local, untracked `HANDOFF.md` holding only current state, route long-lived knowledge to CLAUDE.md, ADRs or the memory of an inter-agent communication mechanism (such as agentbus or agentmesh), and report everything not yet landed. Never commits, pushes, or deploys.
-- **go** — Resume from `HANDOFF.md`: compare it with live repo facts (branch, dirty files, worktrees, open PRs, main CI, optional `.local/state-checks.sh` deployed versions, found by the one `.local/` rule: the git top level's, or the main checkout's in a linked worktree that has none), report drift, propose the next action, and stop without starting work. When the handoff queues no work and there is no drift, it hands off to `issues:backlog` to recommend the next issue; the same happens when every NEXT item is already confirmed done. After the user's first reply it names the session via a UserPromptSubmit hook.
+- **go** — Resume from `HANDOFF.md`: compare it with live repo facts (branch, dirty files, worktrees, open PRs, main CI, optional `.local/state-checks.sh` deployed versions, found by the one `.local/` rule: the git top level's, or the main checkout's in a linked worktree (of a normal checkout or of a bare repository) that has none), report drift, propose the next action, and stop without starting work. When the handoff queues no work and there is no drift, it hands off to `issues:backlog` to recommend the next issue; the same happens when every NEXT item is already confirmed done. After the user's first reply it names the session via a UserPromptSubmit hook.
 
 Four hooks: SessionStart prints a one-line reminder to run `go` when the repo has a `HANDOFF.md`; UserPromptSubmit applies the title `go` chose and cancels any pending idle watchdog; Stop arms the idle watchdog; SessionEnd cleans up its state. Requires `git` and `perl`; `python3` (the title and idle hooks), `gh`, an inter-agent communication mechanism (such as agentbus or agentmesh) and the `issues` plugin are optional.
 

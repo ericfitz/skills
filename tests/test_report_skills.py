@@ -199,9 +199,9 @@ def test_the_width_exemption_is_narrow():
 
 
 def test_the_snippet_exemption_is_exact_lines_only():
-    long_snippet = next(line.strip() for line in SNIPPET.splitlines() if len(line.strip()) > 70)
+    long_snippet = max(SNIPPET_LINES, key=len)
     lines = [f"      {long_snippet}", f"      {long_snippet} and more prose {'x' * 20}", f"{long_snippet}"]
-    assert too_long(lines, 0, 80) == [2] + ([3] if len(long_snippet) > 80 else [])
+    assert too_long(lines, 0, 80) == [2, 3]
 
 
 def test_profile_preflights_discover_and_hands_only_the_run():

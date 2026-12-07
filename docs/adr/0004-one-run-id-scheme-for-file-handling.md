@@ -224,12 +224,8 @@ Rationale for each: `docs/superpowers/specs/2026-12-06-backlog-157-162-design.md
 
 These are human decisions, recorded as given.
 
-- **Decision 5:** #179 and #180: fall back to the main checkout only for a real linked worktree (`--git-dir` differs
-  from `--git-common-dir` and the common dir's basename is `.git`); otherwise use `<toplevel>/.local`; with no work
-  tree (the working directory is inside `.git/` or in a bare repository) refuse with an actionable error; the lookup
-  snippet and the resolver agree.
-- **Decision 5a:** keep the bare-repository fallback: a linked worktree whose common dir is a bare repository
-  (`core.bare=true`) falls back as #161 pinned. Submodules and separate git directories never fall back.
+- **Decision 5:** #179/#180: fall back to the main checkout only for a real linked worktree (--git-dir != --git-common-dir and the common dir's basename is .git); otherwise <toplevel>/.local; with no work tree (cwd in .git/ or a bare repository) refuse with an actionable error; snippet and resolver agree.
+- **Decision 5a:** Keep the bare-repository fallback: a linked worktree whose common dir is a bare repo (core.bare=true) falls back as #161 pinned. Submodules and separate-git-dir never fall back.
 
 This refines the #161 rule above: its fallback now applies only where these decisions allow.
 
@@ -258,8 +254,9 @@ directory's parent: the conditions cannot tell it from a main checkout. Accepted
 1. A bare common dir is recognized with `git --git-dir=<common dir> rev-parse --is-bare-repository` printing `true`;
    that command reads `core.bare` wherever git keeps it (including `config.worktree`), and a failure counts as not
    bare.
-2. Only the resolver's `local_dir` refuses (`RunFilesError`); the refresher prints the message under `--verbose` and
-   exits 0, `env_check.py` reports the detail `no work tree here`, `repo-state.sh` exits 2.
+2. In the resolver only `local_dir` refuses (`RunFilesError`), not `resolve_target`; the snippet exits 1; `repo-state.sh`
+   exits 2; `env_check.py` reports the detail `no work tree here`; the refresher prints the message under `--verbose`
+   and exits 0.
 3. The `HANDOFF.md` lookups (`session:go`, `session:handoff`, `handoff-hint.sh`) take the parent of the common git
    dir and are not changed here; a follow-up issue tracks them.
 4. #180 widened the conformance matrix (subdirectories, a plain repository, the no-work-tree refusals) and the

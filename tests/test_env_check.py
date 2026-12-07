@@ -983,10 +983,6 @@ class TestMain(unittest.TestCase):
             self.assertEqual(code, 2)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestGitCallsAreBoundedAndAnchored(unittest.TestCase):
     """Review of #179: one no-work-tree probe per run, and every git call runs with -C beside its siblings."""
 
@@ -1036,3 +1032,8 @@ class TestGitCallsAreBoundedAndAnchored(unittest.TestCase):
         self.assertTrue(bare)
         for cmd in bare:
             self.assertEqual(cmd[:2], ["git", "-C"], cmd)
+            self.assertEqual(cmd[2], str(base / "wt"), cmd)
+
+
+if __name__ == "__main__":
+    unittest.main()
