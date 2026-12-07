@@ -482,7 +482,7 @@ partial-unit commit whose message names a bump it lacks), a preflight in its pla
   there before applying anything, and so does every later run until the user commits or discards it. Nothing is
   bumped over, committed or lost. This replaces the earlier text above ("bumped over and committed", "lost by the
   reset"), and the first interim behavior (a "nothing to update" report with the bumps left uncommitted in the
-  tree). When a run switches to the base branch, Phase 2 still stashes the leftovers first.
+  tree). When a run switches to the base branch, Phase 2 still stashes the tracked leftovers first; untracked ones stay and stop the preflight.
 - Cost if the ruling is wrong: a run refuses until the user commits or stashes the named files.
 - The closing comment for #165 describes this behavior.
 
