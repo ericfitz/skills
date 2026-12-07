@@ -142,3 +142,62 @@ def test_the_copies_are_the_seven_that_need_one():
         "dependencies",
         "localization",
     }
+
+
+def test_a_copy_that_is_a_directory_is_named_by_check_and_generation(tmp_path):
+    repo = fake_repo(tmp_path)
+    (repo / "report/scripts/runfiles.py").mkdir()
+    checked = generate("--check", "--repo", str(repo))
+    assert checked.returncode == 1 and "report/scripts/runfiles.py: is not a regular file" in checked.stderr
+    done = generate("--repo", str(repo))
+    assert done.returncode != 0
+    assert "is not a regular file" in done.stderr and "Traceback" not in done.stderr
+    assert (repo / "report/scripts/runfiles.py").is_dir()
+
+
+def test_a_copy_that_is_a_symlink_is_named_and_never_written_through(tmp_path):
+    repo = fake_repo(tmp_path)
+    real = tmp_path / "elsewhere.py"
+    real.write_text("# not the resolver\n", encoding="utf-8")
+    link = repo / "report/scripts/runfiles.py"
+    link.symlink_to(real)
+    checked = generate("--check", "--repo", str(repo))
+    assert checked.returncode == 1 and "report/scripts/runfiles.py: is a symlink" in checked.stderr
+    done = generate("--repo", str(repo))
+    assert done.returncode != 0
+    assert "is a symlink" in done.stderr and "Traceback" not in done.stderr
+    assert link.is_symlink() and real.read_text(encoding="utf-8") == "# not the resolver\n"
+
+
+def test_a_symlink_to_the_canonical_file_is_still_a_problem(tmp_path):
+    repo = fake_repo(tmp_path)
+    (repo / "report/scripts/runfiles.py").symlink_to(repo / "scripts" / "runfiles.py")
+    checked = generate("--check", "--repo", str(repo))
+    assert checked.returncode == 1 and "is a symlink" in checked.stderr
+
+
+def test_generation_leaves_no_staged_file_beside_a_copy(tmp_path):
+    repo = fake_repo(tmp_path)
+    assert generate("--repo", str(repo)).returncode == 0
+    for plugin in PLUGINS:
+        assert [p.name for p in (repo / plugin / "scripts").iterdir()] == ["runfiles.py"]
+    again = generate("--repo", str(repo))
+    assert again.returncode == 0 and again.stdout == "" and again.stderr == ""
+
+
+def test_a_failed_replace_leaves_the_copy_untouched_and_no_staged_file(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location("gen_runfiles_inproc", GENERATOR)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    target = tmp_path / "runfiles.py"
+    target.write_bytes(b"old\n")
+
+    def boom(src, dst):
+        raise OSError("replace refused")
+
+    monkeypatch.setattr(module.os, "replace", boom)
+    with pytest.raises(OSError, match="replace refused"):
+        module._write_atomically(target, b"new\n")
+    assert target.read_bytes() == b"old\n"
+    assert [p.name for p in tmp_path.iterdir()] == ["runfiles.py"]

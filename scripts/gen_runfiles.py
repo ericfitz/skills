@@ -7,6 +7,8 @@ naming every copy that is missing or differs. ``--repo DIR`` points at another t
 """
 
 import argparse
+import os
+import secrets
 import sys
 from pathlib import Path
 
@@ -21,6 +23,19 @@ PLUGINS = (
     "localization",
 )
 CANONICAL = Path("scripts") / "runfiles.py"
+SYMLINK = "is a symlink; replace it with a regular file"
+NOT_REGULAR = "is not a regular file; remove it"
+
+
+def _write_atomically(target: Path, content: bytes) -> None:
+    """Stage beside the copy and rename over it, so a final name never holds a partial file."""
+    staged = target.with_name(f".{target.name}.{secrets.token_hex(6)}")
+    try:
+        staged.write_bytes(content)
+        os.replace(staged, target)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise
 
 
 def copy_path(plugin: str) -> Path:
@@ -36,7 +51,11 @@ def _problems(repo: Path) -> tuple[bytes, list[str]]:
     bad = []
     for plugin in PLUGINS:
         target = repo / copy_path(plugin)
-        if not target.is_file():
+        if target.is_symlink():
+            bad.append(f"{copy_path(plugin)}: {SYMLINK}")
+        elif target.exists() and not target.is_file():
+            bad.append(f"{copy_path(plugin)}: {NOT_REGULAR}")
+        elif not target.exists():
             bad.append(f"{copy_path(plugin)}: missing")
         elif target.read_bytes() != content:
             bad.append(f"{copy_path(plugin)}: differs from {CANONICAL}")
@@ -56,12 +75,15 @@ def main(argv: list[str] | None = None) -> int:
         if bad:
             print("run: uv run scripts/gen_runfiles.py", file=sys.stderr)
         return 1 if bad else 0
+    refused = [line for line in bad if line.endswith((SYMLINK, NOT_REGULAR))]
+    if refused:
+        raise SystemExit("error: nothing written; " + "; ".join(refused))
     for plugin in PLUGINS:
         target = repo / copy_path(plugin)
         if any(line.startswith(f"{copy_path(plugin)}:") for line in bad):
             if not target.parent.is_dir():
                 raise SystemExit(f"error: {target.parent} does not exist; is {plugin} a plugin of {repo}?")
-            target.write_bytes(content)
+            _write_atomically(target, content)
             print(f"wrote {copy_path(plugin)}")
     return 0
 
