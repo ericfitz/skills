@@ -369,6 +369,8 @@ def _mkdirs(path: Path) -> None:
         missing.append(current)
         current = current.parent
     for directory in reversed(missing):
+        if os.path.islink(directory):  # a dangling link: ``exists`` is False, and ``mkdir`` would fail on it
+            raise RunFilesError(f"{directory} is a dangling symlink; remove it")
         with contextlib.suppress(FileExistsError):
             os.mkdir(directory, 0o700)
 
@@ -551,15 +553,32 @@ class NotRegularFile(OSError):
     """A path that is a FIFO, device, directory or link where a regular file was expected."""
 
 
-def _read_regular(path: Path, *, binary: bool = False):
-    """The contents of ``path`` once ``lstat`` shows a regular file; a FIFO is never opened (it would block).
+def _open_regular(path: Path) -> int:
+    """A read-only descriptor for ``path``, which is checked as a regular file on that same descriptor.
 
-    A best-effort check: it is an ``lstat`` and then an open, so a local swap that races between the two is not caught.
+    ``O_NOFOLLOW`` refuses a link and ``O_NONBLOCK`` keeps a FIFO from blocking the open, so the file checked is the
+    file read and no swap between a check and an open is possible. A non-regular file raises ``NotRegularFile``.
     """
-    info = os.lstat(path)
-    if not stat.S_ISREG(info.st_mode):
-        raise NotRegularFile(f"{path} is not a regular file")
-    return path.read_bytes() if binary else path.read_text(encoding="utf-8")
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise NotRegularFile(f"{path} is not a regular file") from None
+        raise
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise NotRegularFile(f"{path} is not a regular file")
+    except BaseException:
+        os.close(descriptor)
+        raise
+    return descriptor
+
+
+def _read_regular(path: Path, *, binary: bool = False):
+    """The contents of ``path``, read from the descriptor that proved it a regular file (see ``_open_regular``)."""
+    descriptor = _open_regular(path)
+    with os.fdopen(descriptor, "rb") if binary else os.fdopen(descriptor, "r", encoding="utf-8") as handle:
+        return handle.read()
 
 
 def read_regular_text(path: str | os.PathLike) -> str:
@@ -623,6 +642,8 @@ def project_file(target: Path, value: str, *, label: str) -> Path:
     top = resolve_target(None, Path(target))
     real_top = Path(os.path.realpath(top))
     escape = f"{label} is {value!r}, which is outside the repository; give a path relative to its top level"
+    if os.path.normpath(value) == ".":
+        raise RunFilesError(f"{label} is {value!r}, the repository's top level; name a file or directory inside it")
     if os.path.isabs(value) or value.startswith("~"):
         raise RunFilesError(escape)
     joined = top / os.path.normpath(value)
@@ -1107,12 +1128,11 @@ def read_project_json(target: Path, key: str, run: str) -> dict:
     run_id = project_latest(target, key) if run == "latest" else _check_run_id(run)
     path = project_path(target, key, run_id)
     try:
-        info = os.lstat(path)
-        if not stat.S_ISREG(info.st_mode):  # a FIFO or device would block the read; a symlink is not ours
-            raise RunFilesError(f"{path} is not a regular file; remove it or name another run id")
-        text = path.read_text(encoding="utf-8")
+        text = _read_regular(path)
     except FileNotFoundError:
         raise RunFilesError(f"{path.name} does not exist in {path.parent}; name another run id") from None
+    except NotRegularFile:  # a FIFO or device would block the read; a symlink is not ours
+        raise RunFilesError(f"{path} is not a regular file; remove it or name another run id") from None
     except (OSError, UnicodeDecodeError) as exc:
         raise RunFilesError(f"{path} is unreadable ({exc})") from exc
     try:
@@ -1180,19 +1200,17 @@ def publish(run: Run, key: str) -> Path | None:
         )
     source = sealed_path(run, key)
     try:
-        info = os.lstat(source)
+        data = _read_regular(source, binary=True)
     except FileNotFoundError:
         raise RunFilesError(
             f"run {run.run_id}: {source.name} is not sealed in this run; produce it before publishing"
         ) from None
-    if not stat.S_ISREG(info.st_mode):  # a FIFO would block the read; a link or device is not a sealed file
-        raise RunFilesError(f"run {run.run_id}: {source.name} is not a regular file; start a new run")
-    if run.ref is not None:
-        return None
-    try:
-        data = source.read_bytes()
+    except NotRegularFile:  # a FIFO would block the read; a link or device is not a sealed file
+        raise RunFilesError(f"run {run.run_id}: {source.name} is not a regular file; start a new run") from None
     except OSError as exc:
         raise RunFilesError(f"run {run.run_id}: {source.name} is unreadable ({exc}); start a new run") from exc
+    if run.ref is not None:
+        return None
     destination = run.target / relative
     if not _inside(Path(os.path.realpath(destination.parent)), Path(os.path.realpath(run.target))):
         raise RunFilesError(f"{destination.parent} leads outside the target {run.target}; refusing to publish there")

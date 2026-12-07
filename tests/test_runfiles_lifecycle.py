@@ -1015,3 +1015,88 @@ def test_sibling_scratch_checks_the_skill_name(repo, skill):
     run = new_run(repo)
     with pytest.raises(runfiles.RunFilesError, match="bare skill name"):
         runfiles.sibling_scratch(run, skill)
+
+
+# ---------- the file checked is the file read; dangling links; a bare top level (#158) ----------
+
+
+def _lstat_says_regular(monkeypatch, path: Path, regular: Path) -> None:
+    """``os.lstat(path)`` reports a regular file, as if the path were swapped for a link after the check."""
+    real = os.lstat
+    stand_in = real(regular)
+
+    def lstat(candidate, *args, **kwargs):
+        return stand_in if os.fspath(candidate) == os.fspath(path) else real(candidate, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+
+
+def _swap(kind: str, path: Path, tmp_path: Path) -> None:
+    if kind == "fifo":
+        os.mkfifo(path)
+    else:
+        real = tmp_path / "real.bin"
+        real.write_text("{}", encoding="utf-8")
+        path.symlink_to(real)
+
+
+@pytest.mark.parametrize("kind", ["fifo", "symlink"])
+def test_a_sealed_read_checks_the_descriptor_it_reads(repo, tmp_path, monkeypatch, kind):
+    run = new_run(repo)
+    path = runfiles.sealed_path(run, "stack.json")
+    _swap(kind, path, tmp_path)
+    plain = tmp_path / "plain"
+    plain.write_text("x", encoding="utf-8")
+    _lstat_says_regular(monkeypatch, path, plain)
+    _guarded(lambda: runfiles.read_json(run, "stack.json"), "not a regular file")
+
+
+@pytest.mark.parametrize("kind", ["fifo", "symlink"])
+def test_read_project_json_checks_the_descriptor_it_reads(repo, tmp_path, monkeypatch, kind):
+    named = "20261206T141503Z-3fa9c1"
+    path = runfiles.project_path(repo, "chaos-plan.json", named)
+    path.parent.mkdir(parents=True)
+    _swap(kind, path, tmp_path)
+    plain = tmp_path / "plain"
+    plain.write_text("x", encoding="utf-8")
+    _lstat_says_regular(monkeypatch, path, plain)
+    _guarded(lambda: runfiles.read_project_json(repo, "chaos-plan.json", named), "not a regular file")
+
+
+@pytest.mark.parametrize("kind", ["fifo", "symlink"])
+@pytest.mark.parametrize("where", ["source", "destination"])
+def test_publish_checks_the_descriptor_it_reads(repo, tmp_path, monkeypatch, kind, where):
+    run = new_run(repo)
+    plain = tmp_path / "plain"
+    plain.write_text("x", encoding="utf-8")
+    source = runfiles.sealed_path(run, "dependencies.md")
+    destination = repo / "docs" / "dependencies.md"
+    if where == "source":
+        _swap(kind, source, tmp_path)
+        swapped = source
+    else:
+        runfiles.write_text(run, "dependencies.md", "# deps\n")
+        destination.parent.mkdir(parents=True)
+        _swap(kind, destination, tmp_path)
+        swapped = destination
+    _lstat_says_regular(monkeypatch, swapped, plain)
+    _guarded(lambda: runfiles.publish(run, "dependencies.md"), "not a regular file")
+
+
+def test_a_dangling_symlink_in_the_project_data_path_is_named(repo, tmp_path):
+    (repo / ".local").mkdir(exist_ok=True)
+    link = repo / ".local" / "chaos"
+    link.symlink_to(tmp_path / "nowhere")
+    run = new_run(repo)
+    with pytest.raises(runfiles.RunFilesError, match="chaos"):
+        runfiles.write_project_json(run, "chaos-plan.json", {"run_id": run.run_id})
+
+
+@pytest.mark.parametrize("value", [".", "", "sub/.."])
+def test_project_file_refuses_the_top_level(repo, value):
+    with pytest.raises(runfiles.RunFilesError, match=r"top level|repository"):
+        runfiles.project_file(repo, value, label="locales_dir")
+
+
+def test_project_file_still_returns_a_named_directory(repo):
+    assert runfiles.project_file(repo, "docs", label="x") == repo / "docs"
