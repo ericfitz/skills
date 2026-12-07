@@ -80,8 +80,9 @@ def finished(db: Path) -> bool:
     """True only when *db* opens read-only as SQLite and ``run_meta.finished_at`` is set; anything else is False.
 
     Opened ``immutable=1`` so that looking never touches the ``-wal``/``-shm`` files: a plain read-only open rewrites a
-    stale ``-shm``, which would make a crashed run look recent to the next ``may_be_running``. A row still only in the
-    WAL is invisible, which reads as unfinished, the safe side.
+    stale ``-shm``, and on a cleanly closed WAL database it creates fresh ``-wal``/``-shm`` files, which would make the
+    run look recent to the next ``may_be_running``. A row still only in the WAL is invisible, which reads as
+    unfinished, the safe side.
     """
     try:
         conn = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro&immutable=1", uri=True)

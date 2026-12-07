@@ -154,7 +154,12 @@ grow without bound. After a **successful, valid** run (same gate as the
 `latest.db` update above: parsed, classified, and not contaminated), `run`
 prunes old run databases down to the `keep_runs` most recent
 (`config.yaml`'s `keep_runs`, default 5), always keeping whichever one
-`latest.db` points at. Each pruned database takes its companions,
+`latest.db` points at. A run that may still be in progress is never pruned:
+a run counts as finished only when its database's `run_meta.finished_at` is
+set, and an unfinished run is kept for 24 hours after its last change (its
+database, that database's `-wal` and `-shm` files, or its raw report
+directory), so a concurrent campaign's database survives and only a crashed
+run ages out. Each pruned database takes its companions,
 `cats-report.<run_id>.raw/` (the raw CATS report) and
 `cats-report.<run_id>.html` (the HTML report), with it; a surviving run keeps
 its own. Databases from before this change

@@ -353,3 +353,22 @@ def test_finished_never_touches_the_sidecars(tmp_path):
     assert results.finished(db) is False
     assert [os.lstat(p).st_mtime_ns for p in sidecars] == before
     assert [p.read_text() for p in sidecars] == ["stale", "stale"]
+
+
+def test_finished_waits_for_the_wal_writer_to_close(tmp_path):
+    """An immutable open cannot see a stamp that is only in the WAL: finished() is False until the writer closes."""
+    db = tmp_path / "t.db"
+    conn = sqlite3.connect(db)
+    try:
+        conn.execute("PRAGMA journal_mode=wal")
+        conn.execute("PRAGMA wal_autocheckpoint=0")
+        conn.execute("CREATE TABLE run_meta (run_id TEXT, finished_at TEXT)")
+        conn.execute("INSERT INTO run_meta VALUES (?, NULL)", (NEW,))
+        conn.commit()
+        conn.execute("UPDATE run_meta SET finished_at = '2026-01-01T00:00:00Z'")
+        conn.commit()
+        assert (tmp_path / "t.db-wal").stat().st_size > 0
+        assert results.finished(db) is False
+    finally:
+        conn.close()
+    assert results.finished(db) is True
