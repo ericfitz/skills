@@ -323,7 +323,7 @@ def test_a_value_named_cwd_is_not_a_cwd_read(source):
     assert not cwd_reads(ast.parse(source))
 
 
-_SENTENCE_END = re.compile(r"[.!?:](?=\s|$)")
+_SENTENCE_END = re.compile(r"(?<!\be\.g)(?<!\bi\.e)(?<!\betc)(?<!\bvs)[.!?:](?=\s|$)")
 
 
 def _span_of(text: str, start: int, end: int) -> tuple[int, int]:
@@ -337,12 +337,12 @@ def bare_depscan_mentions(text: str) -> list[int]:
     """Offsets of ``depscan.json`` that name no run-id form: neither the same backtick span nor the same sentence
     holds ``runfiles.py path`` or ``sealed in the run``. A bullet, a table row and a heading each start a sentence:
     a line beginning ``- ``, ``* ``, ``|`` or ``#`` is split off before whitespace is collapsed."""
-    text = " ".join(re.sub(r"\n(?=[ \t]*(?:[-*] |[|#]))", " . ", text).split())
+    text = " ".join(re.sub(r"\n(?=[ \t]*(?:[-*] |[|#]))", " . ", text).split()).replace("```", "   ")
     bare = []
     for hit in re.finditer(r"depscan\.json", text):
         lo, hi = _span_of(text, hit.start(), hit.end())
         sentence = text[lo:hi]
-        ticks = [i for i, c in enumerate(text) if c == "`"]
+        ticks = [i for i in range(lo, hi) if text[i] == "`"]  # paired within the mention's own sentence
         span = ""
         for a, b in zip(ticks[::2], ticks[1::2], strict=False):
             if a < hit.start() < b:
@@ -362,6 +362,24 @@ def test_a_depscan_mention_needs_its_run_id_form_in_its_own_span_or_sentence():
     assert not bare_depscan_mentions(spread)  # same sentence, 200+ characters apart
     assert not bare_depscan_mentions("Run `runfiles.py path depscan.json` first.")
     assert bare_depscan_mentions("Run `cat depscan.json` first.")
+
+
+@pytest.mark.parametrize("abbreviation", ["e.g.", "i.e.", "etc.", "vs."])
+def test_an_abbreviation_does_not_end_the_sentence_for_the_depscan_rule(abbreviation):
+    text = f"Resolve it with `runfiles.py path`, {abbreviation} depscan.json."
+    assert not bare_depscan_mentions(text)
+
+
+def test_a_stray_backtick_in_an_earlier_sentence_does_not_pair_with_a_later_one():
+    assert not bare_depscan_mentions("A stray ` here. Run `runfiles.py path depscan.json` now.")
+    assert bare_depscan_mentions("A stray ` here. Read depscan.json now.")
+    # the old whole-text pairing let a stray backtick stretch a span over a later bare mention
+    assert bare_depscan_mentions("A stray ` here. Read depscan.json now. Use runfiles.py path` later.")
+
+
+def test_a_fenced_block_s_triple_backticks_are_not_span_delimiters():
+    assert not bare_depscan_mentions("Run it:\n```\nrunfiles.py path RUN depscan.json\n```\n")
+    assert bare_depscan_mentions("Run it:\n```\ncat depscan.json\n```\n")
 
 
 @pytest.mark.parametrize(
