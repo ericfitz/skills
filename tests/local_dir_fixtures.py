@@ -30,6 +30,7 @@ class Case:
     cwd: Path
     expected: Path
     holders: tuple[Path, ...] = field(default=())
+    planted: tuple[Path, ...] = field(default=())  # hold the marker and must never be answered
 
 
 def _git(*args: str) -> None:
@@ -50,8 +51,14 @@ def _worktree(main: Path, path: Path, branch: str) -> Path:
     return path
 
 
-def _case(cwd: Path, *holders: Path) -> Case:
-    return Case(cwd, runfiles.local_dir(cwd, ""), tuple(holders))
+def _case(cwd: Path, *holders: Path, planted: tuple[Path, ...] = ()) -> Case:
+    return Case(cwd, runfiles.local_dir(cwd, ""), tuple(holders), planted)
+
+
+def _plant(local: Path, marker: str) -> Path:
+    local.mkdir(parents=True)
+    (local / marker).write_text("{}")
+    return local
 
 
 def build(base: Path, marker: str = "thing.json") -> dict[str, Case]:
@@ -77,6 +84,47 @@ def build(base: Path, marker: str = "thing.json") -> dict[str, Case]:
     bare_wt = base / "bare-wt"
     _git("-C", str(bare), "worktree", "add", "-q", str(bare_wt), "HEAD", "--detach")
 
+    # a submodule: its git dir lives in super/.git/modules/s, and a .local/ planted beside it must never be answered
+    sub_seed = _repo(base / "sub-seed")
+    sup = _repo(base / "super")
+    _git("-C", str(sup), "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub_seed), "s")
+    _git("-C", str(sup), "commit", "-q", "-m", "add submodule")
+    sub_planted = _plant(sup / ".git" / "modules" / ".local", marker)
+    sub = sup / "s"
+    sub_wt = base / "sub-wt"
+    _git("-C", str(sub), "worktree", "add", "-q", "--detach", str(sub_wt))
+
+    # a separate git dir: the git dir is sepgit/store, and sepgit/.local must never be answered
+    sep = base / "sep"
+    sep.mkdir()
+    (base / "sepgit").mkdir()
+    _git("init", "-q", "--separate-git-dir", str(base / "sepgit" / "store"), str(sep))
+    (sep / "tracked.txt").write_text("x")
+    _git("-C", str(sep), "add", "tracked.txt")
+    _git("-C", str(sep), "commit", "-q", "-m", "init")
+    sep_planted = _plant(base / "sepgit" / ".local", marker)
+    sep_wt = base / "sep-wt"
+    _git("-C", str(sep), "worktree", "add", "-q", "--detach", str(sep_wt))
+
+    # a bare repository in a directory named .git falls back like any bare repository
+    dotbare = base / "dotbare" / ".git"
+    dotbare.parent.mkdir()
+    _git("clone", "-q", "--bare", str(seed), str(dotbare))
+    _plant(dotbare.parent / ".local", marker)
+    dotbare_wt = base / "dotbare-wt"
+    _git("-C", str(dotbare), "worktree", "add", "-q", str(dotbare_wt), "HEAD", "--detach")
+
+    # a bare repository whose core.bare lives in config.worktree
+    bare3 = base / "bare3" / "repo.git"
+    bare3.parent.mkdir()
+    _git("clone", "-q", "--bare", str(seed), str(bare3))
+    _git("-C", str(bare3), "config", "extensions.worktreeConfig", "true")
+    _git("-C", str(bare3), "config", "--unset", "core.bare")
+    _git("-C", str(bare3), "config", "--worktree", "core.bare", "true")
+    _plant(bare3.parent / ".local", marker)
+    bare3_wt = base / "bare3-wt"
+    _git("-C", str(bare3), "worktree", "add", "-q", str(bare3_wt), "HEAD", "--detach")
+
     held = main / ".local"
     return {
         "main": _case(main, held),
@@ -86,4 +134,10 @@ def build(base: Path, marker: str = "thing.json") -> dict[str, Case]:
         "worktree-subdir": _case(wt / "sub" / "dir", held),
         "worktree-neither": _case(neither),
         "bare-worktree": _case(bare_wt, bare.parent / ".local"),
+        "submodule": _case(sub, planted=(sub_planted,)),
+        "submodule-worktree": _case(sub_wt, planted=(sub_planted,)),
+        "separate-git-dir": _case(sep, planted=(sep_planted,)),
+        "separate-git-dir-worktree": _case(sep_wt, planted=(sep_planted,)),
+        "dotgit-bare-worktree": _case(dotbare_wt, dotbare.parent / ".local"),
+        "bare-worktreeconfig-worktree": _case(bare3_wt, bare3.parent / ".local"),
     }

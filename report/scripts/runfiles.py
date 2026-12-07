@@ -674,18 +674,30 @@ def _read_run(run_id: str, base: Path) -> Run:
 
 
 def local_dir(target: Path, area: str) -> Path:
-    """``.local/<area>`` at the target's git top level, else in the main checkout of a linked worktree.
+    """``.local/<area>`` at the target's git top level, else in the main checkout of a real linked worktree.
 
-    With ``.local/`` in neither, the top level's is named; nothing is created here.
+    The fallback applies only to a linked worktree (the git dir differs from the common dir) of a normal checkout
+    (the common dir is named ``.git``) or of a bare repository; a submodule and a ``--separate-git-dir`` checkout use
+    their own top level. With no work tree here (inside ``.git/`` or a bare repository) this refuses. With
+    ``.local/`` in neither place, the top level's is named; nothing is created here.
     """
+    if _git(target, "rev-parse", "--is-inside-work-tree") != "true":
+        if _git(target, "rev-parse", "--git-dir") is not None:
+            raise RunFilesError(
+                f"no work tree here ({Path(target)} is inside .git/ or a bare repository); run from a checkout"
+            )
+        return Path(target) / ".local" / area
     top = _git(target, "rev-parse", "--show-toplevel")
     project = Path(top) if top else Path(target)
     local = project / ".local"
     if not local.is_dir():
+        gitdir = _git(project, "rev-parse", "--path-format=absolute", "--git-dir")
         common = _git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")
-        main_local = Path(common).parent / ".local" if common else None
-        if main_local is not None and main_local.is_dir():
-            local = main_local
+        if gitdir and common and gitdir != common:
+            main_local = Path(common).parent / ".local"
+            bare = _git(project, "--git-dir", common, "rev-parse", "--is-bare-repository") == "true"
+            if main_local.is_dir() and (Path(common).name == ".git" or bare):
+                local = main_local
     return local / area
 
 

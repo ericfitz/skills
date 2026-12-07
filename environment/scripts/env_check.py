@@ -343,52 +343,62 @@ def evaluate_tool(plugin: str, tool: dict) -> tuple[str, dict | None]:
     return "ok", None
 
 
-def _git_top_level() -> Path | None:
-    """The top level of the git repository the process is in, asked of git; None when there is none or no git."""
+def _git_out(*args: str, cwd: Path | None = None) -> str | None:
+    """Stdout of one git call (stripped), or None when git is missing, times out, fails or prints nothing."""
+    cmd = ["git", *(["-C", str(cwd)] if cwd is not None else []), *args]
     try:
-        result = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=GIT_TIMEOUT
-        )
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=GIT_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
         return None
     out = result.stdout.strip()
-    if result.returncode != 0 or not out:
+    return out if result.returncode == 0 and out else None
+
+
+def _git_top_level() -> Path | None:
+    """The top level of the work tree the process is in; None when there is none, no repository, or no git."""
+    if _git_out("rev-parse", "--is-inside-work-tree") != "true":
         return None
-    return Path(out)
+    top = _git_out("rev-parse", "--show-toplevel")
+    return Path(top) if top else None
+
+
+def _no_work_tree() -> bool:
+    """True inside a repository that has no work tree here: inside `.git/` or in a bare repository."""
+    return _git_out("rev-parse", "--is-inside-work-tree") != "true" and _git_out("rev-parse", "--git-dir") is not None
+
+
+NO_WORK_TREE = "no work tree here (inside .git/ or a bare repository); run from a checkout"
 
 
 def _local_dir(repo_root: Path) -> Path:
-    """The `.local/` directory for the repository whose top level is `repo_root`.
+    """The `.local/` directory for the work tree whose top level is `repo_root`.
 
-    The top level's own when it exists; else, in a linked worktree, the one beside the main checkout's git
-    directory when that exists; else the top level's. The choice is for the whole directory, never per file.
+    The top level's own when it exists; else the one beside the common git directory, only for a real linked
+    worktree (the git dir differs from the common dir) of a normal checkout (the common dir is named `.git`) or of
+    a bare repository. A submodule and a separate git dir never fall back. The choice is for the whole directory,
+    never per file; any failure keeps the top level's.
     """
     local = repo_root / ".local"
     if local.is_dir():
         return local
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(repo_root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-            capture_output=True,
-            text=True,
-            timeout=GIT_TIMEOUT,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return local
-    common = result.stdout.strip()
-    if result.returncode != 0 or not common:
+    gitdir = _git_out("rev-parse", "--path-format=absolute", "--git-dir", cwd=repo_root)
+    common = _git_out("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=repo_root)
+    if not gitdir or not common or gitdir == common:
         return local
     main_local = Path(common).parent / ".local"
-    return main_local if main_local.is_dir() else local
+    if not main_local.is_dir():
+        return local
+    if Path(common).name == ".git" or _git_out("--git-dir", common, "rev-parse", "--is-bare-repository") == "true":
+        return main_local
+    return local
 
 
 def evaluate_config(plugin: str, entry: dict, *, repo_root: Path | None, home: Path) -> tuple[str, dict | None]:
     status = "missing" if entry["required"] else "degraded"
     if entry["scope"] == "repo":
         if repo_root is None:
-            return status, _finding(
-                plugin, "config", entry["path"], entry["why"], entry["remedy"], "not inside a git repository"
-            )
+            detail = NO_WORK_TREE if _no_work_tree() else "not inside a git repository"
+            return status, _finding(plugin, "config", entry["path"], entry["why"], entry["remedy"], detail)
         scope_root = repo_root
     else:
         scope_root = home

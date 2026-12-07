@@ -91,33 +91,57 @@ def _parse_git_remote(url: str) -> tuple[str | None, str | None]:
     return (m.group(1), m.group(2))
 
 
-def _git_toplevel(start: Path | None) -> Path | None:
-    """The repository's top level; with ``start`` None git uses the inherited working directory."""
+def _git_out(args: list[str], cwd: Path | None) -> str | None:
+    """Stdout of one git call (stripped); None when it fails, times out, prints nothing, or git is missing."""
     try:
-        out = _run(["git", "rev-parse", "--show-toplevel"], cwd=start)
+        out = _run(["git", *args], cwd=cwd).strip()
     except Exception:
         return None
-    out = out.strip()
-    return Path(out) if out else None
+    return out or None
+
+
+def _git_toplevel(start: Path | None) -> Path | None:
+    """The work tree's top level; with ``start`` None git uses the inherited working directory.
+
+    None when there is no repository, no git, or no work tree here (inside ``.git/`` or in a bare repository).
+    """
+    if _git_out(["rev-parse", "--is-inside-work-tree"], start) != "true":
+        return None
+    top = _git_out(["rev-parse", "--show-toplevel"], start)
+    return Path(top) if top else None
+
+
+def _no_work_tree(start: Path | None) -> bool:
+    """True inside a repository that has no work tree here: inside ``.git/`` or in a bare repository."""
+    return _git_out(["rev-parse", "--is-inside-work-tree"], start) != "true" and (
+        _git_out(["rev-parse", "--git-dir"], start) is not None
+    )
 
 
 def _local_dir(root: Path) -> Path:
-    """The ``.local/`` directory for the repository whose top level is ``root`` (the one rule, #161).
+    """The ``.local/`` directory for the work tree whose top level is ``root`` (the one rule, #161, #179).
 
-    The top level's own when it exists; else, in a linked worktree, the one beside the main checkout's git
-    directory when that exists; else the top level's. The choice is for the whole directory, never per file.
+    The top level's own when it exists; else the one beside the common git directory, only for a real linked
+    worktree (the git dir differs from the common dir) of a normal checkout (the common dir is named ``.git``) or of
+    a bare repository. A submodule and a separate git dir never fall back. The choice is for the whole directory,
+    never per file; any failure keeps the top level's.
     """
     local = root / LOCAL_DIR
     if local.is_dir():
         return local
-    try:
-        common = _run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root).strip()
-    except Exception:
-        return local
-    if not common:
+    gitdir = _git_out(["rev-parse", "--path-format=absolute", "--git-dir"], root)
+    common = _git_out(["rev-parse", "--path-format=absolute", "--git-common-dir"], root)
+    if not gitdir or not common or gitdir == common:
         return local
     main_local = Path(common).parent / LOCAL_DIR
-    return main_local if main_local.is_dir() else local
+    if not main_local.is_dir():
+        return local
+    if (
+        Path(common).name == ".git"
+        or _git_out(["--git-dir", common, "rev-parse", "--is-bare-repository"], root) == "true"
+    ):
+        return main_local
+    return local
 
 
 def _repo_owner_repo(root: Path) -> tuple[str | None, str | None]:
@@ -246,7 +270,13 @@ def _do_refresh(cwd: Path | None, verbose: bool) -> int:
     if root is None:
         if verbose:
             where = f"--cwd {cwd}" if cwd is not None else "the working directory"
-            print(f"{where}: not inside a git repo; nothing to refresh", file=sys.stderr)
+            if _no_work_tree(cwd):
+                print(
+                    f"{where}: no work tree here (inside .git/ or a bare repository); nothing to refresh",
+                    file=sys.stderr,
+                )
+            else:
+                print(f"{where}: not inside a git repo; nothing to refresh", file=sys.stderr)
         return 0
 
     cache_path = _local_dir(root) / CACHE_FILENAME

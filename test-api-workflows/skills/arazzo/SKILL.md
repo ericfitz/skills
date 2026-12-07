@@ -42,18 +42,28 @@ than bailing out:
 
       (
       cd "<path>" || exit 1   # only when path is given
-      if top=$(git rev-parse --show-toplevel 2>/dev/null); then
+      if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
+        top=$(git rev-parse --show-toplevel)
         LOCAL=$top/.local
         if [ ! -d "$LOCAL" ]; then
-          main=$(git rev-parse --path-format=absolute --git-common-dir)
-          main=$(dirname "$main")/.local
-          if [ -d "$main" ]; then LOCAL=$main; fi
+          gitdir=$(git rev-parse --path-format=absolute --git-dir)
+          common=$(git rev-parse --path-format=absolute --git-common-dir)
+          main=$(dirname "$common")/.local
+          bare=$(git --git-dir="$common" rev-parse --is-bare-repository 2>/dev/null)
+          if [ "$gitdir" != "$common" ] && [ -d "$main" ]; then
+            if [ "$(basename "$common")" = .git ] || [ "$bare" = true ]; then LOCAL=$main; fi
+          fi
         fi
+      elif git rev-parse --git-dir >/dev/null 2>&1; then
+        echo "no work tree here (inside .git/ or a bare repository); run from a checkout" >&2
+        exit 1
       else
         LOCAL=$PWD/.local
       fi
       printf '%s\n' "$LOCAL"
       )
+
+  If the lookup exits non-zero, stop and show its message.
 
   Run it once, note the absolute path it prints, and use that path literally
   as `<local>`: never write a bare `$LOCAL` in a later, separate command.

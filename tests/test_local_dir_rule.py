@@ -103,6 +103,7 @@ def _repo_state(case: local_dir_fixtures.Case, tmp_path: Path) -> Path:
     assert done.returncode == 0, done.stderr
     named = re.search(r"^LOCAL=(.+)$", done.stdout, re.MULTILINE)
     if named:
+        assert Path(named.group(1)) not in case.planted
         return Path(named.group(1))
     assert "STATE-CHECKS: not configured" in done.stdout, done.stdout
     assert not (case.expected / "state-checks.sh").exists(), "a script was there but did not run"
@@ -110,13 +111,21 @@ def _repo_state(case: local_dir_fixtures.Case, tmp_path: Path) -> Path:
 
 
 SNIPPET = """\
-if top=$(git rev-parse --show-toplevel 2>/dev/null); then
+if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
+  top=$(git rev-parse --show-toplevel)
   LOCAL=$top/.local
   if [ ! -d "$LOCAL" ]; then
-    main=$(git rev-parse --path-format=absolute --git-common-dir)
-    main=$(dirname "$main")/.local
-    if [ -d "$main" ]; then LOCAL=$main; fi
+    gitdir=$(git rev-parse --path-format=absolute --git-dir)
+    common=$(git rev-parse --path-format=absolute --git-common-dir)
+    main=$(dirname "$common")/.local
+    bare=$(git --git-dir="$common" rev-parse --is-bare-repository 2>/dev/null)
+    if [ "$gitdir" != "$common" ] && [ -d "$main" ]; then
+      if [ "$(basename "$common")" = .git ] || [ "$bare" = true ]; then LOCAL=$main; fi
+    fi
   fi
+elif git rev-parse --git-dir >/dev/null 2>&1; then
+  echo "no work tree here (inside .git/ or a bare repository); run from a checkout" >&2
+  exit 1
 else
   LOCAL=$PWD/.local
 fi
@@ -160,6 +169,12 @@ CASE_NAMES = [
     "worktree-subdir",
     "worktree-neither",
     "bare-worktree",
+    "submodule",
+    "submodule-worktree",
+    "separate-git-dir",
+    "separate-git-dir-worktree",
+    "dotgit-bare-worktree",
+    "bare-worktreeconfig-worktree",
 ]
 READERS = {
     "resolver": _resolver,
@@ -185,7 +200,7 @@ def marked_cases(tmp_path_factory):
         for reader, marker in MARKERS.items()
     }
     for case in built["repo_state"].values():
-        for held in case.holders:
+        for held in (*case.holders, *case.planted):
             (held / "state-checks.sh").write_text(SCRIPT_BODY)
     return built
 
@@ -194,7 +209,9 @@ def marked_cases(tmp_path_factory):
 @pytest.mark.parametrize("name", CASE_NAMES)
 def test_every_reader_follows_the_rule(cases, marked_cases, tmp_path, reader, name):
     case = marked_cases[reader][name] if reader in MARKERS else cases[name]
-    assert READERS[reader](case, tmp_path) == case.expected
+    answered = READERS[reader](case, tmp_path)
+    assert answered == case.expected
+    assert answered not in case.planted, "answered a directory that must never be answered"
     if reader == "refresher" and name in ("worktree-neither", "bare-worktree"):
         assert not (case.cwd / ".local").exists(), "the refresher never creates .local/"
 
@@ -205,6 +222,11 @@ def test_the_fixture_is_what_it_claims(cases):
     assert cases["worktree-own-empty-local"].expected == cases["worktree-own-empty-local"].cwd / ".local"
     assert cases["worktree-neither"].expected == cases["worktree-neither"].cwd / ".local"
     assert cases["bare-worktree"].expected.parent.name == "bare"
+    for name in ("submodule", "submodule-worktree", "separate-git-dir", "separate-git-dir-worktree"):
+        assert cases[name].expected == cases[name].cwd / ".local", name
+        assert cases[name].planted, name
+    assert cases["dotgit-bare-worktree"].expected.parent.name == "dotbare"
+    assert cases["bare-worktreeconfig-worktree"].expected.parent.name == "bare3"
 
 
 def test_the_snippet_outside_a_repository_names_the_working_directory(tmp_path):
@@ -218,7 +240,7 @@ def _snippets_in(text: str) -> list[str]:
     lines = text.splitlines()
     found = []
     for start, line in enumerate(lines):
-        if line.lstrip().startswith("if top=$(git rev-parse --show-toplevel"):
+        if line.lstrip().startswith('if [ "$(git rev-parse --is-inside-work-tree'):
             indent = line[: len(line) - len(line.lstrip())]
             for end in range(start + 1, len(lines)):
                 if lines[end] == f"{indent}fi":

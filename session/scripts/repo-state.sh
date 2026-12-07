@@ -262,18 +262,35 @@ state_section() {
 }
 
 main() {
-  local common
+  local common gitdir
+  if [[ $(git rev-parse --is-inside-work-tree 2>/dev/null) != true ]]; then
+    if git rev-parse --git-dir >/dev/null 2>&1; then
+      echo "repo-state: no work tree here (inside .git/ or a bare repository); run from a checkout" >&2
+    else
+      echo "repo-state: not inside a git repository" >&2
+    fi
+    exit 2
+  fi
   ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
     echo "repo-state: not inside a git repository" >&2
     exit 2
   }
   cd "$ROOT" || exit 2
+  gitdir=$(git rev-parse --path-format=absolute --git-dir 2>/dev/null) || gitdir=""
   common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=""
-  # the main checkout is the parent of the common git directory (a bare repository's worktree too)
-  case "$common" in
-    /*/*) MAIN_ROOT=${common%/*} ;;
-    *) MAIN_ROOT="" ;;
-  esac
+  # the main checkout is the parent of the common git directory, only for a real linked worktree (the git dir
+  # differs from the common dir) of a normal checkout (the common dir ends /.git) or of a bare repository (a bare
+  # repository's worktree too); a submodule and a separate git dir use their own top level
+  MAIN_ROOT=""
+  if [[ -n $gitdir && $gitdir != "$common" ]]; then
+    case "$common" in
+      /*/*)
+        if [[ $common == */.git ]] || [[ $(git --git-dir="$common" rev-parse --is-bare-repository 2>/dev/null) == true ]]; then
+          MAIN_ROOT=${common%/*}
+        fi
+        ;;
+    esac
+  fi
   DEFAULT=$(default_branch)
   gather_github
   git_section
@@ -369,6 +386,31 @@ selftest() {
   # worktree and main checkout both without a script
   rm .local/state-checks.sh
   out=$(cd "$tmp/wt" && bash "$self"); check wt-none "STATE-CHECKS: not configured" "$out"
+
+  # a submodule and a separate git dir never fall back: a state-checks.sh planted beside the common dir must not run
+  mkdir "$tmp/subseed" && (cd "$tmp/subseed" && git init -q -b main && echo s >s.txt && git add s.txt && gitc commit -q -m s)
+  mkdir "$tmp/super" && (cd "$tmp/super" && git init -q -b main && echo p >p.txt && git add p.txt && gitc commit -q -m p &&
+    git -c protocol.file.allow=always submodule add -q "$tmp/subseed" s && gitc commit -q -m sub)
+  mkdir -p "$tmp/super/.git/modules/.local"
+  printf '#!/bin/bash\necho PLANTED-RAN\n' >"$tmp/super/.git/modules/.local/state-checks.sh"
+  out=$(cd "$tmp/super/s" && bash "$self"); rc=$?
+  [[ $rc == 0 ]] || { echo "FAIL: submodule rc=$rc"; fails=1; }
+  check submodule "STATE-CHECKS: not configured" "$out"
+  grep -qF "PLANTED-RAN" <<<"$out" && { echo "FAIL: submodule: ran the planted script"; fails=1; }
+  mkdir -p "$tmp/sepgit" "$tmp/sep"
+  (cd "$tmp/sep" && git init -q -b main --separate-git-dir "$tmp/sepgit/store" . && echo p >p.txt && git add p.txt && gitc commit -q -m p)
+  mkdir -p "$tmp/sepgit/.local"
+  printf '#!/bin/bash\necho PLANTED-RAN\n' >"$tmp/sepgit/.local/state-checks.sh"
+  (cd "$tmp/sep" && git worktree add -q --detach "$tmp/sep-wt")
+  out=$(cd "$tmp/sep-wt" && bash "$self"); rc=$?
+  [[ $rc == 0 ]] || { echo "FAIL: separate-git-dir rc=$rc"; fails=1; }
+  check separate-git-dir "STATE-CHECKS: not configured" "$out"
+  grep -qF "PLANTED-RAN" <<<"$out" && { echo "FAIL: separate-git-dir: ran the planted script"; fails=1; }
+
+  # no work tree: refused with exit 2
+  out=$(cd "$tmp/sepgit/store" && bash "$self" 2>&1); rc=$?
+  [[ $rc == 2 ]] || { echo "FAIL: no-work-tree rc=$rc"; fails=1; }
+  check no-work-tree "no work tree here" "$out"
 
   # stubbed gh: success path and failure paths
   unset REPO_STATE_GH
