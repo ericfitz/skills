@@ -450,7 +450,17 @@ def handle(verb, argv):
         vendored = (root / "vendor" / "modules.txt").exists()
         if vendored:
             steps.append(["go", "work", "vendor"] if workspace else ["go", "mod", "vendor"])
-        candidates = ["go.mod", "go.sum", *(["vendor/"] if vendored else [])]
+        candidates = ["go.mod", "go.sum"]
+        if workspace:
+            # go work sync edits every member's go.mod/go.sum, and workspace commands write
+            # go.work.sum: the unit-scoped reset (#165) must cover them.
+            candidates += ["go.work", "go.work.sum"]
+            for m in _workspace_gomods(root):
+                d = os.path.relpath(m.parent, root).replace(os.sep, "/")
+                if d != ".":
+                    candidates += [f"{d}/go.mod", f"{d}/go.sum"]
+        if vendored:
+            candidates.append("vendor/")
         for cmd in steps:
             r = _run(cmd)
             if r.returncode != 0:

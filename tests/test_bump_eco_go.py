@@ -365,6 +365,7 @@ def _stream(*recs):
 
 NET = "golang.org/x/net@v0.20.0"
 TEXT = "golang.org/x/text@v0.13.0"
+WORKSPACE_CANDIDATES = ["go.mod", "go.sum", "go.work", "go.work.sum", "mod/a/go.mod", "mod/a/go.sum"]
 
 
 class TestApplyReadsBack(_ApplyBase):
@@ -486,6 +487,28 @@ class TestApplyReadsBack(_ApplyBase):
         self.assertTrue(res["error"].startswith("go mod vendor: "), res["error"])
         self.assertEqual(res["applied"], [])
 
+    def _workspace_with_member(self):
+        (self.root / "go.work").write_text("go 1.22\n\nuse (\n\t.\n\t./mod/a\n)\n")
+        (self.root / "go.mod").write_text("module root\n")
+        (self.root / "mod" / "a").mkdir(parents=True)
+        (self.root / "mod" / "a" / "go.mod").write_text("module a\n")
+        self.enterContext(mock.patch("bumplib.ecosystems.go.proj.enter_root", return_value=self.root))
+
+    def test_workspace_candidates_include_go_work_and_each_member_on_success(self):
+        self._workspace_with_member()
+        with mock.patch("bumplib.ecosystems.go.changed_files", side_effect=lambda c, cwd=None: list(c)) as cf:
+            go.handle("apply", [TEXT])
+        self.assertEqual(cf.call_args.args[0], WORKSPACE_CANDIDATES)
+
+    def test_workspace_candidates_include_go_work_and_each_member_on_error(self):
+        self._workspace_with_member()
+        self.fail_on = "sync"
+        with mock.patch("bumplib.ecosystems.go.changed_files", side_effect=lambda c, cwd=None: list(c)) as cf:
+            res = go.handle("apply", [TEXT])
+        self.assertIn("error", res)
+        self.assertEqual(cf.call_args.args[0], WORKSPACE_CANDIDATES)
+        self.assertEqual(res["filesModified"], WORKSPACE_CANDIDATES)
+
     def test_a_failed_go_work_vendor_is_an_error_result_listing_its_files(self):
         self._vendored(workspace=True)
         self.fail_on = "vendor"
@@ -494,7 +517,7 @@ class TestApplyReadsBack(_ApplyBase):
         self.assertTrue(res["error"].startswith("go work vendor: "), res["error"])
         self.assertEqual(res["applied"], [])
         self.assertEqual(res["filesModified"], ["vendor/"])
-        self.assertEqual(cf.call_args.args[0], ["go.mod", "go.sum", "vendor/"])
+        self.assertEqual(cf.call_args.args[0], ["go.mod", "go.sum", "go.work", "go.work.sum", "vendor/"])
 
     def test_a_bare_module_path_stays_applied(self):
         res = self._apply(["golang.org/x/text"], stdout="")

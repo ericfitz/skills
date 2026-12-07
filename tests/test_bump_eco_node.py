@@ -370,6 +370,25 @@ class TestApplyReportsFailure(unittest.TestCase):
         self.assertEqual(res["filesModified"], ["package-lock.json"])
         self.assertEqual(cf.call_args.args[0], ["package-lock.json", "package.json"])
 
+    def test_error_candidates_are_the_manifests_of_the_specs_reached_not_later_ones(self):
+        _write(
+            self.root / "package.json",
+            {"name": "monorepo", "workspaces": ["packages/*"], "devDependencies": {"eslint": "^10.3.0"}},
+        )
+        _write(
+            self.root / "packages" / "viewer" / "package.json",
+            {"name": "@mono/viewer", "dependencies": {"three": "^0.184.0"}},
+        )
+        _write(
+            self.root / "packages" / "other" / "package.json",
+            {"name": "@mono/other", "dependencies": {"left-pad": "^1.0.0"}},
+        )
+        self.fail_on = "install"  # spec 2 (three, out of range) is installed, and fails
+        with mock.patch("bumplib.ecosystems.node.changed_files", return_value=[]) as cf:
+            res = node.handle("apply", ["eslint@10.8.0", "three@0.185.1", "left-pad@1.3.0"])
+        self.assertIn("error", res)
+        self.assertEqual(cf.call_args.args[0], ["package-lock.json", "package.json", "packages/viewer/package.json"])
+
     def test_error_on_a_clean_tree_lists_nothing(self):
         self.fail_on = "update"
         with mock.patch("bumplib.ecosystems.node.changed_files", return_value=[]):
