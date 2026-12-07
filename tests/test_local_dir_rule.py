@@ -1,0 +1,90 @@
+"""One ``.local/`` rule for every reader (#161): each reader answers the same directory as ``runfiles.local_dir``.
+
+``READERS`` maps a reader's name to a callable ``(case) -> Path`` giving the ``.local`` directory it used. A new
+reader is added to the table and is driven through every case of ``local_dir_fixtures``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import local_dir_fixtures
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+ENV_CHECK = REPO / "environment" / "scripts" / "env_check.py"
+
+
+def _resolver(case: local_dir_fixtures.Case) -> Path:
+    import runfiles
+
+    return runfiles.local_dir(case.cwd, "")
+
+
+def _env_check(case: local_dir_fixtures.Case) -> Path:
+    """The ``.local`` env_check looked in: named by the finding, or, with none, the one directory holding the file."""
+    root = case.cwd.parent / f"{case.cwd.name}-plugin-root" / "thing"
+    root.mkdir(parents=True, exist_ok=True)
+    (root / ".claude-plugin").mkdir(exist_ok=True)
+    (root / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": "thing", "version": "1.0.0"}))
+    (root / "requirements.json").write_text(
+        json.dumps(
+            {
+                "requirements_version": "1.0.0",
+                "plugin": "thing",
+                "config": [{"path": ".local/thing.json", "scope": "repo", "required": True, "why": "x", "remedy": "y"}],
+            }
+        )
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    done = subprocess.run(
+        [sys.executable, str(ENV_CHECK), "check", "--json", "--root", str(root)],
+        cwd=case.cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    report = json.loads(done.stdout)
+    if report["missing"]:
+        detail = report["missing"][0]["detail"]
+        assert detail.startswith("not found: "), detail
+        return Path(detail.removeprefix("not found: ")).parent
+    assert len(case.holders) == 1, "an ok finding is only unambiguous when one directory holds the file"
+    return case.holders[0]
+
+
+CASE_NAMES = [
+    "main",
+    "main-subdir",
+    "worktree-no-local",
+    "worktree-own-empty-local",
+    "worktree-subdir",
+    "worktree-neither",
+    "bare-worktree",
+]
+READERS = {"resolver": _resolver, "env_check": _env_check}
+
+
+@pytest.fixture(scope="module")
+def cases(tmp_path_factory):
+    return local_dir_fixtures.build(tmp_path_factory.mktemp("local-dir"))
+
+
+@pytest.mark.parametrize("reader", sorted(READERS))
+@pytest.mark.parametrize("name", CASE_NAMES)
+def test_every_reader_follows_the_rule(cases, reader, name):
+    case = cases[name]
+    assert READERS[reader](case) == case.expected
+
+
+def test_the_fixture_is_what_it_claims(cases):
+    assert set(cases) == set(CASE_NAMES)
+    assert cases["worktree-no-local"].expected == cases["main"].expected
+    assert cases["worktree-own-empty-local"].expected == cases["worktree-own-empty-local"].cwd / ".local"
+    assert cases["worktree-neither"].expected == cases["worktree-neither"].cwd / ".local"
+    assert cases["bare-worktree"].expected.parent.name == "bare"

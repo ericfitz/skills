@@ -555,10 +555,8 @@ class TestRepoScopeRoot(unittest.TestCase):
         detail = report["missing"][0]["detail"]
         self.assertTrue(detail.endswith(str(top / ".local" / "thing.json")), detail)
 
-    def test_a_linked_worktree_is_checked_at_its_own_top_level(self):
-        top = self._repo()
+    def _linked_worktree(self, top: Path) -> Path:
         (top / "tracked.txt").write_text("x")
-        subprocess.run(["git", "-C", str(top), "add", "tracked.txt"], check=True)
         env = {
             "GIT_AUTHOR_NAME": "t",
             "GIT_AUTHOR_EMAIL": "t@example.com",
@@ -568,14 +566,41 @@ class TestRepoScopeRoot(unittest.TestCase):
             "GIT_CONFIG_SYSTEM": "/dev/null",
             "PATH": os.environ.get("PATH", ""),
         }
+        subprocess.run(["git", "-C", str(top), "add", "tracked.txt"], check=True)
         subprocess.run(["git", "-C", str(top), "commit", "-q", "-m", "init"], check=True, env=env)
         wt = self.base / "linked"
         subprocess.run(["git", "-C", str(top), "worktree", "add", "-q", "-b", "wt", str(wt)], check=True, env=env)
+        return wt
+
+    def test_a_linked_worktree_without_local_uses_the_main_checkouts(self):
+        wt = self._linked_worktree(self._repo())
         # .local/thing.json exists only in the main checkout (it is untracked)
-        self.assertFalse((wt / ".local" / "thing.json").exists())
+        self.assertFalse((wt / ".local").exists())
+        self.assertEqual(self._check(wt)["missing"], [])
+
+    def test_a_linked_worktree_with_its_own_local_does_not_fall_back(self):
+        wt = self._linked_worktree(self._repo())
+        (wt / ".local").mkdir()
         report = self._check(wt)
         self.assertEqual(len(report["missing"]), 1)
         self.assertTrue(report["missing"][0]["detail"].endswith(str(wt / ".local" / "thing.json")))
+
+    def test_a_repo_path_outside_local_never_falls_back(self):
+        top = self._repo()
+        (top / "config").mkdir()
+        (top / "config" / "thing.json").write_text("{}")
+        wt = self._linked_worktree(top)
+        _write_requirements(
+            self.root / "thing" / "requirements.json",
+            {
+                "requirements_version": "1.0.0",
+                "plugin": "thing",
+                "config": [{"path": "config/thing.json", "scope": "repo", "required": True, "why": "x", "remedy": "y"}],
+            },
+        )
+        report = self._check(wt)
+        self.assertEqual(len(report["missing"]), 1)
+        self.assertTrue(report["missing"][0]["detail"].endswith(str(wt / "config" / "thing.json")))
 
     def test_outside_a_repository_is_not_found(self):
         outside = self.base / "plain"

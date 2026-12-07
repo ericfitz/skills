@@ -357,6 +357,31 @@ def _git_top_level() -> Path | None:
     return Path(out)
 
 
+def _local_dir(repo_root: Path) -> Path:
+    """The `.local/` directory for the repository whose top level is `repo_root`.
+
+    The top level's own when it exists; else, in a linked worktree, the one beside the main checkout's git
+    directory when that exists; else the top level's. The choice is for the whole directory, never per file.
+    """
+    local = repo_root / ".local"
+    if local.is_dir():
+        return local
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo_root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return local
+    common = result.stdout.strip()
+    if result.returncode != 0 or not common:
+        return local
+    main_local = Path(common).parent / ".local"
+    return main_local if main_local.is_dir() else local
+
+
 def evaluate_config(plugin: str, entry: dict, *, repo_root: Path | None, home: Path) -> tuple[str, dict | None]:
     status = "missing" if entry["required"] else "degraded"
     if entry["scope"] == "repo":
@@ -367,7 +392,11 @@ def evaluate_config(plugin: str, entry: dict, *, repo_root: Path | None, home: P
         scope_root = repo_root
     else:
         scope_root = home
-    target = scope_root / entry["path"]
+    path = Path(entry["path"])
+    if entry["scope"] == "repo" and path.parts[:1] == (".local",):
+        target = _local_dir(scope_root).joinpath(*path.parts[1:])
+    else:
+        target = scope_root / entry["path"]
     if target.exists():
         return "ok", None
     return status, _finding(plugin, "config", entry["path"], entry["why"], entry["remedy"], f"not found: {target}")
