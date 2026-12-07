@@ -5,6 +5,7 @@ import shutil
 import sqlite3
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -15,7 +16,7 @@ from unittest import mock
 
 import runfiles
 import yaml
-from cats_fixtures import CONFIG, make_config, make_db, step_clock
+from cats_fixtures import CONFIG, hold_lock, make_config, make_db, reap, step_clock
 from catslib import results
 from catslib import runner as run
 from catslib.classify import ClassifyError
@@ -1118,6 +1119,113 @@ class TestStaleHeaders(unittest.TestCase):
         self.assertFalse(path.exists())
         self.assertTrue(other.exists())
 
+    def test_a_dead_runs_file_changed_a_minute_ago_is_removed_at_once(self):
+        c = self._config()
+        earlier, path = self._earlier_run(c, age_seconds=60)
+        lock = runfiles.scratch(earlier, "run") / run.LOCK_NAME
+        reap(hold_lock(lock))  # a real process took the lock and was SIGKILLed
+        self._execute(c)
+        self.assertFalse(path.exists())
+        self.assertTrue(lock.exists())
+
+    def test_a_live_runs_file_is_kept_even_when_everything_is_old(self):
+        c = self._config()
+        earlier, path = self._earlier_run(c, age_seconds=25 * 3600)
+        child = hold_lock(runfiles.scratch(earlier, "run") / run.LOCK_NAME)
+        try:
+            self._execute(c)
+            self.assertTrue(path.exists())
+        finally:
+            reap(child)
+
+    def test_without_a_lock_file_the_age_rule_applies(self):
+        c = self._config()
+        _, recent = self._earlier_run(c, age_seconds=3600)
+        self._execute(c)
+        self.assertTrue(recent.exists())
+        c2 = self._config()
+        _, old = self._earlier_run(c2, age_seconds=25 * 3600)
+        self._execute(c2)
+        self.assertFalse(old.exists())
+
+    def test_a_symlinked_lock_file_counts_as_no_lock_file(self):
+        c = self._config()
+        earlier, path = self._earlier_run(c, age_seconds=60)
+        target = Path(self.bindir) / "target"
+        target.write_text("")
+        (runfiles.scratch(earlier, "run") / run.LOCK_NAME).symlink_to(target)
+        self._execute(c)
+        self.assertTrue(path.exists())  # one minute old, no usable lock: kept
+
+    def test_the_sweep_never_removes_the_lock_file(self):
+        c = self._config()
+        earlier, _ = self._earlier_run(c, age_seconds=2 * 86400)
+        lock = runfiles.scratch(earlier, "run") / run.LOCK_NAME
+        lock.write_text("")
+        self._age(lock)
+        self._execute(c)
+        self.assertTrue(lock.exists())
+
+    def test_a_second_run_started_while_the_first_holds_its_lock_sweeps_nothing_of_it(self):
+        c = self._config()
+        first = runfiles.open_run(
+            c.repo_root,
+            skill="test-api-fuzzing:run",
+            script=Path(run.__file__).resolve().parent.parent / "cats_tool.py",
+        )
+        scratch = runfiles.scratch(first, "run")
+        fd = run._hold_run_lock(scratch)
+        self.assertIsNotNone(fd)
+        try:
+            headers = scratch / "cats-headers.yml"
+            headers.write_text("all: {}\n")
+            self._execute(c)
+            self.assertTrue(headers.exists())
+        finally:
+            os.close(fd)
+
+    def test_without_fcntl_the_age_rule_applies_and_execute_still_runs(self):
+        c = self._config()
+        earlier, path = self._earlier_run(c, age_seconds=60)
+        reap(hold_lock(runfiles.scratch(earlier, "run") / run.LOCK_NAME))
+        with mock.patch.object(run, "fcntl", None), self.assertLogs("catslib.runner", level="WARNING"):
+            result = self._execute(c)
+        self.assertTrue(result.db_path.exists())
+        self.assertTrue(path.exists())  # a dead run is not recognised without fcntl: one minute old, kept
+
+    def test_the_lock_is_held_while_cats_runs_and_the_child_inherited_it(self):
+        c = self._config()
+        answer = Path(self.bindir) / "answer"
+        probe = (
+            f'"{sys.executable}" -c "import sys; sys.path.insert(0, sys.argv[1]); '
+            "from catslib import runner; print(runner._run_is_dead(__import__('pathlib').Path('.')))\" "
+            f'"{Path(run.__file__).resolve().parent.parent}" > "{answer}"\n'
+        )
+        _with_fake_cats(Path(self.bindir), probe + _FAKE_CATS_RUN)
+        seen = {}
+        real_hold, real_write = run._hold_run_lock, run.write_headers_file
+        order = []
+
+        def hold(scratch):
+            order.append("lock")
+            fd = real_hold(scratch)
+            seen["lock"] = scratch / run.LOCK_NAME
+            return fd
+
+        def write(*args, **kwargs):
+            order.append("headers")
+            return real_write(*args, **kwargs)
+
+        with (
+            mock.patch.object(run, "_hold_run_lock", hold),
+            mock.patch.object(run, "write_headers_file", write),
+        ):
+            run.execute(c)
+        self.assertEqual(answer.read_text().strip(), "False")
+        self.assertEqual(order, ["lock", "headers"])
+        self.assertIs(run._run_is_dead(seen["lock"].parent), True)
+        self.assertEqual(stat.S_IMODE(seen["lock"].stat().st_mode), 0o600)
+
     def _current_run(self, c):
         return runfiles.open_run(
             c.repo_root,
@@ -1203,6 +1311,63 @@ class TestStaleHeaders(unittest.TestCase):
             self._execute(c)
         self.assertTrue(path.exists())
         self.assertFalse(any("removed stale headers file" in line for line in logs.output))
+
+
+class TestRunLock(unittest.TestCase):
+    """The liveness lock (#164): real child processes hold and lose it."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.lock = self.dir / run.LOCK_NAME
+
+    def test_the_helper_holds_the_lock_while_it_lives_and_drops_it_when_killed(self):
+        child = hold_lock(self.lock)
+        try:
+            self.assertIs(run._run_is_dead(self.dir), False)
+            child.kill()
+            child.wait()
+            self.assertIs(run._run_is_dead(self.dir), True)
+        finally:
+            reap(child)
+
+    def test_a_missing_lock_file_is_unknown(self):
+        self.assertIsNone(run._run_is_dead(self.dir))
+
+    def test_a_symlinked_lock_file_is_unknown(self):
+        target = self.dir / "target"
+        target.write_text("")
+        self.lock.symlink_to(target)
+        self.assertIsNone(run._run_is_dead(self.dir))
+
+    def test_a_directory_named_like_the_lock_is_unknown(self):
+        self.lock.mkdir()
+        self.assertIsNone(run._run_is_dead(self.dir))
+
+    def test_without_fcntl_nothing_is_known_and_nothing_is_held(self):
+        with mock.patch.object(run, "fcntl", None), self.assertLogs("catslib.runner", level="WARNING") as logs:
+            self.assertIsNone(run._run_is_dead(self.dir))
+            self.assertIsNone(run._hold_run_lock(self.dir))
+        self.assertTrue(any(str(self.lock) in line for line in logs.output))
+
+    def test_holding_the_lock_makes_the_run_alive_and_closing_it_makes_it_dead(self):
+        fd = run._hold_run_lock(self.dir)
+        self.assertIsNotNone(fd)
+        try:
+            self.assertIs(run._run_is_dead(self.dir), False)
+            self.assertEqual(stat.S_IMODE(self.lock.stat().st_mode), 0o600)
+            self.assertTrue(os.get_inheritable(fd))
+        finally:
+            os.close(fd)
+        self.assertIs(run._run_is_dead(self.dir), True)
+
+    def test_a_lock_file_that_is_a_link_is_not_followed_and_the_run_goes_unlocked(self):
+        target = self.dir / "target"
+        target.write_text("keep")
+        self.lock.symlink_to(target)
+        with self.assertLogs("catslib.runner", level="WARNING"):
+            self.assertIsNone(run._hold_run_lock(self.dir))
+        self.assertEqual(target.read_text(), "keep")
 
 
 class TestHookOrder(unittest.TestCase):

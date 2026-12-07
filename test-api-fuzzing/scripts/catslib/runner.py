@@ -31,6 +31,11 @@ from .config import Config, Identity
 from .parse import DEFAULT_SECRET_HEADERS, ParseStats, parse_report
 from .rules import RuleError, load_rules
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - not on Windows
+    fcntl = None  # ty: ignore[invalid-assignment]
+
 TOOL_VERSION = "0.1.0"
 
 logger = logging.getLogger(__name__)
@@ -970,10 +975,70 @@ def _validity_stats(db_path: Path) -> tuple[int, int, int]:
         conn.close()
 
 
+LOCK_NAME = "cats-run.lock"
+
+
+def _hold_run_lock(scratch: Path) -> int | None:
+    """Take an exclusive ``flock`` on ``scratch/cats-run.lock``; return its descriptor, held until closed (#164).
+
+    The descriptor is inheritable so CATS holds the lock too. The kernel drops the lock when the last holder dies,
+    even by SIGKILL, which is what tells the next run's sweep that this run is gone. Returns ``None`` (after a warning
+    naming the path) when ``fcntl`` is unavailable or the lock cannot be taken; the run then goes on unlocked and the
+    sweep falls back to its age rule.
+    """
+    path = scratch / LOCK_NAME
+    if fcntl is None:
+        logger.warning("no liveness lock at %s: fcntl is unavailable", path)
+        return None
+    fd: int | None = None
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        os.set_inheritable(fd, True)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except OSError as exc:
+        logger.warning("no liveness lock at %s: %s", path, exc)
+        if fd is not None:
+            os.close(fd)
+        return None
+    return fd
+
+
+def _run_is_dead(scratch: Path) -> bool | None:
+    """Whether the run owning *scratch* is gone: ``True`` when its lock can be taken (and is released again at once).
+
+    ``False`` when a live process holds it; ``None`` when there is no lock to ask (no ``fcntl``, no file, a link or a
+    non-regular file, or any other failure).
+    """
+    if fcntl is None:
+        return None
+    path = scratch / LOCK_NAME
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        except OSError:
+            return None
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return True
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
 def sweep_stale_headers(run: runfiles.Run, results_dir: Path, *, now: float | None = None) -> list[Path]:
     """Remove the ``cats-headers*`` files, which carry a token, that earlier runs of this target left in their scratch.
 
-    A file whose run ``results.may_be_running`` is spared. Matches names itself, never recurses and never follows a
+    A run whose liveness lock can be taken is dead and its files are removed at once; one whose lock is held is spared.
+    A run without a usable lock file falls back to ``results.may_be_running`` (the 24-hour rule).
+    Matches names itself, never recurses and never follows a
     link. Returns what it removed and never raises: a failure is logged with the path (never the content) and skipped.
     """
     moment = time.time() if now is None else now
@@ -989,6 +1054,8 @@ def sweep_stale_headers(run: runfiles.Run, results_dir: Path, *, now: float | No
         except OSError as exc:
             logger.warning("stale headers sweep: could not list %s, skipping: %s", directory, exc)
             continue
+        dead: bool | None = None
+        asked = False
         for name in names:
             if not name.startswith("cats-headers"):
                 continue
@@ -996,7 +1063,11 @@ def sweep_stale_headers(run: runfiles.Run, results_dir: Path, *, now: float | No
             try:
                 if not stat.S_ISREG(os.lstat(path).st_mode):
                     continue
-                if results.may_be_running(results_dir, run_id, now=moment, also=[path]):
+                if not asked:
+                    dead, asked = _run_is_dead(directory), True
+                if dead is False:
+                    continue
+                if dead is None and results.may_be_running(results_dir, run_id, now=moment, also=[path]):
                     continue
                 path.unlink(missing_ok=True)
             except (OSError, results.ResultsError) as exc:
@@ -1111,6 +1182,7 @@ def _execute_marked(
     unauthenticated: int | None = None
     total_tests: int | None = None
     headers_file: Path | None = None
+    lock_fd: int | None = None
     fixtures: list[Fixture] = []
     try:
         token = resolve_token(identity, config.repo_root, hook_env)
@@ -1137,6 +1209,7 @@ def _execute_marked(
             logger.info("fixture preflight: %d fixture(s) verified present", len(fixtures))
 
         scratch = runfiles.scratch(run, "run")
+        lock_fd = _hold_run_lock(scratch)
         headers_file = write_headers_file(
             scratch,
             config.auth_header,
@@ -1153,7 +1226,7 @@ def _execute_marked(
         )
         logger.info("running: %s", redact(" ".join(argv), token))
         # CATS drops stray files (replay.env.example) into its working directory: keep them in the run's scratch.
-        proc = subprocess.run(argv, cwd=str(scratch), check=False)
+        proc = subprocess.run(argv, cwd=str(scratch), check=False, pass_fds=() if lock_fd is None else (lock_fd,))
         cats_exit_code = proc.returncode
 
         if not skip_parse:
@@ -1190,6 +1263,8 @@ def _execute_marked(
     finally:
         if headers_file is not None:
             headers_file.unlink(missing_ok=True)
+        if lock_fd is not None:
+            os.close(lock_fd)
 
     # Fixture gate #2: did the fixtures survive the campaign? Deliberately uses a
     # FRESH token rather than the campaign's, so a fixture reported gone means

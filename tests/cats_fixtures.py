@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -188,3 +190,43 @@ def step_clock(
     patcher = mock.patch.object(runfiles, "_now", lambda: next(ticks))
     patcher.start()
     case.addCleanup(patcher.stop)
+
+
+_HOLD_LOCK_CHILD = """
+import fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+fcntl.flock(fd, fcntl.LOCK_EX)
+print("locked", flush=True)
+sys.stdin.read()
+"""
+
+
+def hold_lock(path: Path) -> subprocess.Popen:
+    """Start a real child process that takes an exclusive ``flock`` on *path* and holds it until killed or stdin closes.
+
+    Returns once the child has printed ``locked``. The caller reaps it: ``kill()`` then ``wait()`` in a ``finally``.
+    """
+    child = subprocess.Popen(
+        [sys.executable, "-c", _HOLD_LOCK_CHILD, str(path)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert child.stdout is not None
+        if child.stdout.readline().strip() != "locked":
+            raise RuntimeError("the lock holder did not report that it holds the lock")
+    except BaseException:
+        child.kill()
+        child.wait()
+        raise
+    return child
+
+
+def reap(child: subprocess.Popen) -> None:
+    """Kill and wait for a ``hold_lock`` child, closing its pipes."""
+    child.kill()
+    child.wait()
+    for pipe in (child.stdin, child.stdout):
+        if pipe is not None:
+            pipe.close()
