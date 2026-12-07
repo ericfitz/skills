@@ -426,8 +426,10 @@ _NO_HARD_LINKS = tuple(
 def _link_exclusive(source: Path, destination: Path) -> None:
     """Make ``destination`` a second name of ``source``, refusing (FileExistsError) when it exists.
 
-    On a file system without hard links the same exclusivity comes from an O_EXCL create, a copy of the bytes and an
-    fsync; a partial copy is removed. (A reader can see that file before the copy completes; the link cannot be.)
+    On a file system without hard links the exclusivity comes from an O_EXCL claim file (``.claim-<name>``) and the
+    atomicity from a copy to a ``.tmp-`` name that is fsynced and renamed onto ``destination``, so the final name
+    never holds a partial file. A crash can leave a claim and a temporary file; a leftover claim refuses later
+    writes of that name (start a new run).
     """
     try:
         os.link(source, destination)
@@ -435,17 +437,29 @@ def _link_exclusive(source: Path, destination: Path) -> None:
     except OSError as exc:
         if isinstance(exc, FileExistsError) or exc.errno not in _NO_HARD_LINKS:
             raise
-    data = Path(source).read_bytes()
-    fd = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, stat.S_IMODE(os.stat(source).st_mode))
+    destination = Path(destination)
+    claim = destination.parent / f".claim-{destination.name}"
+    # FileExistsError here: another writer holds the claim, or a crash left it
+    os.close(os.open(claim, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    tmp_name = None
     try:
+        if os.path.lexists(destination):
+            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(destination))
+        data = Path(source).read_bytes()
+        fd, tmp_name = tempfile.mkstemp(dir=destination.parent, prefix=".tmp-", suffix=".part")
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-    except BaseException:
+        os.chmod(tmp_name, stat.S_IMODE(os.stat(source).st_mode))
+        os.replace(tmp_name, destination)
+        tmp_name = None
+    finally:
+        if tmp_name is not None:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(tmp_name)
         with contextlib.suppress(FileNotFoundError):
-            os.unlink(destination)
-        raise
+            os.unlink(claim)
 
 
 def _write_atomic(path: Path, data: bytes, *, mode: int = 0o600, replace: bool = True) -> None:

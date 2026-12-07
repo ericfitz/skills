@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -600,6 +601,95 @@ def test_a_failed_copy_without_hard_links_leaves_no_partial_final(target, monkey
     with pytest.raises(OSError, match="disk"):
         runfiles.write_json(run, "stack.json", {"a": 1})
     assert not runfiles.sealed_path(run, "stack.json").exists()
+
+
+def test_a_reader_never_sees_the_final_name_before_the_copy_completes(target, monkeypatch):
+    run = new_run(target)
+    _no_hard_links(monkeypatch)
+    final = runfiles.sealed_path(run, "stack.json")
+    in_fsync, release = threading.Event(), threading.Event()
+    real_fsync = os.fsync
+
+    def slow_fsync(fd):
+        in_fsync.set()
+        release.wait(timeout=10)
+        return real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", slow_fsync)
+    seen_early, errors = [], []
+
+    def write():
+        try:
+            runfiles.write_json(run, "stack.json", {"a": 1})
+        except BaseException as exc:  # reported below
+            errors.append(exc)
+
+    writer = threading.Thread(target=write, daemon=True)
+    writer.start()
+    try:
+        assert in_fsync.wait(timeout=10)
+        for _ in range(50):
+            seen_early.append(final.exists())
+    finally:
+        release.set()
+        writer.join(timeout=10)
+    assert not writer.is_alive() and not errors
+    assert not any(seen_early)
+    assert final.exists()
+    assert json.loads(final.read_text(encoding="utf-8"))["a"] == 1
+
+
+def test_a_copy_killed_midway_leaves_no_final_and_no_temporary_file(target, monkeypatch):
+    run = new_run(target)
+    _no_hard_links(monkeypatch)
+
+    def die(fd):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "fsync", die)
+    with pytest.raises(KeyboardInterrupt):
+        runfiles.write_json(run, "stack.json", {"a": 1})
+    assert not runfiles.sealed_path(run, "stack.json").exists()
+    assert not [p for p in run.directory.iterdir() if p.name.startswith((".tmp-", ".claim-"))]
+
+
+def test_a_leftover_claim_without_a_final_refuses_the_write(target, monkeypatch):
+    run = new_run(target)
+    _no_hard_links(monkeypatch)
+    final = runfiles.sealed_path(run, "stack.json")
+    claim = final.parent / f".claim-{final.name}"
+    claim.write_bytes(b"")
+    with pytest.raises(runfiles.RunFilesError, match="start a new run"):
+        runfiles.write_json(run, "stack.json", {"a": 1})
+    assert not final.exists()
+
+
+def test_two_writers_of_one_key_without_hard_links_get_exactly_one_success(target, monkeypatch):
+    run = new_run(target)
+    _no_hard_links(monkeypatch)
+    barrier = threading.Barrier(2, timeout=10)
+    outcomes = []
+
+    def write(value):
+        try:
+            barrier.wait()
+            runfiles.write_json(run, "stack.json", {"a": value})
+            outcomes.append("ok")
+        except runfiles.RunFilesError:
+            outcomes.append("refused")
+        except BaseException as exc:  # recorded so the assertion names it
+            outcomes.append(repr(exc))
+
+    threads = [threading.Thread(target=write, args=(i,), daemon=True) for i in (1, 2)]
+    for t in threads:
+        t.start()
+    try:
+        for t in threads:
+            t.join(timeout=10)
+    finally:
+        barrier.abort()
+    assert sorted(outcomes) == ["ok", "refused"]
+    assert json.loads(runfiles.sealed_path(run, "stack.json").read_text(encoding="utf-8"))["a"] in (1, 2)
 
 
 def test_another_link_error_is_not_swallowed(target, monkeypatch):
