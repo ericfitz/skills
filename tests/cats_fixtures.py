@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import select
 import subprocess
 import sys
 import tempfile
@@ -201,10 +202,14 @@ sys.stdin.read()
 """
 
 
+HOLD_LOCK_TIMEOUT = 15  # seconds a ``hold_lock`` child gets to report that it holds the lock
+
+
 def hold_lock(path: Path) -> subprocess.Popen:
     """Start a real child process that takes an exclusive ``flock`` on *path* and holds it until killed or stdin closes.
 
-    Returns once the child has printed ``locked``. The caller reaps it: ``kill()`` then ``wait()`` in a ``finally``.
+    Returns once the child has printed ``locked``, and raises ``RuntimeError`` if it prints nothing within
+    ``HOLD_LOCK_TIMEOUT`` seconds. The caller reaps it: ``kill()`` then ``wait()`` in a ``finally``.
     """
     child = subprocess.Popen(
         [sys.executable, "-c", _HOLD_LOCK_CHILD, str(path)],
@@ -214,6 +219,9 @@ def hold_lock(path: Path) -> subprocess.Popen:
     )
     try:
         assert child.stdout is not None
+        ready, _, _ = select.select([child.stdout], [], [], HOLD_LOCK_TIMEOUT)
+        if not ready:
+            raise RuntimeError(f"the lock holder printed nothing within {HOLD_LOCK_TIMEOUT} seconds; it did not start")
         if child.stdout.readline().strip() != "locked":
             raise RuntimeError("the lock holder did not report that it holds the lock")
     except BaseException:

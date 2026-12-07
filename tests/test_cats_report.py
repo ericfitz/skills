@@ -148,10 +148,6 @@ class TestTruePositiveCapNotice(unittest.TestCase):
         self.assertNotIn("capped at", html)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestReaderLeavesNoSidecars(unittest.TestCase):
     def test_summary_of_a_finished_run_creates_no_wal_or_shm(self):
         import tempfile
@@ -165,3 +161,7 @@ class TestReaderLeavesNoSidecars(unittest.TestCase):
             before = sorted(p.name for p in db.parent.iterdir())
             Rep.summary(db)
             self.assertEqual(sorted(p.name for p in db.parent.iterdir()), before)
+
+
+if __name__ == "__main__":
+    unittest.main()

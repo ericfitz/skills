@@ -1,7 +1,9 @@
 import http.server
+import contextlib
 import json
 import os
 import shutil
+import signal
 import sqlite3
 import stat
 import subprocess
@@ -1004,6 +1006,34 @@ class TestOrphanReportPruning(unittest.TestCase):
         self.assertEqual(run.execute(c, no_prune=True).pruned_reports, [])
         self.assertTrue(raw.is_dir())
 
+    def _leftover_calls(self, *, keep_runs=1, **execute_kwargs):
+        body = CONFIG.replace("http://localhost:8080", self.server.url)
+        c = make_config(self, body.replace("identities:", f"keep_runs: {keep_runs}\nidentities:"))
+        step_clock(self)
+        with mock.patch.object(run, "prune_leftovers", wraps=run.prune_leftovers) as leftovers:
+            run.execute(c, **execute_kwargs)
+        return leftovers.call_count
+
+    def test_a_clean_run_prunes_leftovers_once(self):
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+        self.assertEqual(self._leftover_calls(), 1)
+
+    def test_no_prune_does_not_prune_leftovers(self):
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+        self.assertEqual(self._leftover_calls(no_prune=True), 0)
+
+    def test_keep_runs_zero_does_not_prune_leftovers(self):
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+        self.assertEqual(self._leftover_calls(keep_runs=0), 0)
+
+    def test_a_contaminated_run_does_not_prune_leftovers(self):
+        _with_fake_cats(Path(self.bindir), _FAKE_CONTAMINATED)
+        self.assertEqual(self._leftover_calls(), 0)
+
+    def test_a_skip_parse_run_does_not_prune_leftovers(self):
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+        self.assertEqual(self._leftover_calls(skip_parse=True), 0)
+
 
 class TestStaleHeaders(unittest.TestCase):
     """A starting run removes the token-bearing headers files that earlier runs of this target left behind (#160)."""
@@ -1226,6 +1256,59 @@ class TestStaleHeaders(unittest.TestCase):
         self.assertIs(run._run_is_dead(seen["lock"].parent), True)
         self.assertEqual(stat.S_IMODE(seen["lock"].stat().st_mode), 0o600)
 
+    def test_the_lock_outlives_a_killed_run_while_the_fake_cats_it_started_lives(self):
+        c = self._config()
+        marks = Path(self.bindir)
+        _with_fake_cats(
+            marks,
+            f'pwd -P > "{marks}/scratch.tmp"; echo $$ > "{marks}/pid"; mv "{marks}/scratch.tmp" "{marks}/scratch"\n'
+            "exec sleep 120\n",
+        )
+        driver = (
+            "import sys; from pathlib import Path\n"
+            "sys.path.insert(0, sys.argv[1]); sys.path.insert(0, sys.argv[2])\n"
+            "from catslib import config, runner\n"
+            "runner.execute(config.load_config(Path(sys.argv[3])), skip_parse=True)\n"
+        )
+        runner_dir = str(Path(run.__file__).resolve().parent.parent)
+        child = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                driver,
+                runner_dir,
+                str(Path(__file__).resolve().parent),
+                str(c.repo_root / ".local" / "cats" / "config.yaml"),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        cats_pid = None
+        try:
+            deadline = time.time() + 30
+            while not (marks / "scratch").exists() and time.time() < deadline:
+                self.assertIsNone(child.poll(), "the run exited before the fake CATS started")
+                time.sleep(0.05)
+            self.assertTrue((marks / "scratch").exists(), "the fake CATS never started")
+            scratch = Path((marks / "scratch").read_text().strip())
+            cats_pid = int((marks / "pid").read_text())
+            child.kill()
+            child.wait()
+            os.kill(cats_pid, 0)  # the fake CATS is still alive
+            self.assertIs(run._run_is_dead(scratch), False)
+            os.kill(cats_pid, signal.SIGKILL)
+            cats_pid = None
+            deadline = time.time() + 10
+            while run._run_is_dead(scratch) is not True and time.time() < deadline:
+                time.sleep(0.05)
+            self.assertIs(run._run_is_dead(scratch), True)
+        finally:
+            child.kill()
+            child.wait()
+            if cats_pid is not None:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(cats_pid, signal.SIGKILL)
+
     def _current_run(self, c):
         return runfiles.open_run(
             c.repo_root,
@@ -1360,6 +1443,33 @@ class TestRunLock(unittest.TestCase):
         finally:
             os.close(fd)
         self.assertIs(run._run_is_dead(self.dir), True)
+
+    def test_a_lock_holder_that_never_starts_fails_the_helper_instead_of_hanging(self):
+        import cats_fixtures
+
+        with (
+            mock.patch.object(cats_fixtures, "_HOLD_LOCK_CHILD", "import time; time.sleep(60)"),
+            mock.patch.object(cats_fixtures, "HOLD_LOCK_TIMEOUT", 0.5),
+            self.assertRaisesRegex(RuntimeError, "did not start"),
+        ):
+            hold_lock(self.lock)
+
+    def test_a_lock_another_process_holds_is_not_waited_for_and_the_run_goes_unlocked(self):
+        child = hold_lock(self.lock)
+
+        def hung(*_args):
+            raise AssertionError("_hold_run_lock blocked on a lock another process holds")
+
+        previous = signal.signal(signal.SIGALRM, hung)
+        signal.alarm(5)
+        try:
+            with self.assertLogs("catslib.runner", level="WARNING") as logs:
+                self.assertIsNone(run._hold_run_lock(self.dir))
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
+            reap(child)
+        self.assertTrue(any(str(self.lock) in line for line in logs.output))
 
     def test_a_lock_file_that_is_a_link_is_not_followed_and_the_run_goes_unlocked(self):
         target = self.dir / "target"

@@ -881,14 +881,18 @@ _LEGACY_HTML = re.compile(r"report-(\d{8}T\d{6}Z)\.html", re.ASCII)
 
 
 def _leftover_candidates(entries: list[Path]) -> list[Path]:
-    """The names ``prune_leftovers`` may remove: sidecars without a database, HTML reports without a run behind them."""
+    """The names ``prune_leftovers`` may remove: sidecars without a database, HTML reports without a run behind them.
+
+    A run with an in-progress marker beside it (either name form) contributes nothing, however old its files look.
+    """
     names = {entry.name for entry in entries}
     kept_ids = {run_id for name in names if (run_id := results.run_id_of(name) or results.raw_run_id_of(name))}
     found: list[Path] = []
     for entry in entries:
         name = entry.name
         if name.endswith(("-wal", "-shm")):
-            if results.run_id_of(name[:-4]) is not None and name[:-4] not in names:
+            sidecar_id = results.run_id_of(name[:-4])
+            if sidecar_id is not None and name[:-4] not in names and results.marker_name(sidecar_id) not in names:
                 found.append(entry)
             continue
         key, run_id = runfiles.key_of(name)
@@ -897,7 +901,7 @@ def _leftover_candidates(entries: list[Path]) -> list[Path]:
         else:
             legacy = _LEGACY_HTML.fullmatch(name)
             html_id = legacy.group(1) if legacy is not None else None
-        if html_id is not None and html_id not in kept_ids:
+        if html_id is not None and html_id not in kept_ids and results.marker_name(html_id) not in names:
             found.append(entry)
     return found
 
@@ -906,7 +910,9 @@ def prune_leftovers(results_dir: Path, *, now: float | None = None, dry_run: boo
     """Remove the files a prune killed midway leaves behind, once they are ``runfiles.KEEP_SECONDS`` old (#182).
 
     Two kinds: a ``-wal`` or ``-shm`` file whose database does not exist, and an HTML report whose run has neither a
-    database nor a raw report directory. A sidecar beside an existing database is never touched. Only a regular file
+    database nor a raw report directory. A sidecar beside an existing database is never touched, and neither is any
+    file of a run that has an in-progress marker (``results.may_be_running`` looks for the same names), so a live run
+    is never touched. Only a regular file
     is removed (checked with ``lstat``), never a link or a directory. Each removal is logged. Returns the files
     removed (or, under *dry_run*, that would be); never raises, and a second call finds nothing.
     """
@@ -983,7 +989,8 @@ def _hold_run_lock(scratch: Path) -> int | None:
 
     The descriptor is inheritable so CATS holds the lock too. The kernel drops the lock when the last holder dies,
     even by SIGKILL, which is what tells the next run's sweep that this run is gone. Returns ``None`` (after a warning
-    naming the path) when ``fcntl`` is unavailable or the lock cannot be taken; the run then goes on unlocked and the
+    naming the path) when ``fcntl`` is unavailable or the lock cannot be taken, including when another process already
+    holds it (taken without blocking, so a stuck holder cannot hang the run); the run then goes on unlocked and the
     sweep falls back to its age rule.
     """
     path = scratch / LOCK_NAME
@@ -994,7 +1001,7 @@ def _hold_run_lock(scratch: Path) -> int | None:
     try:
         fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         os.set_inheritable(fd, True)
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as exc:
         logger.warning("no liveness lock at %s: %s", path, exc)
         if fd is not None:
@@ -1036,10 +1043,11 @@ def _run_is_dead(scratch: Path) -> bool | None:
 def sweep_stale_headers(run: runfiles.Run, results_dir: Path, *, now: float | None = None) -> list[Path]:
     """Remove the ``cats-headers*`` files, which carry a token, that earlier runs of this target left in their scratch.
 
-    A run whose liveness lock can be taken is dead and its files are removed at once; one whose lock is held is spared.
-    A run without a usable lock file falls back to ``results.may_be_running`` (the 24-hour rule).
-    Matches names itself, never recurses and never follows a
-    link. Returns what it removed and never raises: a failure is logged with the path (never the content) and skipped.
+    A run whose liveness lock can be taken is dead and its files are removed at once; one whose lock is held is
+    spared, however old the file, for as long as any process holds the lock (no 24-hour cap applies then). A run
+    without a usable lock file falls back to ``results.may_be_running`` (the 24-hour rule). Matches names itself,
+    never recurses and never follows a link. Returns what it removed and never raises: a failure is logged with the
+    path (never the content) and skipped.
     """
     moment = time.time() if now is None else now
     try:

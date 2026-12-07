@@ -259,10 +259,6 @@ class TestMixedForms(unittest.TestCase):
             self.assertTrue((self.root / name).exists(), name)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestPruneReportCompanions(unittest.TestCase):
     """Issue #600: a pruned run must take its raw report artifacts with it,
     and a surviving run must keep its own."""
@@ -855,6 +851,30 @@ class TestPruneLeftovers(unittest.TestCase):
         self.assertEqual(run.prune_leftovers(self.root, now=self.now), [])
         self.assertTrue(kept.exists())
 
+    def test_a_run_with_a_marker_keeps_its_html_report_and_sidecars_in_either_form(self):
+        for run_id, marker_name, html_name, wal_name in (
+            (
+                self.UNIVERSAL,
+                f"cats-results.{self.UNIVERSAL}.running",
+                f"cats-report.{self.UNIVERSAL}.html",
+                f"cats-results.{self.UNIVERSAL}.db-wal",
+            ),
+            (
+                self.LEGACY,
+                f"cats-results-{self.LEGACY}.running",
+                f"report-{self.LEGACY}.html",
+                f"cats-results-{self.LEGACY}.db-shm",
+            ),
+        ):
+            with self.subTest(run_id=run_id):
+                marker = self._file(marker_name, age=10 * HOURS_25)
+                html = self._file(html_name)
+                wal = self._file(wal_name)
+                self.assertEqual(run.prune_leftovers(self.root, now=self.now), [])
+                self.assertTrue(html.exists() and wal.exists())
+                marker.unlink()
+                self.assertEqual(sorted(run.prune_leftovers(self.root, now=self.now)), sorted([html, wal]))
+
     def test_annotated_report_and_look_alikes_stay(self):
         other = self._file(f"report-{self.LEGACY}-annotated.html")
         also = self._file(f"cats-report.{self.UNIVERSAL}.html.bak")
@@ -935,3 +955,47 @@ class TestPruneLeftovers(unittest.TestCase):
         self.assertEqual([p.name for p in config.results_dir.iterdir() if old_id in p.name], [])
         self.assertIn("leftover file(s)", out.getvalue())
         self.assertNotIn("Total: 3 database", out.getvalue())
+
+    def _leftover_config(self):
+        from cats_fixtures import make_config
+
+        config = make_config(self)
+        config.results_dir.mkdir(parents=True, exist_ok=True)
+        make_db(config.results_dir / f"cats-results-{self.LEGACY}.db", run_id=self.LEGACY)
+        wal = config.results_dir / f"cats-results.{self.UNIVERSAL}.db-wal"
+        wal.write_text("x")
+        os.utime(wal, (self.now - HOURS_25, self.now - HOURS_25))
+        return config, wal
+
+    def _cmd_prune(self, config, **argv):
+        import cats_tool as CT
+
+        out = io.StringIO()
+        with (
+            mock.patch.object(CT, "load", return_value=config),
+            mock.patch.object(time, "time", return_value=self.now),
+            contextlib.redirect_stdout(out),
+        ):
+            CT.cmd_prune(mock.Mock(**argv))
+        return out.getvalue()
+
+    def test_cmd_prune_with_keep_zero_leaves_the_leftovers(self):
+        config, wal = self._leftover_config()
+        self.assertIn("Nothing to prune", self._cmd_prune(config, keep=0, dry_run=False))
+        self.assertTrue(wal.exists())
+
+    def test_cmd_prune_with_keep_one_removes_the_leftovers(self):
+        config, wal = self._leftover_config()
+        out = self._cmd_prune(config, keep=1, dry_run=False)
+        self.assertFalse(wal.exists())
+        self.assertIn("Deleted 1 leftover file(s)", out)
+
+    def test_cmd_prune_dry_run_lists_the_leftovers_and_removes_nothing(self):
+        config, wal = self._leftover_config()
+        out = self._cmd_prune(config, keep=1, dry_run=True)
+        self.assertTrue(wal.exists())
+        self.assertIn("Would delete 1 leftover file(s)", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

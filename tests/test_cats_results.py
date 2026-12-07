@@ -547,3 +547,23 @@ def test_check_run_meta_on_a_finished_database_leaves_no_sidecars(root):
     results.resolve(root, NEW)
     assert _listing(db.parent) == before
     assert not any(n.endswith(("-wal", "-shm")) for n in before)
+
+
+@pytest.mark.parametrize(
+    "directory",
+    ["with space", "q?mark", "hash#tag", "per%cent", "pct%20twenty", "amp&immutable=0", "caf\u00e9-\u65e5\u672c"],
+)
+def test_read_only_uri_opens_an_immutable_database_in_an_awkward_directory(tmp_path, directory):
+    from cats_fixtures import finished_wal_db
+
+    db = finished_wal_db(tmp_path / directory, NEW)
+    before = sorted(p.name for p in db.parent.iterdir())
+    uri = results.read_only_uri(db)
+    assert uri.endswith("?mode=ro&immutable=1")
+    conn = sqlite3.connect(uri, uri=True)
+    try:
+        assert conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] > 0
+        assert conn.execute("PRAGMA query_only").fetchone() is not None
+    finally:
+        conn.close()
+    assert sorted(p.name for p in db.parent.iterdir()) == before

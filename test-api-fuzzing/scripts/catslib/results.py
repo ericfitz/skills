@@ -93,6 +93,14 @@ def mark_running(directory: Path, run_id: str) -> Path:
     return marker
 
 
+def marker_name(run_id: str) -> str:
+    """The file name of the in-progress marker of run *run_id*, in the run's own name form (#159)."""
+    _checked(run_id)
+    if runfiles.is_run_id(run_id):
+        return _sealed(MARKER_KEY, run_id)
+    return f"cats-results-{run_id}.running"
+
+
 def finished(db: Path) -> bool:
     """True only when *db* opens read-only as SQLite and ``run_meta.finished_at`` is set; anything else is False.
 
@@ -123,17 +131,18 @@ def read_only_uri(db: Path) -> str:
     run database's and no in-progress marker of that run sits beside it; no non-empty ``-wal`` sits beside it; and
     ``finished`` is true. Anything else, a missing file included, gets the plain ``mode=ro`` and the caller's
     ``sqlite3.connect`` reports the problem.
+
+    A race remains and is accepted: ``fp classify`` (which writes) may commit a first page to the ``-wal`` of a finished
+    run just after the size check above, and a reader that already chose ``immutable=1`` then misses that page. It
+    reads the file as it was, which is consistent (nothing torn), and the next read sees the change; closing the gap
+    would take a lock on a file this function must not touch, which is the point of the immutable open.
     """
     resolved = db.resolve()
     uri = f"{resolved.as_uri()}?mode=ro"
     run_id = run_id_of(resolved.name)
     if run_id is None:
         return uri
-    if runfiles.is_run_id(run_id):
-        marker = resolved.with_name(_sealed(MARKER_KEY, run_id))
-    else:
-        marker = resolved.with_name(f"cats-results-{run_id}.running")
-    if os.path.lexists(marker):
+    if os.path.lexists(resolved.with_name(marker_name(run_id))):
         return uri
     try:
         if os.lstat(resolved.with_name(resolved.name + "-wal")).st_size > 0:
@@ -155,11 +164,10 @@ def may_be_running(directory: Path, run_id: str, *, now: float, also: Sequence[P
     if runfiles.is_run_id(run_id):
         db = directory / _sealed(DB_KEY, run_id)
         raw = directory / _sealed(RAW_KEY, run_id)
-        marker = directory / _sealed(MARKER_KEY, run_id)
     else:
         db = directory / f"cats-results-{run_id}.db"
         raw = directory / f"report-{run_id}"
-        marker = directory / f"cats-results-{run_id}.running"
+    marker = directory / marker_name(run_id)
     if finished(db) and not os.path.lexists(marker):
         return False
     newest = None

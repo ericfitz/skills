@@ -404,7 +404,8 @@ def _tree_size(path: Path) -> int:
 
 
 def cmd_prune(args: argparse.Namespace) -> None:
-    """Standalone pruning of old run databases and of raw reports without a database, outside a `run` invocation.
+    """Standalone pruning of old run databases, of raw reports without a database, and of the leftovers of an
+    interrupted prune (orphan `-wal`/`-shm` files and HTML reports, #182), outside a `run` invocation.
 
     Uses the same candidate regex and latest.db-target protection as the
     pruning `run` does automatically after a successful campaign (see
@@ -432,11 +433,8 @@ def cmd_prune(args: argparse.Namespace) -> None:
 
     deleted = planned if args.dry_run else prune_run_dbs(config.results_dir, keep, now=now)
     deleted_reports = planned_reports if args.dry_run else prune_orphan_reports(config.results_dir, keep, now=now)
-    # Like the passes above, disabled by keep_runs <= 0.
-    planned_leftovers = prune_leftovers(config.results_dir, now=now, dry_run=True) if keep > 0 else []
-    deleted_leftovers = (
-        planned_leftovers if args.dry_run or not planned_leftovers else prune_leftovers(config.results_dir, now=now)
-    )
+    # Like the passes above, disabled by keep_runs <= 0. One call: under --dry-run it only lists.
+    deleted_leftovers = prune_leftovers(config.results_dir, now=now, dry_run=args.dry_run) if keep > 0 else []
     spared = [
         *spared_runs(config.results_dir, keep, now=now),
         *spared_orphans(config.results_dir, keep, now=now),
