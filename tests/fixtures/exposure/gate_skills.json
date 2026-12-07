@@ -18,7 +18,7 @@
    "id": "cats",
    "entry_point": "/test-api-fuzzing:run",
    "evidence": [
-    "test-api-fuzzing/scripts/cats_tool.py:701",
+    "test-api-fuzzing/scripts/cats_tool.py:706",
     "README.md:88"
    ],
    "expect_resolved": true,
@@ -185,10 +185,10 @@
    "id": "service:cats",
    "sites": [
     {
-     "site": "test-api-fuzzing/scripts/catslib/runner.py:805",
+     "site": "test-api-fuzzing/scripts/catslib/runner.py:866",
      "expect_node": {
       "file": "test-api-fuzzing/scripts/catslib/runner.py",
-      "name": "execute"
+      "name": "_execute_marked"
      },
      "expect_text": "subprocess."
     }

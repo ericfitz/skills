@@ -13,6 +13,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import time
 import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
@@ -40,6 +41,7 @@ from catslib.runner import (
     checks,
     execute,
     prune_run_dbs,
+    spared_runs,
 )
 
 import runfiles
@@ -398,27 +400,30 @@ def cmd_prune(args: argparse.Namespace) -> None:
 
     # Always preview first (dry_run=True never deletes) so file sizes can be
     # stat'd while the candidates still exist — once the real pass unlinks
-    # them there is nothing left to stat.
-    candidates = prune_run_dbs(config.results_dir, keep, dry_run=True)
+    # them there is nothing left to stat. One clock for every pass, so they
+    # agree on which runs are old enough to prune.
+    now = time.time()
+    planned = prune_run_dbs(config.results_dir, keep, dry_run=True, now=now)
     sizes: dict[Path, int] = {}
-    for p in candidates:
+    for p in planned:
         try:
             sizes[p] = p.stat().st_size
         except OSError:
             sizes[p] = 0
-    total_bytes = sum(sizes.values())
 
-    if not candidates:
-        print(f"Nothing to prune (keep_runs: {keep}).")
+    deleted = planned if args.dry_run else prune_run_dbs(config.results_dir, keep, now=now)
+    spared = spared_runs(config.results_dir, keep, now=now)
+
+    if not deleted:
+        note = f"; {len(spared)} run(s) spared as possibly in progress" if spared else ""
+        print(f"Nothing to prune (keep_runs: {keep}{note}).")
         return
 
     verb = "Would delete" if args.dry_run else "Deleted"
-    if not args.dry_run:
-        prune_run_dbs(config.results_dir, keep)
-
-    for p in candidates:
-        print(f"{verb} {p.name} ({_human_bytes(sizes[p])})")
-    print(f"\nTotal: {len(candidates)} database(s), {_human_bytes(total_bytes)} (keep_runs: {keep})")
+    for p in deleted:
+        print(f"{verb} {p.name} ({_human_bytes(sizes.get(p, 0))})")
+    total_bytes = sum(sizes.get(p, 0) for p in deleted)
+    print(f"\nTotal: {len(deleted)} database(s), {_human_bytes(total_bytes)} (keep_runs: {keep})")
 
 
 # ---------------------------------------------------------------------------

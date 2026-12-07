@@ -557,6 +557,53 @@ def _stamp_finished_at(db_path: Path, run_id: str) -> None:
         conn.close()
 
 
+def _plan_prune(
+    results_dir: Path, keep: int, protect: frozenset[str], now: float
+) -> tuple[list[tuple[str, Path]], list[str]]:
+    """The ``(run_id, database)`` pairs a prune would remove, and the ids spared as possibly in progress (#159)."""
+    if keep <= 0:
+        return [], []
+
+    protected = set(protect)
+    latest = results_dir / "latest.db"
+    # No latest.db, not a symlink, or some other race — nothing to protect
+    # from this source; caller-supplied `protect` still applies.
+    with contextlib.suppress(OSError):
+        protected.add(latest.readlink().name)
+
+    try:
+        # Capture the run_id alongside the path: it is needed again for the report companions, and matching once
+        # keeps the two in step.
+        candidates = [
+            (run_id, p) for p in results_dir.iterdir() if p.is_file() and (run_id := results.run_id_of(p.name))
+        ]
+    except OSError as exc:
+        logger.warning("prune_run_dbs: could not list %s, skipping: %s", results_dir, exc)
+        return [], []
+
+    # Both id forms start with YYYYMMDDTHHMMSSZ, which sorts lexicographically = chronologically; a legacy id is a
+    # prefix of a universal id of the same second, so it sorts before it.
+    candidates.sort(key=lambda pair: pair[0], reverse=True)
+
+    to_delete = []
+    spared = []
+    for run_id, p in candidates[keep:]:
+        if p.name in protected:
+            continue
+        if results.may_be_running(results_dir, run_id, now=now):
+            spared.append(run_id)
+        else:
+            to_delete.append((run_id, p))
+    return to_delete, spared
+
+
+def spared_runs(
+    results_dir: Path, keep: int, *, protect: frozenset[str] = frozenset(), now: float | None = None
+) -> list[str]:
+    """The run ids a prune with these arguments leaves alone only because they may be in progress (#159)."""
+    return _plan_prune(results_dir, keep, protect, time.time() if now is None else now)[1]
+
+
 def prune_run_dbs(
     results_dir: Path,
     keep: int,
@@ -601,37 +648,7 @@ def prune_run_dbs(
     reclaimed. Never raises: an individual unlink failure is logged and
     skipped so pruning can never fail an otherwise-successful run.
     """
-    if keep <= 0:
-        return []
-
-    protected = set(protect)
-    latest = results_dir / "latest.db"
-    # No latest.db, not a symlink, or some other race — nothing to protect
-    # from this source; caller-supplied `protect` still applies.
-    with contextlib.suppress(OSError):
-        protected.add(latest.readlink().name)
-
-    try:
-        # Capture the run_id alongside the path: it is needed again below for
-        # the report companions, and matching once keeps the two in step.
-        candidates = [
-            (run_id, p) for p in results_dir.iterdir() if p.is_file() and (run_id := results.run_id_of(p.name))
-        ]
-    except OSError as exc:
-        logger.warning("prune_run_dbs: could not list %s, skipping: %s", results_dir, exc)
-        return []
-
-    # Both id forms start with YYYYMMDDTHHMMSSZ, which sorts lexicographically = chronologically; a legacy id is a
-    # prefix of a universal id of the same second, so it sorts before it.
-    candidates.sort(key=lambda pair: pair[0], reverse=True)
-
-    if now is None:
-        now = time.time()
-    to_delete = [
-        (run_id, p)
-        for run_id, p in candidates[keep:]
-        if p.name not in protected and not results.may_be_running(results_dir, run_id, now=now)
-    ]
+    to_delete, _ = _plan_prune(results_dir, keep, protect, time.time() if now is None else now)
 
     if dry_run:
         return [p for _, p in to_delete]
@@ -668,6 +685,14 @@ def _prune_report_companions(results_dir: Path, run_id: str) -> None:
                 companion.unlink(missing_ok=True)
         except OSError as exc:
             logger.warning("prune_run_dbs: failed to delete companion %s, continuing: %s", companion, exc)
+
+
+def _size_or_zero(path: Path) -> int:
+    """The size of *path*, or 0 when another prune removed it first."""
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
 
 
 def _validity_stats(db_path: Path) -> tuple[int, int, int]:
@@ -739,10 +764,46 @@ def execute(
         config.repo_root, skill="test-api-fuzzing:run", script=Path(__file__).resolve().parent.parent / "cats_tool.py"
     )
     run_id = run.run_id
-    db_path = runfiles.sealed_path(run, results.DB_KEY)
-    report_dir = runfiles.sealed_path(run, results.RAW_KEY)
     config.results_dir.mkdir(parents=True, exist_ok=True)
 
+    # The run is in progress until this function returns, not until it stamps finished_at: validity stats, fixture
+    # gate 2, point_latest and the post_run hook all follow the stamp. The marker tells every pruner so (#159); a
+    # killed run leaves it behind, and it ages out like the run's other files.
+    marker = results.mark_running(config.results_dir, run_id)
+    try:
+        return _execute_marked(
+            config,
+            run=run,
+            identity=identity,
+            started_at=started_at,
+            path_filter=path_filter,
+            rate=rate,
+            blackbox=blackbox,
+            skip_seed=skip_seed,
+            skip_parse=skip_parse,
+            no_prune=no_prune,
+        )
+    finally:
+        marker.unlink(missing_ok=True)
+
+
+def _execute_marked(
+    config: Config,
+    *,
+    run: runfiles.Run,
+    identity: Identity,
+    started_at: datetime,
+    path_filter: str | None,
+    rate: int | None,
+    blackbox: bool,
+    skip_seed: bool,
+    skip_parse: bool,
+    no_prune: bool,
+) -> RunResult:
+    """The body of ``execute`` from the first hook on, run while the in-progress marker is held."""
+    run_id = run.run_id
+    db_path = runfiles.sealed_path(run, results.DB_KEY)
+    report_dir = runfiles.sealed_path(run, results.RAW_KEY)
     hook_env = _hook_env(config, report_dir=report_dir, run_id=run_id, identity=identity)
 
     # pre_run before seed, not after (#595). pre_run is where a repo resets
@@ -917,8 +978,12 @@ def execute(
         # Stat candidate sizes before the real deletion — once prune_run_dbs
         # unlinks a file there is nothing left to stat, so this is the only
         # point at which "bytes reclaimed" can be computed for the caller.
-        candidates = prune_run_dbs(config.results_dir, config.keep_runs, protect=protect, dry_run=True)
-        result.pruned_bytes = sum(p.stat().st_size for p in candidates if p.exists())
-        result.pruned = prune_run_dbs(config.results_dir, config.keep_runs, protect=protect)
+        # One clock for both passes, so they agree on which runs are old enough; the bytes are those of the runs the
+        # real pass removed.
+        now = time.time()
+        planned = prune_run_dbs(config.results_dir, config.keep_runs, protect=protect, dry_run=True, now=now)
+        sizes = {p: _size_or_zero(p) for p in planned}
+        result.pruned = prune_run_dbs(config.results_dir, config.keep_runs, protect=protect, now=now)
+        result.pruned_bytes = sum(sizes.get(p, 0) for p in result.pruned)
 
     return result

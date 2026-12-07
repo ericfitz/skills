@@ -156,10 +156,13 @@ prunes old run databases down to the `keep_runs` most recent
 (`config.yaml`'s `keep_runs`, default 5), always keeping whichever one
 `latest.db` points at. A run that may still be in progress is never pruned:
 a run counts as finished only when its database's `run_meta.finished_at` is
-set, and an unfinished run is kept for 24 hours after its last change (its
-database, that database's `-wal` and `-shm` files, or its raw report
-directory), so a concurrent campaign's database survives and only a crashed
-run ages out. Each pruned database takes its companions,
+set and `run` has returned (the run holds an empty marker,
+`cats-results.<run_id>.running`, until it returns, because validity stats,
+`latest.db` and the `post_run` hook all follow the stamp). An unfinished run,
+or one whose marker is present, is kept for 24 hours after its last change
+(its database, that database's `-wal` and `-shm` files, its raw report
+directory, or its marker), so a concurrent campaign's database survives and
+only a crashed run, whose marker is left behind, ages out. Each pruned database takes its companions,
 `cats-report.<run_id>.raw/` (the raw CATS report) and
 `cats-report.<run_id>.html` (the HTML report), with it; a surviving run keeps
 its own. Databases from before this change

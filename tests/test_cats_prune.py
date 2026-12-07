@@ -356,11 +356,11 @@ class TestPruneNeverRemovesARunInProgress(unittest.TestCase):
         self.protect = frozenset({f"cats-results.{self.NEW}.db"})
         make_db(self.root / f"cats-results.{self.NEW}.db", run_id=self.NEW)
 
-    def _old_run(self, *, readable=True):
+    def _old_run(self, *, readable=True, stamped=False):
         """The older run, unfinished, with every companion a run can own."""
         db = self.root / f"cats-results.{self.OLD}.db"
         if readable:
-            make_db(db, run_id=self.OLD, finished=False)
+            make_db(db, run_id=self.OLD, finished=stamped)
         else:
             db.write_text("not sqlite")
         wal = self.root / (db.name + "-wal")
@@ -396,6 +396,46 @@ class TestPruneNeverRemovesARunInProgress(unittest.TestCase):
         self.assertEqual(deleted, [paths[0]])
         for path in paths:
             self.assertFalse(path.exists(), path.name)
+
+    def _marker(self, run_id):
+        marker = self.root / f"cats-results.{run_id}.running"
+        marker.touch()
+        return marker
+
+    def test_a_stamped_run_with_a_fresh_marker_survives_a_newer_runs_prune(self):
+        # The reviewer's experiment 2: A is stamped but still executing; B, started later, prunes with keep=1.
+        paths = self._old_run(stamped=True)
+        marker = self._marker(self.OLD)
+        self.assertEqual(run.prune_run_dbs(self.root, keep=1, protect=self.protect), [])
+        for path in [*paths, marker]:
+            self.assertTrue(path.exists(), path.name)
+
+    def test_a_stamped_run_without_a_marker_is_pruned(self):
+        paths = self._old_run(stamped=True)
+        self.assertEqual(run.prune_run_dbs(self.root, keep=1, protect=self.protect), [paths[0]])
+
+    def test_a_stamped_run_whose_marker_aged_25_hours_is_pruned_with_the_marker(self):
+        paths = self._old_run(stamped=True)
+        marker = self._marker(self.OLD)
+        self._age([*paths, marker])
+        self.assertEqual(run.prune_run_dbs(self.root, keep=1, protect=self.protect), [paths[0]])
+        for path in [*paths, marker]:
+            self.assertFalse(path.exists(), path.name)
+
+    def test_a_run_aged_23_hours_survives(self):
+        paths = self._old_run()
+        old = time.time() - 23 * 3600
+        for path in paths:
+            if path.is_dir():
+                os.utime(path / "Test1.json", (old, old))
+            os.utime(path, (old, old))
+        self.assertEqual(run.prune_run_dbs(self.root, keep=1, protect=self.protect), [])
+
+    def test_a_marker_is_never_a_prune_candidate(self):
+        newest = self._marker(self.NEW)
+        self._age([newest])
+        self.assertEqual(run.prune_run_dbs(self.root, keep=1, protect=self.protect), [])
+        self.assertTrue(newest.exists())
 
     def test_an_unreadable_database_survives_while_recent(self):
         paths = self._old_run(readable=False)

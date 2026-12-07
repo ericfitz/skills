@@ -246,6 +246,10 @@ def _raw_name(run_id):
     return f"report-{run_id}" if results.is_legacy_id(run_id) else f"cats-report.{run_id}.raw"
 
 
+def _marker_name(run_id):
+    return f"cats-results-{run_id}.running" if results.is_legacy_id(run_id) else f"cats-results.{run_id}.running"
+
+
 def test_finished_is_false_for_a_text_file(tmp_path):
     db = tmp_path / "t.db"
     db.write_text("not sqlite")
@@ -341,6 +345,80 @@ class TestMayBeRunning:
         now = time.time()
         assert results.may_be_running(tmp_path, run_id, now=now) is True
         assert results.may_be_running(tmp_path, run_id, now=now + DAY_AND_HOUR) is False
+
+    def test_a_finished_database_with_a_fresh_marker_is_running(self, tmp_path, run_id):
+        make_db(tmp_path / _db_name(run_id), run_id=run_id)
+        (tmp_path / _marker_name(run_id)).touch()
+        assert results.may_be_running(tmp_path, run_id, now=time.time()) is True
+
+    def test_a_finished_database_with_a_marker_aged_25_hours_is_not_running(self, tmp_path, run_id):
+        db = make_db(tmp_path / _db_name(run_id), run_id=run_id)
+        marker = tmp_path / _marker_name(run_id)
+        marker.touch()
+        _age(db, marker)
+        assert results.may_be_running(tmp_path, run_id, now=time.time()) is False
+
+    def test_an_unfinished_database_counts_a_fresh_marker_as_one_more_path(self, tmp_path, run_id):
+        db = make_db(tmp_path / _db_name(run_id), run_id=run_id, finished=False)
+        marker = tmp_path / _marker_name(run_id)
+        marker.touch()
+        _age(db)
+        assert results.may_be_running(tmp_path, run_id, now=time.time()) is True
+        _age(marker)
+        assert results.may_be_running(tmp_path, run_id, now=time.time()) is False
+
+    def test_a_marker_alone_is_running_while_fresh(self, tmp_path, run_id):
+        marker = tmp_path / _marker_name(run_id)
+        marker.touch()
+        assert results.may_be_running(tmp_path, run_id, now=time.time()) is True
+        _age(marker)
+        assert results.may_be_running(tmp_path, run_id, now=time.time()) is False
+
+    def test_the_floor_is_exactly_keep_seconds(self, tmp_path, run_id):
+        db = make_db(tmp_path / _db_name(run_id), run_id=run_id, finished=False)
+        mtime = os.lstat(db).st_mtime
+        assert results.may_be_running(tmp_path, run_id, now=mtime + runfiles.KEEP_SECONDS - 1) is True
+        assert results.may_be_running(tmp_path, run_id, now=mtime + runfiles.KEEP_SECONDS) is False
+
+    def test_a_symlinked_path_counts_by_its_own_time_not_its_target(self, tmp_path, run_id):
+        target = tmp_path / "target"
+        target.touch()
+        link = tmp_path / _marker_name(run_id)
+        link.symlink_to(target)
+        _age(link)  # follows the link: ages the target
+        os.utime(link, (time.time() - DAY_AND_HOUR,) * 2, follow_symlinks=False)
+        assert results.may_be_running(tmp_path, run_id, now=time.time()) is False
+        os.utime(target, None)  # a fresh target must not revive an old link
+        assert results.may_be_running(tmp_path, run_id, now=time.time()) is False
+
+    def test_an_empty_string_stamp_is_still_a_stamp(self, tmp_path, run_id):
+        db = make_db(tmp_path / _db_name(run_id), run_id=run_id, finished=False)
+        conn = sqlite3.connect(db)
+        conn.execute("UPDATE run_meta SET finished_at = ''")
+        conn.commit()
+        conn.close()
+        assert results.finished(db) is True  # the contract is "not NULL", not "truthy"
+
+
+@pytest.mark.parametrize("value", ["latest", "", "../x", None, "a/b", NEW.upper(), NEW + "\n", LEGACY + "\n"])
+def test_may_be_running_rejects_a_non_id(tmp_path, value):
+    with pytest.raises(results.ResultsError):
+        results.may_be_running(tmp_path, value, now=time.time())
+
+
+def test_mark_running_creates_the_named_empty_file_and_rejects_a_non_id(tmp_path):
+    marker = results.mark_running(tmp_path, NEW)
+    assert marker == tmp_path / f"cats-results.{NEW}.running"
+    assert marker.read_bytes() == b""
+    assert results.mark_running(tmp_path, NEW) == marker  # a second call touches it
+    for bad in ("latest", "../x", ""):
+        with pytest.raises(results.ResultsError):
+            results.mark_running(tmp_path, bad)
+
+
+def test_a_marker_is_never_a_database_candidate():
+    for run_id in (NEW, LEGACY):
+        assert results.run_id_of(_marker_name(run_id)) is None
 
 
 def test_finished_never_touches_the_sidecars(tmp_path):

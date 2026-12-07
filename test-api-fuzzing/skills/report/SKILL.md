@@ -14,8 +14,9 @@ without opening any source file.
 **Retention**: a successful `/test-api-fuzzing:run` prunes old run databases down to
 `config.yaml`'s `keep_runs` (default 5), always keeping whichever run
 `latest.db` points at. A run that may still be in progress is never pruned: an
-unfinished run (no `run_meta.finished_at`) is kept for 24 hours after its last
-change. Each pruned database takes its companions
+unfinished run (no `run_meta.finished_at`), or one still holding its
+`cats-results.<run_id>.running` marker until `run` returns, is kept for 24 hours
+after its last change. Each pruned database takes its companions
 (`cats-report.<run_id>.raw/` and `cats-report.<run_id>.html`) with it, and
 databases from before this change (`cats-results-<YYYYMMDDTHHMMSSZ>.db`) are
 pruned in the same order. If a historical query needs to look back further than

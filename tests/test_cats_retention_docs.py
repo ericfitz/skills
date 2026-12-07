@@ -15,11 +15,13 @@ def flat(path):
 @pytest.mark.parametrize("path", SKILLS, ids=lambda p: p.parent.name)
 def test_skill_says_a_run_in_progress_is_never_pruned(path):
     text = flat(path)
-    assert "may still be in progress" in text
-    assert "never pruned" in text
+    assert "A run that may still be in progress is never pruned" in text
+    assert "finished_at" in text
     assert "24 hours after its last change" in text
+    assert ".running" in text
 
 
 def test_architecture_says_a_run_in_progress_is_spared():
     text = flat(REPO / "docs" / "ARCHITECTURE.md")
     assert "unfinished run is kept for 24 hours after its last change" in text
+    assert "`cats-results.<run_id>.running` marker" in text

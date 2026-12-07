@@ -975,6 +975,57 @@ class TestCmdPrune(unittest.TestCase):
         remaining = {p.name for p in config.results_dir.glob("cats-results-*.db")}
         self.assertIn(oldest, remaining)
 
+    def test_a_run_that_may_be_in_progress_is_spared_and_counted(self):
+        config = make_config(self)
+        config.results_dir.mkdir(parents=True, exist_ok=True)
+        ids = ["20260101T000000Z", "20260102T000000Z"]
+        make_meta_db(config.results_dir / f"cats-results-{ids[0]}.db", run_id=ids[0], finished=False)
+        make_meta_db(config.results_dir / f"cats-results-{ids[1]}.db", run_id=ids[1])
+
+        out = io.StringIO()
+        with mock.patch.object(CT, "load", return_value=config), redirect_stdout(out):
+            CT.cmd_prune(self._args(keep=1))
+
+        self.assertTrue((config.results_dir / f"cats-results-{ids[0]}.db").exists())
+        self.assertIn("Nothing to prune", out.getvalue())
+        self.assertIn("1 run(s) spared as possibly in progress", out.getvalue())
+
+    def test_a_stamped_run_with_a_marker_is_spared(self):
+        config = make_config(self)
+        config.results_dir.mkdir(parents=True, exist_ok=True)
+        old, new = "20260101T000000Z-aaaaaa", "20260102T000000Z-bbbbbb"
+        for run_id in (old, new):
+            make_meta_db(config.results_dir / f"cats-results.{run_id}.db", run_id=run_id)
+        (config.results_dir / f"cats-results.{old}.running").touch()
+
+        with mock.patch.object(CT, "load", return_value=config), redirect_stdout(io.StringIO()):
+            CT.cmd_prune(self._args(keep=1))
+
+        self.assertTrue((config.results_dir / f"cats-results.{old}.db").exists())
+
+    def test_the_report_names_what_the_real_pass_removed(self):
+        config = make_config(self)
+        ids = self._seed(config, 3)
+        out = io.StringIO()
+        real = run.prune_run_dbs
+        calls = []
+
+        def spy(*args, **kwargs):
+            calls.append(kwargs.get("now"))
+            return real(*args, **kwargs)
+
+        with (
+            mock.patch.object(CT, "load", return_value=config),
+            mock.patch.object(CT, "prune_run_dbs", spy),
+            redirect_stdout(out),
+        ):
+            CT.cmd_prune(self._args(keep=1))
+
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0], calls[1])
+        self.assertIn(f"Deleted cats-results-{ids[0]}.db", out.getvalue())
+        self.assertNotIn(ids[2], out.getvalue())
+
     def test_nothing_to_prune_message(self):
         config = make_config(self)
         config.results_dir.mkdir(parents=True, exist_ok=True)

@@ -11,7 +11,7 @@ from unittest import mock
 
 import runfiles
 import yaml
-from cats_fixtures import CONFIG, make_config, step_clock
+from cats_fixtures import CONFIG, make_config, make_db, step_clock
 from catslib import runner as run
 from catslib.classify import ClassifyError
 from catslib.config import ConfigError
@@ -615,6 +615,74 @@ class TestExecute(unittest.TestCase):
         self.assertEqual(result.pruned[0].name, f"cats-results.{ids[0]}.db")
         remaining = {p.name for p in c.results_dir.glob("cats-results.*.db")}
         self.assertEqual(remaining, {f"cats-results.{ids[1]}.db", f"cats-results.{ids[2]}.db"})
+
+    def _marker_files(self, c):
+        return sorted(c.results_dir.glob("*.running"))
+
+    def test_the_in_progress_marker_is_held_until_execute_returns(self):
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+        with tempfile.TemporaryDirectory() as d:
+            seen = Path(d) / "seen.txt"
+            hook = f"ls .local/cats/results > {seen}"  # hooks run in the repo root
+            c = self._config(CONFIG.replace("identities:", f'hooks:\n  post_run: "{hook}"\nidentities:'))
+            result = run.execute(c)
+            # still held, and for this run only, when the post_run hook ran, after the stamp
+            self.assertIn(f"cats-results.{result.run_id}.running", seen.read_text().split())
+        self.assertEqual(self._marker_files(c), [])
+
+    def test_the_marker_is_gone_after_a_failed_post_run_hook(self):
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+        c = self._config(CONFIG.replace("identities:", 'hooks:\n  post_run: "exit 6"\nidentities:'))
+        with self.assertLogs(run.__name__, level="WARNING"):
+            run.execute(c)
+        self.assertEqual(self._marker_files(c), [])
+
+    def test_the_marker_is_gone_after_a_run_that_raises(self):
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+        c = self._config(CONFIG.replace("identities:", 'hooks:\n  pre_run: "exit 5"\nidentities:'))
+        with self.assertRaises(run.HookError):
+            run.execute(c)
+        self.assertEqual(self._marker_files(c), [])
+
+    def test_a_run_started_earlier_and_still_in_progress_is_not_pruned(self):
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+        c = self._config(CONFIG.replace("identities:", "keep_runs: 1\nidentities:"))
+        step_clock(self)
+        older = "20200101T000000Z-aaaaaa"
+        c.results_dir.mkdir(parents=True)
+        make_db(c.results_dir / f"cats-results.{older}.db", run_id=older, finished=False)
+        stamped = "20200102T000000Z-bbbbbb"
+        make_db(c.results_dir / f"cats-results.{stamped}.db", run_id=stamped)
+        (c.results_dir / f"cats-results.{stamped}.running").touch()
+
+        result = run.execute(c)
+
+        self.assertEqual(result.pruned, [])
+        self.assertEqual(result.pruned_bytes, 0)
+        self.assertTrue((c.results_dir / f"cats-results.{older}.db").exists())
+        self.assertTrue((c.results_dir / f"cats-results.{stamped}.db").exists())
+
+    def test_the_dry_run_and_the_real_pass_share_one_clock(self):
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+        c = self._config(CONFIG.replace("identities:", "keep_runs: 1\nidentities:"))
+        step_clock(self)
+        run.execute(c)
+        nows = []
+        real = run.prune_run_dbs
+
+        def spy(*args, **kwargs):
+            nows.append(kwargs.get("now"))
+            return real(*args, **kwargs)
+
+        with mock.patch.object(run, "prune_run_dbs", spy):
+            result = run.execute(c)
+        self.assertEqual(len(nows), 2)
+        self.assertIsNotNone(nows[0])
+        self.assertEqual(nows[0], nows[1])
+        self.assertGreater(result.pruned_bytes, 0)
+
+    def test_a_database_another_prune_removed_first_counts_zero_bytes(self):
+        self.assertEqual(run._size_or_zero(Path(tempfile.gettempdir()) / "no-such-file-159"), 0)
 
     def test_no_prune_flag_skips_pruning_for_this_invocation(self):
         _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)

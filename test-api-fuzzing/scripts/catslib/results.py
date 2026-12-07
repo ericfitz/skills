@@ -20,6 +20,7 @@ import runfiles
 DB_KEY = "cats-results.db"
 RAW_KEY = "cats-report.raw"  # a directory
 REPORT_KEY = "cats-report.html"
+MARKER_KEY = "cats-results.running"  # an empty file `execute` holds from start to return (#159)
 LATEST = "latest.db"
 
 _LEGACY_PATTERN = r"\d{8}T\d{6}Z"
@@ -76,6 +77,18 @@ def _sealed(key: str, run_id: str) -> str:
     return f"{stem}.{run_id}.{ext}"
 
 
+def mark_running(directory: Path, run_id: str) -> Path:
+    """Create (or touch) the in-progress marker of run *run_id* in *directory* and return its path (#159).
+
+    ``execute`` holds it until it returns, so ``may_be_running`` can tell a stamped run that is still working from
+    one that is done. The caller removes it. The name comes from ``_sealed``, as the database's does.
+    """
+    _checked(run_id)
+    marker = directory / _sealed(MARKER_KEY, run_id)
+    marker.touch()
+    return marker
+
+
 def finished(db: Path) -> bool:
     """True only when *db* opens read-only as SQLite and ``run_meta.finished_at`` is set; anything else is False.
 
@@ -100,21 +113,24 @@ def finished(db: Path) -> bool:
 def may_be_running(directory: Path, run_id: str, *, now: float, also: Sequence[Path] = ()) -> bool:
     """Whether run *run_id* in *directory* may still be in progress (#159).
 
-    A finished database means no. Otherwise the run may be running when the newest change time among its database,
-    that database's ``-wal`` and ``-shm`` files, its raw report directory and the *also* paths is less than
-    ``runfiles.KEEP_SECONDS`` before *now*; an older or absent set means it crashed. A missing path is skipped.
+    A finished database with no in-progress marker means no. Otherwise the run may be running when the newest change
+    time among its database, that database's ``-wal`` and ``-shm`` files, its raw report directory, its marker
+    (``mark_running``) and the *also* paths is less than ``runfiles.KEEP_SECONDS`` before *now*; an older or absent set
+    means it crashed, and so does a marker left by a killed run once it ages out. A missing path is skipped.
     """
     _checked(run_id)
     if runfiles.is_run_id(run_id):
         db = directory / _sealed(DB_KEY, run_id)
         raw = directory / _sealed(RAW_KEY, run_id)
+        marker = directory / _sealed(MARKER_KEY, run_id)
     else:
         db = directory / f"cats-results-{run_id}.db"
         raw = directory / f"report-{run_id}"
-    if finished(db):
+        marker = directory / f"cats-results-{run_id}.running"
+    if finished(db) and not os.path.lexists(marker):
         return False
     newest = None
-    for path in (db, db.with_name(db.name + "-wal"), db.with_name(db.name + "-shm"), raw, *also):
+    for path in (db, db.with_name(db.name + "-wal"), db.with_name(db.name + "-shm"), raw, marker, *also):
         try:
             changed = os.lstat(path).st_mtime
         except OSError:
@@ -133,7 +149,10 @@ def run_id_of(name: str) -> str | None:
 
 
 def companions(directory: Path, run_id: str) -> list[Path]:
-    """The raw report and HTML report of one run, never a neighbor's (``report-<id>-annotated`` is nobody's)."""
+    """The raw report, HTML report and in-progress marker of one run, never a neighbor's.
+
+    ``report-<id>-annotated`` is nobody's.
+    """
     try:
         entries = list(directory.iterdir())
     except OSError:
@@ -142,9 +161,11 @@ def companions(directory: Path, run_id: str) -> list[Path]:
     for entry in entries:
         if runfiles.is_run_id(run_id):
             key, entry_id = runfiles.key_of(entry.name)
-            if entry_id == run_id and key in (RAW_KEY, REPORT_KEY):
+            if entry_id == run_id and key in (RAW_KEY, REPORT_KEY, MARKER_KEY):
                 found.append(entry)
-        elif entry.name == f"report-{run_id}" or (entry.name.startswith(f"report-{run_id}.") and entry.is_file()):
+        elif entry.name in (f"report-{run_id}", f"cats-results-{run_id}.running") or (
+            entry.name.startswith(f"report-{run_id}.") and entry.is_file()
+        ):
             found.append(entry)
     return sorted(found)
 

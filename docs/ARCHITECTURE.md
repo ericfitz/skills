@@ -328,7 +328,7 @@ One resolver, `scripts/runfiles.py` (standard library only), decides where every
 | Home | Where | Lifetime |
 |---|---|---|
 | `run` | `<tempfile.gettempdir()>/estack-<uid>/runs/<run_id>/` | Retention: the five newest runs per target, nothing changed within 24 hours is deleted; a run directory without a parseable manifest is pruned too (a parseable manifest of another layout never is) |
-| `project:<area>` | `<project>/.local/<area>/` (the git top level; in a linked worktree, the main checkout's `.local/` when the worktree has none) | The resolver never prunes it; fuzzing results keep `keep_runs` databases, pruned by `test-api-fuzzing:run` and `prune`, not by the resolver; an unfinished run is kept for 24 hours after its last change |
+| `project:<area>` | `<project>/.local/<area>/` (the git top level; in a linked worktree, the main checkout's `.local/` when the worktree has none) | The resolver never prunes it; fuzzing results keep `keep_runs` databases, pruned by `test-api-fuzzing:run` and `prune`, not by the resolver; an unfinished run is kept for 24 hours after its last change, and so is a finished one whose `cats-results.<run_id>.running` marker `test-api-fuzzing:run` holds until it returns |
 | `published:<path>` | A fixed path in the target, such as `docs/journeys.md`, copied from a sealed run file by `publish` | Owned by the project |
 
 `test-api-fuzzing:run` and `parse` open a run only for its id and scratch; the database, the raw report and the HTML report are project files under `.local/cats/results/`, and `latest` there means `latest.db`, the pointer to the last complete, valid run, not the resolver's newest id.

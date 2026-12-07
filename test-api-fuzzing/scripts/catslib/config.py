@@ -430,7 +430,9 @@ max_unauthenticated_pct: 5.0
 # roughly 1.4 GB, so the default keeps the results directory near 7 GB while
 # still allowing run-over-run comparison across a normal fix-verify cycle.
 # Set to 0 to disable pruning entirely. `latest.db`'s target is always kept
-# regardless of this setting. Only a successful, uncontaminated run prunes —
+# regardless of this setting. A run that may still be in progress (unfinished,
+# or still executing) is never pruned; one that has not changed for 24 hours is
+# presumed crashed. Only a successful, uncontaminated run prunes —
 # see `run --no-prune` to skip pruning for a single invocation.
 keep_runs: 5
 
