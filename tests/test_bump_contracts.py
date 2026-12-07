@@ -312,6 +312,16 @@ class TestUnitScopedReset(unittest.TestCase):
         self.assertIn("a unit with an empty `filesModified` is left out of the commit message", p8)
         self.assertIn("One commit per run", p8)
 
+    def test_phase_8_leaves_out_what_phase_7_protects(self):
+        p8 = self.phase("### Phase 8", "### Phase 9")
+        for needle in (
+            "git reset -q -- <path>",
+            "already untracked or already dirty when Phase 7 began",
+            "name each in the report",
+        ):
+            self.assertIn(needle, p8, needle)
+        self.assertIn("left out of the Phase 8 staging", self.phase("### Phase 7", "### Phase 8"))
+
     def test_vendor_directory_is_listed_beside_the_lockfiles(self):
         text = self.text("SKILL.md")
         self.assertRegex(text, r"`filesModified`[^\n]*`vendor/`[^\n]*vendored Go module")

@@ -514,6 +514,22 @@ class TestApplyReadsBack(_ApplyBase):
         self.assertEqual(cf.call_args.args[0], WORKSPACE_CANDIDATES)
         self.assertEqual(res["filesModified"], WORKSPACE_CANDIDATES)
 
+    def test_a_workspace_member_outside_the_repo_is_not_a_candidate(self):
+        import subprocess
+
+        outer = self.root / "outer"
+        repo = outer / "repo"
+        (outer / "outside").mkdir(parents=True)
+        (outer / "outside" / "go.mod").write_text("module outside\n")
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True, capture_output=True)
+        (repo / "go.work").write_text("go 1.22\n\nuse (\n\t.\n\t../outside\n)\n")
+        (repo / "go.mod").write_text("module root\n")
+        self.enterContext(mock.patch("bumplib.ecosystems.go.proj.enter_root", return_value=repo))
+        with mock.patch("bumplib.ecosystems.go.changed_files", side_effect=lambda c, cwd=None: list(c)) as cf:
+            go.handle("apply", [TEXT])
+        self.assertEqual(cf.call_args.args[0], ["go.mod", "go.sum", "go.work", "go.work.sum"])
+
     def test_a_failed_go_work_vendor_is_an_error_result_listing_its_files(self):
         self._vendored(workspace=True)
         self.fail_on = "vendor"

@@ -100,6 +100,12 @@ class TestChangedFiles(unittest.TestCase):
         with TemporaryDirectory() as plain:
             self.assertEqual(changed_files(["a", "b"], cwd=plain), ["a", "b"])
 
+    def test_a_failing_git_status_inside_a_repo_raises_instead_of_returning_candidates(self):
+        # A path outside the repository makes `git status` fail; that must not read as
+        # "every candidate changed".
+        with self.assertRaisesRegex(RuntimeError, "git status failed"):
+            changed_files(["go.mod", "../outside/go.mod"], cwd=self.root)
+
     def test_subdirectory_cwd_resolves_repo_root_relative_paths(self):
         nested = self.root / "writing" / "skills" / "boring"
         nested.mkdir(parents=True)

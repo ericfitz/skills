@@ -259,7 +259,7 @@ Apply the auto-apply buckets (security fixes first, then safe updates) per ecosy
 1. When git tracks the entry (`git ls-files --error-unmatch -- <entry>` exits 0; a directory holding tracked files counts): `git checkout -- <entry>`.
 2. Then `git clean -fdq -- <entry>` removes what the step created (a new lockfile, new files under `vendor/`), unless that entry, or anything under a directory entry, was already untracked when Phase 7 began.
 
-An entry that was already dirty when Phase 7 began (on the `git status --porcelain` list, or holding a path on it) is skipped by both steps: leave it alone, name it in the report, and say its bump change is still in the tree (for example a pip `requirements.txt` the user had edited).
+An entry that was already dirty when Phase 7 began (on the `git status --porcelain` list, or holding a path on it) is skipped by both steps: leave it alone, name it in the report, and say its bump change is still in the tree (for example a pip `requirements.txt` the user had edited). The same entry is left out of the Phase 8 staging and named in the report, so the dropped spec's change is never committed with the user's edit.
 
 Run the two steps per entry; never pass several entries to one `git checkout`: one untracked entry makes it exit 1 and restore nothing. Run nothing when the list is empty. A reset never names a path from another unit's `filesModified`.
 
@@ -312,7 +312,7 @@ Commits to the **current working branch** — the bump branch when `MODE=pr`, th
 
 Otherwise a unit with an empty `filesModified` changed nothing: a unit with an empty `filesModified` is left out of the commit message, and its `applied` specs are reported as already at their target. After staging, `git diff --cached --quiet` exiting 0 means nothing is staged and is treated as the same guard. One commit per run.
 
-1. **Stage** manifests + lockfiles using the `filesModified` lists from successful `apply` results, across every project (these are git-verified and repo-relative, e.g. `writing/skills/boring/uv.lock`; a directory entry such as `vendor/` stages the whole directory; an `apply` that returned `error` contributes nothing). Stage exactly those paths; do not glob manifest names, which would miss or over-reach in a nested project.
+1. **Stage** manifests + lockfiles using the `filesModified` lists from successful `apply` results, across every project (these are git-verified and repo-relative, e.g. `writing/skills/boring/uv.lock`; a directory entry such as `vendor/` stages the whole directory; an `apply` that returned `error` contributes nothing). Stage exactly those paths; do not glob manifest names, which would miss or over-reach in a nested project. Then unstage (`git reset -q -- <path>`) every path that was already untracked or already dirty when Phase 7 began (the Phase 7 snapshot), such as a user's own file under `vendor/`, so the commit never takes the user's work; name each in the report.
 2. **Compose** a detailed message listing every updated package grouped by ecosystem, security fixes called out with CVE/severity, and a "Reverted (caused build/test failures)" section if bisect dropped any:
    ```
    chore(deps): bump dependencies

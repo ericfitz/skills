@@ -12,7 +12,7 @@ from .. import projects as proj
 from ..categorize import classify_bump, parse_semver
 from ..failures import error_tail as _error_tail
 from ..failures import exit_note, mask, warn
-from ..gitfiles import changed_files
+from ..gitfiles import changed_files, repo_toplevel
 
 _OUTDATED = re.compile(r"^(\S+)\s+(\S+)\s+\[(\S+)\]")
 
@@ -455,9 +455,12 @@ def handle(verb, argv):
             # go work sync edits every member's go.mod/go.sum, and workspace commands write
             # go.work.sum: the unit-scoped reset (#165) must cover them.
             candidates += ["go.work", "go.work.sum"]
+            # A member outside the repository (`use ../x`) is not this repo's file: git
+            # refuses to status it and Phase 8 could not stage it.
+            bound = repo_toplevel(root) or root.resolve()
             for m in _workspace_gomods(root):
                 d = os.path.relpath(m.parent, root).replace(os.sep, "/")
-                if d != ".":
+                if d != "." and m.parent.resolve().is_relative_to(bound):
                     candidates += [f"{d}/go.mod", f"{d}/go.sum"]
         if vendored:
             candidates.append("vendor/")
