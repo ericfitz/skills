@@ -12,6 +12,7 @@ import os
 import re
 import secrets
 import sqlite3
+from collections.abc import Sequence
 from pathlib import Path
 
 import runfiles
@@ -68,6 +69,57 @@ def raw_dir(repo_root: Path, run_id: str) -> Path:
     if runfiles.is_run_id(run_id):
         return runfiles.project_path(repo_root, RAW_KEY, run_id)
     return results_dir(repo_root) / f"report-{run_id}"
+
+
+def _sealed(key: str, run_id: str) -> str:
+    stem, ext = key.rsplit(".", 1)
+    return f"{stem}.{run_id}.{ext}"
+
+
+def finished(db: Path) -> bool:
+    """True only when *db* opens read-only as SQLite and ``run_meta.finished_at`` is set; anything else is False.
+
+    Opened ``immutable=1`` so that looking never touches the ``-wal``/``-shm`` files: a plain read-only open rewrites a
+    stale ``-shm``, which would make a crashed run look recent to the next ``may_be_running``. A row still only in the
+    WAL is invisible, which reads as unfinished, the safe side.
+    """
+    try:
+        conn = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
+    except (sqlite3.Error, OSError):
+        return False
+    try:
+        row = conn.execute("SELECT finished_at FROM run_meta").fetchone()
+    except sqlite3.Error:
+        return False
+    finally:
+        conn.close()
+    return row is not None and row[0] is not None
+
+
+def may_be_running(directory: Path, run_id: str, *, now: float, also: Sequence[Path] = ()) -> bool:
+    """Whether run *run_id* in *directory* may still be in progress (#159).
+
+    A finished database means no. Otherwise the run may be running when the newest change time among its database,
+    that database's ``-wal`` and ``-shm`` files, its raw report directory and the *also* paths is less than
+    ``runfiles.KEEP_SECONDS`` before *now*; an older or absent set means it crashed. A missing path is skipped.
+    """
+    _checked(run_id)
+    if runfiles.is_run_id(run_id):
+        db = directory / _sealed(DB_KEY, run_id)
+        raw = directory / _sealed(RAW_KEY, run_id)
+    else:
+        db = directory / f"cats-results-{run_id}.db"
+        raw = directory / f"report-{run_id}"
+    if finished(db):
+        return False
+    newest = None
+    for path in (db, db.with_name(db.name + "-wal"), db.with_name(db.name + "-shm"), raw, *also):
+        try:
+            changed = os.lstat(path).st_mtime
+        except OSError:
+            continue
+        newest = changed if newest is None else max(newest, changed)
+    return newest is not None and now - newest < runfiles.KEEP_SECONDS
 
 
 def run_id_of(name: str) -> str | None:

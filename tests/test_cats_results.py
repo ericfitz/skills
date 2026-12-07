@@ -5,10 +5,12 @@ from __future__ import annotations
 import os
 import shutil
 import sqlite3
+import time
 from pathlib import Path
 
 import pytest
 import runfiles
+from cats_fixtures import make_db
 from catslib import results
 
 NEW = runfiles.EXAMPLE_RUN_ID
@@ -224,3 +226,130 @@ def test_write_report_names_and_replaces(root):
         results.write_report(root, NEW if path == new else LEGACY, "<html>two</html>")
         assert path.read_text(encoding="utf-8") == "<html>two</html>"
     assert sorted(p.name for p in results.results_dir(root).iterdir()) == sorted([new.name, legacy.name])
+
+
+HOUR = 3600
+DAY_AND_HOUR = 25 * HOUR
+
+
+def _age(*paths, seconds=DAY_AND_HOUR):
+    old = time.time() - seconds
+    for path in paths:
+        os.utime(path, (old, old))
+
+
+def _db_name(run_id):
+    return f"cats-results-{run_id}.db" if results.is_legacy_id(run_id) else f"cats-results.{run_id}.db"
+
+
+def _raw_name(run_id):
+    return f"report-{run_id}" if results.is_legacy_id(run_id) else f"cats-report.{run_id}.raw"
+
+
+def test_finished_is_false_for_a_text_file(tmp_path):
+    db = tmp_path / "t.db"
+    db.write_text("not sqlite")
+    assert results.finished(db) is False
+
+
+def test_finished_is_false_for_a_missing_file(tmp_path):
+    assert results.finished(tmp_path / "gone.db") is False
+    assert not (tmp_path / "gone.db").exists()  # opening read-only creates nothing
+
+
+def test_finished_is_false_without_run_meta(tmp_path):
+    db = tmp_path / "t.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE other (x)")
+    conn.commit()
+    conn.close()
+    assert results.finished(db) is False
+
+
+def test_finished_is_false_for_an_empty_run_meta(tmp_path):
+    db = make_db(tmp_path / "t.db", run_id=NEW)
+    conn = sqlite3.connect(db)
+    conn.execute("DELETE FROM run_meta")
+    conn.commit()
+    conn.close()
+    assert results.finished(db) is False
+
+
+def test_finished_is_false_for_a_null_finished_at(tmp_path):
+    assert results.finished(make_db(tmp_path / "t.db", run_id=NEW, finished=False)) is False
+
+
+def test_finished_is_true_when_finished_at_is_set(tmp_path):
+    assert results.finished(make_db(tmp_path / "t.db", run_id=NEW)) is True
+
+
+@pytest.mark.parametrize("run_id", [NEW, LEGACY])
+class TestMayBeRunning:
+    def test_finished_is_false_whatever_the_times(self, tmp_path, run_id):
+        make_db(tmp_path / _db_name(run_id), run_id=run_id)
+        (tmp_path / _raw_name(run_id)).mkdir()
+        assert results.may_be_running(tmp_path, run_id, now=time.time()) is False
+
+    def test_unfinished_and_written_now_is_running(self, tmp_path, run_id):
+        make_db(tmp_path / _db_name(run_id), run_id=run_id, finished=False)
+        assert results.may_be_running(tmp_path, run_id, now=time.time()) is True
+
+    def test_unfinished_aged_25_hours_is_not_running(self, tmp_path, run_id):
+        db = make_db(tmp_path / _db_name(run_id), run_id=run_id, finished=False)
+        raw = tmp_path / _raw_name(run_id)
+        raw.mkdir()
+        _age(db, raw)
+        assert results.may_be_running(tmp_path, run_id, now=time.time()) is False
+
+    def test_an_unreadable_database_follows_the_same_two_cases(self, tmp_path, run_id):
+        db = tmp_path / _db_name(run_id)
+        db.write_text("not sqlite")
+        assert results.may_be_running(tmp_path, run_id, now=time.time()) is True
+        _age(db)
+        assert results.may_be_running(tmp_path, run_id, now=time.time()) is False
+
+    def test_no_database_but_a_raw_report_changed_now_is_running(self, tmp_path, run_id):
+        (tmp_path / _raw_name(run_id)).mkdir()
+        assert results.may_be_running(tmp_path, run_id, now=time.time()) is True
+
+    def test_no_path_at_all_is_not_running(self, tmp_path, run_id):
+        assert results.may_be_running(tmp_path, run_id, now=time.time()) is False
+
+    def test_a_fresh_also_path_makes_it_running(self, tmp_path, run_id):
+        db = make_db(tmp_path / _db_name(run_id), run_id=run_id, finished=False)
+        _age(db)
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+        assert results.may_be_running(tmp_path, run_id, now=time.time(), also=[scratch]) is True
+        _age(scratch)
+        assert results.may_be_running(tmp_path, run_id, now=time.time(), also=[scratch]) is False
+        assert results.may_be_running(tmp_path, run_id, now=time.time(), also=[tmp_path / "gone"]) is False
+
+    def test_a_fresh_wal_beside_an_old_database_is_running(self, tmp_path, run_id):
+        db = make_db(tmp_path / _db_name(run_id), run_id=run_id, finished=False)
+        _age(db)
+        wal = tmp_path / (db.name + "-wal")
+        wal.write_text("w")
+        assert results.may_be_running(tmp_path, run_id, now=time.time()) is True
+        _age(wal)
+        shm = tmp_path / (db.name + "-shm")
+        shm.write_text("s")
+        assert results.may_be_running(tmp_path, run_id, now=time.time()) is True
+
+    def test_now_decides_the_age(self, tmp_path, run_id):
+        make_db(tmp_path / _db_name(run_id), run_id=run_id, finished=False)
+        now = time.time()
+        assert results.may_be_running(tmp_path, run_id, now=now) is True
+        assert results.may_be_running(tmp_path, run_id, now=now + DAY_AND_HOUR) is False
+
+
+def test_finished_never_touches_the_sidecars(tmp_path):
+    db = make_db(tmp_path / "t.db", run_id=NEW, finished=False)
+    sidecars = [tmp_path / "t.db-wal", tmp_path / "t.db-shm"]
+    for sidecar in sidecars:
+        sidecar.write_text("stale")
+    _age(db, *sidecars)
+    before = [os.lstat(p).st_mtime_ns for p in sidecars]
+    assert results.finished(db) is False
+    assert [os.lstat(p).st_mtime_ns for p in sidecars] == before
+    assert [p.read_text() for p in sidecars] == ["stale", "stale"]

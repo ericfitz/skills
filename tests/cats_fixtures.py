@@ -15,6 +15,7 @@ same fixture data (see test_cats_classify.TestRecordEquivalence).
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -25,6 +26,19 @@ from unittest import mock
 import runfiles
 from catslib import parse as P
 from catslib import rules as R
+
+
+def make_db(path: Path, *, run_id: str, finished: bool = True) -> Path:
+    """A SQLite results file holding only ``run_meta(run_id, finished_at)`` and one row; an existing file is replaced."""
+    path.unlink(missing_ok=True)
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute("CREATE TABLE run_meta (run_id TEXT, finished_at TEXT)")
+        conn.execute("INSERT INTO run_meta VALUES (?, ?)", (run_id, "2026-01-01T00:00:00Z" if finished else None))
+        conn.commit()
+    finally:
+        conn.close()
+    return path
 
 
 def cats_json(**over: Any) -> dict[str, Any]:

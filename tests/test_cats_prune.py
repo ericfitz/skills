@@ -4,19 +4,21 @@ SAFETY: every test here operates against a fresh tempfile.TemporaryDirectory —
 never against a repo's real results_dir. Do not change that.
 """
 
+import os
+import shutil
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import ClassVar
 from unittest import mock
 
 from catslib import runner as run
+from cats_fixtures import make_db
 
 
 def _mk_db(root: Path, run_id: str) -> Path:
-    p = root / f"cats-results-{run_id}.db"
-    p.write_text("x")
-    return p
+    return make_db(root / f"cats-results-{run_id}.db", run_id=run_id)
 
 
 # Five run_ids, oldest to newest; the filename format sorts lexicographically
@@ -176,9 +178,7 @@ class TestMixedForms(unittest.TestCase):
         self.root = Path(self._tmp.name)
 
     def _new_db(self, run_id):
-        p = self.root / f"cats-results.{run_id}.db"
-        p.write_text("x")
-        return p
+        return make_db(self.root / f"cats-results.{run_id}.db", run_id=run_id)
 
     def test_new_and_legacy_databases_prune_in_one_chronological_order(self):
         for i in self.LEGACY_IDS:
@@ -340,3 +340,97 @@ class TestPruneReportCompanions(unittest.TestCase):
 
         self.assertTrue((self.root / f"report-{RUN_IDS[0]}").is_dir())
         self.assertFalse((self.root / f"report-{RUN_IDS[1]}").exists())
+
+
+HOURS_25 = 25 * 3600
+
+
+class TestPruneNeverRemovesARunInProgress(unittest.TestCase):
+    OLD = "20260101T000000Z-aaaaaa"
+    NEW = "20260102T000000Z-bbbbbb"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.protect = frozenset({f"cats-results.{self.NEW}.db"})
+        make_db(self.root / f"cats-results.{self.NEW}.db", run_id=self.NEW)
+
+    def _old_run(self, *, readable=True):
+        """The older run, unfinished, with every companion a run can own."""
+        db = self.root / f"cats-results.{self.OLD}.db"
+        if readable:
+            make_db(db, run_id=self.OLD, finished=False)
+        else:
+            db.write_text("not sqlite")
+        wal = self.root / (db.name + "-wal")
+        shm = self.root / (db.name + "-shm")
+        wal.write_text("w")
+        shm.write_text("s")
+        raw = self.root / f"cats-report.{self.OLD}.raw"
+        raw.mkdir()
+        (raw / "Test1.json").write_text("{}")
+        html = self.root / f"cats-report.{self.OLD}.html"
+        html.write_text("<html>")
+        return [db, wal, shm, raw, html]
+
+    def _age(self, paths):
+        old = time.time() - HOURS_25
+        for path in paths:
+            if path.is_dir():
+                for child in path.iterdir():
+                    os.utime(child, (old, old))
+            os.utime(path, (old, old))
+
+    def test_a_recent_unfinished_run_survives_with_its_files(self):
+        paths = self._old_run()
+        deleted = run.prune_run_dbs(self.root, keep=1, protect=self.protect)
+        self.assertEqual(deleted, [])
+        for path in paths:
+            self.assertTrue(path.exists(), path.name)
+
+    def test_the_same_run_aged_25_hours_is_pruned_with_its_files(self):
+        paths = self._old_run()
+        self._age(paths)
+        deleted = run.prune_run_dbs(self.root, keep=1, protect=self.protect)
+        self.assertEqual(deleted, [paths[0]])
+        for path in paths:
+            self.assertFalse(path.exists(), path.name)
+
+    def test_an_unreadable_database_survives_while_recent(self):
+        paths = self._old_run(readable=False)
+        self.assertEqual(run.prune_run_dbs(self.root, keep=1, protect=self.protect), [])
+        for path in paths:
+            self.assertTrue(path.exists(), path.name)
+
+    def test_an_unreadable_database_is_pruned_when_aged(self):
+        paths = self._old_run(readable=False)
+        self._age(paths)
+        self.assertEqual(run.prune_run_dbs(self.root, keep=1, protect=self.protect), [paths[0]])
+        for path in paths:
+            self.assertFalse(path.exists(), path.name)
+
+    def test_dry_run_returns_exactly_what_the_real_pass_deletes(self):
+        for aged in (False, True):
+            with self.subTest(aged=aged):
+                paths = self._old_run()
+                if aged:
+                    self._age(paths)
+                planned = run.prune_run_dbs(self.root, keep=1, protect=self.protect, dry_run=True)
+                self.assertTrue(paths[0].exists())
+                actual = run.prune_run_dbs(self.root, keep=1, protect=self.protect)
+                self.assertEqual(planned, actual)
+                self.assertEqual(actual, [paths[0]] if aged else [])
+                for path in paths:
+                    if path.is_dir():
+                        shutil.rmtree(path, ignore_errors=True)
+                    else:
+                        path.unlink(missing_ok=True)
+
+    def test_a_now_25_hours_ahead_prunes_what_the_present_keeps(self):
+        paths = self._old_run()
+        self.assertEqual(run.prune_run_dbs(self.root, keep=1, protect=self.protect), [])
+        later = time.time() + HOURS_25
+        self.assertEqual(run.prune_run_dbs(self.root, keep=1, protect=self.protect, now=later), [paths[0]])
+        for path in paths:
+            self.assertFalse(path.exists(), path.name)

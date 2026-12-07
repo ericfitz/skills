@@ -14,6 +14,7 @@ from unittest import mock
 import cats_tool as CT
 import runfiles
 from cats_fixtures import CONFIG, _tmp_dir, cats_json, make_config
+from cats_fixtures import make_db as make_meta_db
 from repobuilder import git_commit_all, git_init
 from catslib import config as cfg
 from catslib import parse as P
@@ -925,7 +926,7 @@ class TestCmdPrune(unittest.TestCase):
         config.results_dir.mkdir(parents=True, exist_ok=True)
         ids = [f"202601{i:02d}T000000Z" for i in range(1, count + 1)]
         for run_id in ids:
-            (config.results_dir / f"cats-results-{run_id}.db").write_text("x")
+            make_meta_db(config.results_dir / f"cats-results-{run_id}.db", run_id=run_id)
         return ids
 
     def test_prunes_down_to_config_keep_runs_by_default(self):

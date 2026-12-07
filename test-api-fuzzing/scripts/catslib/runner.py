@@ -11,6 +11,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -562,6 +563,7 @@ def prune_run_dbs(
     *,
     protect: frozenset[str] = frozenset(),
     dry_run: bool = False,
+    now: float | None = None,
 ) -> list[Path]:
     """Delete all but the `keep` most recent per-run databases in *results_dir*.
 
@@ -580,6 +582,11 @@ def prune_run_dbs(
     requiring the target to exist. Anything named in `protect` is protected
     too (callers pass the run just written, which may not be `latest.db` yet
     for a contaminated run).
+
+    Pruning never removes a run that may be in progress (#159): a candidate
+    for which `results.may_be_running(results_dir, run_id, now=now)` is true
+    is skipped, whole (database, sidecars and reports). *now* defaults to the
+    current time.
 
     Each surviving database's companion report artifacts are left alone; each
     deleted one takes its raw report and HTML report (`results.companions`)
@@ -618,7 +625,13 @@ def prune_run_dbs(
     # prefix of a universal id of the same second, so it sorts before it.
     candidates.sort(key=lambda pair: pair[0], reverse=True)
 
-    to_delete = [(run_id, p) for run_id, p in candidates[keep:] if p.name not in protected]
+    if now is None:
+        now = time.time()
+    to_delete = [
+        (run_id, p)
+        for run_id, p in candidates[keep:]
+        if p.name not in protected and not results.may_be_running(results_dir, run_id, now=now)
+    ]
 
     if dry_run:
         return [p for _, p in to_delete]
