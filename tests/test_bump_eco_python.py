@@ -1050,5 +1050,26 @@ class TestPipApplyReadsBack(_Repo):
         )
 
 
+class TestRecordedReadback(unittest.TestCase):
+    """uv.lock and `pip list --format json` as recorded (uv 0.x, pip 26.3)."""
+
+    LOCK = (FIX / "uv_lock_readback.lock").read_text()
+    LISTING = (FIX / "pip_list.json").read_text()
+
+    def test_locked_versions_reads_the_recorded_lock(self):
+        got = py.locked_versions(self.LOCK)
+        self.assertEqual(set(got), {"idna", "probe", "typing-extensions"})
+        self.assertEqual(got["idna"], {"3.21"})
+
+    def test_the_line_scan_fallback_agrees_without_tomllib(self):
+        want = py.locked_versions(self.LOCK)
+        with mock.patch.object(py, "tomllib", None):
+            self.assertEqual(py.locked_versions(self.LOCK), want)
+
+    def test_listed_versions_reads_the_recording_with_normalized_names(self):
+        got = py.listed_versions(self.LISTING)
+        self.assertEqual(got, {"idna": {"3.21"}, "pip": {"26.3"}, "typing-extensions": {"4.16.0"}})
+
+
 if __name__ == "__main__":
     unittest.main()

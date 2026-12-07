@@ -904,5 +904,31 @@ class TestGoAuditFailure(unittest.TestCase):
         self.assertTrue(json.loads(err.getvalue())["error"].startswith("RuntimeError: govulncheck output is unusable"))
 
 
+class TestRecordedReadback(unittest.TestCase):
+    """`go list -m -e -json=...` as recorded from go 1.27 (paths under the module cache scrubbed)."""
+
+    TEXT = (FIX / "go_list_readback.json").read_text()
+
+    def test_parse_modules_reads_the_recording(self):
+        mods = go.parse_modules(self.TEXT)
+        self.assertEqual(sorted(mods), ["example.com/not-a-dependency", "golang.org/x/sys", "golang.org/x/text"])
+        self.assertEqual(mods["golang.org/x/text"]["Version"], "v0.13.0")
+        self.assertEqual(mods["golang.org/x/sys"]["Replace"]["Version"], "v0.20.0")
+        self.assertIn("Err", mods["example.com/not-a-dependency"]["Error"])
+
+    def test_verify_classifies_the_three_records(self):
+        specs = ["golang.org/x/text@v0.13.0", "golang.org/x/sys@v0.21.0", "example.com/not-a-dependency@v1.0.0"]
+        with mock.patch.object(go, "_run", return_value=mock.Mock(returncode=0, stdout=self.TEXT, stderr="")):
+            applied, not_applied = go._verify(specs)
+        self.assertEqual(applied, ["golang.org/x/text@v0.13.0"])
+        self.assertEqual(
+            not_applied,
+            [
+                {"spec": "golang.org/x/sys@v0.21.0", "installed": ["v0.20.0"], "reason": "replaced"},
+                {"spec": "example.com/not-a-dependency@v1.0.0", "installed": [], "reason": "not installed"},
+            ],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

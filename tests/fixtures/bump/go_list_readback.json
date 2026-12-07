@@ -1,0 +1,24 @@
+{
+	"Path": "golang.org/x/text",
+	"Version": "v0.13.0"
+}
+{
+	"Path": "golang.org/x/sys",
+	"Version": "v0.21.0",
+	"Replace": {
+		"Path": "golang.org/x/sys",
+		"Version": "v0.20.0",
+		"Time": "2024-05-03T20:28:26Z",
+		"Dir": "/GOMODCACHE/golang.org/x/sys@v0.20.0",
+		"GoMod": "/GOMODCACHE/cache/download/golang.org/x/sys/@v/v0.20.0.mod",
+		"GoVersion": "1.18",
+		"Sum": "h1:Od9JTbYCk261bKm4M/mw7AklTlFYIa0bIp9BgSm1S8Y=",
+		"GoModSum": "h1:/VUhepiaJMQUp4+oa/7Zr1D23ma6VTLIYjOOTFZPUcA="
+	}
+}
+{
+	"Path": "example.com/not-a-dependency",
+	"Error": {
+		"Err": "module example.com/not-a-dependency: not a known dependency"
+	}
+}

@@ -31,6 +31,18 @@
         "macos": "brew install gh",
         "docs": "https://cli.github.com"
       }
+    },
+    {
+      "name": "go",
+      "required": false,
+      "why": "bump's Go adapter reads `go list -m -json=<fields>`, which needs Go 1.19 or later; an older toolchain fails closed (every Go spec is reported 'installed versions unreadable')",
+      "probe": ["go", "version"],
+      "version_pattern": "go(\\d+\\.\\d+)",
+      "min_version": "1.19",
+      "install": {
+        "macos": "brew install go",
+        "docs": "https://go.dev/doc/install"
+      }
     }
   ]
 }
