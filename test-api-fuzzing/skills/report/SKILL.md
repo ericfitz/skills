@@ -16,14 +16,17 @@ without opening any source file.
 `latest.db` points at. A run that may still be in progress is never pruned: an
 unfinished run (no `run_meta.finished_at`), or one still holding its
 `cats-results.<run_id>.running` marker until `run` returns, is kept for 24 hours
-after its last change. Each pruned database takes its companions
+after its last change or its last read. A reader of a finished run opens it
+immutable and leaves no `-wal` or `-shm` files. Each pruned database takes its companions
 (`cats-report.<run_id>.raw/` and `cats-report.<run_id>.html`) with it, and
 databases from before this change (`cats-results-<YYYYMMDDTHHMMSSZ>.db`) are
 pruned in the same order. A retained raw report with no database (a
 `--skip-parse` run, or one that failed before parse) is not left behind: a raw
 report with no database is pruned once it is beyond `keep_runs` and a day old
 (the window counts databases and such reports together, but a report never
-displaces a database), together with its HTML report. If a historical query
+displaces a database), together with its HTML report. A prune also removes a
+`-wal` or `-shm` file whose database is gone and an HTML report whose run has
+neither a database nor a raw report, once they are 24 hours old. If a historical query
 needs to look back further than that window, raise `keep_runs` (or set it to `0` to disable pruning
 entirely) before the runs you want to keep are produced — pruning cannot be
 undone retroactively for runs it already removed.

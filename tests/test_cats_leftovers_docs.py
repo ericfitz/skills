@@ -13,7 +13,7 @@ def flat(path):
 def test_run_says_stale_headers_are_swept_and_cats_runs_in_the_scratch():
     text = flat(SKILLS / "run" / "SKILL.md")
     assert "removes the `cats-headers*` files of earlier runs of the same target at start" in text
-    assert "unless that run may still be in progress" in text
+    assert "as soon as that run is no longer alive" in text
     assert "CATS itself runs with the run's scratch (`work/run/`) as its working directory" in text
     assert "still run in the repository root" in text
 
@@ -30,6 +30,16 @@ def test_run_says_what_spares_a_run_and_which_gates_each_cleanup_obeys():
         "by a run with `--skip-parse` and by a contaminated run" in text
     )
     assert "A `.running` marker whose run has neither a database nor a raw report goes the same way" in text
+
+
+def test_run_says_a_lock_tells_whether_an_earlier_run_is_alive():
+    text = flat(SKILLS / "run" / "SKILL.md")
+    assert "holds an exclusive lock on `cats-run.lock` in its scratch directory while it works" in text
+    assert "The lock file stays in the scratch directory after the run ends" in text
+    assert "A daemon that CATS spawned and that outlives CATS keeps the lock" in text
+    assert "(its own lifetime, not the 24-hour rule)" in text
+    assert "no 24-hour cap applies while the lock is held" in text
+    assert "The 24-hour rule applies only to a run without a usable lock" in text
 
 
 def test_init_says_extra_args_paths_are_absolute_and_a_relative_one_is_refused():

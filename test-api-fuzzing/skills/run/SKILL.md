@@ -160,10 +160,13 @@ a run counts as finished only when its database's `run_meta.finished_at` is
 set and `run` has returned (the run holds an empty marker,
 `cats-results.<run_id>.running`, until it returns, because validity stats,
 `latest.db` and the `post_run` hook all follow the stamp). An unfinished run,
-or one whose marker is present, is kept for 24 hours after its last change
-(its database, that database's `-wal` and `-shm` files, its raw report
-directory, or its marker), so a concurrent campaign's database survives and
-only a crashed run, whose marker is left behind, ages out. Each pruned database takes its companions,
+or one whose marker is present, is kept for 24 hours after its last change or its last read
+(a change is to its database, that database's `-wal` and `-shm` files, its raw
+report directory, or its marker; a plain read-only open of an unfinished run
+recreates the `-wal` and `-shm` files, so a read counts), so a concurrent
+campaign's database survives and only a crashed run, whose marker is left
+behind, ages out. A finished run is different: a reader of a finished run opens
+it immutable and leaves no `-wal` or `-shm` files. Each pruned database takes its companions,
 `cats-report.<run_id>.raw/` (the raw CATS report) and
 `cats-report.<run_id>.html` (the HTML report), with it; a surviving run keeps
 its own. Databases from before this change
@@ -185,11 +188,19 @@ prune [--keep N] [--dry-run]` directly.
 
 A crash can leave files that retention above does not reach, so two more
 cleanups run, with different gates. `run` removes the `cats-headers*` files of
-earlier runs of the same target at start (they hold the bearer token), unless
-that run may still be in progress. This sweep runs on every run, even with
-`--no-prune` or `keep_runs: 0`. A run may still be in progress when any of its
-files, the `.running` marker included, changed within 24 hours; a marker older
-than that spares nothing.
+earlier runs of the same target at start (they hold the bearer token), as soon
+as that run is no longer alive: a run holds an exclusive lock on
+`cats-run.lock` in its scratch directory while it works, and the kernel drops
+it when the run dies, even when it is killed. The lock file stays in the
+scratch directory after the run ends; the lock, not the file, says a run is
+alive. A daemon that CATS spawned and that outlives CATS keeps the lock, so the
+run stays counted as alive until that daemon exits (its own lifetime, not the
+24-hour rule): a held lock, a leaked CATS daemon's included, keeps the earlier
+run's headers file until that process exits, and no 24-hour cap applies while
+the lock is held. The 24-hour rule applies only to a run without a usable lock:
+it may still be in progress when any of its files, the `.running` marker
+included, changed within 24 hours; a marker older than that spares nothing.
+This sweep runs on every run, even with `--no-prune` or `keep_runs: 0`.
 
 And a raw CATS report with no database (a `--skip-parse` run, or one that
 failed before parse) is removed together with its HTML report once it is beyond
@@ -200,7 +211,10 @@ goes the same way. This cleanup shares the pruning gate: it is skipped by
 `--no-prune`, by `keep_runs: 0`, by a run with `--skip-parse` and by a
 contaminated run. The sweep prints nothing (it logs one line per removed file);
 `run` prints the count of removed raw reports on its own line, and `prune` lists
-them.
+them. A prune also removes a `-wal` or `-shm` file whose database is gone and an
+HTML report whose run has neither a database nor a raw report, once they are 24
+hours old (what a prune killed midway leaves behind); a run with a `.running`
+marker is never touched, and the same gate as above applies.
 
 ## Working directory
 
