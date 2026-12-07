@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import time
 import urllib.error
@@ -724,6 +725,42 @@ def _validity_stats(db_path: Path) -> tuple[int, int, int]:
         conn.close()
 
 
+def sweep_stale_headers(run: runfiles.Run, results_dir: Path, *, now: float | None = None) -> list[Path]:
+    """Remove the ``cats-headers*`` files, which carry a token, that earlier runs of this target left in their scratch.
+
+    A file whose run ``results.may_be_running`` is spared. Matches names itself, never recurses and never follows a
+    link. Returns what it removed and never raises: a failure is logged with the path (never the content) and skipped.
+    """
+    moment = time.time() if now is None else now
+    try:
+        siblings = runfiles.sibling_scratch(run, "run")
+    except (OSError, runfiles.RunFilesError) as exc:
+        logger.warning("stale headers sweep: could not list earlier runs, skipping: %s", exc)
+        return []
+    removed: list[Path] = []
+    for run_id, directory in siblings:
+        try:
+            names = sorted(os.listdir(directory))
+        except OSError as exc:
+            logger.warning("stale headers sweep: could not list %s, skipping: %s", directory, exc)
+            continue
+        for name in names:
+            if not name.startswith("cats-headers"):
+                continue
+            path = directory / name
+            try:
+                if not stat.S_ISREG(os.lstat(path).st_mode):
+                    continue
+                if results.may_be_running(results_dir, run_id, now=moment, also=[path]):
+                    continue
+                path.unlink()
+            except (OSError, results.ResultsError) as exc:
+                logger.warning("stale headers sweep: kept %s: %s", path, exc)
+                continue
+            removed.append(path)
+    return removed
+
+
 def execute(
     config: Config,
     *,
@@ -765,6 +802,7 @@ def execute(
     )
     run_id = run.run_id
     config.results_dir.mkdir(parents=True, exist_ok=True)
+    sweep_stale_headers(run, config.results_dir)
 
     # The run is in progress until this function returns, not until it stamps finished_at: validity stats, fixture
     # gate 2, point_latest and the post_run hook all follow the stamp. The marker tells every pruner so (#159); a

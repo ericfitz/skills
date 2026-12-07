@@ -2,8 +2,10 @@ import http.server
 import os
 import sqlite3
 import stat
+import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,6 +14,7 @@ from unittest import mock
 import runfiles
 import yaml
 from cats_fixtures import CONFIG, make_config, make_db, step_clock
+from catslib import results
 from catslib import runner as run
 from catslib.classify import ClassifyError
 from catslib.config import ConfigError
@@ -815,6 +818,112 @@ done
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestStaleHeaders(unittest.TestCase):
+    """A starting run removes the token-bearing headers files that earlier runs of this target left behind (#160)."""
+
+    def setUp(self):
+        self.server = _LiveServer()
+        self.addCleanup(self.server.stop)
+        self.bindir = tempfile.mkdtemp()
+        self._path_patch = mock.patch.dict(os.environ, {"PATH": f"{self.bindir}:{os.environ['PATH']}"})
+        self._path_patch.start()
+        self.addCleanup(self._path_patch.stop)
+
+    def _config(self):
+        return make_config(self, CONFIG.replace("http://localhost:8080", self.server.url))
+
+    SECRET = "Bearer sweep-secret-token"
+
+    def _earlier_run(self, c, *, age_seconds, repo_root=None):
+        earlier = runfiles.open_run(
+            repo_root or c.repo_root,
+            skill="test-api-fuzzing:run",
+            script=Path(run.__file__).resolve().parent.parent / "cats_tool.py",
+        )
+        path = runfiles.scratch(earlier, "run") / "cats-headers.yml"
+        path.write_text(f"all:\n  Authorization: {self.SECRET}\n")
+        stamp = time.time() - age_seconds
+        os.utime(path, (stamp, stamp))
+        return earlier, path
+
+    def _execute(self, c):
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+        return run.execute(c)
+
+    def test_a_two_day_old_file_with_nothing_in_the_results_directory_is_removed(self):
+        c = self._config()
+        _, path = self._earlier_run(c, age_seconds=2 * 86400)
+        self._execute(c)
+        self.assertFalse(path.exists())
+
+    def test_a_file_written_a_minute_ago_is_kept(self):
+        c = self._config()
+        _, path = self._earlier_run(c, age_seconds=60)
+        self._execute(c)
+        self.assertTrue(path.exists())
+
+    def test_an_old_file_of_a_run_whose_raw_report_changed_a_minute_ago_is_kept(self):
+        c = self._config()
+        earlier, path = self._earlier_run(c, age_seconds=2 * 86400)
+        c.results_dir.mkdir(parents=True, exist_ok=True)
+        raw = runfiles.sealed_path(earlier, results.RAW_KEY)
+        raw.mkdir()
+        stamp = time.time() - 60
+        os.utime(raw, (stamp, stamp))
+        self._execute(c)
+        self.assertTrue(path.exists())
+
+    def test_a_file_in_a_run_of_another_target_is_kept(self):
+        c = self._config()
+        with tempfile.TemporaryDirectory() as other:
+            subprocess.run(["git", "init", "-q", other], check=True)
+            _, path = self._earlier_run(c, age_seconds=2 * 86400, repo_root=Path(other).resolve())
+            self._execute(c)
+            self.assertTrue(path.exists())
+
+    def test_a_link_named_like_a_headers_file_is_never_followed(self):
+        c = self._config()
+        earlier, _ = self._earlier_run(c, age_seconds=2 * 86400)
+        victim = Path(self.bindir) / "victim"
+        victim.write_text("keep")
+        link = runfiles.scratch(earlier, "run") / "cats-headers-link.yml"
+        link.symlink_to(victim)
+        self._execute(c)
+        self.assertTrue(victim.exists())
+        self.assertTrue(link.is_symlink())
+
+    def test_an_unremovable_file_neither_raises_nor_stops_the_campaign(self):
+        c = self._config()
+        _, path = self._earlier_run(c, age_seconds=2 * 86400)
+        real_unlink = Path.unlink
+
+        def refuse(self_path, *args, **kwargs):
+            if self_path == path:
+                raise PermissionError("denied")
+            return real_unlink(self_path, *args, **kwargs)
+
+        with mock.patch.object(Path, "unlink", refuse):
+            result = self._execute(c)
+        self.assertTrue(result.db_path.exists())
+        self.assertTrue(path.exists())
+
+    def test_the_removed_files_content_never_reaches_the_log(self):
+        c = self._config()
+        _, path = self._earlier_run(c, age_seconds=2 * 86400)
+        real_unlink = Path.unlink
+
+        def refuse(self_path, *args, **kwargs):
+            if self_path == path:
+                raise PermissionError("denied")
+            return real_unlink(self_path, *args, **kwargs)
+
+        with mock.patch.object(Path, "unlink", refuse), self.assertLogs("catslib.runner", level="DEBUG") as logs:
+            self._execute(c)
+        self.assertTrue(any(str(path) in line for line in logs.output))
+        self.assertNotIn(self.SECRET, "\n".join(logs.output))
+        self.assertNotIn("sweep-secret-token", "\n".join(logs.output))
 
 
 class TestHookOrder(unittest.TestCase):

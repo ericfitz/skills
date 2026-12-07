@@ -185,7 +185,7 @@
    "id": "service:cats",
    "sites": [
     {
-     "site": "test-api-fuzzing/scripts/catslib/runner.py:868",
+     "site": "test-api-fuzzing/scripts/catslib/runner.py:906",
      "expect_node": {
       "file": "test-api-fuzzing/scripts/catslib/runner.py",
       "name": "_execute_marked"
@@ -198,7 +198,7 @@
    "id": "service:cats-token-hook",
    "sites": [
     {
-     "site": "test-api-fuzzing/scripts/catslib/runner.py:275",
+     "site": "test-api-fuzzing/scripts/catslib/runner.py:276",
      "expect_node": {
       "file": "test-api-fuzzing/scripts/catslib/runner.py",
       "name": "resolve_token"
