@@ -816,10 +816,6 @@ done
         self.assertEqual(len(list(c.results_dir.glob("cats-results.*.db"))), 2)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestStaleHeaders(unittest.TestCase):
     """A starting run removes the token-bearing headers files that earlier runs of this target left behind (#160)."""
 
@@ -851,6 +847,22 @@ class TestStaleHeaders(unittest.TestCase):
     def _execute(self, c):
         _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
         return run.execute(c)
+
+    @staticmethod
+    def _refuse_unlink_of(path):
+        """A replacement for Path.unlink that raises PermissionError for *path* only."""
+        real_unlink = Path.unlink
+
+        def refuse(self_path, *args, **kwargs):
+            if self_path == path:
+                raise PermissionError("denied")
+            return real_unlink(self_path, *args, **kwargs)
+
+        return refuse
+
+    def _age(self, path, *, follow_symlinks=True):
+        stamp = time.time() - 2 * 86400
+        os.utime(path, (stamp, stamp), follow_symlinks=follow_symlinks)
 
     def test_a_two_day_old_file_with_nothing_in_the_results_directory_is_removed(self):
         c = self._config()
@@ -890,21 +902,70 @@ class TestStaleHeaders(unittest.TestCase):
         victim.write_text("keep")
         link = runfiles.scratch(earlier, "run") / "cats-headers-link.yml"
         link.symlink_to(victim)
+        self._age(link, follow_symlinks=False)  # old enough that may_be_running would not spare it
         self._execute(c)
         self.assertTrue(victim.exists())
         self.assertTrue(link.is_symlink())
 
+    def test_an_aged_directory_named_like_a_headers_file_is_left_with_its_contents(self):
+        c = self._config()
+        earlier, _ = self._earlier_run(c, age_seconds=2 * 86400)
+        folder = runfiles.scratch(earlier, "run") / "cats-headers-dir"
+        folder.mkdir()
+        child = folder / "child"
+        child.write_text("keep")
+        self._age(child)
+        self._age(folder)
+        self._execute(c)
+        self.assertTrue(folder.is_dir())
+        self.assertTrue(child.exists())
+
+    def test_only_cats_headers_names_are_removed(self):
+        c = self._config()
+        earlier, path = self._earlier_run(c, age_seconds=2 * 86400)
+        other = runfiles.scratch(earlier, "run") / "notes.txt"
+        other.write_text("keep")
+        self._age(other)
+        self._execute(c)
+        self.assertFalse(path.exists())
+        self.assertTrue(other.exists())
+
+    def _current_run(self, c):
+        return runfiles.open_run(
+            c.repo_root,
+            skill="test-api-fuzzing:run",
+            script=Path(run.__file__).resolve().parent.parent / "cats_tool.py",
+        )
+
+    def test_a_listing_failure_of_the_runs_returns_nothing_and_does_not_raise(self):
+        c = self._config()
+        _, path = self._earlier_run(c, age_seconds=2 * 86400)
+        current = self._current_run(c)
+        with mock.patch.object(runfiles, "sibling_scratch", side_effect=runfiles.RunFilesError("boom")):
+            self.assertEqual(run.sweep_stale_headers(current, c.results_dir), [])
+        self.assertTrue(path.exists())
+
+    def test_a_scratch_directory_that_cannot_be_listed_is_skipped_and_does_not_raise(self):
+        c = self._config()
+        _, path = self._earlier_run(c, age_seconds=2 * 86400)
+        current = self._current_run(c)
+        siblings = runfiles.sibling_scratch(current, "run")
+        self.assertEqual(len(siblings), 1)  # the sweep has something to list
+        real_listdir = os.listdir
+
+        def listdir(where="."):
+            if Path(where) == siblings[0][1]:
+                raise OSError("denied")
+            return real_listdir(where)
+
+        with mock.patch.object(os, "listdir", listdir):
+            self.assertEqual(run.sweep_stale_headers(current, c.results_dir), [])
+        self.assertTrue(path.exists())
+
     def test_an_unremovable_file_neither_raises_nor_stops_the_campaign(self):
         c = self._config()
         _, path = self._earlier_run(c, age_seconds=2 * 86400)
-        real_unlink = Path.unlink
-
-        def refuse(self_path, *args, **kwargs):
-            if self_path == path:
-                raise PermissionError("denied")
-            return real_unlink(self_path, *args, **kwargs)
-
-        with mock.patch.object(Path, "unlink", refuse):
+        with mock.patch.object(Path, "unlink", self._refuse_unlink_of(path)):
             result = self._execute(c)
         self.assertTrue(result.db_path.exists())
         self.assertTrue(path.exists())
@@ -912,14 +973,10 @@ class TestStaleHeaders(unittest.TestCase):
     def test_the_removed_files_content_never_reaches_the_log(self):
         c = self._config()
         _, path = self._earlier_run(c, age_seconds=2 * 86400)
-        real_unlink = Path.unlink
-
-        def refuse(self_path, *args, **kwargs):
-            if self_path == path:
-                raise PermissionError("denied")
-            return real_unlink(self_path, *args, **kwargs)
-
-        with mock.patch.object(Path, "unlink", refuse), self.assertLogs("catslib.runner", level="DEBUG") as logs:
+        with (
+            mock.patch.object(Path, "unlink", self._refuse_unlink_of(path)),
+            self.assertLogs("catslib.runner", level="DEBUG") as logs,
+        ):
             self._execute(c)
         self.assertTrue(any(str(path) in line for line in logs.output))
         self.assertNotIn(self.SECRET, "\n".join(logs.output))
@@ -957,3 +1014,7 @@ class TestHookOrder(unittest.TestCase):
         calls = self._order(self.HOOKS, skip_seed=True)
         self.assertIn("pre_run", calls)
         self.assertNotIn("seed", calls)
+
+
+if __name__ == "__main__":
+    unittest.main()
