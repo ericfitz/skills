@@ -47,12 +47,13 @@ class Prose:
     replaced: list[str] = field(default_factory=list)
 
 
-def _read(path: Path) -> tuple[object | None, list[str]]:
-    """Parse and schema-validate a summaries file: (data, errors). data is None when errors are non-empty."""
-    try:
-        text = runfiles.read_regular_text(path)
-    except (OSError, UnicodeDecodeError) as exc:
-        return None, [f"$: cannot read summaries: {exc}"]
+def _read(path: Path, text: str | None = None) -> tuple[object | None, list[str]]:
+    """Parse and schema-validate a summaries file (or ``text``, already read): (data, errors)."""
+    if text is None:
+        try:
+            text = runfiles.read_regular_text(path)
+        except (OSError, UnicodeDecodeError) as exc:
+            return None, [f"$: cannot read summaries: {exc}"]
     try:
         data = json.loads(text)
     except (ValueError, RecursionError) as exc:
@@ -65,9 +66,9 @@ def _read(path: Path) -> tuple[object | None, list[str]]:
     return (None if errors else data), errors
 
 
-def schema_errors(path: Path) -> list[str]:
-    """Read, parse and schema-validate; [] when valid."""
-    return _read(path)[1]
+def schema_errors(path: Path, text: str | None = None) -> list[str]:
+    """Read (unless ``text`` is given), parse and schema-validate; [] when valid."""
+    return _read(path, text)[1]
 
 
 def _entries(data: dict) -> list[tuple[str, str, str, list[str]]]:
@@ -83,9 +84,9 @@ def _entries(data: dict) -> list[tuple[str, str, str, list[str]]]:
     return out
 
 
-def unresolved_cites(path: Path, model: Model) -> list[str]:
+def unresolved_cites(path: Path, model: Model, text: str | None = None) -> list[str]:
     """Cites that do not resolve, in document order, de-duplicated. [] when the file is not valid."""
-    data, errors = _read(path)
+    data, errors = _read(path, text)
     if errors or not isinstance(data, dict):
         return []
     seen: dict[str, None] = {}

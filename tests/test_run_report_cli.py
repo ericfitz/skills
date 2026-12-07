@@ -314,6 +314,22 @@ def test_unresolved_cites_are_listed_and_the_draft_still_seals(full, capsys):
     assert result["summaries"] == "valid" and len(result["unresolved_cites"]) == 2
 
 
+def test_check_summaries_seals_the_bytes_it_validated(full, monkeypatch, capsys):
+    draft = draft_summaries(full)
+    validated = draft.read_text(encoding="utf-8")
+    real = cli.unresolved_cites
+
+    def cites_then_swap(*args, **kwargs):
+        found = real(*args, **kwargs)
+        draft.write_text(json.dumps({"run_id": full.run_id, "swapped": True}), encoding="utf-8")
+        return found
+
+    monkeypatch.setattr(cli, "unresolved_cites", cites_then_swap)
+    assert report(full, "--check-summaries") == 0, capsys.readouterr()
+    assert runfiles.sealed_path(full, "summaries.json").read_text(encoding="utf-8") == validated
+    assert not draft.exists()
+
+
 def test_check_summaries_without_a_draft_exits_1(full, capsys):
     assert report(full, "--check-summaries") == 1
     assert "no draft summaries" in json.loads(capsys.readouterr().err)["errors"][0]

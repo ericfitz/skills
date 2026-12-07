@@ -45,10 +45,10 @@ def _fail(message):
 
 
 def _contract(run):
-    """(document, sealed): the run's sealed contract, else its draft; the resolver checks the run id of either."""
+    """(document, sealed, text): the run's sealed contract, else its draft; text is what a draft was read as."""
     sealed, draft = runfiles.sealed_path(run, KEY), runfiles.draft_path(run, KEY)
     if sealed.exists():
-        return runfiles.read_json(run, KEY), True
+        return runfiles.read_json(run, KEY), True, None
     if not draft.is_file():
         raise runfiles.RunFilesError(
             f"run {run.run_id}: there is no {KEY} to check; claim the draft with "
@@ -56,7 +56,7 @@ def _contract(run):
         )
     text = runfiles.read_draft(run, KEY)
     runfiles.check_document(run, runfiles.TABLE[KEY], draft, text)
-    return json.loads(text), False
+    return json.loads(text), False, text
 
 
 def main(argv=None):
@@ -66,11 +66,11 @@ def main(argv=None):
 
     try:
         run = runfiles.load_run(args.run, script=__file__)
-        contract, sealed = _contract(run)
+        contract, sealed, text = _contract(run)
         synthesis, scan, exposure = load_run_inputs(run)
         errors = check_documents(contract, synthesis, scan, load_modes(), exposure, scan_root=run.scan_root)
         if not errors and not sealed:
-            print(runfiles.seal(run, KEY, validated_by=VALIDATOR))
+            print(runfiles.seal(run, KEY, validated_by=VALIDATOR, text=text))
     except (runfiles.RunFilesError, ScanRootMissing, EvidenceError) as exc:
         return _fail(str(exc))
     except OSError as exc:

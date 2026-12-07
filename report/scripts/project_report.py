@@ -108,13 +108,18 @@ def _summaries(run: runfiles.Run, model) -> Prose:
 def _check_summaries(run: runfiles.Run) -> int:
     draft, sealed = runfiles.draft_path(run, SUMMARIES_KEY), runfiles.sealed_path(run, SUMMARIES_KEY)
     path = draft if draft.exists() else sealed
+    text = None
     if not path.exists():
         errors = [f"run {run.run_id}: there is no draft {draft.name}; claim it with `runfiles.py draft` and write it"]
     else:
-        errors = schema_errors(path)
+        try:
+            text = runfiles.read_regular_text(path)  # read once: what is checked below is what is sealed
+        except (OSError, UnicodeDecodeError):
+            text = None  # schema_errors reports the unreadable file
+        errors = schema_errors(path, text)
         if not errors:
             try:
-                runfiles.check_document(run, runfiles.TABLE[SUMMARIES_KEY], path, runfiles.read_regular_text(path))
+                runfiles.check_document(run, runfiles.TABLE[SUMMARIES_KEY], path, text)
             except (runfiles.RunFilesError, OSError) as exc:
                 errors = [str(exc)]
     if errors:
@@ -122,9 +127,9 @@ def _check_summaries(run: runfiles.Run) -> int:
         sys.stderr.write("\n")
         return 1
     model = build_model(load_run_bundle(run))
-    cites = unresolved_cites(path, model)
+    cites = unresolved_cites(path, model, text)
     if path == draft:
-        runfiles.seal(run, SUMMARIES_KEY, validated_by=SEALED_BY)
+        runfiles.seal(run, SUMMARIES_KEY, validated_by=SEALED_BY, text=text)
     print(json.dumps({"summaries": "valid", "unresolved_cites": cites}))
     return 0
 

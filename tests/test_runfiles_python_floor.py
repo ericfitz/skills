@@ -60,8 +60,8 @@ def test_the_canonical_resolver_prints_its_help_under_the_old_python(tmp_path):
 
 def test_the_validator_starts_under_the_old_python(tmp_path):
     done = run_old(ROOT / "discover" / "scripts" / "validate.py", "--help", tmp=tmp_path)
-    assert "Traceback" not in done.stderr, done.stderr  # validate.py answers a usage request with one JSON error
-    assert json.loads(done.stderr or done.stdout)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.startswith("usage:"), done.stdout
 
 
 def test_open_draft_seal_and_validate_run_under_the_old_python(tmp_path):

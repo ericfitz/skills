@@ -759,8 +759,12 @@ def read_draft(run: Run, key: str) -> str:
         ) from exc
 
 
-def seal(run: Run, key: str, *, validated_by: str | None = None) -> Path:
-    """Rename the draft of ``key`` to its final name once it parses and carries this run's id."""
+def seal(run: Run, key: str, *, validated_by: str | None = None, text: str | None = None) -> Path:
+    """Rename the draft of ``key`` to its final name once it parses and carries this run's id.
+
+    With ``text`` (what a validator read and checked) the final file holds exactly those bytes, whatever the draft has
+    become since, and the draft is removed.
+    """
     row = _lookup(key)
     if row.sealed_by == "script":
         raise RunFilesError(
@@ -773,6 +777,17 @@ def seal(run: Run, key: str, *, validated_by: str | None = None) -> Path:
     draft, final = draft_path(run, key), sealed_path(run, key)
     if not draft.is_file():
         raise RunFilesError(f"run {run.run_id}: there is no draft {draft.name} to seal; claim it first with draft")
+    if text is not None:
+        if not _is_json(row):
+            raise RunFilesError(f"{key} is not a JSON file; seal it without text")
+        check_document(run, row, draft, text)
+        try:
+            _write_atomic(final, text.encode(), mode=_mode_for(row), replace=row.kind == "rendering")
+        except FileExistsError:
+            raise RunFilesError(f"run {run.run_id}: {final.name} is already sealed; start a new run") from None
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(draft)
+        return final
     if _is_json(row):
         check_document(run, row, draft, read_draft(run, key))
     if row.kind == "rendering":

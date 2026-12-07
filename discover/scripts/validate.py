@@ -336,11 +336,11 @@ def _check_run(args):
     errors = _check(args.contract, instance, companions)
     if errors:
         return errors, None
-    return [], runfiles.seal(run, key, validated_by="validate.py")
+    return [], runfiles.seal(run, key, validated_by="validate.py", text=text)
 
 
 def main(argv):
-    parser = JsonErrorParser(prog="validate.py", add_help=False)
+    parser = JsonErrorParser(prog="validate.py")
     parser.add_argument("contract")
     parser.add_argument("key", nargs="?")
     parser.add_argument("--run", required=True)

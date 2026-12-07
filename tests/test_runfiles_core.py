@@ -205,6 +205,34 @@ def test_seal_checks_parse_and_this_runs_id(content, target):
     assert draft.exists() and not final.exists()
 
 
+def test_seal_with_text_writes_exactly_that_text_even_if_the_draft_changed(target):
+    run = new_run(target)
+    draft = runfiles.claim_draft(run, "stack.json")
+    validated = json.dumps({"run_id": run.run_id, "which": "validated"})
+    draft.write_text(validated, encoding="utf-8")
+    text = runfiles.read_draft(run, "stack.json")
+    draft.write_text(json.dumps({"run_id": run.run_id, "which": "swapped"}), encoding="utf-8")
+    final = runfiles.seal(run, "stack.json", text=text)
+    assert final.read_text(encoding="utf-8") == validated
+    assert not draft.exists()
+    assert stat.S_IMODE(final.stat().st_mode) == 0o600
+    draft.write_text(text, encoding="utf-8")  # a draft reappears beside the final
+    with pytest.raises(runfiles.RunFilesError, match="already sealed"):
+        runfiles.seal(run, "stack.json", text=text)
+    assert final.read_text(encoding="utf-8") == validated
+
+
+@pytest.mark.parametrize("bad", ["{", '{"a": 1}', '{"run_id": "20200101T000000Z-000000"}'])
+def test_seal_with_text_that_fails_the_document_check_writes_nothing(bad, target):
+    run = new_run(target)
+    draft = runfiles.claim_draft(run, "stack.json")
+    draft.write_text(json.dumps({"run_id": run.run_id}), encoding="utf-8")
+    with pytest.raises(runfiles.RunFilesError, match=re.escape(draft.name)):
+        runfiles.seal(run, "stack.json", text=bad)
+    assert draft.exists() and not runfiles.sealed_path(run, "stack.json").exists()
+    assert not [p for p in run.directory.iterdir() if p.name.startswith(".tmp-")]
+
+
 def test_seal_needs_a_draft(target):
     run = new_run(target)
     with pytest.raises(runfiles.RunFilesError, match="no draft"):

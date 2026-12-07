@@ -15,6 +15,7 @@ sys.path.insert(0, str(REPO / "tests"))
 import pytest
 import runfiles
 from runfiles_fixtures import foreign, install, new_run
+import validate as validate_module
 from validate import validate as validate_instance
 
 EXAMPLES = REPO / "discover" / "references" / "contracts" / "examples"
@@ -154,6 +155,34 @@ def test_validate_seals_a_valid_draft(tmp_path):
     assert not draft.exists()
     assert runfiles.sealed_path(run, "service.json").is_file()
     assert runfiles.read_json(run, "service.json")["run_id"] == run.run_id
+
+
+def test_validate_seals_the_bytes_it_validated(tmp_path, monkeypatch, capsys):
+    run = a_run(tmp_path)
+    validated = json.dumps(stamped("service", run))
+    draft = draft_of(run, "service.json", json.loads(validated))
+    draft.write_text(validated, encoding="utf-8")
+    real = validate_module._check
+
+    def check_then_swap(*args):
+        found = real(*args)
+        assert found == []
+        draft.write_text(json.dumps({"run_id": run.run_id, "swapped": True}), encoding="utf-8")
+        return found
+
+    monkeypatch.setattr(validate_module, "_check", check_then_swap)
+    monkeypatch.chdir(tmp_path)
+    assert validate_module.main(["validate.py", "discovery", "service.json", "--run", run.run_id]) == 0, (
+        capsys.readouterr()
+    )
+    assert runfiles.sealed_path(run, "service.json").read_text(encoding="utf-8") == validated
+    assert not draft.exists()
+
+
+def test_validate_help_prints_usage_on_stdout(tmp_path):
+    done = vrun("--help")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.startswith("usage:")
 
 
 def test_validate_leaves_an_invalid_draft_a_draft(tmp_path):

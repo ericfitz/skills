@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import ClassVar
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -539,6 +540,31 @@ class TestCli(unittest.TestCase):
         proc = self.run_cli()
         self.assertEqual((proc.returncode, proc.stderr), (0, ""), proc.stdout)
         self.assertEqual(proc.stdout.strip(), str(self.run.sealed("resilience.json")))
+
+    def test_seals_the_bytes_it_validated(self):
+        import resilience_check
+
+        self.run_cli()
+        sealed = self.run.sealed("resilience.json")
+        sealed.unlink()
+        draft = runfiles.claim_draft(self.run.run, "resilience.json")
+        validated = json.dumps({**self.contract, "run_id": self.run.run_id})
+        draft.write_text(validated, encoding="utf-8")
+        real = resilience_check.check_documents
+
+        def check_then_swap(*args, **kwargs):
+            found = real(*args, **kwargs)
+            self.assertEqual(found, [])
+            draft.write_text(json.dumps({"run_id": self.run.run_id, "swapped": True}), encoding="utf-8")
+            return found
+
+        old = os.getcwd()
+        self.addCleanup(os.chdir, old)
+        os.chdir(self.run.cwd)
+        with mock.patch.object(resilience_check, "check_documents", check_then_swap):
+            self.assertEqual(resilience_check.main(["--run", self.run.run_id]), 0)
+        self.assertEqual(sealed.read_text(encoding="utf-8"), validated)
+        self.assertFalse(draft.exists())
 
     def test_invalid_exits_1_with_one_error_per_line_and_stays_a_draft(self):
         self.contract["findings"].pop(0)
