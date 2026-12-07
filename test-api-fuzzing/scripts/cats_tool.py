@@ -41,6 +41,7 @@ from catslib.runner import (
     RunResult,
     checks,
     execute,
+    prune_leftovers,
     prune_orphan_reports,
     prune_run_dbs,
     spared_orphans,
@@ -431,12 +432,17 @@ def cmd_prune(args: argparse.Namespace) -> None:
 
     deleted = planned if args.dry_run else prune_run_dbs(config.results_dir, keep, now=now)
     deleted_reports = planned_reports if args.dry_run else prune_orphan_reports(config.results_dir, keep, now=now)
+    # Like the passes above, disabled by keep_runs <= 0.
+    planned_leftovers = prune_leftovers(config.results_dir, now=now, dry_run=True) if keep > 0 else []
+    deleted_leftovers = (
+        planned_leftovers if args.dry_run or not planned_leftovers else prune_leftovers(config.results_dir, now=now)
+    )
     spared = [
         *spared_runs(config.results_dir, keep, now=now),
         *spared_orphans(config.results_dir, keep, now=now),
     ]
 
-    if not deleted and not deleted_reports:
+    if not deleted and not deleted_reports and not deleted_leftovers:
         note = f"; {len(spared)} run(s) spared as possibly in progress" if spared else ""
         print(f"Nothing to prune (keep_runs: {keep}{note}).")
         return
@@ -455,6 +461,10 @@ def cmd_prune(args: argparse.Namespace) -> None:
             f"\nTotal: {len(deleted_reports)} raw report(s) without a database, "
             f"{_human_bytes(report_bytes)} (keep_runs: {keep})"
         )
+    if deleted_leftovers:
+        print(f"\n{verb} {len(deleted_leftovers)} leftover file(s) of an interrupted prune:")
+        for p in deleted_leftovers:
+            print(f"  {p.name}")
 
 
 # ---------------------------------------------------------------------------

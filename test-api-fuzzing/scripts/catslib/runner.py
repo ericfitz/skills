@@ -872,6 +872,67 @@ def prune_orphan_reports(
     return removed
 
 
+_LEGACY_HTML = re.compile(r"report-(\d{8}T\d{6}Z)\.html", re.ASCII)
+
+
+def _leftover_candidates(entries: list[Path]) -> list[Path]:
+    """The names ``prune_leftovers`` may remove: sidecars without a database, HTML reports without a run behind them."""
+    names = {entry.name for entry in entries}
+    kept_ids = {run_id for name in names if (run_id := results.run_id_of(name) or results.raw_run_id_of(name))}
+    found: list[Path] = []
+    for entry in entries:
+        name = entry.name
+        if name.endswith(("-wal", "-shm")):
+            if results.run_id_of(name[:-4]) is not None and name[:-4] not in names:
+                found.append(entry)
+            continue
+        key, run_id = runfiles.key_of(name)
+        if key == results.REPORT_KEY and run_id is not None:
+            html_id = run_id
+        else:
+            legacy = _LEGACY_HTML.fullmatch(name)
+            html_id = legacy.group(1) if legacy is not None else None
+        if html_id is not None and html_id not in kept_ids:
+            found.append(entry)
+    return found
+
+
+def prune_leftovers(results_dir: Path, *, now: float | None = None, dry_run: bool = False) -> list[Path]:
+    """Remove the files a prune killed midway leaves behind, once they are ``runfiles.KEEP_SECONDS`` old (#182).
+
+    Two kinds: a ``-wal`` or ``-shm`` file whose database does not exist, and an HTML report whose run has neither a
+    database nor a raw report directory. A sidecar beside an existing database is never touched. Only a regular file
+    is removed (checked with ``lstat``), never a link or a directory. Each removal is logged. Returns the files
+    removed (or, under *dry_run*, that would be); never raises, and a second call finds nothing.
+    """
+    moment = time.time() if now is None else now
+    try:
+        entries = list(results_dir.iterdir())
+    except OSError as exc:
+        logger.warning("prune_leftovers: could not list %s, skipping: %s", results_dir, exc)
+        return []
+    found: list[Path] = []
+    for entry in sorted(_leftover_candidates(entries)):
+        try:
+            info = entry.lstat()
+        except OSError:
+            continue
+        if stat.S_ISREG(info.st_mode) and moment - info.st_mtime >= runfiles.KEEP_SECONDS:
+            found.append(entry)
+    if dry_run:
+        return found
+    removed: list[Path] = []
+    for entry in found:
+        try:
+            entry.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("prune_leftovers: failed to delete %s, continuing: %s", entry, exc)
+            continue
+        logger.info("prune_leftovers: removed %s", entry)
+        removed.append(entry)
+    return removed
+
+
 def _size_or_zero(path: Path) -> int:
     """The size of *path*, or 0 when another prune removed it first."""
     try:
@@ -1215,5 +1276,6 @@ def _execute_marked(
         result.pruned = prune_run_dbs(config.results_dir, config.keep_runs, protect=protect, now=now)
         result.pruned_bytes = sum(sizes.get(p, 0) for p in result.pruned)
         result.pruned_reports = prune_orphan_reports(config.results_dir, config.keep_runs, now=now)
+        prune_leftovers(config.results_dir, now=now)
 
     return result

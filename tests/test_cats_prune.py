@@ -4,6 +4,8 @@ SAFETY: every test here operates against a fresh tempfile.TemporaryDirectory —
 never against a repo's real results_dir. Do not change that.
 """
 
+import contextlib
+import io
 import os
 import shutil
 import tempfile
@@ -764,3 +766,172 @@ class TestPruneStaleMarkers(unittest.TestCase):
         os.utime(other, (old, old))
         run.prune_orphan_reports(self.root, keep=1)
         self.assertTrue(other.exists())
+
+
+class TestPruneLeftovers(unittest.TestCase):
+    """#182: sidecars and HTML reports a killed prune orphaned are removed once they are 24 hours old."""
+
+    UNIVERSAL = "20260101T000000Z-ab12cd"
+    LEGACY = "20260102T000000Z"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.now = time.time()
+
+    def _file(self, name: str, age: float = HOURS_25) -> Path:
+        path = self.root / name
+        path.write_text("x")
+        os.utime(path, (self.now - age, self.now - age))
+        return path
+
+    def _db(self, run_id: str) -> Path:
+        name = f"cats-results-{run_id}.db" if "-" not in run_id else f"cats-results.{run_id}.db"
+        return make_db(self.root / name, run_id=run_id)
+
+    def test_orphan_sidecars_are_removed_when_old(self):
+        wal = self._file(f"cats-results.{self.UNIVERSAL}.db-wal")
+        shm = self._file(f"cats-results.{self.UNIVERSAL}.db-shm")
+        removed = run.prune_leftovers(self.root, now=self.now)
+        self.assertEqual(sorted(removed), sorted([wal, shm]))
+        self.assertFalse(wal.exists() or shm.exists())
+
+    def test_young_orphan_sidecars_stay(self):
+        wal = self._file(f"cats-results.{self.UNIVERSAL}.db-wal", age=3600)
+        self.assertEqual(run.prune_leftovers(self.root, now=self.now), [])
+        self.assertTrue(wal.exists())
+
+    def test_sidecars_of_an_existing_database_stay_at_any_age(self):
+        self._db(self.UNIVERSAL)
+        wal = self._file(f"cats-results.{self.UNIVERSAL}.db-wal", age=10 * HOURS_25)
+        self.assertEqual(run.prune_leftovers(self.root, now=self.now), [])
+        self.assertTrue(wal.exists())
+
+    def test_a_symlink_or_directory_named_like_an_orphan_sidecar_stays(self):
+        victim = self._file("victim.txt")
+        link = self.root / f"cats-results.{self.UNIVERSAL}.db-wal"
+        link.symlink_to(victim.name)
+        folder = self.root / f"cats-results.{self.UNIVERSAL}.db-shm"
+        folder.mkdir()
+        os.utime(folder, (self.now - HOURS_25, self.now - HOURS_25))
+        self.assertEqual(run.prune_leftovers(self.root, now=self.now), [])
+        self.assertTrue(link.is_symlink() and victim.exists() and folder.is_dir())
+
+    def test_a_name_that_is_no_run_database_stays(self):
+        other = self._file("notes.db-wal")
+        also = self._file(f"cats-results.{self.UNIVERSAL}.db.bak-wal")
+        self.assertEqual(run.prune_leftovers(self.root, now=self.now), [])
+        self.assertTrue(other.exists() and also.exists())
+
+    def test_orphan_html_report_is_removed_when_old(self):
+        html = self._file(f"cats-report.{self.UNIVERSAL}.html")
+        self.assertEqual(run.prune_leftovers(self.root, now=self.now), [html])
+        self.assertFalse(html.exists())
+
+    def test_html_report_with_a_raw_report_directory_stays(self):
+        html = self._file(f"cats-report.{self.UNIVERSAL}.html")
+        (self.root / f"cats-report.{self.UNIVERSAL}.raw").mkdir()
+        self.assertEqual(run.prune_leftovers(self.root, now=self.now), [])
+        self.assertTrue(html.exists())
+
+    def test_html_report_with_a_database_stays(self):
+        self._db(self.UNIVERSAL)
+        html = self._file(f"cats-report.{self.UNIVERSAL}.html")
+        self.assertEqual(run.prune_leftovers(self.root, now=self.now), [])
+        self.assertTrue(html.exists())
+
+    def test_young_orphan_html_report_stays(self):
+        html = self._file(f"cats-report.{self.UNIVERSAL}.html", age=3600)
+        self.assertEqual(run.prune_leftovers(self.root, now=self.now), [])
+        self.assertTrue(html.exists())
+
+    def test_legacy_names_follow_the_same_rule(self):
+        wal = self._file(f"cats-results-{self.LEGACY}.db-wal")
+        html = self._file(f"report-{self.LEGACY}.html")
+        self.assertEqual(sorted(run.prune_leftovers(self.root, now=self.now)), sorted([wal, html]))
+        kept = self._file("report-20260103T000000Z.html")
+        (self.root / "report-20260103T000000Z").mkdir()
+        self.assertEqual(run.prune_leftovers(self.root, now=self.now), [])
+        self.assertTrue(kept.exists())
+
+    def test_annotated_report_and_look_alikes_stay(self):
+        other = self._file(f"report-{self.LEGACY}-annotated.html")
+        also = self._file(f"cats-report.{self.UNIVERSAL}.html.bak")
+        self.assertEqual(run.prune_leftovers(self.root, now=self.now), [])
+        self.assertTrue(other.exists() and also.exists())
+
+    def test_dry_run_returns_the_same_list_and_removes_nothing(self):
+        wal = self._file(f"cats-results.{self.UNIVERSAL}.db-wal")
+        html = self._file(f"cats-report.{self.UNIVERSAL}.html")
+        planned = run.prune_leftovers(self.root, now=self.now, dry_run=True)
+        self.assertTrue(wal.exists() and html.exists())
+        self.assertEqual(planned, run.prune_leftovers(self.root, now=self.now))
+
+    def test_a_second_call_returns_nothing(self):
+        self._file(f"cats-results.{self.UNIVERSAL}.db-wal")
+        self.assertEqual(len(run.prune_leftovers(self.root, now=self.now)), 1)
+        self.assertEqual(run.prune_leftovers(self.root, now=self.now), [])
+
+    def test_an_unlink_that_raises_is_logged_and_skipped(self):
+        wal = self._file(f"cats-results.{self.UNIVERSAL}.db-wal")
+        html = self._file(f"cats-report.{self.UNIVERSAL}.html")
+        real = Path.unlink
+
+        def flaky(path, *args, **kwargs):
+            if path == wal:
+                raise PermissionError("denied")
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "unlink", flaky), self.assertLogs("catslib.runner", "WARNING") as logs:
+            removed = run.prune_leftovers(self.root, now=self.now)
+        self.assertEqual(removed, [html])
+        self.assertTrue(wal.exists())
+        self.assertIn("denied", "\n".join(logs.output))
+
+    def test_a_missing_directory_returns_nothing(self):
+        with self.assertLogs("catslib.runner", "WARNING"):
+            self.assertEqual(run.prune_leftovers(self.root / "absent", now=self.now), [])
+
+    def test_a_prune_killed_after_the_database_unlink_is_finished_by_the_next_one(self):
+        import cats_tool as CT
+        from cats_fixtures import make_config
+
+        config = make_config(self)
+        config.results_dir.mkdir(parents=True, exist_ok=True)
+        old_id, new_id = "20260101T000000Z", "20260105T000000Z"
+        for run_id in (old_id, new_id):
+            make_db(config.results_dir / f"cats-results-{run_id}.db", run_id=run_id)
+        (config.results_dir / f"cats-results-{old_id}.db-wal").write_text("x")
+        (config.results_dir / f"cats-results-{old_id}.db-shm").write_text("x")
+        (config.results_dir / f"report-{old_id}.html").write_text("x")
+        args = mock.Mock(keep=1, dry_run=False)
+        real_unlink = Path.unlink
+
+        def dying(path, *a, **kw):
+            if path.name.endswith(("-wal", "-shm")):
+                raise RuntimeError("killed")
+            return real_unlink(path, *a, **kw)
+
+        with (
+            mock.patch.object(CT, "load", return_value=config),
+            mock.patch.object(Path, "unlink", dying),
+            self.assertRaises(RuntimeError),
+        ):
+            CT.cmd_prune(args)
+        left = sorted(p.name for p in config.results_dir.iterdir() if old_id in p.name)
+        self.assertEqual(
+            left, [f"cats-results-{old_id}.db-shm", f"cats-results-{old_id}.db-wal", f"report-{old_id}.html"]
+        )
+
+        later = time.time() + HOURS_25
+        out = io.StringIO()
+        with (
+            mock.patch.object(CT, "load", return_value=config),
+            mock.patch.object(time, "time", return_value=later),
+            contextlib.redirect_stdout(out),
+        ):
+            CT.cmd_prune(args)
+        self.assertEqual([p.name for p in config.results_dir.iterdir() if old_id in p.name], [])
+        self.assertIn("leftover file(s)", out.getvalue())
+        self.assertNotIn("Total: 3 database", out.getvalue())
