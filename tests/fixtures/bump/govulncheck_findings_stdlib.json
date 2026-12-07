@@ -2,7 +2,7 @@
   "config": {
     "protocol_version": "v1.0.0",
     "scanner_name": "govulncheck",
-    "scanner_version": "v1.9.0",
+    "scanner_version": "v1.10.0",
     "db": "https://vuln.go.dev",
     "db_last_modified": "2026-12-04T21:12:45Z",
     "go_version": "go1.26.4",
@@ -425,12 +425,77 @@
         "module": "stdlib",
         "version": "v1.26.4",
         "package": "crypto/tls",
-        "function": "Write",
+        "function": "Read",
         "receiver": "*Conn",
         "position": {
           "filename": "src/crypto/tls/conn.go",
-          "offset": 38821,
-          "line": 1202,
+          "offset": 43704,
+          "line": 1379,
+          "column": 16
+        }
+      },
+      {
+        "module": "stdlib",
+        "version": "v1.26.4",
+        "package": "bufio",
+        "function": "fill",
+        "receiver": "*Reader",
+        "position": {
+          "filename": "src/bufio/bufio.go",
+          "offset": 3315,
+          "line": 113,
+          "column": 22
+        }
+      },
+      {
+        "module": "stdlib",
+        "version": "v1.26.4",
+        "package": "bufio",
+        "function": "Peek",
+        "receiver": "*Reader",
+        "position": {
+          "filename": "src/bufio/bufio.go",
+          "offset": 4272,
+          "line": 152,
+          "column": 9
+        }
+      },
+      {
+        "module": "stdlib",
+        "version": "v1.26.4",
+        "package": "net/http",
+        "function": "serve",
+        "receiver": "*conn",
+        "position": {
+          "filename": "src/net/http/server.go",
+          "offset": 66335,
+          "line": 2109,
+          "column": 27
+        }
+      },
+      {
+        "module": "stdlib",
+        "version": "v1.26.4",
+        "package": "net/http",
+        "function": "Serve",
+        "receiver": "*Server",
+        "position": {
+          "filename": "src/net/http/server.go",
+          "offset": 113952,
+          "line": 3464,
+          "column": 3
+        }
+      },
+      {
+        "module": "stdlib",
+        "version": "v1.26.4",
+        "package": "net/http",
+        "function": "ListenAndServe",
+        "receiver": "*Server",
+        "position": {
+          "filename": "src/net/http/server.go",
+          "offset": 110661,
+          "line": 3360,
           "column": 16
         }
       },
@@ -438,62 +503,12 @@
         "module": "stdlib",
         "version": "v1.26.4",
         "package": "net/http",
-        "function": "http2writeWithByteTimeout",
+        "function": "ListenAndServe",
         "position": {
-          "filename": "src/net/http/h2_bundle.go",
-          "offset": 133529,
-          "line": 3771,
-          "column": 20
-        }
-      },
-      {
-        "module": "stdlib",
-        "version": "v1.26.4",
-        "package": "net/http",
-        "function": "Write",
-        "receiver": "*http2bufferedWriterTimeoutWriter",
-        "position": {
-          "filename": "src/net/http/h2_bundle.go",
-          "offset": 133219,
-          "line": 3763,
-          "column": 34
-        }
-      },
-      {
-        "module": "stdlib",
-        "version": "v1.26.4",
-        "package": "bufio",
-        "function": "Write",
-        "receiver": "*Writer",
-        "position": {
-          "filename": "src/bufio/bufio.go",
-          "offset": 19028,
-          "line": 682,
-          "column": 25
-        }
-      },
-      {
-        "module": "stdlib",
-        "version": "v1.26.4",
-        "package": "fmt",
-        "function": "Fprintf",
-        "position": {
-          "filename": "src/fmt/print.go",
-          "offset": 6683,
-          "line": 225,
-          "column": 18
-        }
-      },
-      {
-        "module": "github.com/gin-gonic/gin",
-        "version": "v1.6.3",
-        "package": "github.com/gin-gonic/gin",
-        "function": "debugPrint",
-        "position": {
-          "filename": "debug.go",
-          "offset": 1501,
-          "line": 55,
-          "column": 14
+          "filename": "src/net/http/server.go",
+          "offset": 120270,
+          "line": 3675,
+          "column": 30
         }
       },
       {
@@ -504,9 +519,9 @@
         "receiver": "*Engine",
         "position": {
           "filename": "gin.go",
-          "offset": 9684,
-          "line": 300,
-          "column": 12
+          "offset": 9758,
+          "line": 301,
+          "column": 27
         }
       },
       {
