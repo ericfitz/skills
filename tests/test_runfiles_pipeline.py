@@ -448,6 +448,50 @@ def _journeys_document(run_id):
     return f"# Journeys\n\nRun {run_id}. Generated against commit abc1234.\n\n## Personas\n\n- operator\n"
 
 
+def _publish_journeys(repo, cwd, run_id):
+    return script("test-integration", "runfiles.py", "publish", repo, "--run", run_id, "journeys.md", cwd=cwd)
+
+
+def test_publish_unchanged_document_prints_nothing_and_says_why_on_standard_error(tmp_path):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    first = open_run(repo, cwd, skill="test-integration:integration-test-plan")
+    _itest_seal(repo, cwd, first["run_id"], "journeys.md", _journeys_document(first["run_id"]))
+    assert _publish_journeys(repo, cwd, first["run_id"]).returncode == 0
+    again = open_run(repo, cwd, skill="test-integration:integration-test-plan")
+    _itest_seal(repo, cwd, again["run_id"], "journeys.md", _journeys_document(again["run_id"]))
+    second = _publish_journeys(repo, cwd, again["run_id"])
+    assert second.returncode == 0, second.stderr
+    assert second.stdout == ""
+    assert json.loads(second.stderr) == {"note": "not published: the document differs only in its run id"}
+
+
+def test_publish_a_document_that_changes_another_runs_id_is_published(tmp_path):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    first = open_run(repo, cwd, skill="test-integration:integration-test-plan")
+    other = "20200101T000000Z-aaaaaa"
+    _itest_seal(repo, cwd, first["run_id"], "journeys.md", _journeys_document(first["run_id"]) + f"See run {other}.\n")
+    assert _publish_journeys(repo, cwd, first["run_id"]).returncode == 0
+    again = open_run(repo, cwd, skill="test-integration:integration-test-plan")
+    changed = _journeys_document(again["run_id"]) + "See run 20210202T000000Z-bbbbbb.\n"
+    _itest_seal(repo, cwd, again["run_id"], "journeys.md", changed)
+    second = _publish_journeys(repo, cwd, again["run_id"])
+    assert second.returncode == 0, second.stderr
+    assert second.stdout.strip() == str(repo / "docs" / "journeys.md")
+    assert second.stderr == ""
+    assert (repo / "docs" / "journeys.md").read_text(encoding="utf-8") == changed
+
+
+def test_publish_a_ref_run_says_the_run_is_for_a_ref(tmp_path):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    run = open_run(repo, cwd, "--ref", "HEAD", skill="test-integration:integration-test-plan")
+    _itest_seal(repo, cwd, run["run_id"], "journeys.md", _journeys_document(run["run_id"]))
+    done = _publish_journeys(repo, cwd, run["run_id"])
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == ""
+    note = json.loads(done.stderr)
+    assert note == {"note": "not published: the run is for a ref, not the working tree"}
+
+
 def test_stage_test_plan(tmp_path):
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
     before = listing(repo)

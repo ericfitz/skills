@@ -1197,15 +1197,24 @@ def profile_path(target: Path, name: str) -> Path:
 # ---------- publishing ----------
 
 
-def _without_ids(data: bytes) -> bytes:
-    return re.sub(RUN_ID_PATTERN.encode(), b"<run_id>", data)
+def _differs_only_in_own_id(existing: bytes, masked_new: bytes) -> bool:
+    """True when ``existing`` equals the new document with some one run id (its own) masked.
+
+    Only that one id is masked: a difference in any other run id elsewhere in the text is a real change.
+    """
+    if existing == masked_new:  # the new document names no run id (or the existing one is byte-identical)
+        return True
+    return any(
+        existing.replace(found, b"<run_id>") == masked_new
+        for found in set(re.findall(RUN_ID_PATTERN.encode(), existing))
+    )
 
 
 def publish(run: Run, key: str) -> Path | None:
     """Copy the run's sealed ``key`` to its fixed path in the target; ``None`` when nothing was written.
 
     Nothing is written for a ``--ref`` run (the checked-out tree is not the one described), nor when the existing
-    document differs from the new one only in run ids.
+    document differs from the new one only in the run's own id.
     """
     row = _lookup(key)
     relative = published_path(row)
@@ -1237,7 +1246,8 @@ def publish(run: Run, key: str) -> Path | None:
         raise RunFilesError(f"{destination} is not a regular file; refusing to publish over it") from None
     except OSError:
         existing = None
-    if existing is not None and _without_ids(existing) == _without_ids(data):
+    masked_new = data.replace(run.run_id.encode(), b"<run_id>")
+    if existing is not None and _differs_only_in_own_id(existing, masked_new):
         return None
     destination.parent.mkdir(parents=True, exist_ok=True)
     _write_atomic(destination, data, mode=0o644)
@@ -1320,6 +1330,10 @@ def _run_verb(args: argparse.Namespace) -> int:
         published = publish(run, args.key)
         if published is not None:
             print(published)
+        elif run.ref is not None:
+            _emit({"note": "not published: the run is for a ref, not the working tree"}, sys.stderr)
+        else:
+            _emit({"note": "not published: the document differs only in its run id"}, sys.stderr)
     else:
         path = sealed_path(run, args.key)
         if not path.is_file():
