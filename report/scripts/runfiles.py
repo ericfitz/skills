@@ -39,6 +39,8 @@ REF_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._/@~^-]*"
 _NAMED_FILE = re.compile(rf"(?P<stem>.+)\.(?P<run_id>{RUN_ID_PATTERN})\.(?P<ext>[^.]+)")
 _ID_ATTEMPTS = 32
 _MAX_ID_CANDIDATES = 64  # distinct run ids ``publish`` tries as the one that is the run's own
+_RECORD_WAITS = 5  # pauses for a plugin record another session is writing
+_RECORD_PAUSE = 0.02
 _REMOVE_ATTEMPTS = 5  # walks of a tree another prune keeps deleting under
 KEEP_RUNS = 5  # runs of one target that retention keeps, newest first
 KEEP_SECONDS = 24 * 60 * 60  # nothing modified within this long is deleted
@@ -548,12 +550,24 @@ def _record_plugin(run: Run, script: str | os.PathLike | None) -> None:
         return
     contracts = Path(script).resolve().parent.parent / "references" / "contracts"
     body = {"layout": LAYOUT, "run_id": run.run_id, "plugin": plugin, "contracts_dir": str(contracts)}
-    try:
-        _write_atomic(record, _dumps(body, record.name), replace=False)
-    except FileExistsError as exc:  # another session of the same plugin recorded it first, unless it was a claim
-        reason = _claim_text(exc, record)
-        if reason is not None:
-            raise RunFilesError(f"run {run.run_id}: {reason}") from None
+    data = _dumps(body, record.name)
+    waits = 0
+    while True:
+        try:
+            _write_atomic(record, data, replace=False)
+            return
+        except FileExistsError as exc:  # another session of the same plugin recorded it first, unless it was a claim
+            if _claim_text(exc, record) is None:
+                return
+            if waits == _RECORD_WAITS:
+                raise RunFilesError(
+                    f"run {run.run_id}: {record.name} was still claimed after {_RECORD_WAITS} waits: {exc.filename}; "
+                    "if no other writer is running, delete that file"
+                ) from None
+            waits += 1
+            time.sleep(_RECORD_PAUSE)  # a concurrent session of the same plugin is writing the record: let it finish
+            if record.exists():
+                return
 
 
 def open_run(target, *, skill: str, ref: str | None = None, script=None, root: Path | None = None) -> Run:
@@ -1113,7 +1127,10 @@ def join_run(
 
 def _manifest_of(directory: Path) -> tuple[str, dict | None]:
     """``("missing", None)``, ``("ours", manifest)``, ``("foreign", manifest)``, ``("mismatched", manifest)`` or
-    ``("unparseable", None)``; "mismatched" is this layout's manifest that names another run than its directory."""
+    ``("unparseable", None)``; "mismatched" is this layout's manifest that names another run than its directory.
+
+    A manifest whose ``layout`` is ``true`` or ``1.0`` is another layout: it is never reclaimed, by design (#184).
+    """
     path = directory / _manifest_name(directory.name)
     try:
         manifest = parse_json(_read_regular(path))
@@ -1178,6 +1195,7 @@ def prune(root: Path, target: Path, *, now: float | None = None) -> list[str]:
 
     Runs of ``target`` beyond the five newest go, as does a run directory without a parseable manifest or whose manifest
     names another run; a manifest of another layout is never touched, and nothing changed within 24 hours is deleted.
+    A manifest whose ``layout`` is ``true`` or ``1.0`` is another layout: it is never reclaimed, by design (#184).
     A snapshot goes when no remaining run's manifest names its commit and nothing in it changed within 24 hours.
     """
     now = datetime.now(timezone.utc).timestamp() if now is None else now  # noqa: UP017 - datetime.UTC is 3.11+

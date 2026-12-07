@@ -1429,9 +1429,89 @@ def test_a_project_text_write_names_a_leftover_claim(repo, monkeypatch):
     assert claim.exists() and not path.exists()
 
 
-def test_a_manifest_whose_layout_is_true_is_never_pruned(repo):
+@pytest.mark.parametrize("layout", [True, 1.0])
+def test_a_manifest_whose_layout_is_not_the_integer_one_is_never_pruned(repo, layout):
     first = new_run(repo)
-    odd = _planted_run(first.root, "20200101T000003Z-dddddd", {"layout": True, "run_id": "20200101T000009Z-zzzzzz"})
+    odd = _planted_run(first.root, "20200101T000003Z-dddddd", {"layout": layout, "run_id": "20200101T000009Z-zzzzzz"})
     age(odd)
     new_run(repo)
     assert odd.is_dir()
+
+
+# ---------- #184: the plugin record's wait, and pins ----------
+
+
+def _plugin_script(tmp_path, name="myplug"):
+    plugin = tmp_path / "plug"
+    (plugin / "scripts").mkdir(parents=True)
+    (plugin / ".claude-plugin").mkdir()
+    (plugin / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": name}), encoding="utf-8")
+    script = plugin / "scripts" / "tool.py"
+    script.write_text("", encoding="utf-8")
+    return script
+
+
+def _no_hard_links(monkeypatch):
+    import errno as errno_
+
+    def refuse(source, destination, **kwargs):
+        raise OSError(errno_.ENOTSUP, os.strerror(errno_.ENOTSUP))
+
+    monkeypatch.setattr(os, "link", refuse)
+
+
+def test_a_plugin_record_claimed_by_a_concurrent_session_is_waited_for(repo, tmp_path, monkeypatch):
+    script = _plugin_script(tmp_path)
+    run = new_run(repo)
+    _no_hard_links(monkeypatch)
+    record = run.directory / f"plugin.myplug.{run.run_id}.json"
+    claim = run.directory / f".claim-{record.name}"
+    claim.write_bytes(b"")
+    sleeps = []
+
+    def sleep(seconds):  # the other session finishes its write while this one waits
+        sleeps.append(seconds)
+        record.write_text("{}", encoding="utf-8")
+        claim.unlink()
+
+    monkeypatch.setattr(time, "sleep", sleep)
+    assert runfiles.load_run(run.run_id, script=script, root=run.root).run_id == run.run_id
+    assert len(sleeps) == 1 and record.is_file()
+
+
+def test_a_plugin_record_whose_claim_stays_is_an_error_after_five_waits(repo, tmp_path, monkeypatch):
+    script = _plugin_script(tmp_path)
+    run = new_run(repo)
+    _no_hard_links(monkeypatch)
+    claim = run.directory / f".claim-plugin.myplug.{run.run_id}.json"
+    claim.write_bytes(b"")
+    sleeps = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    with pytest.raises(runfiles.RunFilesError, match="was still claimed after") as caught:
+        runfiles.load_run(run.run_id, script=script, root=run.root)
+    assert str(claim) in str(caught.value)
+    assert len(sleeps) == 5
+
+
+def test_load_run_refuses_a_root_that_is_a_link_into_the_target(repo, tmp_path):
+    run = runfiles.open_run(repo, skill="discover:synthesize", root=tmp_path / "outside")
+    link = repo / "alias"  # the root itself may not be a link; its parent is one that leads outside the target
+    link.symlink_to(run.root.parent, target_is_directory=True)
+    with pytest.raises(runfiles.RunFilesError, match="lies inside the target"):
+        runfiles.load_run(run.run_id, root=link / run.root.name)
+
+
+def test_prune_reports_a_delete_that_fails_for_another_reason_without_retrying(repo, monkeypatch):
+    first = new_run(repo)
+    junk = _planted_run(first.root, "20200101T000000Z-aaaaaa", {"layout": 1, "run_id": "20200101T000009Z-zzzzzz"})
+    age(junk)
+    calls = []
+
+    def rmtree(path, *args, **kwargs):
+        calls.append(path)
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(shutil, "rmtree", rmtree)
+    failed = runfiles.prune(first.root, repo)
+    assert len(failed) == 1 and str(junk) in failed[0]
+    assert len(calls) == 1

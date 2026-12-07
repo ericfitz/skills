@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -741,7 +742,8 @@ def test_a_leftover_plugin_record_claim_is_not_swallowed(target, monkeypatch):
     record = run.directory / f"plugin.discover.{run.run_id}.json"
     claim = record.parent / f".claim-{record.name}"
     claim.write_bytes(b"")
-    with pytest.raises(runfiles.RunFilesError, match=CLAIMED + re.escape(str(claim))):
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+    with pytest.raises(runfiles.RunFilesError, match="was still claimed after .*" + re.escape(str(claim))):
         runfiles.join_run(target, run.run_id, script=script)
     assert not record.exists()
 
