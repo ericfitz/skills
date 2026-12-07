@@ -323,6 +323,8 @@ def test_a_value_named_cwd_is_not_a_cwd_read(source):
     assert not cwd_reads(ast.parse(source))
 
 
+# Trade-off: "e.g.", "i.e.", "etc." and "vs." do not end a sentence, so a real sentence that ends in "etc." or "vs."
+# runs on into the next one and a bare mention there is excused by a form in the earlier sentence.
 _SENTENCE_END = re.compile(r"(?<!\be\.g)(?<!\bi\.e)(?<!\betc)(?<!\bvs)[.!?:](?=\s|$)")
 
 
@@ -337,7 +339,7 @@ def bare_depscan_mentions(text: str) -> list[int]:
     """Offsets of ``depscan.json`` that name no run-id form: neither the same backtick span nor the same sentence
     holds ``runfiles.py path`` or ``sealed in the run``. A bullet, a table row and a heading each start a sentence:
     a line beginning ``- ``, ``* ``, ``|`` or ``#`` is split off before whitespace is collapsed."""
-    text = " ".join(re.sub(r"\n(?=[ \t]*(?:[-*] |[|#]))", " . ", text).split()).replace("```", "   ")
+    text = " ".join(re.sub(r"\n(?=[ \t]*(?:[-*] |[|#]))", " . ", text).split())
     bare = []
     for hit in re.finditer(r"depscan\.json", text):
         lo, hi = _span_of(text, hit.start(), hit.end())
