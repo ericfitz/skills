@@ -74,10 +74,11 @@ def _item(rec, reason, advisory=None, project=proj.ROOT):
 _SEVERITY_RANK = {"LOW": 1, "MODERATE": 2, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
 
 
-def _merge(advs) -> c.Advisory:
-    """One advisory per package: the highest fixed version, the first known current
-    version, the highest severity, and every id in first-seen order. `meta` is the union
-    of the advisories' `meta`; a key set more than once keeps the first value."""
+def _merge_part(advs, current) -> c.Advisory:
+    """One advisory from advisories that all have a fix or all lack one: the highest
+    fixed version, the first known current version, the highest severity, and every id
+    in first-seen order. `meta` is the union of the advisories' `meta`; a key set more
+    than once keeps the first value."""
     meta = {}
     for a in advs:
         for k, v in a.meta.items():
@@ -86,11 +87,14 @@ def _merge(advs) -> c.Advisory:
     for a in advs:
         ids += [i for i in a.ids if i and i not in ids]
     fixes = [a.fixed for a in advs if a.fixed]
+    if fixes:
+        # `fixNote` only describes an empty `fixed`.
+        meta.pop("fixNote", None)
     return c.Advisory(
         package=advs[0].package,
         ecosystem=next((a.ecosystem for a in advs if a.ecosystem), ""),
         severity=max((a.severity for a in advs), key=lambda s: _SEVERITY_RANK.get(s.upper(), 0)),
-        current=next((a.current for a in advs if a.current), ""),
+        current=current,
         fixed=max(fixes, key=parse_semver) if fixes else "",
         ids=ids,
         summary=next((a.summary for a in advs if a.summary), ""),
@@ -98,6 +102,16 @@ def _merge(advs) -> c.Advisory:
         location=next((a.location for a in advs if a.location), ""),
         meta=meta,
     )
+
+
+def _merge(advs) -> list:
+    """Zero, one or two advisories for one group, the one with a fix first. An advisory
+    with no fixed version is kept apart from those with one, so a fix never hides it.
+    Both parts share the group's first known current version."""
+    current = next((a.current for a in advs if a.current), "")
+    fixed = [a for a in advs if a.fixed]
+    unfixed = [a for a in advs if not a.fixed]
+    return [_merge_part(part, current) for part in (fixed, unfixed) if part]
 
 
 def _unordered(current: str, fixed: str) -> bool:
@@ -169,9 +183,15 @@ def categorize(updates, advisories, exclude, holds, replace_targets, projects=No
         key = (a.package, proj.parent_of(a.location), a.location) if owner is None else (a.package, owner, "")
         groups.setdefault(key, []).append(a)
     merged = {key: _merge(advs) for key, advs in groups.items()}
-    adv_index = {(pkg, project): a for (pkg, project, loc), a in merged.items() if not loc}
+    # A record looks up the advisory with a fix when there is one, else the other.
+    adv_index = {(pkg, project): advs[0] for (pkg, project, loc), advs in merged.items() if not loc}
     out = c.Categories()
     recorded = set()
+
+    def fill_current(rec, project):
+        key = (rec.name, project, "")
+        merged[key] = [a if a.current else replace(a, current=rec.current) for a in merged[key]]
+
     for rec in updates:
         # An adapter only emits records for projects it covers, so a record outside
         # every member keeps its own directory as its project.
@@ -180,14 +200,12 @@ def categorize(updates, advisories, exclude, holds, replace_targets, projects=No
         if rec.bump == c.BUMP_NONE and rec.name not in replace_targets and adv is not None:
             # An advisory on an up-to-date record is placed by `_place_advisory` below,
             # with the record's version standing in for a `current` the advisory lacks.
-            if not adv.current:
-                merged[(rec.name, project, "")] = replace(adv, current=rec.current)
+            fill_current(rec, project)
             continue
         if adv is not None and _plan_only(adv):
             # The advisory is placed by `_place_advisory` below, so the record is
             # bucketed as a plain update and the pair is not recorded.
-            if not adv.current:
-                merged[(rec.name, project, "")] = replace(adv, current=rec.current)
+            fill_current(rec, project)
             adv = None
         else:
             recorded.add((rec.name, project))
@@ -211,7 +229,8 @@ def categorize(updates, advisories, exclude, holds, replace_targets, projects=No
             out.securityFixes.append(_item(rec, f"security fix ({sev})", adv, project))
         else:
             out.safe.append(_item(rec, f"{rec.bump} update", project=project))
-    for (pkg, project, loc), adv in sorted(merged.items()):
-        if loc or (pkg, project) not in recorded:
-            _place_advisory(out, adv, project, not loc, exclude, holds)
+    for (pkg, project, loc), advs in sorted(merged.items()):
+        for adv in advs:
+            if loc or _plan_only(adv) or (pkg, project) not in recorded:
+                _place_advisory(out, adv, project, not loc, exclude, holds)
     return out

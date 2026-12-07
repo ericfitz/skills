@@ -1,3 +1,4 @@
+import dataclasses
 import unittest
 
 from pathlib import Path
@@ -153,6 +154,56 @@ class TestAdvisoryWithoutUpdateRecord(unittest.TestCase):
     """An advisory on a package that is not directly outdated -- every transitive
     one -- used to vanish because categorize only looked advisories up from an
     update record. Each now lands in exactly one bucket."""
+
+    def _two_sys_advisories(self):
+        gin = go.parse_vuln((FIXTURES / "govulncheck_findings_gin.json").read_text())
+        first, second = [a for a in gin if a.package == "golang.org/x/sys"]
+        self.assertEqual((first.ids, second.ids), (["GO-2022-0493"], ["GO-2026-5024"]))
+        return [dataclasses.replace(first, fixed=""), second]
+
+    def _django_pair(self):
+        note = "pip-audit lists no fix at or above 4.1.0; highest listed fix 3.2.16"
+        return [
+            adv("django", "4.1.0", "", ids=["PYSEC-1"], location="uv.lock", meta={"fixNote": note}),
+            adv("django", "", "3.2.16", ids=["GHSA-d"], location="uv.lock", ecosystem="python"),
+        ]
+
+    def test_two_ids_on_one_module_one_unfixed(self):
+        out = cat.categorize([], self._two_sys_advisories(), [], {}, set())
+        [fix] = out.securityFixes
+        self.assertIn("GO-2026-5024", fix["reason"])
+        self.assertNotIn("GO-2022-0493", fix["reason"])
+        self.assertEqual(fix["advisory"]["ids"], ["GO-2026-5024"])
+        [plan] = out.needsPlan
+        self.assertEqual(plan["reason"], "security advisory with no fixed version")
+        self.assertEqual(plan["advisory"]["ids"], ["GO-2022-0493"])
+
+    def test_a_record_consumes_only_the_advisory_with_a_fix(self):
+        r = rec("golang.org/x/sys", "v0.0.0-20200116001909-b77594299b42", "v0.44.0")
+        out = cat.categorize([r], self._two_sys_advisories(), [], {}, set())
+        [fix] = out.securityFixes
+        self.assertEqual(fix["advisory"]["ids"], ["GO-2026-5024"])
+        [plan] = out.needsPlan
+        self.assertEqual(plan["advisory"]["ids"], ["GO-2022-0493"])
+
+    def test_a_no_fix_advisory_is_not_skipped_behind_a_lower_patch(self):
+        out = cat.categorize([], self._django_pair(), [], {}, set())
+        [plan] = out.needsPlan
+        self.assertEqual(plan["reason"], self._django_pair()[0].meta["fixNote"])
+        self.assertEqual(plan["advisory"]["ids"], ["PYSEC-1"])
+        [skip] = out.skipped
+        self.assertEqual(skip["reason"], "advisory already fixed (4.1.0 >= 3.2.16)")
+        self.assertEqual(skip["advisory"]["ids"], ["GHSA-d"])
+
+    def test_a_fix_note_never_travels_with_a_fix(self):
+        for advs in (self._two_sys_advisories(), self._django_pair()):
+            advs[0].meta["fixNote"] = "n"
+            out = cat.categorize([], advs, [], {}, set())
+            items = out.safe + out.securityFixes + out.needsPlan + out.skipped
+            self.assertEqual(len(items), 2)
+            for item in items:
+                a = item["advisory"]
+                self.assertFalse(a["fixed"] and "fixNote" in a["meta"], item)
 
     def test_patch_fix_becomes_a_transitive_security_fix(self):
         out = cat.categorize([], [adv("urllib3", "2.7.0", "2.7.1", ids=["GHSA-1"])], [], {}, set())
