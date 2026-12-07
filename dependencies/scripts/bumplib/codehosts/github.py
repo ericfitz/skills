@@ -5,7 +5,7 @@ import shutil
 import subprocess
 
 from .. import contracts as c
-from ..failures import error_tail
+from ..failures import error_tail, warn
 
 # GitHub's package ecosystem names -> the contract's ecosystem names.
 _ECOSYSTEMS = {"pip": "python", "npm": "node", "go": "go"}
@@ -188,6 +188,7 @@ def handle(verb, argv):
     if verb == "alerts":
         # Return empty list if gh is not installed (graceful degradation)
         if shutil.which("gh") is None:
+            warn("gh not found; alerts skipped")
             return []
         # gh substitutes {owner}/{repo} from the current repo automatically.
         r = _run(["gh", "api", "--paginate", "repos/{owner}/{repo}/dependabot/alerts?state=open&per_page=100"])
@@ -198,11 +199,14 @@ def handle(verb, argv):
     if verb == "prs":
         # Return empty Context if gh is not installed (graceful degradation)
         if shutil.which("gh") is None:
+            warn("gh not found; prs skipped")
             return c.Context()
         r = _run(
             ["gh", "pr", "list", "--label", "dependencies", "--json", "number,title,headRefName,url", "--limit", "20"]
         )
-        return parse_prs(r.stdout if r.returncode == 0 else "[]")
+        if r.returncode != 0:
+            raise RuntimeError(f"gh pr list failed (exit {r.returncode}): {error_tail(r)}")
+        return parse_prs(r.stdout)
 
     if verb == "open-pr":
         # Check if gh is installed for write operations

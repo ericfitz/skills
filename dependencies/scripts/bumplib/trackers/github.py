@@ -5,6 +5,7 @@ import shutil
 import subprocess
 
 from .. import contracts as c
+from ..failures import error_tail, warn
 
 
 def parse_issues(json_text: str) -> c.Context:
@@ -47,6 +48,7 @@ def handle(verb, argv):
     if verb == "issues":
         # Return empty Context if gh is not installed (graceful degradation)
         if shutil.which("gh") is None:
+            warn("gh not found; issues skipped")
             return c.Context()
         r = _run(
             [
@@ -63,6 +65,8 @@ def handle(verb, argv):
                 "20",
             ]
         )
-        return parse_issues(r.stdout if r.returncode == 0 else "[]")
+        if r.returncode != 0:
+            raise RuntimeError(f"gh issue list failed (exit {r.returncode}): {error_tail(r)}")
+        return parse_issues(r.stdout)
 
     raise ValueError(f"github tracker: unknown verb {verb}")

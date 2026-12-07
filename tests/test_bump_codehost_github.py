@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import unittest
 from pathlib import Path
@@ -160,6 +162,27 @@ class TestGitHubCodeHost(unittest.TestCase):
         with mock.patch("bumplib.codehosts.github.shutil.which", return_value=None):
             result = gh.handle("alerts", [])
             self.assertEqual(result, [])
+
+    def _warned(self, verb):
+        err = io.StringIO()
+        with mock.patch("bumplib.codehosts.github.shutil.which", return_value=None), contextlib.redirect_stderr(err):
+            gh.handle(verb, [])
+        return err.getvalue()
+
+    def test_a_missing_gh_warns_for_alerts_and_prs(self):
+        self.assertIn("warning: gh not found; alerts skipped", self._warned("alerts"))
+        self.assertIn("warning: gh not found; prs skipped", self._warned("prs"))
+
+    def test_a_failed_pr_list_is_an_error(self):
+        done = mock.Mock(returncode=1, stdout="", stderr="gh: HTTP 502")
+        with (
+            mock.patch("bumplib.codehosts.github.shutil.which", return_value="/usr/bin/gh"),
+            mock.patch("bumplib.codehosts.github._run", return_value=done),
+            self.assertRaises(RuntimeError) as cm,
+        ):
+            gh.handle("prs", [])
+        self.assertIn("gh pr list failed (exit 1)", str(cm.exception))
+        self.assertIn("HTTP 502", str(cm.exception))
 
     def test_prs_missing_gh_binary(self):
         """Regression test: prs verb should return empty Context when gh is missing."""
