@@ -784,7 +784,9 @@ def execute(
             no_prune=no_prune,
         )
     finally:
-        marker.unlink(missing_ok=True)
+        # A marker that cannot be removed ages out like any leftover; it must not mask the run's own outcome.
+        with contextlib.suppress(OSError):
+            marker.unlink(missing_ok=True)
 
 
 def _execute_marked(

@@ -411,9 +411,10 @@ def test_mark_running_creates_the_named_empty_file_and_rejects_a_non_id(tmp_path
     assert marker == tmp_path / f"cats-results.{NEW}.running"
     assert marker.read_bytes() == b""
     assert results.mark_running(tmp_path, NEW) == marker  # a second call touches it
-    for bad in ("latest", "../x", ""):
+    for bad in ("latest", "../x", "", LEGACY):
         with pytest.raises(results.ResultsError):
             results.mark_running(tmp_path, bad)
+    assert not (tmp_path / f"cats-results.{LEGACY}.running").exists()  # no marker a reader never looks for
 
 
 def test_a_marker_is_never_a_database_candidate():

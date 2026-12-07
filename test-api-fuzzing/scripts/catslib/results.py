@@ -81,9 +81,12 @@ def mark_running(directory: Path, run_id: str) -> Path:
     """Create (or touch) the in-progress marker of run *run_id* in *directory* and return its path (#159).
 
     ``execute`` holds it until it returns, so ``may_be_running`` can tell a stamped run that is still working from
-    one that is done. The caller removes it. The name comes from ``_sealed``, as the database's does.
+    one that is done. The caller removes it. The name comes from ``_sealed``, as the database's does. Only a
+    universal run id is accepted: ``execute`` never makes a legacy one, and a legacy marker would carry a name that
+    ``may_be_running`` and ``companions`` do not look for.
     """
-    _checked(run_id)
+    if is_legacy_id(_checked(run_id)):
+        raise ResultsError(f"{run_id!r} is a legacy run id; only a new run is marked")
     marker = directory / _sealed(MARKER_KEY, run_id)
     marker.touch()
     return marker
