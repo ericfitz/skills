@@ -370,14 +370,15 @@ def test_a_matrix_persona_with_no_cells_points_at_the_bare_cells_list(tmp_path):
 
 
 def _check_raw_controls(page, document_of):
-    """Check that every raw control shows what its pointer resolves to; returns (checked, derived) counts."""
+    """Check that every raw control shows what its pointer resolves to; returns (checked, derived, bare) counts;
+    ``bare`` counts matrix controls whose pointer is ``/cells`` (a persona with no cells)."""
     pointer_form = re.compile(r"^(/([^/~]|~[01])*)*$")
     # The renderer marks the access matrix with `<table class="matrix">`; its controls are the ones inside it.
     matrix_tables = [t for t in page.root.all("table") if "matrix" in t.classes]
     assert len(matrix_tables) == 1
     matrix_controls = {id(d) for t in matrix_tables for d in t.all("details") if "raw" in d.classes}
     assert matrix_controls
-    seen_matrix = checked = derived = 0
+    seen_matrix = checked = derived = bare = 0
     for control in (d for d in page.root.all("details") if "raw" in d.classes):
         source = next(p for p in control.all("p") if "raw-src" in p.classes).text
         parts = source.split(" · ")
@@ -391,7 +392,9 @@ def _check_raw_controls(page, document_of):
         if id(control) in matrix_controls:
             assert contract.startswith("access-matrix") and MATRIX_POINTERS.fullmatch(pointer), source
             seen_matrix += 1
-            if pointer == "/cells":  # a persona with no cells: the row shows none and the contract holds none for it
+            if pointer == "/cells":
+                bare += 1
+                # a persona with no cells: the row shows none and the contract holds none for it
                 assert shown["cells"] == [], source
                 assert not [c for c in document["cells"] if c["persona_id"] == shown["persona_id"]], source
             else:
@@ -405,18 +408,20 @@ def _check_raw_controls(page, document_of):
             assert value == shown, source
         checked += 1
     assert seen_matrix == len(matrix_controls)
-    return checked, derived
+    return checked, derived, bare
 
 
 def test_every_raw_control_points_at_its_record(tmp_path):
     text, run = render_in(tmp_path, summaries=FULL / "summaries.json")
-    checked, derived = _check_raw_controls(Document(text), lambda name: _contract(run, name))
+    checked, derived, bare = _check_raw_controls(Document(text), lambda name: _contract(run, name))
     assert derived == 2
+    assert bare == 0
     assert checked >= 90
 
 
 def test_every_raw_control_points_at_its_record_when_a_persona_has_no_cells(tmp_path):
     page, documents = _render_matrix_without_cells(tmp_path)
-    checked, derived = _check_raw_controls(page, documents.__getitem__)
+    checked, derived, bare = _check_raw_controls(page, documents.__getitem__)
     assert derived == 0
+    assert bare == 1
     assert checked >= 1

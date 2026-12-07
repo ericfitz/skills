@@ -169,7 +169,7 @@ def too_long(lines: list[str], start: int, width: int) -> list[int]:
         if line.startswith("|"):
             continue
         if line.startswith("    ") and (
-            re.match(r"/[a-z0-9-]+:[a-z0-9-]+", stripped) or stripped.startswith(("uv run", "arazzo_spec:"))
+            re.match(r"/[a-z0-9-]+:[a-z0-9-]+(?=\s|$)", stripped) or stripped.startswith(("uv run", "arazzo_spec:"))
         ):
             continue
         if line.startswith("    ") and stripped in SNIPPET_LINES:
@@ -183,7 +183,7 @@ def too_long(lines: list[str], start: int, width: int) -> list[int]:
 def test_skill_prose_lines_fit_their_wrap_width(name, width):
     lines = (REPO / name).read_text(encoding="utf-8").splitlines()
     start = lines.index("---", 1) + 1
-    assert not [f"{name}:{n}" for n in too_long(lines, start, width)]
+    assert not [f"{name}:{n} ({len(lines[n - 1])})" for n in too_long(lines, start, width)]
 
 
 def test_the_width_exemption_is_narrow():
@@ -194,8 +194,9 @@ def test_the_width_exemption_is_narrow():
         f"    /report:project [path] {pad}",
         f"    uv run {pad}",
         f"    arazzo_spec: {pad}",
+        f"    /report:project.not-a-skill {pad}",  # the usage form ends at whitespace; a longer token is prose
     ]
-    assert too_long(lines, 0, 80) == [1, 2]
+    assert too_long(lines, 0, 80) == [1, 2, 6]
 
 
 def test_the_snippet_exemption_is_exact_lines_only():

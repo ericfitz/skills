@@ -592,6 +592,14 @@ def test_the_synthesis_note_names_the_file_in_use(tmp_path, exposure, synthesis,
     assert inputs.assemble(loaded, [], []).notes == notes
 
 
+@pytest.mark.parametrize(
+    ("kind", "name"), [("synthesis-exposure", "synthesis.exposure.json"), ("synthesis", "synthesis.json")]
+)
+def test_the_synthesis_note_needs_both_files_loaded(tmp_path, kind, name):
+    loaded = {kind: inputs.LoadedInput(kind, name, tmp_path / name, None, {}, False)}
+    assert inputs.assemble(loaded, [], []).notes == []
+
+
 def test_a_ref_run_reads_the_snapshots_journeys_document_not_the_working_trees(tmp_path):
     import runfiles
     from repobuilder import git_commit_all, git_init

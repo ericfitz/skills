@@ -213,7 +213,8 @@ def render(
 def render_edited(tmp_path, edit, names, *, openapi=None, summaries=None, validate=True):
     """Render fixtures after ``edit(files)`` changes the parsed JSON of the copied files in place.
 
-    ``openapi`` names the OpenAPI file to install and configure; ``validate`` holds the plugin records in the run.
+    ``summaries`` is the summaries file to load, validated as the CLI does; ``openapi`` names the OpenAPI file to
+    install and configure; ``validate`` holds the plugin records in the run.
     """
     from runreport.model import build_model
     from runreport.render import render_report
