@@ -24,6 +24,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -37,6 +38,8 @@ PLUGIN_PATTERN = r"[a-z0-9][a-z0-9-]*"
 REF_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._/@~^-]*"
 _NAMED_FILE = re.compile(rf"(?P<stem>.+)\.(?P<run_id>{RUN_ID_PATTERN})\.(?P<ext>[^.]+)")
 _ID_ATTEMPTS = 32
+_MAX_ID_CANDIDATES = 64  # distinct run ids ``publish`` tries as the one that is the run's own
+_REMOVE_ATTEMPTS = 5  # walks of a tree another prune keeps deleting under
 KEEP_RUNS = 5  # runs of one target that retention keeps, newest first
 KEEP_SECONDS = 24 * 60 * 60  # nothing modified within this long is deleted
 PROFILE_PATTERN = r"[a-z0-9][a-z0-9-]*"
@@ -326,13 +329,17 @@ def _inside(path: Path, parent: Path) -> bool:
     return path == parent or parent in path.parents
 
 
+def _refuse_root_inside(root: Path, target: Path) -> None:
+    """Refuse a runs root that lies inside ``target``, by its real location or its spelled one."""
+    if _inside(Path(os.path.realpath(root)), target) or _inside(Path(root).absolute(), target):
+        raise RunFilesError(f"root {root} lies inside the target {target}; set TMPDIR outside the target")
+
+
 def _vet_root(root: Path, target: Path | None, *, create: bool) -> Path:
     """Refuse a root that is a symlink, not a directory, another user's, or inside the target."""
     root = Path(root)
     if target is not None:
-        real = Path(os.path.realpath(root))
-        if _inside(real, target) or _inside(root.absolute(), target):
-            raise RunFilesError(f"root {root} lies inside the target {target}; set TMPDIR outside the target")
+        _refuse_root_inside(root, target)
     try:
         os.lstat(root)
     except FileNotFoundError:
@@ -424,13 +431,33 @@ _NO_HARD_LINKS = tuple(
 )  # what a file system without hard links answers os.link with
 
 
+class _ClaimHeld(FileExistsError):
+    """The ``.claim-<name>`` file of a write is held (by a concurrent writer) or was left by one that was killed.
+
+    ``filename`` is the claim's path. It is a ``FileExistsError`` so a caller that does not care still refuses.
+    """
+
+
+def _claim_text(exc: FileExistsError, final: Path) -> str | None:
+    """The reason to give when ``exc`` is a held claim and no file stands at ``final``, else None (it exists)."""
+    if isinstance(exc, _ClaimHeld) and not os.path.lexists(final):
+        return (
+            f"{final.name} is not written: it is claimed by another writer or left by a killed one: {exc.filename}; "
+            "if no other writer is running, delete that file"
+        )
+    return None
+
+
 def _link_exclusive(source: Path, destination: Path) -> None:
     """Make ``destination`` a second name of ``source``, refusing (FileExistsError) when it exists.
 
     On a file system without hard links the exclusivity comes from an O_EXCL claim file (``.claim-<name>``) and the
     atomicity from a copy to a ``.tmp-`` name that is fsynced and renamed onto ``destination``, so the final name
-    never holds a partial file. A crash can leave a claim and a temporary file; a leftover claim refuses later
-    writes of that name (start a new run).
+    never holds a partial file. The claim is removed when the writer finishes or fails; a crash can leave a claim and
+    a temporary file, and a leftover claim refuses later writes of that name with ``_ClaimHeld``. The exclusivity
+    holds only among writers that take this fallback: another writer's ``os.replace`` or ``force`` write onto the final
+    name does not consult the claim. In a run directory a new run starts clean; in a project home (``.local/...``)
+    nothing clears the claim but deleting it.
     """
     try:
         os.link(source, destination)
@@ -440,19 +467,23 @@ def _link_exclusive(source: Path, destination: Path) -> None:
             raise
     destination = Path(destination)
     claim = destination.parent / f".claim-{destination.name}"
-    # FileExistsError here: another writer holds the claim, or a crash left it
-    os.close(os.open(claim, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    try:
+        os.close(os.open(claim, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except FileExistsError:  # another writer holds the claim, or a crash left it
+        raise _ClaimHeld(errno.EEXIST, os.strerror(errno.EEXIST), str(claim)) from None
     tmp_name = None
     try:
         if os.path.lexists(destination):
             raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(destination))
-        data = Path(source).read_bytes()
+        with os.fdopen(_open_regular(Path(source)), "rb") as handle:  # the same descriptor proves it regular
+            data = handle.read()
+            source_mode = stat.S_IMODE(os.fstat(handle.fileno()).st_mode)
         fd, tmp_name = tempfile.mkstemp(dir=destination.parent, prefix=".tmp-", suffix=".part")
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.chmod(tmp_name, stat.S_IMODE(os.stat(source).st_mode))
+        os.chmod(tmp_name, source_mode)
         os.replace(tmp_name, destination)
         tmp_name = None
     finally:
@@ -499,6 +530,11 @@ def _dumps(document: dict, what: str) -> bytes:
         ) from exc
 
 
+def _is_layout(value: object) -> bool:
+    """True for this layout's number only: ``True`` and ``1.0`` equal 1 in Python but are not a layout number."""
+    return type(value) is int and value == LAYOUT
+
+
 def _manifest_name(run_id: str) -> str:
     return f"run.{run_id}.json"
 
@@ -512,8 +548,12 @@ def _record_plugin(run: Run, script: str | os.PathLike | None) -> None:
         return
     contracts = Path(script).resolve().parent.parent / "references" / "contracts"
     body = {"layout": LAYOUT, "run_id": run.run_id, "plugin": plugin, "contracts_dir": str(contracts)}
-    with contextlib.suppress(FileExistsError):  # another session of the same plugin recorded it first
+    try:
         _write_atomic(record, _dumps(body, record.name), replace=False)
+    except FileExistsError as exc:  # another session of the same plugin recorded it first, unless it was a claim
+        reason = _claim_text(exc, record)
+        if reason is not None:
+            raise RunFilesError(f"run {run.run_id}: {reason}") from None
 
 
 def open_run(target, *, skill: str, ref: str | None = None, script=None, root: Path | None = None) -> Run:
@@ -571,13 +611,15 @@ class NotRegularFile(OSError):
 def _open_regular(path: Path) -> int:
     """A read-only descriptor for ``path``, which is checked as a regular file on that same descriptor.
 
-    ``O_NOFOLLOW`` refuses a link and ``O_NONBLOCK`` keeps a FIFO from blocking the open, so the file checked is the
-    file read and no swap between a check and an open is possible. A non-regular file raises ``NotRegularFile``.
+    ``O_NOFOLLOW`` refuses a link, ``O_NONBLOCK`` keeps a FIFO from blocking the open and ``O_NOCTTY`` keeps a terminal
+    device from becoming the process's controlling terminal, so the file checked is the file read and no swap between
+    a check and an open is possible. A non-regular file raises ``NotRegularFile``, including a socket, whose open
+    fails with ``ENXIO`` or ``EOPNOTSUPP`` (a platform's choice).
     """
     try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_NOCTTY", 0))
     except OSError as exc:
-        if exc.errno == errno.ELOOP:
+        if exc.errno in (errno.ELOOP, errno.ENXIO, errno.EOPNOTSUPP):
             raise NotRegularFile(f"{path} is not a regular file") from None
         raise
     try:
@@ -612,14 +654,13 @@ def _read_run(run_id: str, base: Path) -> Run:
         raise RunFilesError(f"run {run_id} has no manifest at {manifest_path}; {remedy}") from None
     except (OSError, ValueError, RecursionError) as exc:
         raise RunFilesError(f"run {run_id}: manifest {manifest_path} is unreadable ({exc}); {remedy}") from exc
-    if not isinstance(manifest, dict) or manifest.get("layout") != LAYOUT or manifest.get("run_id") != run_id:
+    if not isinstance(manifest, dict) or not _is_layout(manifest.get("layout")) or manifest.get("run_id") != run_id:
         raise RunFilesError(f"run {run_id}: manifest {manifest_path} is another layout or names another run; {remedy}")
     target_value, ref_record = manifest.get("target"), manifest.get("ref")
     if not isinstance(target_value, str) or not (ref_record is None or isinstance(ref_record, dict)):
         raise RunFilesError(f"run {run_id}: manifest {manifest_path} has a malformed target or ref; {remedy}")
     target = Path(target_value)
-    if _inside(Path(os.path.realpath(base)), target):
-        raise RunFilesError(f"root {base} lies inside the target {target}; set TMPDIR outside the target")
+    _refuse_root_inside(base, target)
     scan_root = target
     if ref_record is not None:
         commit = ref_record.get("commit")
@@ -652,17 +693,21 @@ def project_file(target: Path, value: str, *, label: str) -> Path:
     """``value`` (a path a config names) joined to the git top level containing ``target``, and kept inside it.
 
     An absolute path, ``~``, or a path whose real location (symlinks followed) is outside the top level is refused with
-    a RunFilesError naming ``label``. The file need not exist.
+    a RunFilesError naming ``label``, as is the top level itself, spelled ``.`` or reached through a symlink.
+    The file need not exist.
     """
     top = resolve_target(None, Path(target))
     real_top = Path(os.path.realpath(top))
     escape = f"{label} is {value!r}, which is outside the repository; give a path relative to its top level"
+    top_level = f"{label} is {value!r}, the repository's top level; name a file or directory inside it"
     if os.path.normpath(value) == ".":
-        raise RunFilesError(f"{label} is {value!r}, the repository's top level; name a file or directory inside it")
+        raise RunFilesError(top_level)
     if os.path.isabs(value) or value.startswith("~"):
         raise RunFilesError(escape)
     joined = top / os.path.normpath(value)
     real = Path(os.path.realpath(joined))
+    if real == real_top:  # a symlink inside the repository that leads back to its top level
+        raise RunFilesError(top_level)
     if not _inside(real, real_top) or not _inside(joined, top):
         raise RunFilesError(escape)
     return joined
@@ -762,8 +807,10 @@ def read_draft(run: Run, key: str) -> str:
 def seal(run: Run, key: str, *, validated_by: str | None = None, text: str | None = None) -> Path:
     """Rename the draft of ``key`` to its final name once it parses and carries this run's id.
 
-    With ``text`` (what a validator read and checked) the final file holds exactly those bytes, whatever the draft has
-    become since, and the draft is removed.
+    A JSON file is sealed from text: ``text`` when given (what a validator read and checked), else the draft read once
+    here and checked, so the final file holds exactly the text that was checked, whatever the draft has become since,
+    and the draft is removed. That text is what a UTF-8 read with universal newlines returns, so a CRLF draft is sealed
+    with LF. A draft that is a symlink or not a regular file is refused. ``text`` for a row that is not JSON is refused.
     """
     row = _lookup(key)
     if row.sealed_by == "script":
@@ -775,28 +822,38 @@ def seal(run: Run, key: str, *, validated_by: str | None = None, text: str | Non
             f"{key} is sealed by {row.sealed_by}, not by seal; run {row.sealed_by} with --run {run.run_id}"
         )
     draft, final = draft_path(run, key), sealed_path(run, key)
-    if not draft.is_file():
-        raise RunFilesError(f"run {run.run_id}: there is no draft {draft.name} to seal; claim it first with draft")
-    if text is not None:
-        if not _is_json(row):
-            raise RunFilesError(f"{key} is not a JSON file; seal it without text")
+    try:
+        draft_mode = os.lstat(draft).st_mode
+    except FileNotFoundError:
+        raise RunFilesError(
+            f"run {run.run_id}: there is no draft {draft.name} to seal; claim it first with draft"
+        ) from None
+    if not stat.S_ISREG(draft_mode):
+        raise RunFilesError(f"run {run.run_id}: draft {draft.name} is not a regular file; remove it or start a new run")
+    if text is not None and not _is_json(row):
+        raise RunFilesError(f"{key} is not a JSON file; seal it without text")
+    if _is_json(row):
+        if text is None:
+            text = read_draft(run, key)
         check_document(run, row, draft, text)
         try:
             _write_atomic(final, text.encode(), mode=_mode_for(row), replace=row.kind == "rendering")
-        except FileExistsError:
-            raise RunFilesError(f"run {run.run_id}: {final.name} is already sealed; start a new run") from None
+        except FileExistsError as exc:
+            raise RunFilesError(
+                f"run {run.run_id}: " + (_claim_text(exc, final) or f"{final.name} is already sealed; start a new run")
+            ) from None
         with contextlib.suppress(FileNotFoundError):
             os.unlink(draft)
         return final
-    if _is_json(row):
-        check_document(run, row, draft, read_draft(run, key))
     if row.kind == "rendering":
         os.replace(draft, final)
         return final
     try:
         _link_exclusive(draft, final)
-    except FileExistsError:
-        raise RunFilesError(f"run {run.run_id}: {final.name} is already sealed; start a new run") from None
+    except FileExistsError as exc:
+        raise RunFilesError(
+            f"run {run.run_id}: " + (_claim_text(exc, final) or f"{final.name} is already sealed; start a new run")
+        ) from None
     os.unlink(draft)
     return final
 
@@ -861,9 +918,13 @@ def _write(run: Run, row: Row, data: bytes, force: bool) -> Path:
     replace = force or row.kind == "rendering"
     try:
         _write_atomic(final, data, mode=_mode_for(row), replace=replace)
-    except FileExistsError:
+    except FileExistsError as exc:
         raise RunFilesError(
-            f"run {run.run_id}: {final.name} already exists; start a new run (force replaces it in a fix loop)"
+            f"run {run.run_id}: "
+            + (
+                _claim_text(exc, final)
+                or f"{final.name} already exists; start a new run (force replaces it in a fix loop)"
+            )
         ) from None
     return final
 
@@ -980,6 +1041,8 @@ def join_run(
     need = tuple(need)
     for key in need:
         _lookup(key)
+    if isinstance(kinds, (str, bytes)):  # iterated, a string is its letters
+        raise TypeError(f"kinds must be a sequence of kind names, not the string {kinds!r}")
     kinds = tuple(kinds)
     unknown = sorted({kind for kind in kinds if kind not in _KINDS}, key=str)
     if unknown:
@@ -1003,8 +1066,7 @@ def join_run(
                 f"not {_describe(resolved, ref_record)}; start a new run for it"
             )
         return found
-    if _inside(Path(os.path.realpath(base_path)), resolved) or _inside(base_path.absolute(), resolved):
-        raise RunFilesError(f"root {base_path} lies inside the target {resolved}; set TMPDIR outside the target")
+    _refuse_root_inside(base_path, resolved)
     runs = _runs_dir(base_path)
     base = base_path
     for name in sorted(os.listdir(runs) if runs is not None else (), reverse=True):
@@ -1049,7 +1111,7 @@ def _manifest_of(directory: Path) -> tuple[str, dict | None]:
         return "unparseable", None
     if not isinstance(manifest, dict):
         return "unparseable", None
-    if manifest.get("layout") != LAYOUT:
+    if not _is_layout(manifest.get("layout")):
         return "foreign", manifest
     return ("ours" if manifest.get("run_id") == directory.name else "mismatched"), manifest
 
@@ -1072,14 +1134,31 @@ def _make_writable(path: Path) -> None:
 
 
 def _remove(path: Path, failed: list[str]) -> bool:
-    try:
-        _make_writable(path)
-        shutil.rmtree(path)
-    except Exception as exc:  # another prune may have deleted it first; anything else is reported
-        if os.path.lexists(path):
-            failed.append(f"{path}: {exc}")
-            return False
-    return True
+    """Delete ``path`` (a tree); a failure that leaves it in place is appended to ``failed`` and returns False.
+
+    Python before 3.13 raises ``FileNotFoundError`` from ``shutil.rmtree`` when another prune deletes an entry under it
+    mid-walk, while the directory still exists. That is not a failure: the walk is repeated (at most
+    ``_REMOVE_ATTEMPTS`` times, with a short pause) until the tree is gone. ``onerror`` is deprecated since 3.12 and
+    ``onexc`` is 3.12+, so neither is used.
+    """
+    lost = None
+    for attempt in range(_REMOVE_ATTEMPTS):
+        try:
+            _make_writable(path)
+            shutil.rmtree(path)
+            return True
+        except FileNotFoundError as exc:
+            if not os.path.lexists(path):
+                return True  # another prune finished the job
+            lost = exc
+            time.sleep(0.01 * (attempt + 1))
+        except Exception as exc:  # anything else that leaves the path in place is reported
+            if os.path.lexists(path):
+                failed.append(f"{path}: {exc}")
+                return False
+            return True
+    failed.append(f"{path}: {lost}")
+    return False
 
 
 def prune(root: Path, target: Path, *, now: float | None = None) -> list[str]:
@@ -1214,8 +1293,8 @@ def write_project_text_for(target: Path, key: str, run_id: str, text: str, *, fo
     _mkdirs(path.parent)
     try:
         _write_atomic(path, text.encode(), mode=0o644, replace=force or row.kind == "rendering")
-    except FileExistsError:
-        raise RunFilesError(f"{path} already exists; pass force to replace it") from None
+    except FileExistsError as exc:
+        raise RunFilesError(_claim_text(exc, path) or f"{path} already exists; pass force to replace it") from None
     return path
 
 
@@ -1229,17 +1308,21 @@ def profile_path(target: Path, name: str) -> Path:
 # ---------- publishing ----------
 
 
-def _differs_only_in_own_id(existing: bytes, masked_new: bytes) -> bool:
-    """True when ``existing`` equals the new document with some one run id (its own) masked.
+def _differs_only_in_own_id(existing: bytes, data: bytes, run_id: str) -> bool:
+    """True when ``existing`` equals ``data`` with some one run id (the existing document's own) in its place.
 
-    Only that one id is masked: a difference in any other run id elsewhere in the text is a real change.
+    ``data``'s own ``run_id`` is masked with a sentinel found in neither text (never the literal ``<run_id>``, which
+    a document may hold). The existing document's run ids are tried one at a time, the first ``_MAX_ID_CANDIDATES``
+    distinct ones only; a difference in any other run id, or an own id past that bound, counts as a real change.
     """
-    if existing == masked_new:  # the new document names no run id (or the existing one is byte-identical)
+    if existing == data:  # the new document names no run id (or the existing one is byte-identical)
         return True
-    return any(
-        existing.replace(found, b"<run_id>") == masked_new
-        for found in set(re.findall(RUN_ID_PATTERN.encode(), existing))
-    )
+    sentinel, number = b"<run_id>", 0
+    while sentinel in existing or sentinel in data:
+        sentinel, number = b"<run_id-%d>" % number, number + 1
+    masked_new = data.replace(run_id.encode(), sentinel)
+    found = list(dict.fromkeys(re.findall(RUN_ID_PATTERN.encode(), existing)))[:_MAX_ID_CANDIDATES]
+    return any(existing.replace(candidate, sentinel) == masked_new for candidate in found)
 
 
 def publish(run: Run, key: str) -> Path | None:
@@ -1278,8 +1361,7 @@ def publish(run: Run, key: str) -> Path | None:
         raise RunFilesError(f"{destination} is not a regular file; refusing to publish over it") from None
     except OSError:
         existing = None
-    masked_new = data.replace(run.run_id.encode(), b"<run_id>")
-    if existing is not None and _differs_only_in_own_id(existing, masked_new):
+    if existing is not None and _differs_only_in_own_id(existing, data, run.run_id):
         return None
     destination.parent.mkdir(parents=True, exist_ok=True)
     _write_atomic(destination, data, mode=0o644)

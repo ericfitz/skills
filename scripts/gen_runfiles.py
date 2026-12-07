@@ -2,13 +2,14 @@
 """Copy the canonical resolver ``scripts/runfiles.py`` into each plugin that uses it (#156).
 
 Plugins carry byte-identical copies at ``<plugin>/scripts/runfiles.py`` so each installs on its own. A copy is
-written only when missing or different, so a second run changes nothing. ``--check`` writes nothing and exits 1
+written only when missing or different, so a second run changes nothing; a run killed midway leaves at most one
+``.runfiles.py.staging`` beside a copy, which the next run overwrites by name. ``--check`` writes nothing and exits 1
 naming every copy that is missing or differs. ``--repo DIR`` points at another tree with the same layout.
 """
 
 import argparse
 import os
-import secrets
+import shutil
 import sys
 from pathlib import Path
 
@@ -28,10 +29,17 @@ NOT_REGULAR = "is not a regular file; remove it"
 
 
 def _write_atomically(target: Path, content: bytes) -> None:
-    """Stage beside the copy and rename over it, so a final name never holds a partial file."""
-    staged = target.with_name(f".{target.name}.{secrets.token_hex(6)}")
+    """Stage beside the copy and rename over it, so a final name never holds a partial file.
+
+    The staged name is fixed (``.<name>.staging``), so a run killed midway leaves one file that the next run removes
+    and rewrites by name. An existing copy's mode is kept.
+    """
+    staged = target.with_name(f".{target.name}.staging")
     try:
+        staged.unlink(missing_ok=True)  # a killed run's leftover, whatever its mode
         staged.write_bytes(content)
+        if target.exists():
+            shutil.copymode(target, staged)
         os.replace(staged, target)
     except BaseException:
         staged.unlink(missing_ok=True)

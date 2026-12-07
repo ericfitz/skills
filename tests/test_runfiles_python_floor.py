@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -84,3 +85,55 @@ def test_open_draft_seal_and_validate_run_under_the_old_python(tmp_path):
     again = run_old(resolver, "open", str(target), "--skill", "discover:stack", tmp=tmp_path, cwd=target)
     assert again.returncode == 0, again.stderr  # a second open prunes with the datetime code on the old Python
     shutil.rmtree(tmp_path, ignore_errors=True)
+
+
+_PRUNE_DRIVER = """
+import importlib.util, json, os, sys, time
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("runfiles", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+go = Path(sys.argv[4])
+while not go.exists():
+    time.sleep(0.001)
+print(json.dumps(module.prune(Path(sys.argv[2]), Path(sys.argv[3]))))
+"""
+
+
+def test_two_overlapping_prunes_of_populated_runs_both_succeed_under_the_old_python(tmp_path):
+    import runfiles
+
+    target = tmp_path / "target"
+    target.mkdir()
+    root = tmp_path / "root"
+    runs = [runfiles.open_run(target, skill="discover:stack", root=root) for _ in range(8)]
+    stamp = time.time() - 3 * 24 * 60 * 60
+    for run in runs:
+        for number in range(200):
+            folder = run.directory / "work" / "x" / f"d{number % 5}"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"f{number}").write_text("x", encoding="utf-8")
+        for entry in [*run.directory.rglob("*"), run.directory]:
+            os.utime(entry, (stamp, stamp), follow_symlinks=False)
+    driver, go = tmp_path / "driver.py", tmp_path / "go"
+    driver.write_text(_PRUNE_DRIVER, encoding="utf-8")
+    script = ROOT / "scripts" / "runfiles.py"
+    procs = [
+        subprocess.Popen(
+            [OLD_PYTHON, str(driver), str(script), str(root), str(target), str(go)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(2)
+    ]
+    try:
+        go.write_text("", encoding="utf-8")
+        outputs = [proc.communicate(timeout=120) for proc in procs]
+    finally:
+        for proc in procs:
+            if proc.poll() is None:
+                proc.kill()
+    assert [proc.returncode for proc in procs] == [0, 0], outputs
+    assert [json.loads(out) for out, _ in outputs] == [[], []]
+    assert len(list((root / "runs").iterdir())) == 5

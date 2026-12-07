@@ -201,3 +201,31 @@ def test_a_failed_replace_leaves_the_copy_untouched_and_no_staged_file(tmp_path,
         module._write_atomically(target, b"new\n")
     assert target.read_bytes() == b"old\n"
     assert [p.name for p in tmp_path.iterdir()] == ["runfiles.py"]
+
+
+def _module():
+    spec = importlib.util.spec_from_file_location("gen_runfiles_inproc", GENERATOR)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("mode", [0o600, 0o755])
+def test_a_rewritten_copy_keeps_the_mode_the_old_copy_had(tmp_path, mode):
+    target = tmp_path / "runfiles.py"
+    target.write_bytes(b"old\n")
+    os.chmod(target, mode)
+    _module()._write_atomically(target, b"new\n")
+    assert target.read_bytes() == b"new\n"
+    assert (target.stat().st_mode & 0o777) == mode
+
+
+def test_a_killed_run_leaves_a_staged_file_the_next_run_overwrites_by_name(tmp_path):
+    repo = fake_repo(tmp_path)
+    leftover = repo / "discover" / "scripts" / ".runfiles.py.staging"
+    leftover.write_bytes(b"half a copy from a killed run")
+    os.chmod(leftover, 0o400)
+    assert generate("--repo", str(repo)).returncode == 0
+    assert (repo / "discover/scripts/runfiles.py").read_bytes() == CANONICAL.read_bytes()
+    assert [p.name for p in (repo / "discover" / "scripts").iterdir()] == ["runfiles.py"]

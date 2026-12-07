@@ -681,15 +681,82 @@ def test_a_copy_killed_midway_leaves_no_final_and_no_temporary_file(target, monk
     assert not [p for p in run.directory.iterdir() if p.name.startswith((".tmp-", ".claim-"))]
 
 
-def test_a_leftover_claim_without_a_final_refuses_the_write(target, monkeypatch):
+CLAIMED = r"claimed by another writer or left by a killed one: "
+
+
+def test_a_leftover_claim_without_a_final_refuses_every_write_and_is_named(target, monkeypatch):
     run = new_run(target)
     _no_hard_links(monkeypatch)
     final = runfiles.sealed_path(run, "stack.json")
     claim = final.parent / f".claim-{final.name}"
     claim.write_bytes(b"")
-    with pytest.raises(runfiles.RunFilesError, match="start a new run"):
-        runfiles.write_json(run, "stack.json", {"a": 1})
-    assert not final.exists()
+    for _ in range(2):  # a refused writer leaves the claim, so the next write is refused too
+        with pytest.raises(runfiles.RunFilesError, match=CLAIMED + re.escape(str(claim))) as caught:
+            runfiles.write_json(run, "stack.json", {"a": 1})
+        assert "already exists" not in str(caught.value)
+        assert claim.exists()
+        assert not final.exists()
+
+
+def test_a_leftover_claim_is_named_by_seal_not_called_already_sealed(target, monkeypatch):
+    run = new_run(target)
+    _no_hard_links(monkeypatch)
+    final = runfiles.sealed_path(run, "stack.json")
+    claim = final.parent / f".claim-{final.name}"
+    draft = runfiles.claim_draft(run, "stack.json")
+    draft.write_text(json.dumps({"run_id": run.run_id}), encoding="utf-8")
+    claim.write_bytes(b"")
+    text = runfiles.read_draft(run, "stack.json")
+    for attempt in (lambda: runfiles.seal(run, "stack.json"), lambda: runfiles.seal(run, "stack.json", text=text)):
+        with pytest.raises(runfiles.RunFilesError, match=CLAIMED + re.escape(str(claim))) as caught:
+            attempt()
+        assert "already sealed" not in str(caught.value)
+        assert claim.exists() and draft.exists() and not final.exists()
+
+
+def test_a_leftover_claim_still_gives_way_to_force_and_leaves_the_claim(target, monkeypatch):
+    run = new_run(target)
+    _no_hard_links(monkeypatch)
+    final = runfiles.sealed_path(run, "stack.json")
+    claim = final.parent / f".claim-{final.name}"
+    claim.write_bytes(b"")
+    runfiles.write_json(run, "stack.json", {"a": 1}, force=True)
+    assert final.is_file() and claim.exists()
+
+
+def test_a_claim_with_a_final_beside_it_is_still_reported_as_existing(target, monkeypatch):
+    run = new_run(target)
+    _no_hard_links(monkeypatch)
+    runfiles.write_json(run, "stack.json", {"a": 1})
+    final = runfiles.sealed_path(run, "stack.json")
+    (final.parent / f".claim-{final.name}").write_bytes(b"")  # the other writer is between rename and unlink
+    with pytest.raises(runfiles.RunFilesError, match="already exists"):
+        runfiles.write_json(run, "stack.json", {"a": 2})
+
+
+def test_a_leftover_plugin_record_claim_is_not_swallowed(target, monkeypatch):
+    script = Path(__file__).resolve().parents[1] / "discover" / "scripts" / "runfiles.py"
+    run = new_run(target)
+    _no_hard_links(monkeypatch)
+    record = run.directory / f"plugin.discover.{run.run_id}.json"
+    claim = record.parent / f".claim-{record.name}"
+    claim.write_bytes(b"")
+    with pytest.raises(runfiles.RunFilesError, match=CLAIMED + re.escape(str(claim))):
+        runfiles.join_run(target, run.run_id, script=script)
+    assert not record.exists()
+
+
+def test_the_fallback_copy_reads_its_source_only_as_a_regular_file(tmp_path, monkeypatch):
+    _no_hard_links(monkeypatch)
+    real = tmp_path / "real"
+    real.write_text("secret", encoding="utf-8")
+    link = tmp_path / "source"
+    link.symlink_to(real)
+    destination = tmp_path / "final"
+    with pytest.raises(runfiles.NotRegularFile):
+        runfiles._link_exclusive(link, destination)
+    assert not destination.exists()
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith((".tmp-", ".claim-"))]
 
 
 def test_two_writers_of_one_key_without_hard_links_get_exactly_one_success(target, monkeypatch):
@@ -718,6 +785,7 @@ def test_two_writers_of_one_key_without_hard_links_get_exactly_one_success(targe
         barrier.abort()
     assert sorted(outcomes) == ["ok", "refused"]
     assert json.loads(runfiles.sealed_path(run, "stack.json").read_text(encoding="utf-8"))["a"] in (1, 2)
+    assert not [p.name for p in run.directory.iterdir() if p.name.startswith((".tmp-", ".claim-"))]
 
 
 def test_another_link_error_is_not_swallowed(target, monkeypatch):
@@ -740,3 +808,86 @@ def test_cli_seal_refuses_a_script_row_and_docs_json_is_cli_sealed(target):
     sealed = cli("seal", target, "--run", run.run_id, "docs.json")
     assert sealed.returncode == 0, sealed.stderr
     assert runfiles.sealed_path(run, "docs.json").is_file()
+
+
+# ---------- seal: what is sealed is what was checked (#158) ----------
+
+
+def test_seal_without_text_seals_the_text_it_checked_not_a_swapped_draft(target, monkeypatch):
+    run = new_run(target)
+    draft = runfiles.claim_draft(run, "stack.json")
+    checked = json.dumps({"run_id": run.run_id, "which": "checked"})
+    draft.write_text(checked, encoding="utf-8")
+    real_read = runfiles.read_draft
+
+    def read_then_swap(run_, key):
+        text = real_read(run_, key)
+        draft.write_text(json.dumps({"run_id": run.run_id, "which": "swapped"}), encoding="utf-8")
+        return text
+
+    monkeypatch.setattr(runfiles, "read_draft", read_then_swap)
+    final = runfiles.seal(run, "stack.json")
+    assert json.loads(final.read_text(encoding="utf-8"))["which"] == "checked"
+    assert not draft.exists()
+    assert stat.S_IMODE(final.stat().st_mode) == 0o600
+
+
+def test_seal_without_text_seals_a_json_rendering_in_place(target):
+    run = new_run(target)
+    runfiles.write_json(run, "summaries.json", {"run_id": run.run_id, "a": 1})
+    draft = runfiles.claim_draft(run, "summaries.json")
+    draft.write_text(json.dumps({"run_id": run.run_id, "a": 2}), encoding="utf-8")
+    final = runfiles.seal(run, "summaries.json", validated_by="project_report.py")
+    assert json.loads(final.read_text(encoding="utf-8"))["a"] == 2 and not draft.exists()
+
+
+def test_seal_writes_a_crlf_draft_as_lf(target):
+    run = new_run(target)
+    draft = runfiles.claim_draft(run, "stack.json")
+    draft.write_bytes(b'{\r\n"run_id": "' + run.run_id.encode() + b'"\r\n}')
+    final = runfiles.seal(run, "stack.json")
+    assert b"\r" not in final.read_bytes()
+    assert "CRLF" in (runfiles.seal.__doc__ or "")
+
+
+@pytest.mark.parametrize("with_text", [True, False])
+def test_seal_refuses_a_symlink_draft_and_leaves_both_files(target, tmp_path, with_text):
+    run = new_run(target)
+    outside = tmp_path / "outside.json"
+    outside.write_text(json.dumps({"run_id": run.run_id}), encoding="utf-8")
+    draft = runfiles.draft_path(run, "stack.json")
+    draft.symlink_to(outside)
+    kwargs = {"text": outside.read_text(encoding="utf-8")} if with_text else {}
+    with pytest.raises(runfiles.RunFilesError, match=rf"{re.escape(draft.name)} is not a regular file"):
+        runfiles.seal(run, "stack.json", **kwargs)
+    assert draft.is_symlink() and outside.is_file()
+    assert not runfiles.sealed_path(run, "stack.json").exists()
+
+
+def test_seal_with_text_refuses_a_row_that_is_not_json(target):
+    run = new_run(target)
+    draft = runfiles.claim_draft(run, "dependencies.md")
+    draft.write_text("# deps\n", encoding="utf-8")
+    with pytest.raises(runfiles.RunFilesError, match=r"dependencies\.md is not a JSON file; seal it without text"):
+        runfiles.seal(run, "dependencies.md", text="# deps\n")
+    assert draft.exists() and not runfiles.sealed_path(run, "dependencies.md").exists()
+
+
+# ---------- join_run kinds and the manifest layout (#158) ----------
+
+
+@pytest.mark.parametrize("kinds", ["contract", b"contract"])
+def test_join_run_refuses_kinds_given_as_a_bare_string(target, kinds):
+    with pytest.raises(TypeError, match="sequence of kind names"):
+        runfiles.join_run(target, "latest", kinds=kinds)
+
+
+@pytest.mark.parametrize("layout", [True, 1.0, "1", [1]])
+def test_a_layout_that_is_not_the_integer_one_is_another_layout(target, layout):
+    run = new_run(target)
+    manifest = run.directory / f"run.{run.run_id}.json"
+    body = json.loads(manifest.read_text(encoding="utf-8"))
+    manifest.write_text(json.dumps({**body, "layout": layout}), encoding="utf-8")
+    assert runfiles._manifest_of(run.directory)[0] == "foreign"
+    with pytest.raises(runfiles.RunFilesError, match="another layout"):
+        runfiles.load_run(run.run_id)

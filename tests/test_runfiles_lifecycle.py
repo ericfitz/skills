@@ -430,8 +430,19 @@ def _prune_worker(root, target, barrier, results):
         results.put(f"{type(exc).__name__}: {exc}")
 
 
+def populate(run, count=200):
+    """``count`` files under the run's scratch, in a few directories, so a prune of it takes many steps."""
+    for number in range(count):
+        folder = run.directory / "work" / "x" / f"d{number % 5}"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"f{number}").write_text("x", encoding="utf-8")
+
+
 def test_two_processes_pruning_one_root_at_once_both_succeed(repo):
-    runs = old_runs(repo, 8)
+    runs = [new_run(repo) for _ in range(8)]
+    for run in runs:
+        populate(run)
+        age(run.directory)
     root = runs[0].root
     context = multiprocessing.get_context("spawn")
     barrier = context.Barrier(2, timeout=30)
@@ -468,6 +479,39 @@ def test_a_prune_failure_never_fails_open(repo, monkeypatch, capsys):
     assert runfiles.main(["open", str(repo), "--skill", "discover:stack"]) == 0
     info = json.loads(capsys.readouterr().out)
     assert len(info["unpruned"]) >= 3
+
+
+def _vanishing_rmtree(monkeypatch, times):
+    """``shutil.rmtree`` that fails ``times`` times as an older Python does when another prune deletes under it."""
+    real, calls = shutil.rmtree, []
+
+    def rmtree(path, *args, **kwargs):
+        calls.append(path)
+        if len(calls) <= times:
+            real(path)  # the other pruner got part of the way; the directory is gone only at its end
+            os.mkdir(path)
+            raise FileNotFoundError(2, "No such file or directory", "f72")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", rmtree)
+    return calls
+
+
+def test_a_prune_that_loses_a_race_to_another_retries_and_reports_nothing(repo, monkeypatch):
+    runs = old_runs(repo, 3)
+    calls = _vanishing_rmtree(monkeypatch, 4)
+    failed: list[str] = []
+    assert runfiles._remove(runs[-1].directory, failed) is True
+    assert failed == [] and not runs[-1].directory.exists()
+    assert len(calls) == 5
+
+
+def test_a_prune_that_keeps_losing_the_race_gives_up_and_names_the_path(repo, monkeypatch):
+    runs = old_runs(repo, 3)
+    calls = _vanishing_rmtree(monkeypatch, 99)
+    failed: list[str] = []
+    assert runfiles._remove(runs[-1].directory, failed) is False
+    assert len(calls) == 5 and len(failed) == 1 and str(runs[-1].directory) in failed[0]
 
 
 def test_a_run_another_prune_already_deleted_is_not_a_failure(repo, monkeypatch):
@@ -1184,14 +1228,32 @@ def test_a_dangling_symlink_in_the_project_data_path_is_named(repo, tmp_path):
     link = repo / ".local" / "chaos"
     link.symlink_to(tmp_path / "nowhere")
     run = new_run(repo)
-    with pytest.raises(runfiles.RunFilesError, match="chaos"):
+    with pytest.raises(runfiles.RunFilesError, match=rf"{re.escape(str(link))} is a dangling symlink"):
         runfiles.write_project_json(run, "chaos-plan.json", {"run_id": run.run_id})
 
 
 @pytest.mark.parametrize("value", [".", "", "sub/.."])
 def test_project_file_refuses_the_top_level(repo, value):
-    with pytest.raises(runfiles.RunFilesError, match=r"top level|repository"):
+    with pytest.raises(
+        runfiles.RunFilesError, match=rf"locales_dir is {re.escape(repr(value))}, the repository's top level"
+    ):
         runfiles.project_file(repo, value, label="locales_dir")
+
+
+@pytest.mark.parametrize("spelling", ["self", "sub/../self", "docs/up"])
+def test_project_file_refuses_a_symlink_that_resolves_to_the_top_level(repo, spelling):
+    (repo / "self").symlink_to(repo)
+    (repo / "docs").mkdir(exist_ok=True)
+    (repo / "docs" / "up").symlink_to(repo)
+    (repo / "sub").mkdir()
+    with pytest.raises(runfiles.RunFilesError, match=r"locales_dir is .*the repository's top level"):
+        runfiles.project_file(repo, spelling, label="locales_dir")
+
+
+def test_project_file_still_returns_a_symlink_to_a_directory_inside(repo):
+    (repo / "docs").mkdir()
+    (repo / "alias").symlink_to(repo / "docs")
+    assert runfiles.project_file(repo, "alias", label="x") == repo / "alias"
 
 
 def test_project_file_still_returns_a_named_directory(repo):
@@ -1250,3 +1312,126 @@ def test_join_cli_takes_a_repeatable_kind(repo):
     done = cli("join", repo, "--run", "latest", "--kind", "contract", "--kind", "index")
     assert json.loads(done.stdout)["run_id"] == older.run_id
     assert "bogus" in error_of(cli("join", repo, "--run", "latest", "--kind", "bogus"))
+
+
+# ---------- publish refuses non-regular destinations; the retention and layout minors (#158) ----------
+
+
+def test_open_regular_never_takes_a_controlling_terminal(tmp_path, monkeypatch):
+    flags = []
+    real = os.open
+
+    def spy(path, flag, *args, **kwargs):
+        flags.append(flag)
+        return real(path, flag, *args, **kwargs)
+
+    plain = tmp_path / "plain"
+    plain.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(os, "open", spy)
+    os.close(runfiles._open_regular(plain))
+    assert flags and flags[0] & os.O_NOCTTY
+
+
+def _bind_socket(directory: Path, name: str):
+    """A bound AF_UNIX socket at ``directory/name``, bound by a relative name: a socket path is capped at 104 bytes."""
+    import socket
+
+    server = socket.socket(socket.AF_UNIX)
+    cwd = os.getcwd()
+    os.chdir(directory)
+    try:
+        server.bind(name)
+    finally:
+        os.chdir(cwd)
+    return server
+
+
+def test_publish_refuses_a_socket_at_the_destination_and_leaves_it(repo):
+    run = new_run(repo)
+    runfiles.write_text(run, "dependencies.md", "# deps\n")
+    destination = repo / "docs" / "dependencies.md"
+    destination.parent.mkdir()
+    server = _bind_socket(destination.parent, "dependencies.md")
+    try:
+        assert stat.S_ISSOCK(os.lstat(destination).st_mode)
+        with pytest.raises(runfiles.RunFilesError, match=r"dependencies\.md is not a regular file; refusing"):
+            runfiles.publish(run, "dependencies.md")
+        assert stat.S_ISSOCK(os.lstat(destination).st_mode)
+    finally:
+        server.close()
+
+
+def test_a_socket_is_not_a_regular_file(tmp_path):
+    server = _bind_socket(tmp_path, "sock")
+    try:
+        with pytest.raises(runfiles.NotRegularFile):
+            runfiles._open_regular(tmp_path / "sock")
+    finally:
+        server.close()
+
+
+def test_publish_judges_a_document_that_names_the_placeholder_changed(repo):
+    first, second = new_run(repo), new_run(repo)
+    runfiles.write_text(first, "dependencies.md", f"run {first.run_id}\nsee <run_id>\n")
+    published = runfiles.publish(first, "dependencies.md")
+    assert published is not None
+    runfiles.write_text(second, "dependencies.md", "run <run_id>\nsee <run_id>\n")
+    assert runfiles.publish(second, "dependencies.md") == published  # the content changed: it is written
+    assert published.read_text(encoding="utf-8") == "run <run_id>\nsee <run_id>\n"
+
+
+def test_differs_only_in_own_id_masks_one_id_and_not_a_literal_placeholder():
+    own, other = "20261206T141503Z-3fa9c1", "20200101T000000Z-bbbbbb"
+    old = "20200101T000001Z-aaaaaa"
+    differs = runfiles._differs_only_in_own_id
+    assert differs(f"run {old}\n".encode(), f"run {own}\n".encode(), own)
+    assert differs(b"no id here\n", b"no id here\n", own)
+    assert differs(f"a {old} b {other}\n".encode(), f"a {own} b {other}\n".encode(), own)
+    assert not differs(f"a {old} b {other}\n".encode(), f"a {own} b {old}\n".encode(), own)  # a second id differs
+    assert not differs(f"see {old}\n".encode(), b"see <run_id>\n", own)  # a literal placeholder is content
+    assert not differs(b"see <run_id>\n", f"see {own}\n".encode(), own)
+    assert not differs(f"see {old}\n".encode(), f"see {own} <run_id>\n".encode(), own)
+
+
+def test_differs_only_in_own_id_masks_with_a_sentinel_found_in_neither_text():
+    own, old = "20261206T141503Z-3fa9c1", "20200101T000001Z-aaaaaa"
+    differs = runfiles._differs_only_in_own_id
+    # texts that already hold the obvious sentinels must still compare by content
+    for token in ("<run_id>", "<run_id-0>", "<run_id-1>"):
+        assert differs(f"{token} {old}".encode(), f"{token} {own}".encode(), own)
+        assert not differs(f"{token} {old}".encode(), f"{token} {token}".encode(), own)
+
+
+def test_differs_only_in_own_id_tries_a_bounded_number_of_candidate_ids():
+    own = "20261206T141503Z-3fa9c1"
+    ids = [f"20200101T0000{n // 16:02d}Z-aaaa{n % 16:02x}" for n in range(runfiles._MAX_ID_CANDIDATES + 6)]
+    existing = " ".join(ids).encode()
+    new = " ".join([own, *ids[1:]]).encode()
+    assert runfiles._differs_only_in_own_id(existing, new, own)  # the own id is the first found
+    last = " ".join([*ids[:-1], own]).encode()
+    assert not runfiles._differs_only_in_own_id(existing, last, own)  # past the bound: treated as changed
+
+
+def test_a_project_text_write_names_a_leftover_claim(repo, monkeypatch):
+    import errno as errno_
+
+    def refuse(source, destination, **kwargs):
+        raise OSError(errno_.EPERM, os.strerror(errno_.EPERM))
+
+    monkeypatch.setattr(os, "link", refuse)
+    run = new_run(repo)
+    path = runfiles.project_path(repo, "cats-results.db", run.run_id)
+    path.parent.mkdir(parents=True)
+    claim = path.parent / f".claim-{path.name}"
+    claim.write_bytes(b"")
+    with pytest.raises(runfiles.RunFilesError, match=r"claimed by another writer or left by a killed one: .*\.claim-"):
+        runfiles.write_project_text_for(repo, "cats-results.db", run.run_id, "rows", force=False)
+    assert claim.exists() and not path.exists()
+
+
+def test_a_manifest_whose_layout_is_true_is_never_pruned(repo):
+    first = new_run(repo)
+    odd = _planted_run(first.root, "20200101T000003Z-dddddd", {"layout": True, "run_id": "20200101T000009Z-zzzzzz"})
+    age(odd)
+    new_run(repo)
+    assert odd.is_dir()
