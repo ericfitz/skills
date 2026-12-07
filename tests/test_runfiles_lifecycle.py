@@ -913,3 +913,63 @@ def test_publish_refuses_a_fifo_at_the_published_path_without_blocking(repo):
     destination.parent.mkdir(parents=True)
     os.mkfifo(destination)
     _guarded(lambda: runfiles.publish(run, "dependencies.md"), "not a regular file")
+
+
+# ---------- sibling scratch (#160) ----------
+
+
+def _mtimes(root: Path) -> dict[str, int]:
+    return {str(p.relative_to(root)): p.lstat().st_mtime_ns for p in [root, *root.rglob("*")]}
+
+
+def test_sibling_scratch_lists_the_other_runs_of_one_target_newest_first(repo):
+    first = new_run(repo)
+    second = new_run(repo)
+    third = new_run(repo)
+    runfiles.scratch(first, "run")
+    runfiles.scratch(third, "run")
+    assert runfiles.sibling_scratch(second, "run") == [
+        (third.run_id, third.directory / "work" / "run"),
+        (first.run_id, first.directory / "work" / "run"),
+    ]
+    assert runfiles.sibling_scratch(first, "run") == [(third.run_id, third.directory / "work" / "run")]
+    assert runfiles.sibling_scratch(third, "run") == [(first.run_id, first.directory / "work" / "run")]
+
+
+def test_sibling_scratch_leaves_out_what_is_not_a_sibling_of_this_target(tmp_path, repo):
+    me = new_run(repo)
+    elsewhere = new_run(make_repo(tmp_path / "other"))
+    foreign = new_run(repo)
+    bare = new_run(repo)
+    linked = new_run(repo)
+    for run in (elsewhere, foreign, linked):
+        runfiles.scratch(run, "run")
+    _layout_2(foreign)
+    runs = me.directory.parent
+    (runs / "20991231T000000Z-bbbbbb").symlink_to(linked.directory)
+    (runs / "not-a-run").mkdir()
+    (bare.directory / "work").mkdir(exist_ok=True)
+    real = tmp_path / "real-scratch"
+    real.mkdir()
+    (linked.directory / "work" / "run").rmdir()
+    (linked.directory / "work" / "run").symlink_to(real)
+    assert runfiles.sibling_scratch(me, "run") == []
+
+
+def test_sibling_scratch_creates_and_touches_nothing(repo):
+    first = new_run(repo)
+    second = new_run(repo)
+    runfiles.scratch(first, "run")
+    runs = second.directory.parent
+    before = (sorted(p.name for p in runs.iterdir()), _mtimes(runs))
+    runfiles.sibling_scratch(second, "run")
+    runfiles.sibling_scratch(second, "other-skill")
+    assert (sorted(p.name for p in runs.iterdir()), _mtimes(runs)) == before
+    assert not (second.directory / "work").exists()
+
+
+@pytest.mark.parametrize("skill", ["a/b", "..", "", "A", None])
+def test_sibling_scratch_checks_the_skill_name(repo, skill):
+    run = new_run(repo)
+    with pytest.raises(runfiles.RunFilesError, match="bare skill name"):
+        runfiles.sibling_scratch(run, skill)

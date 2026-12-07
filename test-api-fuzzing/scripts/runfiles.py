@@ -846,6 +846,35 @@ def scratch(run: Run, skill: str) -> Path:
     return path
 
 
+def sibling_scratch(run: Run, skill: str) -> list[tuple[str, Path]]:
+    """``(run id, <run>/work/<skill>)`` of every other run of this target that has that directory, newest first.
+
+    Creates nothing. A name that is not a run id, a symlink, a run ``_read_run`` refuses, a run of another target and a
+    run without the directory as a real directory are all left out.
+    """
+    if not isinstance(skill, str) or re.fullmatch(r"[a-z0-9-]+", skill) is None:
+        raise RunFilesError(f"scratch skill {skill!r} must be a bare skill name (lower case letters, digits, hyphens)")
+    runs = _runs_dir(run.root)
+    found: list[tuple[str, Path]] = []
+    for name in sorted(os.listdir(runs) if runs is not None else (), reverse=True):
+        if name == run.run_id or not is_run_id(name):
+            continue
+        directory = runs / name
+        if directory.is_symlink() or not directory.is_dir():
+            continue
+        try:
+            other = _read_run(name, run.root)
+        except RunFilesError:
+            continue
+        if other.target != run.target:
+            continue
+        path = directory / "work" / skill
+        if (directory / "work").is_symlink() or path.is_symlink() or not path.is_dir():
+            continue
+        found.append((name, path))
+    return found
+
+
 def schema_path(run: Run, key: str) -> Path | None:
     """The schema file for ``key`` in its owner plugin's recorded contracts directory, or None."""
     row = _lookup(key)
