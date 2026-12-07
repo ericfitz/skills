@@ -120,7 +120,7 @@ def _unordered(current: str, fixed: str) -> bool:
     return parse_semver(current) == parse_semver(fixed) and current.lstrip("v") != fixed.lstrip("v")
 
 
-def _place_advisory(out, adv, project, covered, exclude, holds):
+def _place_advisory(out, adv, project, covered, exclude, holds, replace_targets):
     """Bucket an advisory no update record matched. It becomes a `transitive` record
     (current from the advisory, latest = its fix) so that it is applied or planned
     like any other update instead of disappearing."""
@@ -140,6 +140,13 @@ def _place_advisory(out, adv, project, covered, exclude, holds):
         out.needsPlan.append(
             _item(rec, f"advisory in {adv.location}, a separate project this run does not cover", adv, project)
         )
+    elif adv.package in replace_targets:
+        # A replace directive overrides the module, so no update can fix the finding.
+        reason = (
+            f"replaced module: a replace directive overrides {adv.package} "
+            f"({adv.current or 'unknown'} -> {adv.fixed or 'no fixed version'})"
+        )
+        out.needsPlan.append(_item(rec, reason, adv, project))
     elif isinstance(note := adv.meta.get("needsPlan"), str) and note:
         reason = f"{note} ({adv.current or 'unknown'} -> {adv.fixed or 'no fixed version'})"
         out.needsPlan.append(_item(rec, reason, adv, project))
@@ -197,7 +204,14 @@ def categorize(updates, advisories, exclude, holds, replace_targets, projects=No
         # every member keeps its own directory as its project.
         project = proj.resolve(rec.location, projects) or proj.parent_of(rec.location)
         adv = adv_index.get((rec.name, project))
-        if rec.bump == c.BUMP_NONE and rec.name not in replace_targets and adv is not None:
+        if rec.name in replace_targets:
+            # No update applies to a replaced module; its advisory is placed by
+            # `_place_advisory` below as a replaced-module finding, not on this record.
+            if adv is not None:
+                fill_current(rec, project)
+            out.skipped.append(_item(rec, "replace directive", None, project))
+            continue
+        if rec.bump == c.BUMP_NONE and adv is not None:
             # An advisory on an up-to-date record is placed by `_place_advisory` below,
             # with the record's version standing in for a `current` the advisory lacks.
             fill_current(rec, project)
@@ -209,10 +223,8 @@ def categorize(updates, advisories, exclude, holds, replace_targets, projects=No
             adv = None
         else:
             recorded.add((rec.name, project))
-        if rec.name in replace_targets or rec.bump == c.BUMP_NONE:
-            out.skipped.append(
-                _item(rec, "replace directive" if rec.name in replace_targets else "up to date", adv, project)
-            )
+        if rec.bump == c.BUMP_NONE:
+            out.skipped.append(_item(rec, "up to date", adv, project))
             continue
         excl = _excluded(rec, exclude, holds)
         if renamed := rec.meta.get("renamedTo"):
@@ -232,5 +244,5 @@ def categorize(updates, advisories, exclude, holds, replace_targets, projects=No
     for (pkg, project, loc), advs in sorted(merged.items()):
         for adv in advs:
             if loc or _plan_only(adv) or (pkg, project) not in recorded:
-                _place_advisory(out, adv, project, not loc, exclude, holds)
+                _place_advisory(out, adv, project, not loc, exclude, holds, replace_targets)
     return out

@@ -614,7 +614,64 @@ class TestAdvisoryMeta(unittest.TestCase):
         out = cat.categorize([rec("p", "1.2.3", "1.2.3")], [adv("p", "1.2.3", "1.2.4")], [], {}, {"p"})
         [item] = out.skipped
         self.assertEqual(item["reason"], "replace directive")
-        self.assertEqual(out.needsPlan + out.securityFixes, [])
+        self.assertIsNone(item["advisory"])
+        [planned] = out.needsPlan
+        self.assertTrue(planned["reason"].startswith("replaced module: a replace directive overrides p"))
+        self.assertEqual(out.securityFixes, [])
+
+    GIN = "github.com/gin-gonic/gin"
+
+    def _gin(self, fixed="v1.9.1"):
+        return adv(self.GIN, "v1.6.3", fixed, ids=["GO-2023-1737"], ecosystem="go")
+
+    def _check_replaced_plan(self, out, tail):
+        [item] = out.needsPlan
+        self.assertTrue(
+            item["reason"].startswith(f"replaced module: a replace directive overrides {self.GIN}"), item["reason"]
+        )
+        self.assertTrue(item["reason"].endswith(tail), item["reason"])
+        self.assertEqual(item["advisory"]["ids"], ["GO-2023-1737"])
+        self.assertEqual(out.securityFixes + out.safe, [])
+
+    def test_a_finding_on_a_replaced_module_with_a_record_is_planned(self):
+        record = rec(self.GIN, "v1.6.3", "v1.7.0")
+        self.assertEqual(record.bump, "minor")
+        out = cat.categorize([record], [self._gin()], [], {}, {self.GIN})
+        [item] = out.skipped
+        self.assertEqual(item["reason"], "replace directive")
+        self.assertIsNone(item["advisory"])
+        self._check_replaced_plan(out, "(v1.6.3 -> v1.9.1)")
+
+    def test_a_finding_on_a_replaced_module_without_a_record_is_planned(self):
+        out = cat.categorize([], [self._gin()], [], {}, {self.GIN})
+        self.assertEqual(out.skipped, [])
+        self._check_replaced_plan(out, "(v1.6.3 -> v1.9.1)")
+
+    def test_a_replaced_module_with_no_fix_says_so(self):
+        out = cat.categorize([], [self._gin(fixed="")], [], {}, {self.GIN})
+        self._check_replaced_plan(out, "(v1.6.3 -> no fixed version)")
+
+    def test_a_replaced_module_with_a_record_and_no_fix_is_planned(self):
+        out = cat.categorize([rec(self.GIN, "v1.6.3", "v1.7.0")], [self._gin(fixed="")], [], {}, {self.GIN})
+        self.assertEqual(len(out.skipped), 1)
+        self._check_replaced_plan(out, "(v1.6.3 -> no fixed version)")
+
+    def test_a_replaced_up_to_date_record_is_skipped_without_the_advisory(self):
+        out = cat.categorize([rec(self.GIN, "v1.6.3", "v1.6.3")], [self._gin()], [], {}, {self.GIN})
+        [item] = out.skipped
+        self.assertEqual(item["reason"], "replace directive")
+        self.assertIsNone(item["advisory"])
+        self._check_replaced_plan(out, "(v1.6.3 -> v1.9.1)")
+
+    def test_a_replaced_module_without_an_advisory_is_skipped_as_before(self):
+        out = cat.categorize([rec(self.GIN, "v1.6.3", "v1.7.0")], [], [], {}, {self.GIN})
+        self.assertEqual([i["reason"] for i in out.skipped], ["replace directive"])
+        self.assertEqual(out.needsPlan + out.securityFixes + out.safe, [])
+
+    def test_a_finding_on_another_module_is_not_planned_as_replaced(self):
+        out = cat.categorize([], [self._gin()], [], {}, {"example.com/other"})
+        self.assertEqual(out.needsPlan, [])
+        self.assertEqual(len(out.securityFixes), 1)
 
     def test_an_up_to_date_record_lends_its_version_to_its_advisory(self):
         """Dependabot alerts carry no current version; the record knows it."""
