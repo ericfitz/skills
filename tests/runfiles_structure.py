@@ -67,6 +67,54 @@ def found_arguments(path: Path) -> list[str]:
     return names
 
 
+def found_argv(path: Path) -> bool:
+    """True when ``path`` reads ``sys.argv`` (an attribute access, or ``from sys import argv``)."""
+    tree = ast.parse(Path(path).read_text(encoding="utf-8"), filename=str(path))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "argv" and isinstance(node.value, ast.Name):
+            if node.value.id == "sys":
+                return True
+        elif isinstance(node, ast.ImportFrom) and node.module == "sys" and any(a.name == "argv" for a in node.names):
+            return True
+    return False
+
+
+def imports_runfiles(path: Path) -> bool:
+    """True when ``path`` has ``import runfiles`` or ``from runfiles import ...``."""
+    tree = ast.parse(Path(path).read_text(encoding="utf-8"), filename=str(path))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(a.name == "runfiles" for a in node.names):
+            return True
+        if isinstance(node, ast.ImportFrom) and node.module == "runfiles" and node.level == 0:
+            return True
+    return False
+
+
+def subparser_names(path: Path) -> list[str]:
+    """First string literal of every ``add_parser`` call in ``path``, in source order."""
+    tree = ast.parse(Path(path).read_text(encoding="utf-8"), filename=str(path))
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "add_parser"
+    ]
+    calls.sort(key=lambda node: (node.lineno, node.col_offset))
+    return [c.args[0].value for c in calls if c.args and isinstance(c.args[0], ast.Constant)]
+
+
+def diff_arguments(found: dict[str, list[str]], table: dict[str, list[tuple[str, str]]]) -> list[str]:
+    """One line per script whose found arguments differ from the table's, in order; empty when they match."""
+    problems = []
+    for path in sorted(set(found) | set(table)):
+        have = found.get(path, [])
+        want = [name for name, _ in table.get(path, [])]
+        if have != want:
+            added = [n for n in have if n not in want]
+            removed = [n for n in want if n not in have]
+            problems.append(f"{path}: new {added}, gone {removed}, found {have}, table {want}")
+    return problems
+
+
 def found_code(path: Path) -> int:
     """Lines of ``path`` that name a temp-directory or cwd source; the resolver itself is exempt by file name."""
     path = Path(path)
@@ -119,6 +167,19 @@ def scan_arguments() -> dict[str, list[str]]:
     return {p: names for p, names in found.items() if names}
 
 
+def scan_argv() -> list[str]:
+    """Scripts that read ``sys.argv`` yet define no ``add_argument`` and are not in ``ARGV_BY_HAND``."""
+    return [
+        p
+        for p in plugin_scripts()
+        if p.endswith(".py")
+        and Path(p).name != RESOLVER_NAME
+        and found_argv(ROOT / p)
+        and not found_arguments(ROOT / p)
+        and p not in ARGV_BY_HAND
+    ]
+
+
 def scan_code() -> dict[str, int]:
     found = {p: found_code(ROOT / p) for p in plugin_scripts()}
     return {p: n for p, n in found.items() if n}
@@ -128,6 +189,11 @@ def scan_prose() -> dict[str, dict[str, int]]:
     found = {p: found_prose(ROOT / p) for p in skill_files()}
     return {p: counts for p, counts in found.items() if counts}
 
+
+# Scripts that read sys.argv without argparse: a hand-parsed flag is invisible to ARGUMENTS, so each needs a reason.
+ARGV_BY_HAND = {
+    "dependencies/scripts/bump.py": "axis/name/verb dispatch; --root is the only flag and is a target",
+}
 
 ARGUMENTS: dict[str, list[tuple[str, str]]] = {
     "discover/scripts/depgraph.py": [("--run", "run"), ("--indent", "value")],

@@ -832,6 +832,85 @@ def test_the_consumer_table_is_complete():
         assert not extra, f"{script_name} names run files the table does not list: {sorted(extra)}"
 
 
+# Scripts that import runfiles yet read no run_id-bearing JSON file, each with what it does instead (checked by
+# reading the script). A script that reads one belongs in CONSUMERS.
+NO_RUN_FILE_READS = {
+    "depscan.py": "writes depscan.json and scans the target; reads no run file",
+    "profile_inventory.py": "scans the target (runfiles.cli_target) and prints; opens no run",
+    "find_specs.py": "scans the target for OpenAPI documents; opens no run",
+    "cats_tool.py": "writes the run's cats-results.db and report; the database is a tool-format file with no run_id",
+    "bump.py": "resolves the target root only (runfiles.cli_target); opens no run",
+    "check-i18n.py": "copies the original files into the run's scratch directory; reads no run file",
+    "find_duplicate_localizations.py": "writes the run's dedupe plan; reads no run file",
+    "i18n_files.py": "library module: opens or joins a run and copies into scratch; reads no run file",
+    "health.py": "reads depgraph.py's scratch file (depgraph.json), which is no run_id-bearing run file",
+    "docs_fanout.py": "reads and writes its own scratch directory and writes docs.json; reads no run file",
+    "pkglifecycle.py": "reads syft.json, a tool-format file with no run_id (the pinned syft gap below)",
+    "arazzo_lint.py": "reads arazzo.vacuum.json, a tool-format file with no run_id, and writes its findings",
+}
+
+
+def _runfiles_importers():
+    """Tracked plugin scripts that import runfiles, minus the resolver's own copies."""
+    from runfiles_structure import imports_runfiles, plugin_scripts
+
+    return [
+        p
+        for p in plugin_scripts()
+        if p.endswith(".py") and Path(p).name != "runfiles.py" and imports_runfiles(REPO / p)
+    ]
+
+
+def _declared_by_command():
+    """CONSUMERS keyed on (script, subcommand): the subcommand is the first non-option argument when the script
+    has subparsers, else None."""
+    from runfiles_structure import subparser_names
+
+    declared = {}
+    for plugin, args, ks in CONSUMERS:
+        path = REPO / plugin / "scripts" / args[0]
+        subcommand = None
+        if subparser_names(path):
+            subcommand = next((a for a in args[1:] if not a.startswith("-")), None)
+        declared.setdefault((args[0], subcommand), set()).update(ks)
+    return declared
+
+
+def test_every_script_that_imports_runfiles_is_a_consumer_or_exempt_with_a_reason():
+    from runfiles_structure import subparser_names
+
+    importers = _runfiles_importers()
+    entry = {Path(p).name for p in importers if Path(p).parent.name == "scripts"}
+    consumers = {args[0] for _, args, _ in CONSUMERS}
+    exempt = set(NO_RUN_FILE_READS)
+    assert not consumers & exempt, f"both a consumer and exempt: {sorted(consumers & exempt)}"
+    assert entry - exempt == consumers & entry, (
+        f"imports runfiles, neither declared nor exempt: {sorted(entry - exempt - consumers)}"
+    )
+    assert consumers <= entry, f"declared but does not import runfiles: {sorted(consumers - entry)}"
+    assert exempt <= entry, f"exempt but does not import runfiles: {sorted(exempt - entry)}"
+    # a library module belongs to a reader or exempt script through the directory it lives in
+    owned = [REPO / path for paths in READER_SOURCES.values() for path in paths]
+    lib_dirs = {"depscanlib", "catslib", "bumplib"}  # exempt scripts' libraries
+    stray = [
+        p
+        for p in importers
+        if Path(p).parent.name != "scripts"
+        and not any(REPO / p == o or o in (REPO / p).parents for o in owned)
+        and not lib_dirs & set(Path(p).parts)
+    ]
+    assert not stray, f"library modules importing runfiles that no reader owns: {stray}"
+    # subcommands: the declared ones are the subparsers the script defines, both ways
+    declared = _declared_by_command()
+    for name in consumers & entry:
+        path = next(REPO / p for p in importers if Path(p).name == name)
+        commands = set(subparser_names(path))
+        have = {sub for (script_name, sub) in declared if script_name == name}
+        assert have == (commands or {None}), (
+            f"{name}: declared subcommands {sorted(map(str, have))}, defined {sorted(commands)}"
+        )
+
+
 def test_the_syft_gap_is_pinned(tmp_path):
     """syft.json is syft's own format: it carries no run_id, so a copy from another run is read without complaint."""
     repo, cwd = target(tmp_path), elsewhere(tmp_path)

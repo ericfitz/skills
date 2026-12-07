@@ -22,11 +22,15 @@ from runfiles_structure import (
     LANDING_3,
     PLUGINS,
     ROOT,
+    ARGV_BY_HAND,
     _tracked,
+    diff_arguments,
+    found_argv,
     found_arguments,
     found_code,
     found_prose,
     plugin_scripts,
+    scan_argv,
     scan_arguments,
     scan_code,
     scan_prose,
@@ -41,16 +45,61 @@ def test_the_plugin_list_comes_from_the_marketplace():
 
 
 def test_every_argument_is_classified():
-    found = scan_arguments()
-    problems = []
-    for path in sorted(set(found) | set(ARGUMENTS)):
-        have = found.get(path, [])
-        want = [name for name, _ in ARGUMENTS.get(path, [])]
-        if have != want:
-            added = [n for n in have if n not in want]
-            removed = [n for n in want if n not in have]
-            problems.append(f"{path}: new {added}, gone {removed}, found {have}, table {want}")
+    problems = diff_arguments(scan_arguments(), ARGUMENTS)
     assert not problems, "unclassified or stale arguments:\n" + "\n".join(problems)
+
+
+def test_diff_arguments_sees_a_gone_a_new_an_emptied_and_a_reordered_row():
+    table = {"a.py": [("--x", "value"), ("--y", "run")]}
+    assert diff_arguments({"a.py": ["--x", "--y"]}, table) == []
+    assert diff_arguments({}, {}) == []
+    (gone,) = diff_arguments({"a.py": ["--x"]}, table)
+    assert "gone ['--y']" in gone and "new []" in gone
+    (new,) = diff_arguments({"a.py": ["--x", "--y", "--z"]}, table)
+    assert "new ['--z']" in new and "gone []" in new
+    (unlisted,) = diff_arguments({"a.py": ["--x", "--y"], "b.py": ["--q"]}, table)
+    assert unlisted.startswith("b.py:") and "new ['--q']" in unlisted  # a script with no table row at all
+    both = diff_arguments({"b.py": ["--q"]}, table)
+    assert [line.split(":")[0] for line in both] == ["a.py", "b.py"]  # a row with no arguments at all is "gone"
+    assert "gone ['--x', '--y']" in both[0]
+    (reordered,) = diff_arguments({"a.py": ["--y", "--x"]}, table)
+    assert "new []" in reordered and "gone []" in reordered  # same names, different order
+
+
+def test_no_plugin_script_parses_argv_by_hand():
+    assert scan_argv() == []
+    for path in ARGV_BY_HAND:
+        assert found_argv(ROOT / path), f"{path} no longer reads sys.argv; drop its ARGV_BY_HAND row"
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("import sys\nflags = sys.argv[1:]\n", True),
+        ("from sys import argv\n", True),
+        ("import sys\nsys.exit(0)\n", False),
+        ("class A:\n    argv = 1\nA.argv\n", False),
+    ],
+)
+def test_found_argv_on_synthetic_sources(tmp_path, source, expected):
+    script = tmp_path / "tool.py"
+    script.write_text(source, encoding="utf-8")
+    assert found_argv(script) is expected
+
+
+def test_a_script_that_parses_argv_by_hand_is_flagged(tmp_path, monkeypatch):
+    import runfiles_structure
+
+    (tmp_path / "scripts").mkdir()
+    hand = tmp_path / "scripts" / "hand.py"
+    hand.write_text("import sys\nroot = sys.argv[1]\n", encoding="utf-8")
+    argp = tmp_path / "scripts" / "argp.py"
+    argp.write_text("import argparse, sys\np = argparse.ArgumentParser()\np.add_argument('--x')\nsys.argv\n")
+    monkeypatch.setattr(runfiles_structure, "ROOT", tmp_path)
+    monkeypatch.setattr(runfiles_structure, "plugin_scripts", lambda: ["scripts/hand.py", "scripts/argp.py"])
+    assert runfiles_structure.scan_argv() == ["scripts/hand.py"]
+    monkeypatch.setitem(runfiles_structure.ARGV_BY_HAND, "scripts/hand.py", "a reason")
+    assert runfiles_structure.scan_argv() == []
 
 
 def test_classes_are_known():
@@ -182,24 +231,111 @@ def test_every_plugin_is_accounted_for():
     assert set(LANDING_1 + LANDING_2 + LANDING_3) | {"test-ui"} == set(PLUGINS)
 
 
+_CWD_NAMES = ("cwd", "getcwd", "getcwdb")
+_CWD_ROOTS = ("os", "Path", "pathlib")
+
+
+def _attribute_root(node: ast.expr) -> str | None:
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def cwd_reads(tree: ast.AST) -> list[tuple[int, str]]:
+    """Every spelling of a cwd read: a called ``X.cwd``/``getcwd``/``getcwdb`` whatever ``X`` is (an alias such as
+    ``P.cwd()`` included), an uncalled one on ``os``/``Path``/``pathlib`` (``f = os.getcwd``), and ``from os`` or
+    ``from pathlib`` importing one of the names. An uncalled attribute on anything else (``args.cwd``) is a value."""
+    called = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    hits = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in _CWD_NAMES:
+            if id(node) in called or _attribute_root(node.value) in _CWD_ROOTS:
+                hits.append((node.lineno, f"reads the cwd ({node.attr})"))
+        elif isinstance(node, ast.ImportFrom) and node.module in ("os", "pathlib"):
+            hits += [(node.lineno, f"imports {a.name} from {node.module}") for a in node.names if a.name in _CWD_NAMES]
+    return hits
+
+
 def test_no_plugin_script_imports_tempfile_or_reads_the_cwd():
     offenders = []
     for path in plugin_scripts():
         if not path.endswith(".py") or Path(path).name == "runfiles.py":
             continue
-        for node in ast.walk(ast.parse((ROOT / path).read_text(encoding="utf-8"), filename=path)):
+        tree = ast.parse((ROOT / path).read_text(encoding="utf-8"), filename=path)
+        offenders += [f"{path}:{line}: {what}" for line, what in cwd_reads(tree)]
+        for node in ast.walk(tree):
             if isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names):
                 offenders.append(f"{path}:{node.lineno}: imports tempfile")
             elif isinstance(node, ast.ImportFrom) and node.module == "tempfile":
                 offenders.append(f"{path}:{node.lineno}: imports from tempfile")
-            elif (
-                isinstance(node, ast.Attribute)
-                and node.attr in ("cwd", "getcwd")
-                and isinstance(node.value, ast.Name)
-                and node.value.id in ("Path", "os")
-            ):
-                offenders.append(f"{path}:{node.lineno}: reads the cwd")
     assert not offenders, offenders
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from os import getcwd\n",
+        "from pathlib import Path\nfrom os import getcwdb as g\n",
+        "import pathlib\nhere = pathlib.Path.cwd()\n",
+        "from pathlib import Path as P\nhere = P.cwd()\n",
+        "import os\nhere = os.getcwdb()\n",
+        "import os\nhere = os.getcwd()\n",
+        "import os\nf = os.getcwd\n",
+    ],
+)
+def test_every_cwd_spelling_is_detected(source):
+    assert cwd_reads(ast.parse(source))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "cwd = Path(args.cwd) if args.cwd else None\n",
+        "from os import path\n",
+        "import os\nos.chdir('x')\n",
+    ],
+)
+def test_a_value_named_cwd_is_not_a_cwd_read(source):
+    assert not cwd_reads(ast.parse(source))
+
+
+_SENTENCE_END = re.compile(r"[.!?:](?=\s|$)")
+
+
+def _span_of(text: str, start: int, end: int) -> tuple[int, int]:
+    """The sentence around ``text[start:end]``: from the last sentence end before it to the next one after it."""
+    before = [m.end() for m in _SENTENCE_END.finditer(text, 0, start)]
+    after = _SENTENCE_END.search(text, end)
+    return (before[-1] if before else 0), (after.start() if after else len(text))
+
+
+def bare_depscan_mentions(text: str) -> list[int]:
+    """Offsets of ``depscan.json`` that name no run-id form: neither the same backtick span nor the same sentence
+    holds ``runfiles.py path`` or ``sealed in the run``. Whitespace in ``text`` is already collapsed."""
+    bare = []
+    for hit in re.finditer(r"depscan\.json", text):
+        lo, hi = _span_of(text, hit.start(), hit.end())
+        sentence = text[lo:hi]
+        ticks = [i for i, c in enumerate(text) if c == "`"]
+        span = ""
+        for a, b in zip(ticks[::2], ticks[1::2], strict=False):
+            if a < hit.start() < b:
+                span = text[a:b]
+        if not any(form in part for part in (span, sentence) for form in ("runfiles.py path", "sealed in the run")):
+            bare.append(hit.start())
+    return bare
+
+
+def test_a_depscan_mention_needs_its_run_id_form_in_its_own_span_or_sentence():
+    unrelated = "See `runfiles.py path` for the root. " + "x" * 12 + " Then read depscan.json now."
+    assert bare_depscan_mentions(unrelated)  # an earlier sentence's mention does not count, however near
+    assert bare_depscan_mentions("Mentions runfiles.py path here. " + "y" * 50 + " The depscan.json is next.")
+    long_sentence = "Resolve it with " + "`runfiles.py path <run_id> depscan.json`" + ", and so on " + "z" * 200 + "."
+    assert not bare_depscan_mentions(long_sentence)
+    spread = "The scan is depscan.json, " + "w" * 200 + " which is sealed in the run."
+    assert not bare_depscan_mentions(spread)  # same sentence, 200+ characters apart
+    assert not bare_depscan_mentions("Run `runfiles.py path depscan.json` first.")
+    assert bare_depscan_mentions("Run `cat depscan.json` first.")
 
 
 def test_no_old_name_is_left_in_prose():
@@ -213,10 +349,7 @@ def test_no_old_name_is_left_in_prose():
         problems += [f"{path}: {token}" for token in banned if token in text]
         # `<run_dir>` is the defined term; only a path built under it other than the graph's own directory is stale
         problems += [f"{path}: {hit}" for hit in re.findall(r"<run_dir>/(?!graphify-out/)\S*", text)]
-        for hit in re.finditer(r"depscan\.json", text):
-            before = text[max(0, hit.start() - 120) : hit.start()]
-            if "runfiles.py" not in before and "sealed in the run" not in before:  # the key form only
-                problems.append(f"{path}: depscan.json without a run-id form")
+        problems += [f"{path}: depscan.json without a run-id form" for _ in bare_depscan_mentions(text)]
     assert not problems, problems
 
 
