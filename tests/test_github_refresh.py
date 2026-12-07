@@ -476,11 +476,19 @@ class TestSharedWorktreeCache(unittest.TestCase):
             main, wt = self._main_and_worktree(d)
             names = ["p1", "p2", "p3", "p4"]
             cache = _write_cache(main, dict.fromkeys(names, OLD_ENTRY))
+            gate = Path(d) / "gate"
+            gate.mkdir()
             bindir = Path(d) / "bin"
-            _with_fake_gh(bindir, _HAPPY_GH)
+            # Every gh call announces itself, then waits for the go file: both processes have read the original
+            # cache before either writes, so each one sees a change and takes the write path.
+            stub = (
+                f'touch "{gate}/started.$$"\n'
+                f'i=0\nwhile [ ! -e "{gate}/go" ] && [ "$i" -lt 100 ]; do sleep 0.05; i=$((i+1)); done\n'
+            )
+            _with_fake_gh(bindir, stub + _HAPPY_GH)
             env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
             env["PATH"] = f"{bindir}{os.pathsep}{env['PATH']}"
-            argv = [sys.executable, str(SCRIPT_PATH)]
+            argv = [sys.executable, str(SCRIPT_PATH), "--verbose"]
             procs = [
                 subprocess.Popen(
                     [*argv, "--cwd", str(cwd)],
@@ -491,9 +499,16 @@ class TestSharedWorktreeCache(unittest.TestCase):
                 )
                 for cwd in (main, wt)
             ]
+            # each process is blocked in its first gh call, so two started files mean both have read the cache
+            deadline = time.monotonic() + 30
+            while len(list(gate.glob("started.*"))) < 2 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertGreaterEqual(len(list(gate.glob("started.*"))), 2, "both processes reached gh")
+            (gate / "go").write_text("")
             for proc in procs:
-                proc.communicate(timeout=60)
-                self.assertEqual(proc.returncode, 0)
+                _, err = proc.communicate(timeout=60)
+                self.assertEqual(proc.returncode, 0, err)
+                self.assertIn("gh-projects.json: rewritten", err)
             self.assertEqual(sorted(json.loads(cache.read_text())), names)
             self.assertEqual([p.name for p in cache.parent.iterdir()], ["gh-projects.json"])
 

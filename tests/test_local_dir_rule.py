@@ -61,7 +61,11 @@ def _env_check(case: local_dir_fixtures.Case, tmp_path: Path) -> Path:
 
 
 def _refresher(case: local_dir_fixtures.Case, tmp_path: Path) -> Path:
-    """The directory of the cache path the refresher names on stderr; ``gh`` is a stub that always fails."""
+    """The directory of the cache path the refresher names on stderr; ``gh`` is a stub that always fails.
+
+    The stub is a safety net: the rows never reach it, because their cache is ``{}`` and holds no entry to refresh;
+    were it reached, a failure keeps the cached value and the cache stays untouched.
+    """
     bindir = tmp_path / "bin"
     bindir.mkdir()
     gh = bindir / "gh"
@@ -114,6 +118,8 @@ def marked_cases(tmp_path_factory):
 def test_every_reader_follows_the_rule(cases, marked_cases, tmp_path, reader, name):
     case = marked_cases[reader][name] if reader in MARKERS else cases[name]
     assert READERS[reader](case, tmp_path) == case.expected
+    if reader == "refresher" and name in ("worktree-neither", "bare-worktree"):
+        assert not (case.cwd / ".local").exists(), "the refresher never creates .local/"
 
 
 def test_the_fixture_is_what_it_claims(cases):
