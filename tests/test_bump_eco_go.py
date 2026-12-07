@@ -413,6 +413,53 @@ class TestApplyReadsBack(_ApplyBase):
         self.assertIn("golang.org/x/text", lists[0])
         self.assertEqual(self.calls[-3:-1], [["go", "mod", "tidy"], ["go", "work", "sync"]])
 
+    def _vendored(self, workspace=False):
+        (self.root / "vendor").mkdir()
+        (self.root / "vendor" / "modules.txt").write_text("# x\n")
+        if workspace:
+            (self.root / "go.work").write_text("go 1.22\n")
+        self.enterContext(mock.patch("bumplib.ecosystems.go.proj.enter_root", return_value=self.root))
+
+    def _vendored_root_only(self):
+        self.enterContext(mock.patch("bumplib.ecosystems.go.proj.enter_root", return_value=self.root))
+
+    def test_a_vendored_module_is_revendored(self):
+        self._vendored()
+        res = self._apply([TEXT], {"Path": "golang.org/x/text", "Version": "v0.13.0"})
+        self.assertEqual(
+            [c for c in self.calls if c[:2] != ["go", "list"]],
+            [["go", "get", TEXT], ["go", "mod", "tidy"], ["go", "mod", "vendor"]],
+        )
+        self.assertEqual(self.calls[-1][:2], ["go", "list"])
+        self.assertEqual(res["filesModified"], ["go.mod", "go.sum", "vendor/"])
+
+    def test_a_vendored_workspace_uses_go_work_vendor(self):
+        self._vendored(workspace=True)
+        self._apply([TEXT], {"Path": "golang.org/x/text", "Version": "v0.13.0"})
+        self.assertEqual(
+            [c for c in self.calls if c[:2] != ["go", "list"]],
+            [["go", "get", TEXT], ["go", "mod", "tidy"], ["go", "work", "sync"], ["go", "work", "vendor"]],
+        )
+
+    def test_no_vendor_directory_no_vendor_step(self):
+        self._vendored_root_only()
+        res = self._apply([TEXT], {"Path": "golang.org/x/text", "Version": "v0.13.0"})
+        self.assertFalse(any("vendor" in c for c in self.calls))
+        self.assertEqual(res["filesModified"], ["go.mod", "go.sum"])
+
+    def test_a_vendor_directory_without_modules_txt_is_not_vendored(self):
+        (self.root / "vendor").mkdir()
+        self._vendored_root_only()
+        self._apply([TEXT], {"Path": "golang.org/x/text", "Version": "v0.13.0"})
+        self.assertFalse(any("vendor" in c for c in self.calls))
+
+    def test_a_failed_vendor_step_is_an_error_result(self):
+        self._vendored()
+        self.fail_on = "vendor"
+        res = self._apply([TEXT], {"Path": "golang.org/x/text", "Version": "v0.13.0"})
+        self.assertTrue(res["error"].startswith("go mod vendor: "), res["error"])
+        self.assertEqual(res["applied"], [])
+
     def test_a_bare_module_path_stays_applied(self):
         res = self._apply(["golang.org/x/text"], stdout="")
         self.assertEqual(res["applied"], ["golang.org/x/text"])

@@ -29,4 +29,6 @@ def changed_files(candidates, cwd="."):
         if prefix and path.startswith(prefix):
             path = path[len(prefix) :]
         dirty.add(path)
-    return [c for c in candidates if c in dirty]
+    # A candidate ending in "/" is a directory: kept when any dirty path lies under it
+    # (porcelain lists an untracked directory as "dir/sub/", which also starts with it).
+    return [c for c in candidates if c in dirty or (c.endswith("/") and any(d.startswith(c) for d in dirty))]

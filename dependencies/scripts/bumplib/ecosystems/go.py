@@ -441,8 +441,15 @@ def handle(verb, argv):
     if verb == "apply":
         steps = [["go", "get", spec] for spec in argv]  # spec e.g. "github.com/foo/bar@v1.2.3"
         steps.append(["go", "mod", "tidy"])
-        if (root / "go.work").exists():
+        workspace = (root / "go.work").exists()
+        if workspace:
             steps.append(["go", "work", "sync"])
+        # A vendored module keeps its dependency sources in vendor/; go get and go mod tidy
+        # leave it stale and `go build` then refuses ("inconsistent vendoring"). `go mod
+        # vendor` is refused inside a workspace, which has its own `go work vendor`.
+        vendored = (root / "vendor" / "modules.txt").exists()
+        if vendored:
+            steps.append(["go", "work", "vendor"] if workspace else ["go", "mod", "vendor"])
         for cmd in steps:
             r = _run(cmd)
             if r.returncode != 0:
@@ -455,7 +462,7 @@ def handle(verb, argv):
         return {
             "applied": applied,
             "notApplied": not_applied,
-            "filesModified": changed_files(["go.mod", "go.sum"], cwd=root),
+            "filesModified": changed_files(["go.mod", "go.sum", *(["vendor/"] if vendored else [])], cwd=root),
         }
     if verb == "validate":
         results = {}

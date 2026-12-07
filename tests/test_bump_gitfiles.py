@@ -45,6 +45,33 @@ class TestChangedFiles(unittest.TestCase):
     def test_clean_tree_reports_nothing(self):
         self.assertEqual(changed_files(["go.mod", "go.sum"], cwd=self.root), [])
 
+    def _commit_vendor(self):
+        (self.root / "vendor").mkdir()
+        (self.root / "vendor" / "modules.txt").write_text("# a\n")
+        _git(self.root, "add", "vendor")
+        _git(self.root, "commit", "-qm", "vendor")
+
+    def test_a_directory_candidate_is_kept_when_a_tracked_file_under_it_changed(self):
+        self._commit_vendor()
+        (self.root / "vendor" / "modules.txt").write_text("# b\n")
+        self.assertEqual(changed_files(["go.mod", "vendor/"], cwd=self.root), ["vendor/"])
+
+    def test_a_directory_candidate_is_kept_for_an_untracked_file_under_it(self):
+        self._commit_vendor()
+        (self.root / "vendor" / "new").mkdir()
+        (self.root / "vendor" / "new" / "x.go").write_text("package x\n")
+        self.assertEqual(changed_files(["vendor/"], cwd=self.root), ["vendor/"])
+
+    def test_a_directory_candidate_is_dropped_when_nothing_under_it_changed(self):
+        self._commit_vendor()
+        self.assertEqual(changed_files(["go.mod", "vendor/"], cwd=self.root), [])
+
+    def test_a_sibling_with_the_same_prefix_does_not_count(self):
+        self._commit_vendor()
+        (self.root / "vendor-other").mkdir()
+        (self.root / "vendor-other" / "x").write_text("x")
+        self.assertEqual(changed_files(["vendor/"], cwd=self.root), [])
+
     def test_non_repo_falls_back_to_candidates(self):
         with TemporaryDirectory() as plain:
             self.assertEqual(changed_files(["a", "b"], cwd=plain), ["a", "b"])
