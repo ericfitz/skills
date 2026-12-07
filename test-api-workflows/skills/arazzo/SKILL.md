@@ -33,11 +33,12 @@ than bailing out:
 - **`"<local>/openapi/config.yaml"` missing** → offer to run
   `/test-api-workflows:init` in this session. Stop only if the user declines or
   cancels init. `.local/` is at the git top level; the main checkout's in a
-  linked worktree. Find `<local>` in the target repository (when `[path]` is
-  given, put the `cd` line before the lookup, in the same command; the
-  subshell keeps the `cd` from reaching later commands, which pass `[path]`
-  exactly as the user gave it, from the original directory; write `<path>` as an
-  absolute path with no `~`, because the `cd` quotes it):
+  linked worktree that has none. Find `<local>` in the target repository
+  (when `[path]` is given, put the `cd` line before the lookup, in the same
+  command; the subshell keeps the `cd` from reaching later commands, which
+  pass `[path]` exactly as the user gave it, from the original directory;
+  write `<path>` as an absolute path with no `~`, because the `cd` quotes
+  it):
 
       (
       cd "<path>" || exit 1   # only when path is given

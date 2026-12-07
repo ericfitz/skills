@@ -9,10 +9,10 @@ argument-hint: "[path] [--ref <branch>] [--run <id>] [--profile <name>] [--accep
 Turn the `resilience` and `synthesis` contracts (and, optionally, the `exposure` contract) into a
 chaos test plan: for every dependency and failure mode, what to break, how, what an operator should
 see, and in what order to test. **This skill generates a plan and executes nothing.** No fault is
-started, no environment is contacted, and it writes only under `.local/chaos/` (at the git top level; the main
-checkout's in a linked worktree): the plan and its report live there as project data, because a later, separate
-executing agent edits the plan and refreshes the report long after this run is pruned. The run protocol embedded
-in the plan is what that agent follows.
+started, no environment is contacted, and it writes only under `.local/chaos/` (at the git top level of the
+`[path]` target; the main checkout's in a linked worktree that has none): the plan and its report live there as
+project data, because a later, separate executing agent edits the plan and refreshes the report long after this run
+is pruned. The run protocol embedded in the plan is what that agent follows.
 
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/chaos-plan.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/chaos-plan.example.json`
