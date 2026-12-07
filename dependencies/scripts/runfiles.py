@@ -561,7 +561,8 @@ def _record_plugin(run: Run, script: str | os.PathLike | None) -> None:
                 return
             if waits == _RECORD_WAITS:
                 raise RunFilesError(
-                    f"run {run.run_id}: {record.name} was still claimed after {_RECORD_WAITS} waits: {exc.filename}; "
+                    f"run {run.run_id}: {record.name} was still claimed after {_RECORD_WAITS} waits "
+                    f"({_RECORD_WAITS * _RECORD_PAUSE:.2g} s): {exc.filename}; "
                     "if no other writer is running, delete that file"
                 ) from None
             waits += 1

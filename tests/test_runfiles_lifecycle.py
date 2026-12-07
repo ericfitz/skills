@@ -1487,7 +1487,7 @@ def test_a_plugin_record_whose_claim_stays_is_an_error_after_five_waits(repo, tm
     claim.write_bytes(b"")
     sleeps = []
     monkeypatch.setattr(time, "sleep", sleeps.append)
-    with pytest.raises(runfiles.RunFilesError, match="was still claimed after") as caught:
+    with pytest.raises(runfiles.RunFilesError, match=r"was still claimed after 5 waits \(0\.1 s\)") as caught:
         runfiles.load_run(run.run_id, script=script, root=run.root)
     assert str(claim) in str(caught.value)
     assert len(sleeps) == 5

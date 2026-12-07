@@ -743,7 +743,9 @@ def test_a_leftover_plugin_record_claim_is_not_swallowed(target, monkeypatch):
     claim = record.parent / f".claim-{record.name}"
     claim.write_bytes(b"")
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
-    with pytest.raises(runfiles.RunFilesError, match="was still claimed after .*" + re.escape(str(claim))):
+    with pytest.raises(
+        runfiles.RunFilesError, match=r"was still claimed after 5 waits \(0\.1 s\).*" + re.escape(str(claim))
+    ):
         runfiles.join_run(target, run.run_id, script=script)
     assert not record.exists()
 
