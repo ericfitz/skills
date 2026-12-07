@@ -73,7 +73,7 @@
           "scope": {
             "type": "string",
             "enum": ["repo", "home"],
-            "description": "Whether path is relative to the top level of the git repository containing the working directory or the user's home directory. A repo-scope path under .local/ is found by the one .local/ rule: the top level's .local/, or in a linked worktree without one, the main checkout's."
+            "description": "Whether path is relative to the top level of the git repository containing the working directory or the user's home directory. A repo-scope path under .local/ is found by the one .local/ rule: the top level's .local/, or in a linked worktree (of a normal checkout or of a bare repository) without one, the main checkout's; a submodule and a separate git directory use their own top level."
           },
           "required": {
             "type": "boolean",

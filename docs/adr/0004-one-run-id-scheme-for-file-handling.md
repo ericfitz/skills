@@ -217,3 +217,50 @@ Rationale for each: `docs/superpowers/specs/2026-12-06-backlog-157-162-design.md
 6. The `test-api-workflows` prose (`init` reads and its write, `api-workflows`, the `arazzo` preflight) follows the
    rule, and `test-api-fuzzing:init` and `chaos-plan` no longer say "the repository's top level" or "the project
    root". Writers follow it because a `.local/` created inside a linked worktree hides the main checkout's.
+
+## #179 addendum (2026-12-07)
+
+### Human decisions (Eric Fitzgerald, 2026-12-07)
+
+These are human decisions, recorded as given.
+
+- **Decision 5:** #179 and #180: fall back to the main checkout only for a real linked worktree (`--git-dir` differs
+  from `--git-common-dir` and the common dir's basename is `.git`); otherwise use `<toplevel>/.local`; with no work
+  tree (the working directory is inside `.git/` or in a bare repository) refuse with an actionable error; the lookup
+  snippet and the resolver agree.
+- **Decision 5a:** keep the bare-repository fallback: a linked worktree whose common dir is a bare repository
+  (`core.bare=true`) falls back as #161 pinned. Submodules and separate git directories never fall back.
+
+This refines the #161 rule above: its fallback now applies only where these decisions allow.
+
+### The rule
+
+For a target directory:
+
+1. `git rev-parse --is-inside-work-tree` does not print `true`. If `git rev-parse --git-dir` succeeds, refuse (no
+   work tree here; run from a checkout). If it fails (no repository, or no git), the answer is `<target>/.local`.
+2. Otherwise `<top level>/.local`, when it is a directory, is the answer.
+3. Otherwise `<parent of the common dir>/.local` is the answer only when the git dir and the common dir differ, the
+   common dir's basename is `.git` or the common dir is itself a bare repository, and that directory exists.
+4. Otherwise `<top level>/.local`. The choice is for the whole directory.
+
+A submodule and a `--separate-git-dir` checkout, and their linked worktrees, use their own top level's `.local`. A
+linked worktree of a normal checkout and of a bare repository (whatever the bare directory is named) fall back as
+before.
+
+### What remains
+
+A linked worktree of a `--separate-git-dir` store whose directory is itself named `.git` still falls back to that
+directory's parent: the conditions cannot tell it from a main checkout. Accepted.
+
+### Calls made by the design agent applying it; not yet confirmed by Eric
+
+1. A bare common dir is recognized with `git --git-dir=<common dir> rev-parse --is-bare-repository` printing `true`;
+   that command reads `core.bare` wherever git keeps it (including `config.worktree`), and a failure counts as not
+   bare.
+2. Only the resolver's `local_dir` refuses (`RunFilesError`); the refresher prints the message under `--verbose` and
+   exits 0, `env_check.py` reports the detail `no work tree here`, `repo-state.sh` exits 2.
+3. The `HANDOFF.md` lookups (`session:go`, `session:handoff`, `handoff-hint.sh`) take the parent of the common git
+   dir and are not changed here; a follow-up issue tracks them.
+4. #180 widened the conformance matrix (subdirectories, a plain repository, the no-work-tree refusals) and the
+   phrase test.

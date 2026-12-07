@@ -166,7 +166,7 @@ Existing users, note five changes:
   earlier results once into `.local/cats/results/`.
 - `--db`, `--out`, `--results-dir`, `parse --report` and `classify --rules` are gone. Use `--run <id>|latest` to pick
   a run, and `classify --dry-run --draft` with the draft rules on standard input.
-- The config is looked up at the git top level (the main checkout's `.local/` in a linked worktree), not in the
+- The config is looked up at the git top level (the main checkout's `.local/` in a linked worktree of a normal checkout or of a bare repository), not in the
   working directory's parents. A project in no repository runs from its root.
 - CATS now runs in the run's scratch directory instead of the directory you started it from. A relative file path in
   `cats.extra_args` now resolves against the run's scratch, so `run` refuses one that names a file under the
@@ -248,7 +248,7 @@ Prose-driven with human gates; validators are used when installed. `arazzo` read
 
 Existing users, note one change: repo-scope config files are looked up at the git top level, not the working
 directory, so outside a repository they are reported not found. A path under `.local/` follows the
-one `.local/` rule: the top level's `.local/`, or in a linked worktree without one, the main checkout's.
+one `.local/` rule: the top level's `.local/`, or in a linked worktree (of a normal checkout or of a bare repository) without one, the main checkout's. A submodule and a separate git directory use their own top level; inside `.git/` or a bare repository, with no work tree, the lookup refuses.
 
 ### session — session continuity
 
