@@ -76,7 +76,9 @@ Capture stdout and the exit code regardless of which exit code comes back
 
 Repository config files are looked up at the top level of the git repository
 you are in, from any subdirectory, and are reported not found outside a
-repository.
+repository. A repo-scope path under `.local/` follows the one `.local/` rule:
+the top level's `.local/`, or in a linked worktree without one, the main
+checkout's, chosen for the whole directory.
 
 `section` is one of `"tool"`, `"config"`, `"auth"`, or `"declaration"`. A
 `"declaration"` entry means a sibling `requirements.json` exists but failed

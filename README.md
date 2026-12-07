@@ -133,11 +133,11 @@ Existing users, note four changes:
 ### issues
 
 - **backlog** — Pick the next GitHub issue to work on: fetches open issues, applies exclusion rules, prioritizes by status/security/dependencies, and recommends one.
-- **create-issue** — File a detailed issue (bug, feature, task, chore) against a repo, optionally adding it to a GitHub Project (v2) with milestone and initial status, using the locally-provisioned metadata cache (`.local/gh-projects.json`).
+- **create-issue** — File a detailed issue (bug, feature, task, chore) against a repo, optionally adding it to a GitHub Project (v2) with milestone and initial status, using the locally-provisioned metadata cache (`.local/gh-projects.json`, found by the one `.local/` rule: the git top level's, or the main checkout's in a linked worktree that has none).
 
 ### test-ui
 
-- **vrt** — Triage Playwright visual-regression (screenshot) failures: presents baseline, actual, and diff images framed against the current task context to decide bug vs. expected change.
+- **vrt** — Triage Playwright visual-regression (screenshot) failures: presents baseline, actual, and diff images framed against the current task context to decide bug vs. expected change. It reads `.local/repos.json` by the one `.local/` rule: the git top level's, or the main checkout's in a linked worktree that has none.
 
 ### dependencies
 
@@ -241,12 +241,13 @@ Prose-driven with human gates; validators are used when installed. `arazzo` read
 - **check** — Preflight the environment for this marketplace's plugins: required CLI tools, config files, and auth sessions. Reports hard failures, degraded (optional) capability loss, and undeclared plugins; supports checking a single plugin and an explicit `--fix` mode.
 
 Existing users, note one change: repo-scope config files are looked up at the git top level, not the working
-directory, so outside a repository they are reported not found.
+directory, so outside a repository they are reported not found. A path under `.local/` follows the
+one `.local/` rule: the top level's `.local/`, or in a linked worktree without one, the main checkout's.
 
 ### session — session continuity
 
 - **handoff** — End or checkpoint a session: rewrite a machine-local, untracked `HANDOFF.md` holding only current state, route long-lived knowledge to CLAUDE.md, ADRs or the memory of an inter-agent communication mechanism (such as agentbus or agentmesh), and report everything not yet landed. Never commits, pushes, or deploys.
-- **go** — Resume from `HANDOFF.md`: compare it with live repo facts (branch, dirty files, worktrees, open PRs, main CI, optional `.local/state-checks.sh` deployed versions), report drift, propose the next action, and stop without starting work. When the handoff queues no work and there is no drift, it hands off to `issues:backlog` to recommend the next issue; the same happens when every NEXT item is already confirmed done. After the user's first reply it names the session via a UserPromptSubmit hook.
+- **go** — Resume from `HANDOFF.md`: compare it with live repo facts (branch, dirty files, worktrees, open PRs, main CI, optional `.local/state-checks.sh` deployed versions, found by the one `.local/` rule: the git top level's, or the main checkout's in a linked worktree that has none), report drift, propose the next action, and stop without starting work. When the handoff queues no work and there is no drift, it hands off to `issues:backlog` to recommend the next issue; the same happens when every NEXT item is already confirmed done. After the user's first reply it names the session via a UserPromptSubmit hook.
 
 Four hooks: SessionStart prints a one-line reminder to run `go` when the repo has a `HANDOFF.md`; UserPromptSubmit applies the title `go` chose and cancels any pending idle watchdog; Stop arms the idle watchdog; SessionEnd cleans up its state. Requires `git` and `perl`; `python3` (the title and idle hooks), `gh`, an inter-agent communication mechanism (such as agentbus or agentmesh) and the `issues` plugin are optional.
 

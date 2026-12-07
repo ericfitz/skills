@@ -305,6 +305,7 @@ NOT_READERS = {
     "CLAUDE.md": "description",
     "README.md": "description",
     "environment/references/requirements.schema.json": "description",
+    "environment/skills/check/SKILL.md": "describes how env_check.py looks up a repo-scope path",
     "scripts/install.sh": "comment",
     "session/scripts/apply-title.sh": "XDG state home, ~/.local/state",
     "session/scripts/handoff-hint.sh": "XDG state home, ~/.local/state",
