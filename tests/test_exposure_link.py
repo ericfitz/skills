@@ -384,9 +384,7 @@ def test_link_writes_only_its_output_and_no_leftovers(res_path, run_dir, repo, e
     assert listing(repo) == before_repo
     assert sorted(set(listing(run_dir)) - set(before_run)) == [
         f"exposure.{run_dir.name}.json",
-        "work",
-        "work/exposure",
-        "work/exposure/graph.calls.json",
+        "work/exposure/graph.calls.json",  # work/exposure is there already: resolve made it for its lock
     ]
 
 
