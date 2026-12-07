@@ -126,7 +126,7 @@ def build(base: Path, marker: str = "thing.json") -> dict[str, Case]:
     _git("-C", str(bare3), "worktree", "add", "-q", str(bare3_wt), "HEAD", "--detach")
 
     held = main / ".local"
-    return {
+    cases = {
         "main": _case(main, held),
         "main-subdir": _case(main / "sub" / "dir", held),
         "worktree-no-local": _case(wt, held),
@@ -140,4 +140,24 @@ def build(base: Path, marker: str = "thing.json") -> dict[str, Case]:
         "separate-git-dir-worktree": _case(sep_wt, planted=(sep_planted,)),
         "dotgit-bare-worktree": _case(dotbare_wt, dotbare.parent / ".local"),
         "bare-worktreeconfig-worktree": _case(bare3_wt, bare3.parent / ".local"),
+        "plain": _case(other),
+    }
+    # every case with a work tree gets a twin whose cwd is a subdirectory of it (worktree-subdir is wt's twin)
+    for name, case in list(cases.items()):
+        if name.endswith("-subdir") or name == "worktree-no-local":
+            continue
+        deep = case.cwd / "sub" / "dir"
+        deep.mkdir(parents=True, exist_ok=True)
+        cases[f"{name}-subdir"] = _case(deep, *case.holders, planted=case.planted)
+    return cases
+
+
+def refusals(base: Path) -> dict[str, Path]:
+    """Directories inside a repository that git refuses a work tree for: every reader must refuse them (#180)."""
+    base = Path(base).resolve()
+    return {
+        "main/.git": base / "main" / ".git",
+        "main/.git/objects": base / "main" / ".git" / "objects",
+        "bare/repo.git": base / "bare" / "repo.git",
+        "super/.git/modules/s": base / "super" / ".git" / "modules" / "s",
     }

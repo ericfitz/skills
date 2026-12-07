@@ -175,6 +175,17 @@ CASE_NAMES = [
     "separate-git-dir-worktree",
     "dotgit-bare-worktree",
     "bare-worktreeconfig-worktree",
+    "plain",
+    "worktree-own-empty-local-subdir",
+    "worktree-neither-subdir",
+    "bare-worktree-subdir",
+    "submodule-subdir",
+    "submodule-worktree-subdir",
+    "separate-git-dir-subdir",
+    "separate-git-dir-worktree-subdir",
+    "dotgit-bare-worktree-subdir",
+    "bare-worktreeconfig-worktree-subdir",
+    "plain-subdir",
 ]
 READERS = {
     "resolver": _resolver,
@@ -212,12 +223,19 @@ def test_every_reader_follows_the_rule(cases, marked_cases, tmp_path, reader, na
     answered = READERS[reader](case, tmp_path)
     assert answered == case.expected
     assert answered not in case.planted, "answered a directory that must never be answered"
-    if reader == "refresher" and name in ("worktree-neither", "bare-worktree"):
+    if reader == "refresher" and name.split("-subdir")[0] in ("worktree-neither", "bare-worktree", "plain"):
         assert not (case.cwd / ".local").exists(), "the refresher never creates .local/"
 
 
 def test_the_fixture_is_what_it_claims(cases):
     assert set(cases) == set(CASE_NAMES)
+    assert len(CASE_NAMES) == 24
+    assert cases["plain"].expected == cases["plain"].cwd / ".local"
+    for name, case in cases.items():
+        if name.endswith("-subdir"):
+            twin = cases[name.removesuffix("-subdir")] if name != "worktree-subdir" else cases["worktree-no-local"]
+            assert case.cwd == twin.cwd / "sub" / "dir", name
+            assert case.expected == twin.expected, name
     assert cases["worktree-no-local"].expected == cases["main"].expected
     assert cases["worktree-own-empty-local"].expected == cases["worktree-own-empty-local"].cwd / ".local"
     assert cases["worktree-neither"].expected == cases["worktree-neither"].cwd / ".local"
@@ -233,6 +251,124 @@ def test_the_snippet_outside_a_repository_names_the_working_directory(tmp_path):
     done = _run_snippet(tmp_path)
     assert done.returncode == 0, done.stderr
     assert Path(done.stdout) == tmp_path / ".local"
+
+
+def test_the_resolver_outside_a_repository_names_the_working_directory(tmp_path):
+    import runfiles
+
+    assert runfiles.local_dir(tmp_path, "") == tmp_path / ".local"
+
+
+def _refusal_dirs(cases) -> dict[str, Path]:
+    return local_dir_fixtures.refusals(cases["main"].cwd.parent)
+
+
+REFUSAL_NAMES = ["main/.git", "main/.git/objects", "bare/repo.git", "super/.git/modules/s"]
+
+
+def _clean_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
+def _tree(path: Path) -> set[Path]:
+    return set(path.rglob("*"))
+
+
+@pytest.mark.parametrize("refusal", REFUSAL_NAMES)
+def test_the_fixture_has_every_refusal_directory(cases, refusal):
+    assert set(_refusal_dirs(cases)) == set(REFUSAL_NAMES)
+    assert _refusal_dirs(cases)[refusal].is_dir()
+
+
+@pytest.mark.parametrize("refusal", REFUSAL_NAMES)
+def test_the_resolver_refuses_where_there_is_no_work_tree(cases, refusal):
+    import runfiles
+
+    with pytest.raises(runfiles.RunFilesError, match="no work tree"):
+        runfiles.local_dir(_refusal_dirs(cases)[refusal], "")
+
+
+@pytest.mark.parametrize("refusal", REFUSAL_NAMES)
+def test_the_snippet_refuses_where_there_is_no_work_tree(cases, refusal):
+    done = _run_snippet(_refusal_dirs(cases)[refusal])
+    assert done.returncode == 1
+    assert "no work tree" in done.stderr
+    assert done.stdout == ""
+
+
+@pytest.mark.parametrize("name", SNIPPET_FILES)
+@pytest.mark.parametrize("refusal", REFUSAL_NAMES)
+def test_each_shipped_block_refuses_where_there_is_no_work_tree(cases, tmp_path, name, refusal):
+    target = _refusal_dirs(cases)[refusal]
+    block = _shipped_block(name)
+    cwd = target
+    if name in CD_FILES:
+        block = block.replace("<path>", str(target))
+        cwd = tmp_path
+    done = subprocess.run(["bash", "-e", "-c", block], cwd=cwd, env=_clean_env(), capture_output=True, text=True)
+    assert done.returncode == 1, done.stdout
+    assert "no work tree" in done.stderr
+    assert done.stdout == ""
+
+
+@pytest.mark.parametrize("refusal", REFUSAL_NAMES)
+def test_env_check_refuses_where_there_is_no_work_tree(cases, tmp_path, refusal):
+    case = local_dir_fixtures.Case(_refusal_dirs(cases)[refusal], Path("/unused"))
+    root = tmp_path / "thing"
+    (root / ".claude-plugin").mkdir(parents=True)
+    (root / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": "thing", "version": "1.0.0"}))
+    (root / "requirements.json").write_text(
+        json.dumps(
+            {
+                "requirements_version": "1.0.0",
+                "plugin": "thing",
+                "config": [{"path": ".local/thing.json", "scope": "repo", "required": True, "why": "x", "remedy": "y"}],
+            }
+        )
+    )
+    done = subprocess.run(
+        [sys.executable, str(ENV_CHECK), "check", "--json", "--root", str(root)],
+        cwd=case.cwd,
+        env=_clean_env(),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    report = json.loads(done.stdout)
+    findings = [f for key in report if isinstance(report[key], list) for f in report[key] if isinstance(f, dict)]
+    details = [f.get("detail", "") for f in findings if "thing.json" in json.dumps(f)]
+    assert details, done.stdout
+    assert all(d.startswith("no work tree here") for d in details), details
+
+
+@pytest.mark.parametrize("refusal", REFUSAL_NAMES)
+def test_the_refresher_refuses_quietly_where_there_is_no_work_tree(cases, tmp_path, refusal):
+    target = _refusal_dirs(cases)[refusal]
+    before = _tree(target)
+    done = subprocess.run(
+        [sys.executable, str(REFRESHER), "--verbose", "--cwd", str(target)],
+        env=_clean_env(),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "no work tree" in done.stderr
+    assert _tree(target) == before, "the refresher created a file"
+
+
+@pytest.mark.parametrize("refusal", REFUSAL_NAMES)
+def test_repo_state_refuses_where_there_is_no_work_tree(cases, refusal):
+    done = subprocess.run(
+        ["bash", str(REPO_STATE)],
+        cwd=_refusal_dirs(cases)[refusal],
+        env=_clean_env(),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 2, done.stdout
+    assert "no work tree" in done.stderr
 
 
 def _snippets_in(text: str) -> list[str]:
@@ -333,15 +469,24 @@ def test_no_skill_says_walk_up(name):
     assert not re.search(r"walk(ed)? up from", _collapsed(text))
 
 
-@pytest.mark.parametrize("name", ["test-integration/skills/chaos-plan/SKILL.md", PHRASE_FILES[0]])
+LEAD_IN = "When a linked worktree has none"
+LOOSE = re.compile(
+    r"in the project root|the repository's top level|at the git top level|at the top level|repository root|repo root",
+    re.IGNORECASE,
+)
+
+
+@pytest.mark.parametrize("name", SNIPPET_FILES + PHRASE_FILES)
 def test_a_place_for_dot_local_comes_with_the_phrase(name):
     """A paragraph that places ``.local/`` at the project root or top level states the rule in the same paragraph."""
     text = (REPO / name).read_text(encoding="utf-8")
-    loose = re.compile(r"in the project root|the repository's top level", re.IGNORECASE)
     bad = [
         _collapsed(p)[:60]
         for p in re.split(r"\n\s*\n", text)
-        if loose.search(_collapsed(p)) and PHRASE not in _collapsed(p)
+        if LOOSE.search(_collapsed(p))
+        and ".local" in p
+        and PHRASE not in _collapsed(p)
+        and LEAD_IN not in _collapsed(p)
     ]
     assert not bad
 
