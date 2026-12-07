@@ -767,29 +767,40 @@ NOT_READ_BY_A_SCRIPT = {
 }
 # Keys that appear as a literal in a script's source without the script reading that run file (it writes it).
 NOT_A_READ = {
-    ("pkglifecycle.py", "package.json"): "the npm manifest name, not the run's envelope",
-    ("idmap.py", "ids.json"): "idmap.py writes it",
-    ("docs_fanout.py", "docs.json"): "docs_fanout.py writes it",
-    ("arazzo_lint.py", "arazzo.lint.json"): "arazzo_lint.py writes it",
-    ("exposure.py", "synthesis.exposure.json"): "enrich writes it",
+    ("discover/scripts/pkglifecycle.py", "package.json"): "the npm manifest name, not the run's envelope",
+    ("discover/scripts/idmap.py", "ids.json"): "idmap.py writes it",
+    ("discover/scripts/docs_fanout.py", "docs.json"): "docs_fanout.py writes it",
+    ("test-api-workflows/scripts/arazzo_lint.py", "arazzo.lint.json"): "arazzo_lint.py writes it",
+    ("discover/scripts/exposure.py", "synthesis.exposure.json"): "enrich writes it",
 }
 READER_SOURCES = {
-    "validate.py": ["discover/scripts/validate.py"],
-    "depgraph.py": ["discover/scripts/depgraph.py", "discover/scripts/depgraphlib"],
-    "idmap.py": ["discover/scripts/idmap.py"],
-    "exposure.py": ["discover/scripts/exposure.py", "discover/scripts/exposurelib"],
-    "exposure_report.py": ["discover/scripts/exposure_report.py"],
-    "resilience_evidence.py": ["discover/scripts/resilience_evidence.py", "discover/scripts/resiliencelib"],
-    "resilience_check.py": ["discover/scripts/resilience_check.py"],
-    "resilience_report.py": ["discover/scripts/resilience_report.py"],
-    "chaos_plan.py": ["test-integration/scripts/chaos_plan.py", "test-integration/scripts/chaoslib"],
-    "chaos_report.py": ["test-integration/scripts/chaos_report.py"],
-    "project_report.py": ["report/scripts/project_report.py", "report/scripts/runreport"],
-    "pkglifecycle.py": ["discover/scripts/pkglifecycle.py"],
-    "health.py": ["discover/scripts/health.py"],
-    "docs_fanout.py": ["discover/scripts/docs_fanout.py"],
-    "arazzo_lint.py": ["test-api-workflows/scripts/arazzo_lint.py"],
+    "discover/scripts/validate.py": ["discover/scripts/validate.py"],
+    "discover/scripts/depgraph.py": ["discover/scripts/depgraph.py", "discover/scripts/depgraphlib"],
+    "discover/scripts/idmap.py": ["discover/scripts/idmap.py"],
+    "discover/scripts/exposure.py": ["discover/scripts/exposure.py", "discover/scripts/exposurelib"],
+    "discover/scripts/exposure_report.py": ["discover/scripts/exposure_report.py"],
+    "discover/scripts/resilience_evidence.py": [
+        "discover/scripts/resilience_evidence.py",
+        "discover/scripts/resiliencelib",
+    ],
+    "discover/scripts/resilience_check.py": ["discover/scripts/resilience_check.py"],
+    "discover/scripts/resilience_report.py": ["discover/scripts/resilience_report.py"],
+    "test-integration/scripts/chaos_plan.py": [
+        "test-integration/scripts/chaos_plan.py",
+        "test-integration/scripts/chaoslib",
+    ],
+    "test-integration/scripts/chaos_report.py": ["test-integration/scripts/chaos_report.py"],
+    "report/scripts/project_report.py": ["report/scripts/project_report.py", "report/scripts/runreport"],
+    "discover/scripts/pkglifecycle.py": ["discover/scripts/pkglifecycle.py"],
+    "discover/scripts/health.py": ["discover/scripts/health.py"],
+    "discover/scripts/docs_fanout.py": ["discover/scripts/docs_fanout.py"],
+    "test-api-workflows/scripts/arazzo_lint.py": ["test-api-workflows/scripts/arazzo_lint.py"],
 }
+
+
+def script_path(plugin, args):
+    """The repository-relative path of the script a CONSUMERS row runs."""
+    return f"{plugin}/scripts/{args[0]}"
 
 
 def _json_keys():
@@ -822,89 +833,128 @@ def test_the_consumer_table_is_complete():
     assert not (keys - declared) - set(NOT_READ_BY_A_SCRIPT), f"read by nobody: {sorted(keys - declared)}"
     assert not set(NOT_READ_BY_A_SCRIPT) & declared, "an exempt key is declared"
     by_script = {}
-    for _, args, ks in CONSUMERS:
-        by_script.setdefault(args[0], set()).update(ks)
+    for plugin, args, ks in CONSUMERS:
+        by_script.setdefault(script_path(plugin, args), set()).update(ks)
     assert set(READER_SOURCES) >= set(by_script)
     for script_name, paths in READER_SOURCES.items():
         extra = {
             key for key in _literals(paths) - by_script.get(script_name, set()) if (script_name, key) not in NOT_A_READ
         }
         assert not extra, f"{script_name} names run files the table does not list: {sorted(extra)}"
+    for script_name in READER_SOURCES:
+        assert (REPO / script_name).is_file(), f"READER_SOURCES names a script that is gone: {script_name}"
 
 
 # Scripts that import runfiles yet read no run_id-bearing JSON file, each with what it does instead (checked by
 # reading the script). A script that reads one belongs in CONSUMERS.
 NO_RUN_FILE_READS = {
-    "depscan.py": "writes depscan.json and scans the target; reads no run file",
-    "profile_inventory.py": "scans the target (runfiles.cli_target) and prints; opens no run",
-    "find_specs.py": "scans the target for OpenAPI documents; opens no run",
-    "cats_tool.py": "writes the run's cats-results.db and report; the database is a tool-format file with no run_id",
-    "bump.py": "resolves the target root only (runfiles.cli_target); opens no run",
-    "check-i18n.py": "copies the original files into the run's scratch directory; reads no run file",
-    "find_duplicate_localizations.py": "writes the run's dedupe plan; reads no run file",
-    "i18n_files.py": "library module: opens or joins a run and copies into scratch; reads no run file",
-    "health.py": "reads depgraph.py's scratch file (depgraph.json), which is no run_id-bearing run file",
-    "docs_fanout.py": "reads and writes its own scratch directory and writes docs.json; reads no run file",
-    "pkglifecycle.py": "reads syft.json, a tool-format file with no run_id (the pinned syft gap below)",
-    "arazzo_lint.py": "reads arazzo.vacuum.json, a tool-format file with no run_id, and writes its findings",
+    "discover/scripts/depscan.py": "writes depscan.json and scans the target; reads no run file",
+    "discover/scripts/profile_inventory.py": "scans the target (runfiles.cli_target) and prints; opens no run",
+    "test-api-workflows/scripts/find_specs.py": "scans the target for OpenAPI documents; opens no run",
+    "test-api-fuzzing/scripts/cats_tool.py": "writes the run's cats-results.db and report; the database is a tool-format file with no run_id",
+    "dependencies/scripts/bump.py": "resolves the target root only (runfiles.cli_target); opens no run",
+    "localization/scripts/check-i18n.py": "copies the original files into the run's scratch directory; reads no run file",
+    "localization/scripts/find_duplicate_localizations.py": "writes the run's dedupe plan; reads no run file",
+    "localization/scripts/i18n_files.py": "library module: opens or joins a run and copies into scratch; reads no run file",
+    "discover/scripts/health.py": "reads depgraph.py's scratch file (depgraph.json), which is no run_id-bearing run file",
+    "discover/scripts/docs_fanout.py": "reads and writes its own scratch directory and writes docs.json; reads no run file",
+    "discover/scripts/pkglifecycle.py": "reads syft.json, a tool-format file with no run_id (the pinned syft gap below)",
+    "test-api-workflows/scripts/arazzo_lint.py": "reads arazzo.vacuum.json, a tool-format file with no run_id, and writes its findings",
+    "scripts/verify-marketplace.sh": "checks that each plugin's runfiles.py is a byte-identical copy of the canonical one; opens no run",
 }
 
 
-def _runfiles_importers():
-    """Tracked plugin scripts that import runfiles, minus the resolver's own copies."""
-    from runfiles_structure import imports_runfiles, plugin_scripts
+# Library modules (not entry scripts) that reach the resolver, directly or through a sibling module: path -> "owner:
+# why". A new module that uses the resolver fails until it is listed; the owner is the entry script it serves.
+LIBRARY_MODULES = {
+    "dependencies/scripts/bumplib/categorize.py": "dependencies/scripts/bump.py: reaches the resolver through a sibling module",
+    "dependencies/scripts/bumplib/ecosystems/go.py": "dependencies/scripts/bump.py: reaches the resolver through a sibling module",
+    "dependencies/scripts/bumplib/ecosystems/node.py": "dependencies/scripts/bump.py: reaches the resolver through a sibling module",
+    "dependencies/scripts/bumplib/ecosystems/python.py": "dependencies/scripts/bump.py: uses the resolver directly",
+    "dependencies/scripts/bumplib/orchestrate.py": "dependencies/scripts/bump.py: reaches the resolver through a sibling module",
+    "dependencies/scripts/bumplib/projects.py": "dependencies/scripts/bump.py: uses the resolver directly",
+    "discover/scripts/depscanlib/run.py": "discover/scripts/depscan.py: uses the resolver directly",
+    "discover/scripts/exposurelib/contract.py": "discover/scripts/exposure.py: reaches the resolver through a sibling module",
+    "discover/scripts/exposurelib/enrich.py": "discover/scripts/exposure.py: reaches the resolver through a sibling module",
+    "discover/scripts/exposurelib/journeys.py": "discover/scripts/exposure.py: uses the resolver directly",
+    "discover/scripts/resiliencelib/check.py": "discover/scripts/resilience_check.py: uses the resolver directly",
+    "discover/scripts/resiliencelib/evidence.py": "discover/scripts/resilience_evidence.py: uses the resolver directly",
+    "report/scripts/runreport/apis.py": "report/scripts/project_report.py: reaches the resolver through a sibling module",
+    "report/scripts/runreport/findings.py": "report/scripts/project_report.py: reaches the resolver through a sibling module",
+    "report/scripts/runreport/frame.py": "report/scripts/project_report.py: reaches the resolver through a sibling module",
+    "report/scripts/runreport/inputs.py": "report/scripts/project_report.py: uses the resolver directly",
+    "report/scripts/runreport/journeys.py": "report/scripts/project_report.py: reaches the resolver through a sibling module",
+    "report/scripts/runreport/model.py": "report/scripts/project_report.py: reaches the resolver through a sibling module",
+    "report/scripts/runreport/people.py": "report/scripts/project_report.py: reaches the resolver through a sibling module",
+    "report/scripts/runreport/plans.py": "report/scripts/project_report.py: reaches the resolver through a sibling module",
+    "report/scripts/runreport/render.py": "report/scripts/project_report.py: reaches the resolver through a sibling module",
+    "report/scripts/runreport/runinputs.py": "report/scripts/project_report.py: uses the resolver directly",
+    "report/scripts/runreport/summaries.py": "report/scripts/project_report.py: uses the resolver directly",
+    "report/scripts/runreport/system.py": "report/scripts/project_report.py: reaches the resolver through a sibling module",
+    "test-api-fuzzing/scripts/catslib/classify.py": "test-api-fuzzing/scripts/cats_tool.py: reaches the resolver through a sibling module",
+    "test-api-fuzzing/scripts/catslib/report.py": "test-api-fuzzing/scripts/cats_tool.py: reaches the resolver through a sibling module",
+    "test-api-fuzzing/scripts/catslib/results.py": "test-api-fuzzing/scripts/cats_tool.py: uses the resolver directly",
+    "test-api-fuzzing/scripts/catslib/runner.py": "test-api-fuzzing/scripts/cats_tool.py: uses the resolver directly",
+    "test-integration/scripts/chaoslib/check.py": "test-integration/scripts/chaos_plan.py: reaches the resolver through a sibling module",
+    "test-integration/scripts/chaoslib/cli.py": "test-integration/scripts/chaos_plan.py: uses the resolver directly",
+    "test-integration/scripts/chaoslib/generate.py": "test-integration/scripts/chaos_plan.py: reaches the resolver through a sibling module",
+    "test-integration/scripts/chaoslib/inputs.py": "test-integration/scripts/chaos_plan.py: reaches the resolver through a sibling module",
+}
 
-    return [
-        p
-        for p in plugin_scripts()
-        if p.endswith(".py") and Path(p).name != "runfiles.py" and imports_runfiles(REPO / p)
-    ]
+
+# Scripts the scan skips by name: the resolver (canonical and every copy) and its generator.
+SCAN_EXEMPT_NAMES = {"runfiles.py", "gen_runfiles.py"}
+
+
+def _runfiles_importers():
+    """Repository-relative paths of tracked scripts under the plugins and ``scripts/`` that reach the resolver
+    (see ``uses_runfiles``), minus the resolver's copies and its generator."""
+    from runfiles_structure import runfiles_scan_scripts, uses_runfiles
+
+    return [p for p in runfiles_scan_scripts() if Path(p).name not in SCAN_EXEMPT_NAMES and uses_runfiles(REPO / p)]
 
 
 def _declared_by_command():
-    """CONSUMERS keyed on (script, subcommand): the subcommand is the first non-option argument when the script
-    has subparsers, else None."""
+    """CONSUMERS keyed on (script path, subcommand): the subcommand is the first non-option argument when the
+    script has subparsers, else None."""
     from runfiles_structure import subparser_names
 
     declared = {}
     for plugin, args, ks in CONSUMERS:
-        path = REPO / plugin / "scripts" / args[0]
+        path = script_path(plugin, args)
         subcommand = None
-        if subparser_names(path):
+        if subparser_names(REPO / path):
             subcommand = next((a for a in args[1:] if not a.startswith("-")), None)
-        declared.setdefault((args[0], subcommand), set()).update(ks)
+        declared.setdefault((path, subcommand), set()).update(ks)
     return declared
 
 
-def test_every_script_that_imports_runfiles_is_a_consumer_or_exempt_with_a_reason():
-    from runfiles_structure import subparser_names
+def test_every_script_that_uses_runfiles_is_a_consumer_or_exempt_with_a_reason():
+    from runfiles_structure import entry_scripts, subparser_names
 
     importers = _runfiles_importers()
-    entry = {Path(p).name for p in importers if Path(p).parent.name == "scripts"}
-    consumers = {args[0] for _, args, _ in CONSUMERS}
+    entry = set(entry_scripts(importers))
+    consumers = {script_path(plugin, args) for plugin, args, _ in CONSUMERS}
     exempt = set(NO_RUN_FILE_READS)
     assert not consumers & exempt, f"both a consumer and exempt: {sorted(consumers & exempt)}"
     assert entry - exempt == consumers & entry, (
-        f"imports runfiles, neither declared nor exempt: {sorted(entry - exempt - consumers)}"
+        f"uses runfiles, neither declared nor exempt: {sorted(entry - exempt - consumers)}"
     )
-    assert consumers <= entry, f"declared but does not import runfiles: {sorted(consumers - entry)}"
-    assert exempt <= entry, f"exempt but does not import runfiles: {sorted(exempt - entry)}"
-    # a library module belongs to a reader or exempt script through the directory it lives in
-    owned = [REPO / path for paths in READER_SOURCES.values() for path in paths]
-    lib_dirs = {"depscanlib", "catslib", "bumplib"}  # exempt scripts' libraries
-    stray = [
-        p
-        for p in importers
-        if Path(p).parent.name != "scripts"
-        and not any(REPO / p == o or o in (REPO / p).parents for o in owned)
-        and not lib_dirs & set(Path(p).parts)
-    ]
-    assert not stray, f"library modules importing runfiles that no reader owns: {stray}"
+    assert consumers <= entry, f"declared but does not use runfiles: {sorted(consumers - entry)}"
+    assert exempt <= entry, f"exempt but does not use runfiles: {sorted(exempt - entry)}"
+    # a library module is listed with the entry script it serves
+    libraries = set(importers) - entry
+    assert libraries == set(LIBRARY_MODULES), (
+        f"library modules using runfiles but not listed: {sorted(libraries - set(LIBRARY_MODULES))}; "
+        f"listed but not using it: {sorted(set(LIBRARY_MODULES) - libraries)}"
+    )
+    for module, row in LIBRARY_MODULES.items():
+        owner, _, why = row.partition(": ")
+        assert owner in entry and why, f"{module}: the row must read '<entry script>: <why>' and name a live entry"
     # subcommands: the declared ones are the subparsers the script defines, both ways
     declared = _declared_by_command()
     for name in consumers & entry:
-        path = next(REPO / p for p in importers if Path(p).name == name)
-        commands = set(subparser_names(path))
+        commands = set(subparser_names(REPO / name))
         have = {sub for (script_name, sub) in declared if script_name == name}
         assert have == (commands or {None}), (
             f"{name}: declared subcommands {sorted(map(str, have))}, defined {sorted(commands)}"

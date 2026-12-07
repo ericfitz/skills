@@ -25,6 +25,7 @@ from runfiles_structure import (
     ARGV_BY_HAND,
     _tracked,
     diff_arguments,
+    entry_scripts,
     found_argv,
     found_arguments,
     found_code,
@@ -35,6 +36,8 @@ from runfiles_structure import (
     scan_code,
     scan_prose,
     skill_files,
+    subparser_names,
+    uses_runfiles,
 )
 
 
@@ -468,3 +471,83 @@ def test_no_old_name_is_left_in_localization_prose():
                 if token not in text
             ]
     assert not problems, problems
+
+
+def _tree(tmp_path, files):
+    for name, text in files.items():
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(textwrap.dedent(text), encoding="utf-8")
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import runfiles\n",
+        "from runfiles import cli_target\n",
+        "import importlib\nrunfiles = importlib.import_module('runfiles')\n",
+        "from importlib import import_module\nimport_module('runfiles')\n",
+        "runfiles = __import__('runfiles')\n",
+        "from . import runfiles\n",
+        "from .runfiles import x\n",
+    ],
+)
+def test_uses_runfiles_sees_every_direct_spelling(tmp_path, source):
+    _tree(tmp_path, {"plug/scripts/tool.py": source})
+    assert uses_runfiles(tmp_path / "plug/scripts/tool.py", root=tmp_path)
+
+
+def test_uses_runfiles_follows_a_sibling_module_and_a_package_module(tmp_path):
+    _tree(
+        tmp_path,
+        {
+            "plug/scripts/viasibling.py": "import helper\n",
+            "plug/scripts/helper.py": "import runfiles\n",
+            "plug/scripts/viapkg.py": "import pkg.mod\n",
+            "plug/scripts/viafrom.py": "from pkg import mod\n",
+            "plug/scripts/pkg/__init__.py": "",
+            "plug/scripts/pkg/mod.py": "from runfiles import x\n",
+            "plug/scripts/pkg/rel.py": "from . import mod\n",
+            "plug/scripts/clean.py": "import json\nimport pkg.plain\n",
+            "plug/scripts/pkg/plain.py": "x = 1\n",
+        },
+    )
+    for name in ("viasibling", "viapkg", "viafrom", "pkg/rel"):
+        assert uses_runfiles(tmp_path / f"plug/scripts/{name}.py", root=tmp_path), name
+    assert not uses_runfiles(tmp_path / "plug/scripts/clean.py", root=tmp_path)
+
+
+def test_uses_runfiles_reads_a_shell_script_that_names_the_resolver(tmp_path):
+    _tree(tmp_path, {"a.sh": 'python3 "$ROOT/runfiles.py" path x\n', "b.sh": "echo hi\n"})
+    assert uses_runfiles(tmp_path / "a.sh", root=tmp_path)
+    assert not uses_runfiles(tmp_path / "b.sh", root=tmp_path)
+
+
+def test_uses_runfiles_ignores_a_string_or_a_comment_and_ends_on_an_import_cycle(tmp_path):
+    _tree(
+        tmp_path,
+        {
+            "plug/scripts/talk.py": '# import runfiles\n"""import runfiles"""\nx = "runfiles"\n',
+            "plug/scripts/one.py": "import two\n",
+            "plug/scripts/two.py": "import one\n",
+        },
+    )
+    assert not uses_runfiles(tmp_path / "plug/scripts/talk.py", root=tmp_path)
+    assert not uses_runfiles(tmp_path / "plug/scripts/one.py", root=tmp_path)
+
+
+def test_a_non_literal_add_parser_raises_with_the_file_and_line(tmp_path):
+    _tree(
+        tmp_path,
+        {
+            "p.py": "import argparse\nsub = argparse.ArgumentParser().add_subparsers()\nsub.add_parser('ok')\nsub.add_parser(NAME)\n"
+        },
+    )
+    with pytest.raises(ValueError, match=r"p\.py:4"):
+        subparser_names(tmp_path / "p.py")
+
+
+def test_two_scripts_with_one_name_in_two_plugins_stay_two_entries():
+    paths = ["a/scripts/tool.py", "b/scripts/tool.py", "a/scripts/lib/inner.py"]
+    assert entry_scripts(paths) == ["a/scripts/tool.py", "b/scripts/tool.py"]

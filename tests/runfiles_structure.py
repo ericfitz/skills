@@ -83,19 +83,79 @@ def found_argv(path: Path) -> bool:
     return False
 
 
-def imports_runfiles(path: Path) -> bool:
-    """True when ``path`` has ``import runfiles`` or ``from runfiles import ...``."""
-    tree = ast.parse(Path(path).read_text(encoding="utf-8"), filename=str(path))
+def _is_runfiles_call(node: ast.AST) -> bool:
+    """``importlib.import_module("runfiles")``, ``import_module("runfiles")`` or ``__import__("runfiles")``."""
+    if not (isinstance(node, ast.Call) and node.args):
+        return False
+    first = node.args[0]
+    if not (isinstance(first, ast.Constant) and first.value == "runfiles"):
+        return False
+    func = node.func
+    if isinstance(func, ast.Name):
+        return func.id in ("import_module", "__import__")
+    return isinstance(func, ast.Attribute) and func.attr == "import_module"
+
+
+def _imported_modules(path: Path, tree: ast.AST) -> list[tuple[int, list[str]]]:
+    """One ``(relative level, dotted name parts)`` per module ``path`` may import; a ``from pkg import name`` also
+    yields ``pkg.name`` because ``name`` may itself be a module."""
+    found: list[tuple[int, list[str]]] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import) and any(a.name == "runfiles" for a in node.names):
+        if isinstance(node, ast.Import):
+            found.extend((0, a.name.split(".")) for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module.split(".") if node.module else []
+            found.append((node.level, base))
+            found.extend((node.level, [*base, a.name]) for a in node.names if a.name != "*")
+    return found
+
+
+def _module_files(path: Path, level: int, parts: list[str], root: Path) -> list[Path]:
+    """The files a module reference could name: relative to ``path``'s directory for a relative import, else to
+    that directory and each ancestor below ``root`` (a script's directory is on ``sys.path``)."""
+    if not parts:
+        return []
+    if level:
+        ups = path.parent.parents
+        bases = [path.parent] if level == 1 else ups[level - 2 : level - 1]
+    else:
+        bases = [d for d in path.parent.parents if d != root and root in d.parents] + [path.parent]
+    out = []
+    for base in bases:
+        target = base.joinpath(*parts) if parts else base
+        out += [target.with_suffix(".py"), target / "__init__.py"]
+    return [f for f in out if f.is_file()]
+
+
+def uses_runfiles(path: Path, root: Path = ROOT, _seen: set[Path] | None = None) -> bool:
+    """True when ``path`` reaches the resolver: ``import runfiles``, ``from runfiles import``, a relative import of
+    it, ``importlib.import_module("runfiles")`` or ``__import__("runfiles")`` with a literal; a Python module of the
+    same tree that itself does (followed with a visited set, so an import cycle ends); or a ``.sh`` whose text names
+    ``runfiles.py``. A mention in a string or a comment is not a use."""
+    path = Path(path).resolve()
+    root = Path(root).resolve()
+    text = path.read_text(encoding="utf-8")
+    if path.suffix == ".sh":
+        return "runfiles.py" in text
+    seen = set() if _seen is None else _seen
+    if path in seen:
+        return False
+    seen.add(path)
+    tree = ast.parse(text, filename=str(path))
+    if any(_is_runfiles_call(node) for node in ast.walk(tree)):
+        return True
+    for level, parts in _imported_modules(path, tree):
+        if parts and (parts[-1] == "runfiles" or parts[0] == "runfiles"):
             return True
-        if isinstance(node, ast.ImportFrom) and node.module == "runfiles" and node.level == 0:
-            return True
+        for module in _module_files(path, level, parts, root):
+            if module.name != "runfiles.py" and uses_runfiles(module, root, seen):
+                return True
     return False
 
 
 def subparser_names(path: Path) -> list[str]:
-    """First string literal of every ``add_parser`` call in ``path``, in source order."""
+    """First string literal of every ``add_parser`` call in ``path``, in source order; a call whose first argument
+    is not a literal raises ``ValueError`` naming the file and line."""
     tree = ast.parse(Path(path).read_text(encoding="utf-8"), filename=str(path))
     calls = [
         node
@@ -103,7 +163,13 @@ def subparser_names(path: Path) -> list[str]:
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "add_parser"
     ]
     calls.sort(key=lambda node: (node.lineno, node.col_offset))
-    return [c.args[0].value for c in calls if c.args and isinstance(c.args[0], ast.Constant)]
+    names = []
+    for call in calls:
+        first = call.args[0] if call.args else None
+        if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+            raise ValueError(f"{path}:{call.lineno}: add_parser's first argument is not a string literal")
+        names.append(first.value)
+    return names
 
 
 def diff_arguments(found: dict[str, list[str]], table: dict[str, list[tuple[str, str]]]) -> list[str]:
@@ -157,6 +223,17 @@ def _tracked(*pathspecs: str, root: Path = ROOT) -> list[str]:
 def plugin_scripts() -> list[str]:
     """Tracked ``*.py`` and ``*.sh`` files under the plugin directories."""
     return [p for p in _tracked(*PLUGINS) if p.endswith((".py", ".sh"))]
+
+
+def runfiles_scan_scripts() -> list[str]:
+    """Tracked ``*.py`` and ``*.sh`` files under the plugin directories and the top-level ``scripts/``."""
+    return sorted({*plugin_scripts(), *(p for p in _tracked("scripts") if p.endswith((".py", ".sh")))})
+
+
+def entry_scripts(paths: list[str]) -> list[str]:
+    """The repository-relative paths in ``paths`` that sit directly in a ``scripts`` directory; two scripts with one
+    file name in two plugins stay two entries."""
+    return sorted(p for p in paths if Path(p).parent.name == "scripts")
 
 
 def skill_files() -> list[str]:
