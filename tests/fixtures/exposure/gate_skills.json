@@ -146,7 +146,7 @@
    "id": "service:github-codehost",
    "sites": [
     {
-     "site": "dependencies/scripts/bumplib/codehosts/github.py:136",
+     "site": "dependencies/scripts/bumplib/codehosts/github.py:137",
      "expect_node": {
       "file": "dependencies/scripts/bumplib/codehosts/github.py",
       "name": "_run"
@@ -172,7 +172,7 @@
    "id": "service:go-toolchain",
    "sites": [
     {
-     "site": "dependencies/scripts/bumplib/ecosystems/go.py:315",
+     "site": "dependencies/scripts/bumplib/ecosystems/go.py:304",
      "expect_node": {
       "file": "dependencies/scripts/bumplib/ecosystems/go.py",
       "name": "_run"
