@@ -639,6 +639,34 @@ class TestGoAuditFailure(unittest.TestCase):
     def test_a_nonzero_exit_with_findings_returns_them(self):
         self.assertEqual(len(self._audit(3, "govulncheck_findings_gin.json")), 4)
 
+    def test_a_nonzero_exit_with_findings_warns(self):
+        err = io.StringIO()
+        stderr = "govulncheck: loading packages: https://u:secret@example.invalid/x: timeout\n"
+        with contextlib.redirect_stderr(err):
+            advs = self._audit(1, "govulncheck_findings_gin.json", stderr=stderr)
+        self.assertEqual(len(advs), 4)
+        lines = err.getvalue().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(
+            lines[0].startswith(
+                "warning: govulncheck exited 1 after reporting 4 finding(s); the scan may be incomplete: "
+            )
+        )
+        self.assertIn("://***@", lines[0])
+        self.assertNotIn("secret", lines[0])
+
+    def test_a_nonzero_exit_with_findings_and_no_stderr_says_no_error_text(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self._audit(1, "govulncheck_findings_gin.json", stderr="")
+        self.assertTrue(err.getvalue().rstrip("\n").endswith(": no error text"), err.getvalue())
+
+    def test_exit_zero_with_findings_does_not_warn(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self._audit(0, "govulncheck_findings_gin.json")
+        self.assertEqual(err.getvalue(), "")
+
     def test_exit_zero_with_no_findings_is_clean(self):
         self.assertEqual(self._audit(0, "govulncheck_osv_only_no_findings.json"), [])
 

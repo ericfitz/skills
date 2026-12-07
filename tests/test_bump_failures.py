@@ -1,0 +1,44 @@
+import contextlib
+import io
+import subprocess
+import unittest
+
+from bumplib import failures
+
+
+def _done(stdout="", stderr=""):
+    return subprocess.CompletedProcess([], 1, stdout, stderr)
+
+
+class TestErrorTail(unittest.TestCase):
+    def test_keeps_the_last_300_characters_of_stderr(self):
+        self.assertEqual(failures.error_tail(_done("OUT", "ERR" + "e" * 400)), "e" * 300)
+
+    def test_falls_back_to_stdout_only_when_asked(self):
+        r = _done("  out text  ", "  \n")
+        self.assertEqual(failures.error_tail(r), "out text")
+        self.assertEqual(failures.error_tail(r, stdout_fallback=True), "out text")
+        self.assertEqual(failures.error_tail(r, stdout_fallback=False), "")
+
+    def test_stderr_wins_over_stdout_without_the_fallback(self):
+        self.assertEqual(failures.error_tail(_done("out", "err"), stdout_fallback=False), "err")
+
+    def test_masks_a_url_credential_and_a_token_query(self):
+        tail = failures.error_tail(_done("", "Get https://user:pw@host/x?a=1&token=abc123: 401"))
+        self.assertIn("://***@host/x", tail)
+        self.assertIn("token=***", tail)
+        self.assertNotIn("pw@", tail)
+        self.assertNotIn("abc123", tail)
+
+
+class TestWarn(unittest.TestCase):
+    def test_writes_exactly_one_warning_line_to_stderr(self):
+        err, out = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+            failures.warn("x")
+        self.assertEqual(err.getvalue(), "warning: x\n")
+        self.assertEqual(out.getvalue(), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

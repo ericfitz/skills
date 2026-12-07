@@ -10,6 +10,8 @@ from pathlib import Path
 from .. import contracts as c
 from .. import projects as proj
 from ..categorize import classify_bump, parse_semver
+from ..failures import error_tail as _error_tail
+from ..failures import warn
 from ..gitfiles import changed_files
 
 _OUTDATED = re.compile(r"^(\S+)\s+(\S+)\s+\[(\S+)\]")
@@ -301,15 +303,6 @@ def parse_renamed(output: str) -> list:
     return [{"required": m.group(2), "declared": m.group(1)} for m in _RENAMED.finditer(output)]
 
 
-def _error_tail(result) -> str:
-    """The last 300 characters of stderr (stdout when stderr is empty), with the
-    credential of any URL masked: a database mirror URL may carry one."""
-    text = result.stderr.strip() or result.stdout.strip()
-    text = re.sub(r"://[^/\s]*@", "://***@", text)
-    text = re.sub(r"(?i)([?&](?:token|access_token|key|password|secret)=)[^&\s\"']*", r"\1***", text)
-    return text[-300:]
-
-
 def _run(args):
     """Safe: args is a list, no shell — metacharacters in package specs cannot inject."""
     return subprocess.run(args, capture_output=True, text=True)
@@ -445,6 +438,11 @@ def handle(verb, argv):
             ) from e
         if out.returncode != 0 and not advs:
             raise RuntimeError(f"govulncheck exited {out.returncode} with no findings: {_error_tail(out)}")
+        if out.returncode != 0:
+            warn(
+                f"govulncheck exited {out.returncode} after reporting {len(advs)} finding(s); "
+                f"the scan may be incomplete: {_error_tail(out, stdout_fallback=False) or 'no error text'}"
+            )
         return advs
     if verb == "apply":
         steps = [["go", "get", spec] for spec in argv]  # spec e.g. "github.com/foo/bar@v1.2.3"

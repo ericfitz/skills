@@ -4,7 +4,6 @@ import json
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import runfiles
@@ -12,6 +11,7 @@ import runfiles
 from .. import contracts as c
 from .. import projects as proj
 from ..categorize import classify_bump
+from ..failures import warn
 from ..gitfiles import changed_files
 
 BUMP_SCRIPT = Path(__file__).resolve().parents[2] / "bump.py"
@@ -342,11 +342,7 @@ def _outdated_uv(root: Path, project: str) -> list:
     """
     r = _run(["uv", "tree", "--outdated", "--frozen", "--all-groups", "--project", str(root / project)])
     if r.returncode != 0:
-        print(
-            f"warning: `uv tree --outdated` failed in {project}; no records for it: "
-            f"{(r.stderr or r.stdout).strip()[-300:]}",
-            file=sys.stderr,
-        )
+        warn(f"`uv tree --outdated` failed in {project}; no records for it: {(r.stderr or r.stdout).strip()[-300:]}")
         return []
     return parse_tree_outdated(r.stdout, proj.join(project, "uv.lock"))
 
