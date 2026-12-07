@@ -38,7 +38,7 @@ def flat(path):
 
 def test_plugin_is_registered():
     plugin = json.loads((REPO / "report" / ".claude-plugin" / "plugin.json").read_text())
-    assert plugin["name"] == "report" and plugin["version"] == "0.1.0"
+    assert plugin["name"] == "report" and plugin["version"] == "0.2.0"
     market = json.loads((REPO / ".claude-plugin" / "marketplace.json").read_text())
     entry = next(p for p in market["plugins"] if p["name"] == "report")
     assert entry["category"] == "development" and entry["source"] == "./report"

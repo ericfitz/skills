@@ -79,7 +79,7 @@ def test_architecture_has_three_optional_edges():
 
 
 def test_versions():
-    want = {"report": "0.1.0", "discover": "2.0.0", "test-integration": "1.4.0", "test-api-workflows": "0.3.0"}
+    want = {"report": "0.2.0", "discover": "2.1.0", "test-integration": "1.5.0", "test-api-workflows": "0.4.0"}
     for plugin, version in want.items():
         for manifest in (".claude-plugin", ".codex-plugin"):
             assert (
