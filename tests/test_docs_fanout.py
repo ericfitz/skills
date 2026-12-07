@@ -130,6 +130,32 @@ def err(r):
 # ---- plan ----
 
 
+def test_plan_scratch_is_atomic_when_a_rename_fails(tmp_path, monkeypatch):
+    import os
+
+    import docs_fanout
+
+    run_ = open_docs_run(tmp_path)
+    work = work_of(run_)
+    (work / "ranked.json").write_text(json.dumps(ranked(20)))
+    real, calls = os.replace, []
+
+    def replace(src, dst, *a, **k):
+        calls.append(Path(dst).name)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr(docs_fanout.os, "replace", replace)
+    with pytest.raises(OSError, match="disk full"):
+        docs_fanout.main(["plan", "--run", run_.run_id, "--budget", "20", "--batch-size", "10"])
+    names = sorted(p.name for p in work.iterdir())
+    assert len(calls) == 2 and not [n for n in names if n.startswith(".")]  # the staged file is removed
+    assert names == ["batch-B01.json", "ranked.json"]
+    for name in names:
+        json.loads((work / name).read_text())  # every file under a final name parses
+
+
 def test_plan_batches_and_deferred(tmp_path):
     doc = ranked(23)
     doc["documents"][22]["why"] = "old changelog"

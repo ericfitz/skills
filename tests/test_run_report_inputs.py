@@ -590,3 +590,23 @@ def test_the_synthesis_note_names_the_file_in_use(tmp_path, exposure, synthesis,
         )
     }
     assert inputs.assemble(loaded, [], []).notes == notes
+
+
+def test_a_ref_run_reads_the_snapshots_journeys_document_not_the_working_trees(tmp_path):
+    import runfiles
+    from repobuilder import git_commit_all, git_init
+    from runreport.runinputs import load_run_bundle
+
+    block = (FULL / "journeys.md").read_text(encoding="utf-8")
+    snapshot_doc = block.replace('"id": "J1"', '"id": "JSNAP"', 1)
+    target = tmp_path / "project"
+    (target / "docs").mkdir(parents=True)
+    (target / "docs" / "journeys.md").write_text(snapshot_doc, encoding="utf-8")
+    git_commit_all(git_init(target))
+    (target / "docs" / "journeys.md").write_text(block, encoding="utf-8")  # the working tree moved on
+    run = runfiles.open_run(target, skill="report:run-report", ref="HEAD")
+    assert run.scan_root != target
+    (run.scan_root / "docs").mkdir(parents=True)  # the checkout of the commit, as the scan step lays it down
+    (run.scan_root / "docs" / "journeys.md").write_text(snapshot_doc, encoding="utf-8")
+    doc_ids = [c["id"] for c in load_run_bundle(run).journeys()["candidates"]]
+    assert "JSNAP" in doc_ids and "J1" not in doc_ids

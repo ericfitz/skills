@@ -16,6 +16,7 @@ Failures follow the dependency-model convention: one {"error": ...} object on st
 """
 
 import json
+import os
 import re
 import sys
 import uuid
@@ -56,7 +57,13 @@ def authorities(schema: dict) -> list:
 
 def write_json(path: Path, data) -> None:
     """Write a scratch intermediate as JSON; the run's own files go through the resolver."""
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    staged = path.with_name(f".{path.name}.{uuid.uuid4().hex}")
+    try:
+        staged.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(staged, path)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise
 
 
 def fail(message: str) -> int:

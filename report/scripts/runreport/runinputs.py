@@ -110,7 +110,7 @@ def load_run_bundle(run: runfiles.Run) -> Bundle:
         inputs["chaos-plan"] = LoadedInput(
             "chaos-plan", CHAOS_KEY, plan, run.run_id, data, _check("chaos-plan", CHAOS_KEY, data, path, schema)
         )
-    doc = target / "docs" / "journeys.md"
+    doc = run.scan_root / "docs" / "journeys.md"
     if doc.exists() or doc.is_symlink():
         path, _ = _schema_for(run, "journeys.json")
         loaded = _load_one(InputSpec(doc, path))

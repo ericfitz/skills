@@ -27,7 +27,9 @@ files that `graphify path` and `graphify explain` write beside whichever graph
 file they are given (`<run_dir>/graphify-out/cache/` and a temporary directory).
 Every file is read and written by the scripts through the run, so each is paired by
 run: a file that carries another run's id is refused, naming both ids. Overlapping
-runs are not supported: run one exposure session per run.
+runs are not supported: run one exposure session per run. `exposure.py resolve` holds an exclusive lock
+(`work/exposure/resolve.lock`) while it runs, so a second `resolve` in the same run is refused; if `resolve` crashes the
+lock stays, and the remedy is to start a new run.
 
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/exposure.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/exposure.example.json`

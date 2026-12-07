@@ -518,3 +518,49 @@ def test_unusable_scan_is_refused_and_never_read_as_the_working_tree(text, run, 
     error = error_of(capsys)
     assert scan.name in error, error
     assert not runfiles.sealed_path(run, "exposure.resolution.json").exists()
+
+
+def _lock(run):
+    return runfiles.scratch(run, "exposure") / "resolve.lock"
+
+
+def test_a_second_resolve_in_a_run_is_refused_while_the_lock_stands(run, capsys):
+    lock = _lock(run)
+    lock.write_text("", encoding="utf-8")
+    built = []
+
+    def build(root, out_dir, run=None):
+        built.append(out_dir)
+        raise AssertionError("no graph may be built")
+
+    assert cli(args_for(run), build=build) == 2
+    message = error_of(capsys)
+    assert run.run_id in message and "start a new run" in message
+    assert not built and lock.exists()  # the refused call leaves the other resolve's lock alone
+    assert not runfiles.sealed_path(run, "exposure.resolution.json").exists()
+
+
+def test_the_lock_is_gone_after_a_successful_resolve(run):
+    assert cli(args_for(run)) == 0
+    assert not _lock(run).exists()
+
+
+def test_the_lock_is_gone_after_a_resolve_that_fails_in_the_graph_build(run):
+    def build(root, out_dir, run=None):
+        raise RuntimeError("boom")
+
+    assert cli(args_for(run), build=build) == 2
+    assert not _lock(run).exists()
+    assert cli(args_for(run)) == 0  # the run is usable again: the lock never outlives a failure
+
+
+def test_the_lock_is_created_exclusively_with_mode_0600(run):
+    seen = {}
+
+    def build(root, out_dir, run=None):
+        seen["mode"] = _lock(opened).stat().st_mode & 0o777
+        return fake_build(root, out_dir)
+
+    opened = run
+    assert cli(args_for(run), build=build) == 0
+    assert seen["mode"] == 0o600

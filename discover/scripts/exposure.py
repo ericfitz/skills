@@ -35,6 +35,7 @@ Exit codes: 0 done; 2 any failure, reported as one {"error": ...} JSON object on
 """
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -70,6 +71,7 @@ EXPOSURE_KEY = "exposure.json"
 REVIEW_KEY = "exposure.review.json"
 ENRICHED_KEY = "synthesis.exposure.json"
 GRAPH_DIR = "graphify-out"
+LOCK_NAME = "resolve.lock"
 RESOLUTION_VERSION = 1
 
 
@@ -119,9 +121,6 @@ def resolve(args, build, version) -> int:
     run = _load(args.run)
     synthesis = _synthesis(run)
     runfiles.read_json(run, "depscan.json")  # the run's scan: sealed, and this run's own
-    out = runfiles.sealed_path(run, RESOLUTION_KEY)
-    if out.exists() and not args.force:
-        raise ExposureError(f"{out} already exists and may hold edits; pass --force to replace it")
     source, journeys = load_journeys(run)
     sites = dependency_sites(synthesis)
     tool_version = version()
@@ -129,6 +128,25 @@ def resolve(args, build, version) -> int:
     _refuse_inside(graph_dir, run)
     if runfiles.sealed_path(run, EXPOSURE_KEY).exists():
         raise ExposureError(f"run {run.run_id}: {EXPOSURE_KEY} was derived from the resolution; start a new run")
+    # Every refusal above leaves the run untouched. From here one resolve at a time: the lock covers the existence
+    # check, the shared graph build and the write. A crashed resolve leaves it; the remedy is a new run.
+    lock = runfiles.scratch(run, "exposure") / LOCK_NAME
+    try:
+        os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except FileExistsError:
+        raise ExposureError(
+            f"run {run.run_id}: another resolve is running in this run, or one died; start a new run"
+        ) from None
+    try:
+        return _resolve(args, run, build, synthesis, source, journeys, sites, tool_version, graph_dir)
+    finally:
+        lock.unlink(missing_ok=True)
+
+
+def _resolve(args, run, build, synthesis, source, journeys, sites, tool_version, graph_dir) -> int:
+    out = runfiles.sealed_path(run, RESOLUTION_KEY)
+    if out.exists() and not args.force:
+        raise ExposureError(f"{out} already exists and may hold edits; pass --force to replace it")
 
     run = _load(args.run, write=True)
     if out.exists():  # --force: drop the old resolution first, so a failure after the build cannot leave it
