@@ -435,6 +435,69 @@ class TestStagingBesideTheCache(unittest.TestCase):
             self.assertEqual(cache.stat().st_mode & 0o777, 0o600)
 
 
+class TestSharedWorktreeCache(unittest.TestCase):
+    """A linked worktree without its own ``.local/`` uses the main checkout's cache (#161)."""
+
+    def _run(self, cwd: Path, bindir: Path) -> subprocess.CompletedProcess:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env["PATH"] = f"{bindir}{os.pathsep}{env['PATH']}"
+        return subprocess.run(
+            [sys.executable, str(SCRIPT_PATH), "--cwd", str(cwd)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=env,
+        )
+
+    def _main_and_worktree(self, d: str) -> tuple[Path, Path]:
+        main = Path(d).resolve() / "main"
+        _init_git_repo(main)
+        (main / "f.txt").write_text("x")
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run([*git, "add", "f.txt"], cwd=str(main), check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "i"], cwd=str(main), check=True)
+        wt = Path(d).resolve() / "wt"
+        subprocess.run([*git, "worktree", "add", "-q", "-b", "wt", str(wt)], cwd=str(main), check=True)
+        return main, wt
+
+    def test_a_worktree_refresh_rewrites_the_main_checkouts_cache(self):
+        with tempfile.TemporaryDirectory() as d:
+            main, wt = self._main_and_worktree(d)
+            cache = _write_cache(main, {"proj": OLD_ENTRY})
+            bindir = Path(d) / "bin"
+            _with_fake_gh(bindir, _HAPPY_GH)
+            result = self._run(wt, bindir)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(cache.read_text())["proj"]["labels"], ["bug", "enhancement"])
+            self.assertFalse((wt / ".local").exists())
+
+    def test_two_refreshes_of_one_cache_leave_a_complete_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            main, wt = self._main_and_worktree(d)
+            names = ["p1", "p2", "p3", "p4"]
+            cache = _write_cache(main, dict.fromkeys(names, OLD_ENTRY))
+            bindir = Path(d) / "bin"
+            _with_fake_gh(bindir, _HAPPY_GH)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            env["PATH"] = f"{bindir}{os.pathsep}{env['PATH']}"
+            argv = [sys.executable, str(SCRIPT_PATH)]
+            procs = [
+                subprocess.Popen(
+                    [*argv, "--cwd", str(cwd)],
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                for cwd in (main, wt)
+            ]
+            for proc in procs:
+                proc.communicate(timeout=60)
+                self.assertEqual(proc.returncode, 0)
+            self.assertEqual(sorted(json.loads(cache.read_text())), names)
+            self.assertEqual([p.name for p in cache.parent.iterdir()], ["gh-projects.json"])
+
+
 class TestProcessLevelSmoke(unittest.TestCase):
     """The rest of this suite calls rgp.main() in-process, which never
     exercises the module's own import line -- a >=3.10-only construct in a

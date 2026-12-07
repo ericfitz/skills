@@ -1,7 +1,8 @@
 """The shared fixture of the one ``.local/`` rule (#161): every reader is driven through these cases.
 
 ``expected`` is what ``runfiles.local_dir`` answers on the case's working directory, never a hand-written path.
-Each case that has a ``.local/thing.json`` holds it in exactly one directory, ``holders``.
+Each case that has the marker file (``.local/<marker>``, ``thing.json`` unless ``build`` is given another name)
+holds it in exactly one directory, ``holders``.
 """
 
 from __future__ import annotations
@@ -53,11 +54,11 @@ def _case(cwd: Path, *holders: Path) -> Case:
     return Case(cwd, runfiles.local_dir(cwd, ""), tuple(holders))
 
 
-def build(base: Path) -> dict[str, Case]:
+def build(base: Path, marker: str = "thing.json") -> dict[str, Case]:
     base = Path(base).resolve()
     main = _repo(base / "main")
     (main / ".local").mkdir()
-    (main / ".local" / "thing.json").write_text("{}")
+    (main / ".local" / marker).write_text("{}")
     (main / "sub" / "dir").mkdir(parents=True)
     wt = _worktree(main, base / "wt", "wt")
     (wt / "sub" / "dir").mkdir(parents=True)
@@ -72,7 +73,7 @@ def build(base: Path) -> dict[str, Case]:
     bare.parent.mkdir()
     _git("clone", "-q", "--bare", str(seed), str(bare))
     (bare.parent / ".local").mkdir()
-    (bare.parent / ".local" / "thing.json").write_text("{}")
+    (bare.parent / ".local" / marker).write_text("{}")
     bare_wt = base / "bare-wt"
     _git("-C", str(bare), "worktree", "add", "-q", str(bare_wt), "HEAD", "--detach")
 

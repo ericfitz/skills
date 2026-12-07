@@ -101,6 +101,25 @@ def _git_toplevel(start: Path | None) -> Path | None:
     return Path(out) if out else None
 
 
+def _local_dir(root: Path) -> Path:
+    """The ``.local/`` directory for the repository whose top level is ``root`` (the one rule, #161).
+
+    The top level's own when it exists; else, in a linked worktree, the one beside the main checkout's git
+    directory when that exists; else the top level's. The choice is for the whole directory, never per file.
+    """
+    local = root / LOCAL_DIR
+    if local.is_dir():
+        return local
+    try:
+        common = _run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root).strip()
+    except Exception:
+        return local
+    if not common:
+        return local
+    main_local = Path(common).parent / LOCAL_DIR
+    return main_local if main_local.is_dir() else local
+
+
 def _repo_owner_repo(root: Path) -> tuple[str | None, str | None]:
     try:
         out = _run(["git", "remote", "get-url", "origin"], cwd=root)
@@ -230,7 +249,7 @@ def _do_refresh(cwd: Path | None, verbose: bool) -> int:
             print(f"{where}: not inside a git repo; nothing to refresh", file=sys.stderr)
         return 0
 
-    cache_path = root / LOCAL_DIR / CACHE_FILENAME
+    cache_path = _local_dir(root) / CACHE_FILENAME
     if not cache_path.exists():
         if verbose:
             print(f"{cache_path}: no cache; nothing to refresh", file=sys.stderr)
