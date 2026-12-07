@@ -65,7 +65,7 @@ def test_arazzo_hands_the_openapi_spec_and_shortcut_is_untouched():
     assert "report:project" not in shortcut.read_text(encoding="utf-8")
 
 
-def test_requirements_are_unchanged():
+def test_requirements_name_the_expected_tools():
     itest = json.loads((ITEST / "requirements.json").read_text(encoding="utf-8"))
     assert [t["name"] for t in itest["tools"]] == ["uv", "git"]
     openapi = json.loads((OPENAPI / "requirements.json").read_text(encoding="utf-8"))

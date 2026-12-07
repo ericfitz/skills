@@ -201,7 +201,8 @@ def _check_command(resolver, verb: str, args: str) -> None:
     if verb in TARGET_VERBS and verb != "scratch":
         assert len(parsed.args) == 2, f"{verb} needs [target] key: {args!r}"
     if verb in TARGET_VERBS:
-        assert re.search(r"\[?<?path>?\]?", args) and "path" in args, f"{verb} names no target: {args!r}"
+        first = args.split()[0] if args.split() else ""
+        assert first in {"path", "<path>", "[path]"}, f"{verb} names no target first: {args!r}"
 
 
 def test_the_checker_rejects_a_bad_command():
@@ -209,6 +210,7 @@ def test_the_checker_rejects_a_bad_command():
     for verb, args in (
         ("scratch", " --run <run_id> --skill docs"),
         ("scratch", " --run <run_id> --skill discover:docs"),
+        ("scratch", " --run <run_id> --skill discover:path"),
         ("path", " --run <run_id> depscan.json"),
         ("join", " [path] --run-id <id>"),
         ("open", " [path]"),

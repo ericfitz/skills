@@ -208,6 +208,21 @@ def test_a_snapshot_is_fresh_for_the_retention_floor(tmp_path):
     assert os.lstat(snapshot).st_mtime > 1_700_000_000  # the directory itself, not an entry, is what is fresh
 
 
+def test_the_snapshot_is_fresh_even_when_its_directory_arrives_old(tmp_path, monkeypatch):
+    root = git_init(build_repo(tmp_path / "repo", {"requirements.txt": "flask==3.0\n"}))
+    git_commit_all(root)
+    run = runfiles.open_run(root, skill="discover:package", ref="HEAD")
+    real_rename = os.rename
+
+    def rename_an_old_directory(src, dst):
+        os.utime(src, (1_000_000_000, 1_000_000_000))  # 2001: the staging directory itself arrives old
+        real_rename(src, dst)
+
+    monkeypatch.setattr(scanrun.os, "rename", rename_an_old_directory)
+    snapshot = scanrun.prepare(run).scan_root
+    assert os.lstat(snapshot).st_mtime > 1_700_000_000
+
+
 def test_two_runs_of_one_commit_share_one_snapshot(repo, monkeypatch):
     first = runfiles.open_run(repo, skill="discover:package", ref="HEAD")
     second = runfiles.open_run(repo, skill="discover:service", ref="HEAD")

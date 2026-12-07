@@ -566,7 +566,7 @@ def test_skill_is_registered():
         assert f'"test-integration/scripts/{name}"' in scripts
 
 
-def test_requirements_declare_uv_as_optional():
+def test_requirements_declare_uv_and_git_as_optional_with_the_shared_uv_install():
     doc = json.loads((PLUGIN / "requirements.json").read_text(encoding="utf-8"))
     assert doc["requirements_version"] == "1.0.0" and doc["plugin"] == "test-integration"
     assert [t["name"] for t in doc["tools"]] == ["uv", "git"]
