@@ -210,6 +210,41 @@ class TestAdvisoryProse(unittest.TestCase):
         self.assertNotIn("python.py:312-313", text)
         self.assertIn("warn(", text)
 
+    def test_docs_match_the_audit_and_gather_behavior(self):
+        skill = self.text("SKILL.md")
+        contracts = self.text("reference", "contracts.md")
+        adding = self.text("reference", "adding-adapters.md")
+        for needle in (
+            "For `audit`, `alerts`, `prs` and `issues`, adapters **degrade gracefully**",
+            "`<what>` is `go audit`, `node audit`, `python audit`, `alerts`, `prs` or `issues`",
+            "`outdated` is different: it returns `[]` without a warning",
+            "`<source> skipped: <tool> not installed; advisories unknown`",
+            "`PR context unknown: <error>`",
+            "`Issue context unknown: <error>`",
+            "Warnings (every `warning: ` line from Phase 4, verbatim",
+            "`warning: pip-audit skipped <name>: <reason>`",
+        ):
+            self.assertIn(needle, skill, needle)
+        self.assertNotIn('treat as "nothing found,"', skill)
+        self.assertNotIn("`<tool> not found; <verb> skipped`", skill + contracts + adding)
+        for needle in (
+            "`uv export failed in <project> (exit N): <tail>`",
+            "`govulncheck failed with no findings (exit N): <tail>`",
+            "an error object beside no vulnerabilities",
+            "`warning: pip-audit skipped <name>: <reason>`",
+            "`gh api dependabot alerts printed nothing (exit 0)`",
+        ):
+            self.assertIn(needle, contracts, needle)
+        self.assertNotIn("Raise ValueError for actual errors.", contracts)
+        self.assertIn("failures.exit_note(result)", adding)
+        self.assertIn("failures.mask", adding)
+
+    def test_adding_adapters_examples_do_not_return_empty_on_failure(self):
+        text = self.text("reference", "adding-adapters.md")
+        self.assertNotIn("if result.returncode != 0:\n            return []", text)
+        self.assertIn('warn("gh not found; alerts skipped")', text)
+        self.assertIn("never []", text)
+
 
 if __name__ == "__main__":
     unittest.main()

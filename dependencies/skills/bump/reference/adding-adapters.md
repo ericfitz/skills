@@ -117,7 +117,7 @@ Every verb must return **exactly** the shape defined in `contracts.md` for that 
 - Use dict for `detect`, `default-branch`, `open-pr`, `pr-status`, `merge-pr`, `validate`, `cache-clear`
 - Use list `[]` for empty `outdated` or `audit` results
 
-An `audit` adapter reports the tool's verdict on this build, not the tool's reference data: only a vulnerability the build is affected by becomes an `Advisory`, with `current` and `fixed` filled from that verdict. When the tool exits non-zero without a result, raise (`bump.py` exits 1 with a JSON error); returning `[]` would read as "no advisories". No failed run returns `[]`: an `audit`, `alerts`, `prs` or `issues` whose tool ran and failed raises. The `[]` paths that remain are an absent tool, which prints `warning: <tool> not found; <verb> skipped` through `failures.warn`, and a uv project list with no detected projects (nothing to audit).
+An `audit` adapter reports the tool's verdict on this build, not the tool's reference data: only a vulnerability the build is affected by becomes an `Advisory`, with `current` and `fixed` filled from that verdict. When the tool exits non-zero without a result, raise (`bump.py` exits 1 with a JSON error); returning `[]` would read as "no advisories". No failed run returns `[]`: an `audit`, `alerts`, `prs` or `issues` whose tool ran and failed, or printed nothing or output of the wrong shape, raises. Write failure messages with `failures.exit_note(result)`, which gives `(exit N)` and then `: <masked tail>` only when there is a tail, and pass any other tool-provided text through `failures.mask`. The `[]` paths that remain are an absent tool, which prints `warning: <tool> not found; <what> skipped` (for example `warning: govulncheck not found; go audit skipped`) through `failures.warn`, and a uv project list with no detected projects (nothing to audit).
 
 **Do not** add extra fields or invent new shapes. The orchestrator and categorizer depend on precise contracts.
 
@@ -281,29 +281,37 @@ When an external tool is required, check if it's installed before using it:
 ```python
 import shutil
 
+from bumplib.failures import exit_note, warn
+
 
 def handle(verb, argv):
     if verb == "audit":
         # Guard: if tool not installed, return empty contract shape
         if shutil.which("pip-audit") is None:
-            warn("pip-audit not found; audit skipped")  # bumplib.failures.warn
+            warn("pip-audit not found; python audit skipped")  # bumplib.failures.warn
             return []  # Empty Advisory list, no error
 
         result = _run(["pip-audit", "--format", "json"])
-        return parse_audit(result.stdout)
+        try:
+            return parse_audit(result.stdout)  # raises ValueError unless the text is a report
+        except ValueError as e:
+            raise RuntimeError(f"pip-audit failed {exit_note(result)}") from e  # never []
 
     # For codeHost/tracker verbs:
     if verb == "alerts":
         if shutil.which("gh") is None:
+            warn("gh not found; alerts skipped")
             return []  # Empty Advisory list
 
         result = _run(["gh", "api", "--paginate", "repos/{owner}/{repo}/dependabot/alerts?state=open&per_page=100"])
         if result.returncode != 0:
-            return []
+            raise RuntimeError(f"gh api dependabot alerts failed {exit_note(result)}")
+        if not result.stdout.strip():
+            raise RuntimeError("gh api dependabot alerts printed nothing (exit 0)")
         return parse_alerts(result.stdout)
 ```
 
-**Why?** Users may not have all tools installed. Graceful degradation (returning empty shapes) is better than errors.
+**Why?** Users may not have all tools installed. A missing tool degrades to the empty shape plus a warning; a tool that ran and failed raises, so a failed check never reads as clean.
 
 ---
 

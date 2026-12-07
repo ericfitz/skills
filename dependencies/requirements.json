@@ -25,7 +25,7 @@
     {
       "name": "gh",
       "required": false,
-      "why": "bump's codeHost/issueTracker adapter (Dependabot alerts, PR open/merge/status, changelog research); Error Handling documents graceful degradation when gh is missing or unauthenticated",
+      "why": "bump's codeHost/issueTracker adapter (Dependabot alerts, PR open/merge/status, changelog research); when gh is missing the alerts, prs and issues calls warn and return empty, and a gh that ran and failed (unauthenticated, Issues off) is an error the Error Handling section turns into an unknown-context line in the report",
       "probe": ["gh", "--version"],
       "install": {
         "macos": "brew install gh",
