@@ -850,13 +850,20 @@ def sibling_scratch(run: Run, skill: str) -> list[tuple[str, Path]]:
     """``(run id, <run>/work/<skill>)`` of every other run of this target that has that directory, newest first.
 
     Creates nothing. A name that is not a run id, a symlink, a run ``_read_run`` refuses, a run of another target and a
-    run without the directory as a real directory are all left out.
+    run without the directory as a real directory are all left out. Runs of the target with any ``--ref`` are listed.
+
+    The checks are advisory, made at listing time. A caller that deletes must match file names itself, never recurse
+    and never follow links.
     """
     if not isinstance(skill, str) or re.fullmatch(r"[a-z0-9-]+", skill) is None:
         raise RunFilesError(f"scratch skill {skill!r} must be a bare skill name (lower case letters, digits, hyphens)")
     runs = _runs_dir(run.root)
     found: list[tuple[str, Path]] = []
-    for name in sorted(os.listdir(runs) if runs is not None else (), reverse=True):
+    try:
+        names = sorted(os.listdir(runs) if runs is not None else (), reverse=True)
+    except OSError:
+        return []  # the runs directory went away (a concurrent prune): nothing to list
+    for name in names:
         if name == run.run_id or not is_run_id(name):
             continue
         directory = runs / name

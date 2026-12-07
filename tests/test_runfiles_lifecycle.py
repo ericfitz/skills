@@ -941,18 +941,49 @@ def test_sibling_scratch_leaves_out_what_is_not_a_sibling_of_this_target(tmp_pat
     elsewhere = new_run(make_repo(tmp_path / "other"))
     foreign = new_run(repo)
     bare = new_run(repo)
-    linked = new_run(repo)
-    for run in (elsewhere, foreign, linked):
+    linked_scratch = new_run(repo)
+    for run in (elsewhere, foreign):
         runfiles.scratch(run, "run")
     _layout_2(foreign)
-    runs = me.directory.parent
-    (runs / "20991231T000000Z-bbbbbb").symlink_to(linked.directory)
-    (runs / "not-a-run").mkdir()
     (bare.directory / "work").mkdir(exist_ok=True)
     real = tmp_path / "real-scratch"
     real.mkdir()
-    (linked.directory / "work" / "run").rmdir()
-    (linked.directory / "work" / "run").symlink_to(real)
+    (linked_scratch.directory / "work").mkdir()
+    (linked_scratch.directory / "work" / "run").symlink_to(real)
+    (me.directory.parent / "not-a-run").mkdir()
+    assert runfiles.sibling_scratch(me, "run") == []
+
+
+def test_sibling_scratch_skips_a_run_directory_that_is_a_symlink(repo):
+    me = new_run(repo)
+    real = new_run(repo)
+    runfiles.scratch(real, "run")
+    alias_id = "20991231T000000Z-bbbbbb"
+    body = json.loads(manifest_path(real).read_text(encoding="utf-8"))
+    body["run_id"] = alias_id  # a manifest that _read_run accepts under the alias name, so only the link check stops it
+    elsewhere = real.directory.parent.parent / "elsewhere"
+    (elsewhere / "work" / "run").mkdir(parents=True)
+    (elsewhere / f"run.{alias_id}.json").write_text(json.dumps(body), encoding="utf-8")
+    (me.directory.parent / alias_id).symlink_to(elsewhere)
+    assert runfiles.sibling_scratch(me, "run") == [(real.run_id, real.directory / "work" / "run")]
+
+
+def test_sibling_scratch_skips_a_work_directory_that_is_a_symlink(tmp_path, repo):
+    me = new_run(repo)
+    other = new_run(repo)
+    outside = tmp_path / "outside-work"
+    (outside / "run").mkdir(parents=True)
+    (other.directory / "work").symlink_to(outside)
+    assert runfiles.sibling_scratch(me, "run") == []
+
+
+def test_sibling_scratch_is_empty_when_the_runs_directory_cannot_be_listed(repo, monkeypatch):
+    me = new_run(repo)
+
+    def gone(path):
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(runfiles.os, "listdir", gone)
     assert runfiles.sibling_scratch(me, "run") == []
 
 
