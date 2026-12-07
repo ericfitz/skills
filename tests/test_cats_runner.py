@@ -1,5 +1,6 @@
 import http.server
 import os
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -426,6 +427,8 @@ for arg in "$@"; do
   esac
 done
 mkdir -p "$OUTPUT"
+touch replay.env.example
+if [ -n "${FAKE_CATS_CWD_FILE:-}" ]; then pwd -P > "$FAKE_CATS_CWD_FILE"; fi
 cat > "$OUTPUT/Test1.json" <<'EOF'
 {"testId":"Test 1","traceId":"t1","scenario":"s1","expectedResult":"2XX","result":"success",
  "fuzzer":"FakeFuzzer","path":"/x","server":"http://x","request":{"httpMethod":"GET","url":"http://x/x","headers":[]},
@@ -486,6 +489,24 @@ class TestExecute(unittest.TestCase):
     def _config(self, body=CONFIG):
         body = body.replace("http://localhost:8080", self.server.url)
         return make_config(self, body)
+
+    def test_cats_runs_in_the_run_scratch(self):
+        _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)
+        c = self._config()
+        record = Path(self.bindir) / "cwd.txt"
+        caller = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, caller, True)
+        old = Path.cwd()
+        os.chdir(caller)
+        self.addCleanup(os.chdir, old)
+        with mock.patch.dict(os.environ, {"FAKE_CATS_CWD_FILE": str(record)}):
+            result = run.execute(c)
+        scratch = Path(record.read_text().strip())
+        self.assertEqual(scratch.parts[-3:], (result.run_id, "work", "run"))
+        self.assertEqual(scratch.parts[-4], "runs")
+        self.assertTrue((scratch / "replay.env.example").exists())
+        self.assertFalse((caller / "replay.env.example").exists())
+        self.assertFalse((c.repo_root / "replay.env.example").exists())
 
     def test_successful_run_parses_classifies_and_stamps_finished_at(self):
         _with_fake_cats(Path(self.bindir), _FAKE_CATS_RUN)

@@ -484,5 +484,7 @@ cats:
   # extra_args. A header named the same as `auth.header` is rejected, so the
   # token can never be silently displaced.
   headers: {{}}
+  # A file named in extra_args must be an absolute path: CATS runs in the run's
+  # scratch directory, not in the directory you ran the command from.
   extra_args: ["--printExecutionStatistics"]
 """

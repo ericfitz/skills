@@ -967,8 +967,9 @@ def _execute_marked(
                 )
             logger.info("fixture preflight: %d fixture(s) verified present", len(fixtures))
 
+        scratch = runfiles.scratch(run, "run")
         headers_file = write_headers_file(
-            runfiles.scratch(run, "run"),
+            scratch,
             config.auth_header,
             config.auth_template.format(token=token),
             config.cats.headers,
@@ -982,7 +983,8 @@ def _execute_marked(
             blackbox=blackbox,
         )
         logger.info("running: %s", redact(" ".join(argv), token))
-        proc = subprocess.run(argv, check=False)
+        # CATS drops stray files (replay.env.example) into its working directory: keep them in the run's scratch.
+        proc = subprocess.run(argv, cwd=str(scratch), check=False)
         cats_exit_code = proc.returncode
 
         if not skip_parse:
