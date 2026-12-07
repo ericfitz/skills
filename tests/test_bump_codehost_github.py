@@ -120,6 +120,41 @@ class TestGitHubCodeHost(unittest.TestCase):
         self.assertIn("bump; rm -rf /", cmd)
         self.assertEqual(cmd[0:2], ["gh", "pr"])
 
+    def _failed_alerts(self, fixture, stderr):
+        done = mock.Mock(returncode=1, stdout=(FIX / fixture).read_text(), stderr=stderr)
+        with (
+            mock.patch("bumplib.codehosts.github.shutil.which", return_value="/usr/bin/gh"),
+            mock.patch("bumplib.codehosts.github._run", return_value=done),
+        ):
+            return gh.handle("alerts", [])
+
+    def test_a_403_is_an_error(self):
+        err = "gh: You are not authorized to perform this operation. (HTTP 403)"
+        with self.assertRaises(RuntimeError) as cm:
+            self._failed_alerts("gh_alerts_fail_403.json", err)
+        self.assertIn("gh api dependabot alerts failed (exit 1)", str(cm.exception))
+        self.assertIn("HTTP 403", str(cm.exception))
+
+    def test_a_404_is_an_error(self):
+        with self.assertRaises(RuntimeError) as cm:
+            self._failed_alerts("gh_alerts_fail_404.json", "gh: Not Found (HTTP 404)")
+        self.assertIn("gh api dependabot alerts failed (exit 1)", str(cm.exception))
+        self.assertIn("HTTP 404", str(cm.exception))
+
+    def test_a_failure_after_earlier_pages_is_an_error(self):
+        page = (FIX / "dependabot_alerts.json").read_text()
+        done = mock.Mock(returncode=1, stdout=page, stderr="gh: HTTP 502")
+        with (
+            mock.patch("bumplib.codehosts.github.shutil.which", return_value="/usr/bin/gh"),
+            mock.patch("bumplib.codehosts.github._run", return_value=done),
+            self.assertRaises(RuntimeError),
+        ):
+            gh.handle("alerts", [])
+
+    def test_a_failure_with_empty_stderr_is_still_an_error(self):
+        with self.assertRaises(RuntimeError):
+            self._failed_alerts("gh_alerts_fail_404.json", "")
+
     def test_alerts_missing_gh_binary(self):
         """Regression test: alerts verb should return [] when gh is missing."""
         with mock.patch("bumplib.codehosts.github.shutil.which", return_value=None):

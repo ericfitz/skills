@@ -5,6 +5,7 @@ import shutil
 import subprocess
 
 from .. import contracts as c
+from ..failures import error_tail
 
 # GitHub's package ecosystem names -> the contract's ecosystem names.
 _ECOSYSTEMS = {"pip": "python", "npm": "node", "go": "go"}
@@ -191,7 +192,7 @@ def handle(verb, argv):
         # gh substitutes {owner}/{repo} from the current repo automatically.
         r = _run(["gh", "api", "--paginate", "repos/{owner}/{repo}/dependabot/alerts?state=open&per_page=100"])
         if r.returncode != 0:
-            return []
+            raise RuntimeError(f"gh api dependabot alerts failed (exit {r.returncode}): {error_tail(r)}")
         return parse_alerts(r.stdout)
 
     if verb == "prs":
