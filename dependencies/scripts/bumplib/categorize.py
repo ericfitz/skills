@@ -72,6 +72,9 @@ def _version_key(v: str) -> tuple:
 
 
 def classify_bump(current: str, latest: str) -> str:
+    for name, v in (("current", current), ("latest", latest)):
+        if not isinstance(v, str):
+            raise ValueError(f"classify_bump: {name} version must be a string, got {v!r}")
     cur, lat = parse_semver(current), parse_semver(latest)
     if lat == cur:
         # Same release: only a newer pre-release tail (pseudo-version timestamp, rc number,
@@ -147,26 +150,31 @@ def _merge_part(advs, current) -> c.Advisory:
 
 
 def _merge(advs) -> list:
-    """Zero, one or two advisories for one group, the one with a fix first. An advisory
-    with no fixed version, or marked `meta.needsPlan`, is kept apart from the plain
-    fixed ones, so neither hides the other.
-    Both parts share the group's first known current version."""
+    """Zero to three advisories for one group, in this order: the plain fixed ones (a
+    record can consume them), the `meta.needsPlan` ones that have a fix, the ones with no
+    fixed version. A `needsPlan` advisory never hides a plain fix, and an advisory with no
+    fix is never hidden behind another one's fix.
+    Every part shares the group's first known current version."""
     current = next((a.current for a in advs if a.current), "")
     fixed = [a for a in advs if not _plan_only(a)]
-    unfixed = [a for a in advs if _plan_only(a)]
-    return [_merge_part(part, current) for part in (fixed, unfixed) if part]
+    noted = [a for a in advs if _plan_only(a) and a.fixed]
+    unfixed = [a for a in advs if not a.fixed]
+    return [_merge_part(part, current) for part in (fixed, noted, unfixed) if part]
 
 
 def _unordered(current: str, fixed: str) -> bool:
-    """True when two different version strings parse to the same (major, minor, patch),
-    so `classify_bump` cannot say which is newer (pseudo-versions, pre-releases)."""
+    """True when two different version strings are of one release (the same major, minor
+    and patch), for example two pseudo-versions or a release candidate and its release.
+    An advisory with such a current and fix is reported as `cannot order`, kept
+    conservative, though `classify_bump` can order the pair by its pre-release."""
     return parse_semver(current) == parse_semver(fixed) and current.lstrip("v") != fixed.lstrip("v")
 
 
 def _place_advisory(out, adv, project, covered, exclude, holds, replace_targets):
-    """Bucket an advisory no update record matched. It becomes a `transitive` record
-    (current from the advisory, latest = its fix) so that it is applied or planned
-    like any other update instead of disappearing."""
+    """Place an advisory that no update record consumed: one with no matching record, a
+    plan-only one beside a record, or any advisory of a replaced or up-to-date record.
+    It becomes a `transitive` record (current from the advisory, latest = its fix) so
+    that it is applied or planned like any other update instead of disappearing."""
     known = bool(adv.current and adv.fixed)
     bump = classify_bump(adv.current, adv.fixed) if known else (c.BUMP_NONE if adv.current else c.BUMP_UNKNOWN)
     rec = c.UpdateRecord(
@@ -266,6 +274,9 @@ def categorize(updates, advisories, exclude, holds, replace_targets, projects=No
             adv = None
         else:
             recorded.add((rec.name, project))
+            if adv is not None:
+                # The plan-only sibling of the consumed advisory borrows the record's version.
+                fill_current(rec, project)
         if rec.bump == c.BUMP_NONE:
             out.skipped.append(_item(rec, "up to date", adv, project))
             continue

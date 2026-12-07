@@ -55,6 +55,11 @@ class TestSemver(unittest.TestCase):
             with self.subTest(current=current, latest=latest):
                 self.assertEqual(cat.classify_bump(current, latest), expected)
 
+    def test_classify_bump_rejects_a_non_string_version_naming_it(self):
+        for current, latest in [(None, None), ("1.0.0", None), (None, "1.0.0"), (1, "2")]:
+            with self.subTest(current=current, latest=latest), self.assertRaisesRegex(ValueError, "version"):
+                cat.classify_bump(current, latest)
+
     def test_a_string_with_no_digits_has_no_pre_release_tail(self):
         self.assertEqual(cat.classify_bump("next", "rc"), "none")
         # Without the guard "rc" reads as a pre-release of "next" (a release), so this is "patch".
@@ -228,6 +233,32 @@ class TestAdvisoryWithoutUpdateRecord(unittest.TestCase):
             [item] = out.needsPlan
             self.assertEqual(item["advisory"]["ids"], ["A"])
             self.assertTrue(item["reason"].startswith("toolchain"))
+
+    def test_a_no_fix_advisory_is_not_hidden_by_a_needs_plan_advisory_with_a_fix(self):
+        stdlib = go.parse_vuln((FIXTURES / "govulncheck_findings_stdlib.json").read_text())
+        first, second = [a for a in stdlib if a.package == "stdlib"][:2]
+        self.assertTrue(first.fixed and second.fixed)
+        advs = [dataclasses.replace(first, fixed="", meta=dict(first.meta)), second]
+        for ordered in (advs, advs[::-1]):
+            out = cat.categorize([], ordered, [], {}, set())
+            self.assertEqual(len(out.needsPlan), 2)
+            by_ids = {tuple(i["advisory"]["ids"]): i for i in out.needsPlan}
+            self.assertEqual(set(by_ids), {tuple(first.ids), tuple(second.ids)})
+            self.assertEqual(by_ids[tuple(first.ids)]["advisory"]["fixed"], "")
+            self.assertTrue(by_ids[tuple(first.ids)]["reason"].endswith("-> no fixed version)"))
+            self.assertEqual(by_ids[tuple(second.ids)]["advisory"]["fixed"], second.fixed)
+
+    def test_the_plan_only_sibling_borrows_the_records_current_when_the_record_consumes_a_fix(self):
+        fixed = adv("p", "", "1.0.2", ids=["A"])
+        unfixed = adv("p", "", "", ids=["B"])
+        for advs in ([fixed, unfixed], [unfixed, fixed]):
+            out = cat.categorize([rec("p", "1.0.0", "1.0.2")], advs, [], {}, set())
+            [fix] = out.securityFixes
+            self.assertEqual(fix["advisory"]["ids"], ["A"])
+            [plan] = out.needsPlan
+            self.assertEqual(plan["advisory"]["ids"], ["B"])
+            self.assertEqual(plan["current"], "1.0.0")
+            self.assertNotEqual(plan["bump"], "unknown")
 
     def test_two_ids_on_one_module_one_unfixed(self):
         out = cat.categorize([], self._two_sys_advisories(), [], {}, set())

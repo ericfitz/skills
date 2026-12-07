@@ -163,8 +163,9 @@ class TestAdvisoryProse(unittest.TestCase):
         for needle in (
             "an advisory with no fixed version beside an update leaves the update a plain update",
             "a package can appear twice",
-            "keeps an advisory with no fixed version apart from those with one",
-            "two versions of one release are ordered by their pre-release",
+            "apart from one another (three ways)",
+            "two versions of one release by their pre-release",
+            "only an advisory's current and fix of one release is kept as `cannot order`",
         ):
             self.assertIn(needle, skill, needle)
         row = self.row("| `meta` |")
