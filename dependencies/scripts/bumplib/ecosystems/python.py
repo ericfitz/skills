@@ -230,10 +230,11 @@ def pick_fix(current: str, fix_versions: list) -> str:
     unreadable `current` the highest readable one does. When every readable fix is below
     `current` the answer is "" (the caller records why).
     """
-    keyed = [(release_key(str(f)), str(f)) for f in fix_versions]
+    fix_versions = [f for f in fix_versions if isinstance(f, str)]  # anything else is unreadable
+    keyed = [(release_key(f), f) for f in fix_versions]
     keyed = [(k, f) for k, f in keyed if k is not None]
     if not keyed:
-        return str(fix_versions[0]) if fix_versions else ""
+        return fix_versions[0] if fix_versions else ""
     cur = release_key(current)
     if cur is None:
         return max(keyed)[1]
@@ -251,11 +252,10 @@ def parse_audit(json_text: str) -> list:
             fixes = v.get("fix_versions") or []
             fixed = pick_fix(current, fixes)
             meta = {}
-            readable = [f for f in fixes if release_key(str(f)) is not None]
+            readable = [f for f in fixes if isinstance(f, str) and release_key(f) is not None]
             if not fixed and readable:
                 meta["fixNote"] = (
-                    f"pip-audit lists no fix at or above {current}; highest listed fix "
-                    f"{max(readable, key=lambda f: release_key(str(f)))}"
+                    f"pip-audit lists no fix at or above {current}; highest listed fix {max(readable, key=release_key)}"
                 )
             advs.append(
                 c.Advisory(

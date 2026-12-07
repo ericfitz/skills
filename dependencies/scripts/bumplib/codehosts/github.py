@@ -43,6 +43,11 @@ def parse_alerts(json_text: str) -> list:
         for item in page:
             if not isinstance(item, dict):
                 raise ValueError(f"gh api alerts element is {type(item).__name__}, not an object")
+            dep = item.get("dependency")
+            pkg = dep.get("package") if isinstance(dep, dict) else None
+            name = pkg.get("name") if isinstance(pkg, dict) else None
+            if not isinstance(name, str) or not name:
+                raise ValueError("gh api alerts element has no package name")
         data.extend(page)
     advs = []
     for a in data:

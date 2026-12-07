@@ -146,7 +146,7 @@
    "id": "service:github-codehost",
    "sites": [
     {
-     "site": "dependencies/scripts/bumplib/codehosts/github.py:131",
+     "site": "dependencies/scripts/bumplib/codehosts/github.py:136",
      "expect_node": {
       "file": "dependencies/scripts/bumplib/codehosts/github.py",
       "name": "_run"

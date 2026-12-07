@@ -188,12 +188,20 @@ def parse_audit(json_text: str, manager: str, installed: dict | None = None) -> 
         if named and fix_name != name:
             meta["fixVia"] = f"{fix_name}@{fix_version}"
         current = _lowest(installed.get(n, "") for n in v.get("nodes") or [])
+        downgrade_note = ""
+        cur_v, own_v = _version(current), _version(fix_own)
+        if fix_own and cur_v and own_v and own_v <= cur_v:
+            # npm's own-package remedy is not above what is installed: not a fix.
+            downgrade_note = f"npm audit offers {name}@{fix_own}, not above the installed {current}"
+            fix_own = ""
         if not own:
             # Vulnerable only through a dependency, which has its own entry: report this
             # package only when upgrading it is npm's remedy.
-            if not fix_own:
+            if not fix_own and not downgrade_note:
                 continue
             fixed = fix_own
+            if downgrade_note:
+                meta["fixNote"] = downgrade_note
         else:
             pairs = [range_fix(x.get("range", ""), current) for x in own]
             exact = _highest(f for f, _ in pairs)
@@ -204,7 +212,9 @@ def parse_audit(json_text: str, manager: str, installed: dict | None = None) -> 
                 fixed = fix_own
             else:
                 fixed = ""
-                if above:
+                if downgrade_note:
+                    meta["fixNote"] = downgrade_note
+                elif above and fix:
                     meta["fixNote"] = f"fix exists above {above}; npm audit does not name the version"
                 elif fix:
                     meta["fixNote"] = "fix available; npm audit does not name the version"

@@ -68,7 +68,7 @@ Represents a security vulnerability found by audit tools.
 | `ecosystem` | string | yes | Ecosystem name (e.g., "python", "go", "node") |
 | `severity` | string | yes | Severity level (often "CRITICAL", "HIGH", "MEDIUM", "LOW", or empty if unknown) |
 | `current` | string | yes | Currently installed version (may be empty if unknown) |
-| `fixed` | string | yes | The version that fixes it for the installed release line; empty when the source names none (see `meta.fixNote`) |
+| `fixed` | string | yes | The version that fixes it; empty when the source names none (see `meta.fixNote`) |
 | `ids` | list | no | (default: []) List of CVE/advisory IDs (e.g., ["CVE-2024-1234", "GHSA-xxxx-yyyy-zzzz"]) |
 | `summary` | string | no | (default: "") Human-readable description of the vulnerability |
 | `source` | string | no | (default: "") Source of the advisory (e.g., "pip-audit", "govulncheck", "dependabot", "audit") |

@@ -86,6 +86,23 @@ class TestGitHubCodeHost(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "str, not an object"):
             gh.parse_alerts('["oops"]')
 
+    def test_parse_alerts_rejects_an_alert_without_a_package_name(self):
+        alert = json.loads((FIX / "dependabot_alerts.json").read_text())[0]
+        for label, mutate in (
+            ("no dependency", lambda d: d.pop("dependency")),
+            ("dependency not an object", lambda d: d.__setitem__("dependency", "x")),
+            ("no package", lambda d: d["dependency"].pop("package")),
+            ("no name", lambda d: d["dependency"]["package"].pop("name")),
+            ("empty name", lambda d: d["dependency"]["package"].__setitem__("name", "")),
+            ("name not a string", lambda d: d["dependency"]["package"].__setitem__("name", 5)),
+        ):
+            bad = json.loads(json.dumps(alert))
+            mutate(bad)
+            with self.subTest(label), self.assertRaisesRegex(ValueError, "no package name"):
+                gh.parse_alerts(json.dumps([bad]))
+        with self.assertRaisesRegex(ValueError, "no package name"):
+            gh.parse_alerts('[{"state": "open"}]')
+
     def test_parse_alerts_rejects_malformed_text_after_a_page(self):
         with self.assertRaises(ValueError):
             gh.parse_alerts("[]\nnot json")

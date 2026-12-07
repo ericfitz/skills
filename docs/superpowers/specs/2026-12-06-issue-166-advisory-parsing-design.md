@@ -53,6 +53,16 @@ it is applied.
    recording has it.
 9. **Controller ruling (agent, unconfirmed): open points 2 and 4 stay out of #166** and are filed as follow-ups
    (the npm registry lookup; re-recording the Go fixtures with govulncheck v1.10.0).
+10. **Controller ruling (agent, unconfirmed): the npm "fix exists above X" note needs a fix on offer.** Part E,
+    step 5 sets `meta["fixNote"]` to "fix exists above X" only when `fixAvailable` is `true` or an object. When it
+    is `false` or absent, no note is set and the reason stays "security advisory with no fixed version". Reason:
+    a `<=X` bound is also the shape of an advisory with no patched release, and npm then offers no fix; the note
+    would claim a fix nobody named. Changes the third bullet of step 5 (whole-branch review, Important 2).
+11. **Controller ruling (agent, unconfirmed): an npm own-package fix not above the installed version is not a
+    fix.** When `fixAvailable` names the package itself at a version not above a readable `current`, npm's remedy
+    is a downgrade or a no-op. `fixed` stays `""` and `meta["fixNote"]` is `npm audit offers <name>@<version>, not
+    above the installed <current>`, so the advisory is Needs Plan, never Skipped as "already fixed". Applies in
+    step 4 and step 5 (whole-branch review, Important 1).
 
 Everything else in this document is a call by the design agent, marked **agent call, unconfirmed** and listed
 again under "Agent calls for Eric to confirm". Where a ruling meets evidence that limits it, the section
@@ -175,7 +185,7 @@ without `meta` still loads. The keys, all optional:
 | Key | Type | Set by | Meaning |
 |---|---|---|---|
 | `needsPlan` | string | Go | The advisory cannot be resolved by applying a version. The value is the reason. |
-| `fixNote` | string | Node (npm) | What is known about a fix when `fixed` is empty. Replaces the "no fixed version" reason. |
+| `fixNote` | string | Node (npm), Python | What is known about a fix when `fixed` is empty. Replaces the "no fixed version" reason. |
 | `level` | string | Go | `symbol`, `package` or `module`: the highest level at which govulncheck reported the module. |
 | `fixVia` | string | Node (npm) | `name@version` of the direct dependency npm would upgrade to resolve this advisory. |
 
@@ -305,18 +315,21 @@ For each entry `name` of `vulnerabilities`:
    never used as `fixed`.
 4. `own` is empty (the package is vulnerable only through a dependency, which has its own entry):
    - `fixAvailable` is an object naming this package: emit with `fixed = fixAvailable.version`. Upgrading this
-     package is npm's remedy.
+     package is npm's remedy. Exception (ruling 11): when that version is not above a readable `current`, emit
+     with `fixed = ""` and the downgrade `fixNote`.
    - otherwise: emit nothing for this entry. **Agent call, unconfirmed.**
 5. `own` is not empty: `range_fix` each `own[i].range`. `E` is the highest exact fix, `A` the highest "above"
    bound.
    - `E` exists and (`A` does not, or `A < E`): `fixed = E`.
-   - otherwise, `fixAvailable` is an object naming this package: `fixed = fixAvailable.version`.
-   - otherwise, `A` exists: `fixed = ""`, `meta["fixNote"] = "fix exists above <A>; npm audit does not name the
-     version"`.
+   - otherwise, `fixAvailable` is an object naming this package at a version above `current` (or `current` is
+     unknown): `fixed = fixAvailable.version`. At a version not above a readable `current` (ruling 11): `fixed =
+     ""`, `meta["fixNote"] = "npm audit offers <name>@<version>, not above the installed <current>"`.
+   - otherwise, `A` exists and `fixAvailable` is `true` or an object (ruling 10): `fixed = ""`,
+     `meta["fixNote"] = "fix exists above <A>; npm audit does not name the version"`.
    - otherwise, `fixAvailable` is `true` or an object: `fixed = ""`, `meta["fixNote"] = "fix available; npm
      audit does not name the version"`.
-   - otherwise (`fixAvailable` is `false` or absent): `fixed = ""`, no note. This is the real "no fixed
-     version".
+   - otherwise (`fixAvailable` is `false` or absent, whether or not `A` exists): `fixed = ""`, no note. This is
+     the real "no fixed version".
 
 Result on the recording, with its lockfile:
 
@@ -426,7 +439,7 @@ Fixtures are recorded tool output, trimmed to the records a test needs; the plan
    `golang.org/x/sys v0.0.0-20200116... -> v0.0.0-20220412...`: the item lands in Skipped, reason "up to date".
    Today that cannot hide a Go vulnerability only because every Go advisory is noise; after Part B it can. The
    non-goal "no change to how an advisory attached to an update record is bucketed" is what leaves it open. See
-   open point 1, which needs a ruling before the plan is executed.
+   open point 1, which is ruled into #166 as ruling 7.
 1. **Ruling 4, npm: the fixed version is not in `via` or `range`.** Those hold vulnerable ranges. An exact fix
    follows only when the range's upper bound is `<X` (six of eight packages in the recording, each equal to
    pnpm's `patched_versions`). For `<=X` (`lodash`, `qs`) the output says only "above X". The design gives those
@@ -436,8 +449,8 @@ Fixtures are recorded tool output, trimmed to the records a test needs; the plan
 2. **Ruling 4, npm: an entry with no advisory of its own** is not covered by the ruling. The design emits it
    only when npm's fix is an upgrade of that same package (agent call).
 3. **Ruling 4, Python: "if none, the highest"** was not observed (0 of 27). If it occurs, the result is fixed
-   below current, which `categorize` skips as "already fixed" while pip-audit says the package is vulnerable.
-   The ruling is implemented as given. See open point 3.
+   below current, which `categorize` would skip as "already fixed" while pip-audit says the package is
+   vulnerable. Ruling 8 routes that case to Needs Plan through `meta["fixNote"]`.
 4. **Ruling 4, Go exit status** holds: every successful `-json` scan recorded exited 0, with or without
    findings.
 5. **Ruling 2, level in the reason text**: not done; it is in `meta` and in the skill's plan instructions.
@@ -452,7 +465,7 @@ Fixtures are recorded tool output, trimmed to the records a test needs; the plan
 
 ## Agent calls for Eric to confirm
 
-1. Controller rulings 1 to 6 above (made by an agent, not by Eric).
+1. Controller rulings 1 to 11 above (made by an agent, not by Eric).
 2. `meta["fixNote"]` and `meta["fixVia"]` as contract keys; the reason texts in Parts A, B and E.
 3. A govulncheck finding that cannot be attributed to a module is an error.
 4. The level is not in any reason text; `meta["level"]` is the module's highest level.
@@ -474,8 +487,8 @@ Fixtures are recorded tool output, trimmed to the records a test needs; the plan
    order", not Skipped; a record `1.2.3 -> 1.2.3` with an advisory fixed in `1.2.3` is still Skipped.
 2. **npm exact fix for `<=X` ranges.** Recommendation: land the note now; decide the registry lookup separately
    (it adds a network call per package and a version-ordering rule for pre-releases).
-3. **Python, every listed fix below the installed version.** Recommendation: when it is first seen, route it to
-   Needs Plan instead of Skipped; not built now because there is no recording of it.
+3. **Python, every listed fix below the installed version.** Ruled into #166 as ruling 8: it routes to Needs
+   Plan, built and unit-tested on a constructed audit document because there is no recording of it.
 4. **Recordings with govulncheck v1.10.0.** Recommendation: re-record the four Go fixtures on a machine where
    v1.10.0 reaches the database, and compare.
 

@@ -816,10 +816,91 @@ class TestNpmAuditV7(unittest.TestCase):
             data["vulnerabilities"] = {"cookie": entry}
             with self.subTest(odd=odd):
                 (adv,) = node.parse_audit(json.dumps(data), "npm", node.lock_versions(lock))
-                self.assertEqual(adv.meta["fixNote"], "fix exists above 0.7.0; npm audit does not name the version")
+                self.assertEqual(adv.meta, {})  # no fix on offer: no "fix exists above" claim
                 entry["via"][0]["range"] = ">=0.1.0"
                 (adv,) = node.parse_audit(json.dumps(data), "npm", node.lock_versions(lock))
                 self.assertEqual(adv.meta, {})
+
+    def test_fix_exists_above_is_claimed_only_when_npm_offers_a_fix(self):
+        audit, lock = _v7(self.PARSER)
+        want = "fix exists above 0.7.0; npm audit does not name the version"
+        for offer, note in ((True, want), (False, None), ("absent", None)):
+            data = json.loads(audit)
+            entry = data["vulnerabilities"]["cookie"]
+            if offer == "absent":
+                entry.pop("fixAvailable", None)
+            else:
+                entry["fixAvailable"] = offer
+            entry["via"][0]["range"] = "<=0.7.0"
+            data["vulnerabilities"] = {"cookie": entry}
+            with self.subTest(offer=offer):
+                (adv,) = node.parse_audit(json.dumps(data), "npm", node.lock_versions(lock))
+                self.assertEqual(adv.fixed, "")
+                self.assertEqual(adv.meta.get("fixNote"), note)
+        data = json.loads(audit)
+        entry = data["vulnerabilities"]["cookie"]
+        entry["fixAvailable"] = False
+        entry["via"][0]["range"] = "<=0.7.0"
+        data["vulnerabilities"] = {"cookie": entry}
+        (adv,) = node.parse_audit(json.dumps(data), "npm", node.lock_versions(lock))
+        out = self._alone(adv)
+        self.assertEqual(out.needsPlan[0]["reason"], "security advisory with no fixed version")
+
+    def test_an_own_fix_not_above_the_installed_version_is_not_a_fix(self):
+        # Constructed in the recorded npm v7 shape (no recording of a downgrade offer exists).
+        lock = json.dumps({"packages": {"": {}, "node_modules/selfdown": {"version": "5.0.1"}}})
+        installed = node.lock_versions(lock)
+        own_range = {"name": "selfdown", "range": ">=2.0.0 <=5.0.1", "url": "https://example.test/GHSA-xxxx"}
+        for label, via, offer in (
+            ("own advisory, downgrade", [own_range], {"name": "selfdown", "version": "1.9.0"}),
+            ("own advisory, same version", [own_range], {"name": "selfdown", "version": "5.0.1"}),
+            (
+                "own advisory, no upper bound",
+                [{**own_range, "range": ">=2.0.0"}],
+                {"name": "selfdown", "version": "1.9.0"},
+            ),
+            ("only through a dependency", ["nth-check"], {"name": "selfdown", "version": "0.0.0"}),
+        ):
+            data = {
+                "vulnerabilities": {
+                    "selfdown": {
+                        "name": "selfdown",
+                        "severity": "high",
+                        "via": via,
+                        "nodes": ["node_modules/selfdown"],
+                        "fixAvailable": offer,
+                        "range": ">=2.0.0",
+                    }
+                }
+            }
+            with self.subTest(label):
+                (adv,) = node.parse_audit(json.dumps(data), "npm", installed)
+                self.assertEqual(adv.fixed, "")
+                self.assertEqual(
+                    adv.meta["fixNote"],
+                    f"npm audit offers selfdown@{offer['version']}, not above the installed 5.0.1",
+                )
+                out = self._alone(adv)
+                self.assertEqual(out.skipped, [])
+                self.assertEqual(len(out.needsPlan), 1)
+                self.assertEqual(out.needsPlan[0]["reason"], adv.meta["fixNote"])
+
+    def test_an_own_fix_above_the_installed_version_is_still_used(self):
+        lock = json.dumps({"packages": {"": {}, "node_modules/selfup": {"version": "5.0.1"}}})
+        data = {
+            "vulnerabilities": {
+                "selfup": {
+                    "name": "selfup",
+                    "severity": "high",
+                    "via": [{"name": "selfup", "range": ">=2.0.0 <=5.0.1", "url": "u"}],
+                    "nodes": ["node_modules/selfup"],
+                    "fixAvailable": {"name": "selfup", "version": "5.0.2"},
+                }
+            }
+        }
+        (adv,) = node.parse_audit(json.dumps(data), "npm", node.lock_versions(lock))
+        self.assertEqual(adv.fixed, "5.0.2")
+        self.assertNotIn("fixNote", adv.meta)
 
     def test_fix_via_needs_a_name_and_a_version(self):
         audit, lock = _v7(self.PARSER)

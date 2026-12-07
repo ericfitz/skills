@@ -117,7 +117,7 @@ Every verb must return **exactly** the shape defined in `contracts.md` for that 
 - Use dict for `detect`, `default-branch`, `open-pr`, `pr-status`, `merge-pr`, `validate`, `cache-clear`
 - Use list `[]` for empty `outdated` or `audit` results
 
-An `audit` adapter reports the tool's verdict on this build, not the tool's reference data: only a vulnerability the build is affected by becomes an `Advisory`, with `current` and `fixed` filled from that verdict. When the tool exits non-zero without a result, raise (`bump.py` exits 1 with a JSON error); returning `[]` would read as "no advisories". An absent tool is the only case that returns `[]`.
+An `audit` adapter reports the tool's verdict on this build, not the tool's reference data: only a vulnerability the build is affected by becomes an `Advisory`, with `current` and `fixed` filled from that verdict. When the tool exits non-zero without a result, raise (`bump.py` exits 1 with a JSON error); returning `[]` would read as "no advisories". An absent tool returns `[]`, and so does Python's uv path when `uv export` fails (`python.py:312-313`, `python.py:358-361`).
 
 **Do not** add extra fields or invent new shapes. The orchestrator and categorizer depend on precise contracts.
 

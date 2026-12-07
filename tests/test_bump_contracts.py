@@ -129,10 +129,6 @@ class TestApplyProse(unittest.TestCase):
         self.assertIn("Node, Go and Python", text)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestAdvisoryProse(unittest.TestCase):
     """The bump documents state advisory `meta`, audit failures and paginated alerts (#166)."""
 
@@ -167,6 +163,10 @@ class TestAdvisoryProse(unittest.TestCase):
             "cannot order",
             "Go toolchain advisory",
             "Go audit failed",
+            "advisories unknown",
+            "Node audit",
+            "Python audit",
+            "Dependabot alerts",
         ):
             self.assertIn(needle, text)
         self.assertNotIn("**Audit/alerts fail**: adapters return empty", text)
@@ -176,3 +176,7 @@ class TestAdvisoryProse(unittest.TestCase):
         self.assertIn("--paginate", text)
         self.assertIn("state=open", text)
         self.assertNotIn('"repos/{owner}/{repo}/dependabot/alerts"]', text)
+
+
+if __name__ == "__main__":
+    unittest.main()

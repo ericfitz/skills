@@ -107,6 +107,18 @@ class TestPickFix(unittest.TestCase):
             with self.subTest(current=current, fixes=fixes):
                 self.assertEqual(py.pick_fix(current, fixes), want)
 
+    def test_pick_fix_ignores_entries_that_are_not_strings(self):
+        for fixes, want in (([None], ""), ([None, "4.1.2"], "4.1.2"), ([4.2, 7], ""), ([None, "abc"], "abc")):
+            with self.subTest(fixes=fixes):
+                self.assertEqual(py.pick_fix("4.1.0", fixes), want)
+
+    def test_parse_audit_never_stringifies_a_non_string_fix(self):
+        text = json.dumps(
+            {"dependencies": [{"name": "d", "version": "1.0", "vulns": [{"id": "X", "fix_versions": [None]}]}]}
+        )
+        (adv,) = py.parse_audit(text)
+        self.assertEqual(adv.fixed, "")
+
 
 class TestParseTreeOutdated(unittest.TestCase):
     """`uv tree --outdated --frozen --all-groups` text, recorded from this repo's two

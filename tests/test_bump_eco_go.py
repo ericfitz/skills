@@ -489,10 +489,6 @@ class TestGoProjects(_InTempDir):
         self.assertEqual(run.call_args_list[0].args[0], ["go", "get", "github.com/foo/bar@v1.2.3"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestGoRenames(unittest.TestCase):
     def test_parse_list_stream_maps_specs_to_gomod_and_drops_errors(self):
         got = go.parse_list_stream((FIX / "go_list_json_stream.txt").read_text())
@@ -703,3 +699,7 @@ class TestGoAuditFailure(unittest.TestCase):
         ):
             self.assertEqual(bump.main(["ecosystem", "go", "audit"]), 1)
         self.assertTrue(json.loads(err.getvalue())["error"].startswith("RuntimeError: govulncheck output is unusable"))
+
+
+if __name__ == "__main__":
+    unittest.main()
