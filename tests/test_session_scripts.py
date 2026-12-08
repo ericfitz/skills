@@ -887,6 +887,8 @@ class TestIdleHandoff(unittest.TestCase):
             (q / "codex").write_text(
                 f"#!/bin/bash\nprintf '%s\\n' \"$@\" >> {self.tmp}/queued\n"
                 '[ -n "$FAKE_CODEX_SLEEP" ] && sleep "$FAKE_CODEX_SLEEP"\n'
+                f'if [ -n "$FAKE_CODEX_HOLD" ]; then touch {self.tmp}/in-queue; '
+                f"for _ in $(seq 100); do [ -e {self.tmp}/release ] && break; sleep 0.1; done; fi\n"
                 "exit ${FAKE_CODEX_RC:-0}\n"
             )
             (q / "codex").chmod(0o755)
@@ -907,8 +909,27 @@ class TestIdleHandoff(unittest.TestCase):
             (pb / "ps").write_text("\n".join(lines) + "\n")
             (pb / "ps").chmod(0o755)
             dirs.insert(0, str(pb))
-        rest = [d for d in os.environ["PATH"].split(os.pathsep) if not os.access(os.path.join(d, "codex"), os.X_OK)]
+        rest = self.path_without_codex(os.environ["PATH"])
         return self.env(PATH=os.pathsep.join(dirs + rest), **over)
+
+    def path_without_codex(self, path):
+        """The PATH entries of path with no codex on them: a directory that holds an executable
+        codex is replaced by a scratch directory of symlinks to every other executable in it,
+        so the tools that share its directory (python3, perl) stay reachable."""
+        out = []
+        for d in path.split(os.pathsep):
+            if not os.access(os.path.join(d, "codex"), os.X_OK):
+                out.append(d)
+                continue
+            n = len(list(self.tmp.glob("nocodex-*")))
+            scratch = self.tmp / f"nocodex-{n}"
+            scratch.mkdir()
+            for entry in sorted(os.listdir(d)):
+                src = os.path.join(d, entry)
+                if entry != "codex" and os.path.isfile(src) and os.access(src, os.X_OK):
+                    (scratch / entry).symlink_to(src)
+            out.append(str(scratch))
+        return out
 
     @staticmethod
     def wake_text(n=0):
@@ -954,6 +975,7 @@ class TestIdleHandoff(unittest.TestCase):
         out, err = p.communicate(timeout=15)
         self.assertEqual((out, err), (b"", b""))
         self.assertIsNone(self.queued())
+        self.assertFalse((self.sdir() / "armed").exists())
         self.assertFalse((self.sdir() / "fired").exists())
         self.assertFalse((self.sdir() / "delivered").exists())
 
@@ -1079,6 +1101,49 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertIsNotNone(self.queued())
         # one comm lookup for the guard, one for the liveness check at the deadline
         self.assertEqual(len(count.read_text().split()), 2)
+
+    def test_codex_env_path_keeps_the_tools_next_to_codex(self):
+        fake = self.tmp / "fakepath"
+        fake.mkdir()
+        for name in ("codex", "python3", "perl"):
+            (fake / name).write_text("#!/bin/sh\nexit 0\n")
+            (fake / name).chmod(0o755)
+        (fake / "data.txt").write_text("not executable")
+        built = self.path_without_codex(os.pathsep.join(["/nonexistent-dir", str(fake)]))
+        joined = os.pathsep.join(built)
+        self.assertIsNotNone(shutil.which("python3", path=joined))
+        self.assertIsNotNone(shutil.which("perl", path=joined))
+        self.assertIsNone(shutil.which("codex", path=joined))
+        self.assertIsNone(shutil.which("data.txt", path=joined))
+        self.assertEqual(built[0], "/nonexistent-dir")
+        # the real PATH: no codex at all without with_codex, and its tools remain
+        env = self.codex_env(with_codex=False)
+        self.assertIsNone(shutil.which("codex", path=env["PATH"]))
+        self.assertIsNotNone(shutil.which("python3", path=env["PATH"]))
+
+    def test_codex_cancel_during_the_queue_call(self):
+        env = self.codex_env(FAKE_CODEX_HOLD="1")
+        p = self.fake_codex_start("arm", self.codex_payload(), env=env)
+        if not _poll(lambda: (self.tmp / "in-queue").exists(), 10):
+            self.fail("the queue call never started")
+        self.assertEqual(
+            self.fake_codex("cancel", {"session_id": "s1", "prompt": "typed"}, env=env),
+            (0, "", ""),
+        )
+        (self.tmp / "release").touch()
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertEqual(len(self.queued()), 5)
+        self.assertFalse((self.sdir() / "fired").exists())
+        self.assertTrue((self.sdir() / "canceled-at").exists())
+
+    def test_codex_end_during_the_sleep(self):
+        env = self.codex_env()
+        p = self.fake_codex_start("arm", self.codex_payload(), env=env)
+        self.wait_armed()
+        self.assertEqual(self.fake_codex("end", {"session_id": "s1"}, env=env), (0, "", ""))
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertIsNone(self.queued())
+        self.assertFalse(self.sdir().exists())
 
     def test_codex_cancel_stops_sleeper(self):
         env = self.codex_env()

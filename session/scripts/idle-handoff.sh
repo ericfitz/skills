@@ -611,7 +611,11 @@ $want" ]] || fail "(g3) queued args: $(<"$tmp/queued")"
     [[ -e $idle/k2/armed ]] || break
     sleep 0.1
   done
-  sleep 1
+  # then poll (up to 5 s) for fired to be absent: the back-out removes it
+  for ((n = 0; n < 50; n++)); do
+    [[ -e $idle/k2/fired ]] || break
+    sleep 0.1
+  done
   [[ ! -s $tmp/out.k2 && ! -e $tmp/queued && ! -e $idle/k2/fired && ! -e $idle/k2/delivered ]] || fail "(g3) dead TUI back-out"
 
   # (h) bad input and bad arguments do nothing, quietly
