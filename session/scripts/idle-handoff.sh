@@ -9,7 +9,9 @@
 # (never --resume, bounded by SESSION_IDLE_QUEUE_TIMEOUT seconds, default 30; a timeout is a
 # failed queue) if the recorded TUI PID is still a codex process with the start time seen at
 # arm (a reused PID differs); it never exits 2 and prints nothing. The guard looks the TUI up
-# once per hook (main), and do_arm reads that answer. The idle check there is the rollout (transcript) mtime only.
+# once per hook (main), and do_arm reads that answer. The idle check there is the rollout
+# (transcript) mtime only. On Linux, procps derives lstart from the boot time, so a wall-clock
+# step during the window reads as a different process and the wake is skipped.
 #   arm     Stop hook (asyncRewake): when the transcript shows the 1h cache bucket, sleep
 #           until 0.8 x TTL after the hook started, then print the wake prompt on stderr
 #           and exit 2. Any newer arm, cancel or end silences an older sleeper.
@@ -370,7 +372,8 @@ do_cancel() {
       # Codex queues the wake text, so its wake turn's prompt starts with that text; a typed
       # prompt in the window does not. The Claude wake prompt is not recorded: any prompt counts.
       if [[ $harness == codex ]]; then
-        [[ $1 == *"$WAKE_START"* ]] && keep_fired=1
+        local re_wake='"prompt"[[:space:]]*:[[:space:]]*"Idle watchdog \(session plugin\): this session has been idle about'
+        [[ $1 =~ $re_wake ]] && keep_fired=1
       else
         keep_fired=1
       fi
@@ -430,6 +433,7 @@ selftest() {
       [[ -e $idle/$1/armed ]] && return 0
       sleep 0.1
     done
+    return 1
   }
   usage_line() {
     printf '{"type":"assistant","message":{"usage":{"cache_creation":{"ephemeral_1h_input_tokens":%s,"ephemeral_5m_input_tokens":%s}}}}\n' "$1" "$2"
@@ -501,14 +505,14 @@ selftest() {
 
   # (d) cancel stops a sleeper
   bg d arm cancel-me
-  wait_armed cancel-me
+  wait_armed cancel-me || fail "cancel-me sleeper never armed"
   run cancel cancel-me
   finish d
   [[ $rc == 0 && ! -s $tmp/err.d && ! -e $idle/cancel-me/fired && -e $idle/cancel-me/canceled-at ]] || fail "(d) cancel stops sleeper rc=$rc"
 
   # (e) only the newest sleeper fires
   bg e1 arm super
-  wait_armed super
+  wait_armed super || fail "super sleeper never armed"
   bg e2 arm super
   finish e1
   [[ $rc == 0 && ! -s $tmp/err.e1 ]] || fail "(e) older sleeper rc=$rc"
@@ -517,7 +521,7 @@ selftest() {
 
   # (f) end mid sleep removes the dir and the sleeper exits quietly
   bg f arm end-me
-  wait_armed end-me
+  wait_armed end-me || fail "end-me sleeper never armed"
   run end end-me
   finish f
   [[ $rc == 0 && ! -s $tmp/err.f && ! -e $idle/end-me ]] || fail "(f) end rc=$rc"
@@ -601,22 +605,19 @@ $want" ]] || fail "(g3) queued args: $(<"$tmp/queued")"
   printf '{"session_id":"k2","transcript_path":"%s"}' "$tmp/tx1h" >"$tmp/in.k2"
   PATH="$tmp/qbin:$PATH" "$tmp/fakebin/codex" -c 'bash "$@"; exit $?' x "$self" arm --harness codex \
     <"$tmp/in.k2" >"$tmp/out.k2" 2>&1 &
-  local tpid=$!
-  wait_armed k2
+  local tpid=$! spid="" n
+  wait_armed k2 || fail "k2 sleeper never armed"
+  read -r spid _ 2>/dev/null <"$idle/k2/armed"
+  spid=${spid%%-*}
+  [[ $spid =~ ^[0-9]+$ ]] || fail "(g3) no sleeper pid in armed"
   kill "$tpid" 2>/dev/null
   wait "$tpid" 2>/dev/null
-  # the orphaned sleeper removes armed at the deadline, then backs out: give it a moment
-  local n
-  for ((n = 0; n < 80; n++)); do
-    [[ -e $idle/k2/armed ]] || break
+  # the orphaned sleeper backs out at the deadline: wait (up to 13 s) for it to exit
+  for ((n = 0; n < 130; n++)); do
+    kill -0 "$spid" 2>/dev/null || break
     sleep 0.1
   done
-  # then poll (up to 5 s) for fired to be absent: the back-out removes it
-  for ((n = 0; n < 50; n++)); do
-    [[ -e $idle/k2/fired ]] || break
-    sleep 0.1
-  done
-  [[ ! -s $tmp/out.k2 && ! -e $tmp/queued && ! -e $idle/k2/fired && ! -e $idle/k2/delivered ]] || fail "(g3) dead TUI back-out"
+  [[ ! -s $tmp/out.k2 && ! -e $tmp/queued && ! -e $idle/k2/armed && ! -e $idle/k2/fired && ! -e $idle/k2/delivered ]] || fail "(g3) dead TUI back-out"
 
   # (h) bad input and bad arguments do nothing, quietly
   local in sub

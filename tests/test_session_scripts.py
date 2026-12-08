@@ -875,18 +875,19 @@ class TestIdleHandoff(unittest.TestCase):
 
     # --- Codex arm: timing, activity and delivery ---
 
-    def codex_env(self, with_codex=True, ps_marker=None, lstart_marker=None, ps_count=None, **over):
+    def codex_env(self, with_codex=True, ps_marker=None, lstart_marker=None, ps_count=None, path=None, **over):
         """Env for a codex arm: a fake codex on PATH that records its arguments (separate from
         the fake TUI; FAKE_CODEX_SLEEP makes it wait), optionally a fake ps that reports vim for
         comm once ps_marker exists, a different start time for lstart once lstart_marker exists,
-        and one line appended to ps_count per comm lookup."""
+        and one line appended to ps_count per comm lookup. path replaces the real PATH as the
+        base (default os.environ["PATH"]); any codex on it is filtered out."""
         dirs = []
         if with_codex:
             q = self.tmp / "qbin"
             q.mkdir(exist_ok=True)
             (q / "codex").write_text(
                 f"#!/bin/bash\nprintf '%s\\n' \"$@\" >> {self.tmp}/queued\n"
-                '[ -n "$FAKE_CODEX_SLEEP" ] && sleep "$FAKE_CODEX_SLEEP"\n'
+                '[ -n "$FAKE_CODEX_SLEEP" ] && exec sleep "$FAKE_CODEX_SLEEP"\n'
                 f'if [ -n "$FAKE_CODEX_HOLD" ]; then touch {self.tmp}/in-queue; '
                 f"for _ in $(seq 100); do [ -e {self.tmp}/release ] && break; sleep 0.1; done; fi\n"
                 "exit ${FAKE_CODEX_RC:-0}\n"
@@ -909,7 +910,7 @@ class TestIdleHandoff(unittest.TestCase):
             (pb / "ps").write_text("\n".join(lines) + "\n")
             (pb / "ps").chmod(0o755)
             dirs.insert(0, str(pb))
-        rest = self.path_without_codex(os.environ["PATH"])
+        rest = self.path_without_codex(os.environ["PATH"] if path is None else path)
         return self.env(PATH=os.pathsep.join(dirs + rest), **over)
 
     def path_without_codex(self, path):
@@ -1116,6 +1117,12 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertIsNone(shutil.which("codex", path=joined))
         self.assertIsNone(shutil.which("data.txt", path=joined))
         self.assertEqual(built[0], "/nonexistent-dir")
+        # codex_env filters its base PATH through path_without_codex: a codex on it is gone,
+        # the tools beside it stay
+        env = self.codex_env(with_codex=False, path=os.pathsep.join(["/nonexistent-dir", str(fake)]))
+        self.assertIsNone(shutil.which("codex", path=env["PATH"]))
+        self.assertIsNotNone(shutil.which("python3", path=env["PATH"]))
+        self.assertIsNotNone(shutil.which("perl", path=env["PATH"]))
         # the real PATH: no codex at all without with_codex, and its tools remain
         env = self.codex_env(with_codex=False)
         self.assertIsNone(shutil.which("codex", path=env["PATH"]))
@@ -1134,6 +1141,7 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertEqual(self.finish(p), (0, "", ""))
         self.assertEqual(len(self.queued()), 5)
         self.assertFalse((self.sdir() / "fired").exists())
+        self.assertFalse((self.sdir() / "delivered").exists())
         self.assertTrue((self.sdir() / "canceled-at").exists())
 
     def test_codex_end_during_the_sleep(self):
