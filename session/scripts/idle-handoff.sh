@@ -372,8 +372,9 @@ do_cancel() {
       # Codex queues the wake text, so its wake turn's prompt starts with that text; a typed
       # prompt in the window does not. The Claude wake prompt is not recorded: any prompt counts.
       if [[ $harness == codex ]]; then
-        local re_wake='"prompt"[[:space:]]*:[[:space:]]*"Idle watchdog \(session plugin\): this session has been idle about'
-        [[ $1 =~ $re_wake ]] && keep_fired=1
+        # the quoted "$WAKE_START" part of the pattern matches literally
+        local re_prompt='"prompt"[[:space:]]*:[[:space:]]*"'
+        [[ $1 =~ $re_prompt"$WAKE_START" ]] && keep_fired=1
       else
         keep_fired=1
       fi

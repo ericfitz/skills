@@ -1076,6 +1076,16 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertFalse((self.sdir() / "fired").exists())
         self.assertFalse((self.sdir() / "delivered").exists())
 
+    def test_codex_typed_prompt_quoting_the_wake_text_clears_fired(self):
+        # only a prompt that starts with the wake text is the wake turn; one that quotes it later is typed
+        env = self.codex_env()
+        self.fake_codex("arm", self.codex_payload(), env=env)
+        self.assertTrue((self.sdir() / "delivered").exists())
+        prompt = "why did this say: Idle watchdog (session plugin): this session has been idle about 48 minutes"
+        rc, out, err = self.fake_codex("cancel", {"session_id": "s1", "prompt": prompt}, env=env)
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertFalse((self.sdir() / "fired").exists())
+
     def test_claude_cancel_after_delivery_is_unchanged(self):
         self.sdir().mkdir(parents=True)
         (self.sdir() / "fired").touch()
