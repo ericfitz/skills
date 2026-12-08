@@ -115,7 +115,7 @@ write into the target repo.
    `timeout`, `retry`, `fallback`, `health_check` is `null` or an object with
    `evidence[]` and `value` (`timeout`) or `description` (the others), e.g.
    `"timeout": {"value": "5s", "evidence": ["client.go:42"]}`; see
-   `resilience-signatures.md` for the `kind` mapping.
+   `${CLAUDE_PLUGIN_ROOT}/references/resilience-signatures.md` for the `kind` mapping.
 8. If the scan's `coverage.skipped` is non-empty, record one assumption per
    skipped language, naming the language and what went unscanned.
 9. Set `lifecycle` to `run` on every dependency — these are needed while the service runs.

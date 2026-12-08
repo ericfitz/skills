@@ -19,6 +19,10 @@ list of what was not run. Raw contract data stays one click away.
 hands over `--run <id>` and the target, optionally a title and `--no-open`, and never a
 file: this skill finds its inputs by run id.
 
+In this file `runfiles.py` is short for `${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py`, where
+`${CLAUDE_PLUGIN_ROOT}` is this plugin's install root (if it is not substituted, resolve it
+from the directory holding this SKILL.md, two levels up).
+
 Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `run_id` it
 prints as `<run_id>`. This skill cannot produce its inputs, so it never opens a run: with
 no `--run` it defaults to `--run latest`, so run `runfiles.py join [path] --run latest --kind contract`

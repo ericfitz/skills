@@ -54,6 +54,11 @@ may also be exposed). Otherwise they read `synthesis.json`.
 
 ## Procedure
 
+In this file `runfiles.py` is short for
+`${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py`, where `${CLAUDE_PLUGIN_ROOT}` is
+this plugin's install root (if it is not substituted, resolve it from the
+directory holding this SKILL.md, two levels up).
+
 1. Obtain the run and its `synthesis` contract. Handed `--run <id>`, run
    `runfiles.py join [path] --run <id>` and use the `directory` and `scan_root`
    it prints; otherwise run `runfiles.py open [path] [--ref <ref>] --skill

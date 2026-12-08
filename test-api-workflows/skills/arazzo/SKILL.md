@@ -19,6 +19,11 @@ repo. The journeys doc is `docs/journeys.md` in it, the file
 `test-integration:integration-test-plan` publishes after its human gate; it
 has no argument of its own.
 
+In this file `runfiles.py` is short for
+`${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py`, where `${CLAUDE_PLUGIN_ROOT}` is
+this plugin's install root (if it is not substituted, resolve it from the
+directory holding this SKILL.md, two levels up).
+
 Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the
 `run_id` it prints as `<run_id>`; otherwise run
 `runfiles.py open [path] --skill test-api-workflows:arazzo` and use the same.

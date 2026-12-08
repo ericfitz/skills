@@ -36,6 +36,10 @@ If `format_command` is absent, the format step is skipped. The config is read at
 
 ## Usage
 
+In this file `runfiles.py` is short for `${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py`, where
+`${CLAUDE_PLUGIN_ROOT}` is this plugin's install root (if it is not substituted, resolve it
+from the directory holding this SKILL.md, two levels up).
+
 Handed `--run <id>`, use it; otherwise run `runfiles.py open --skill localization:backfill` and use the `run_id` it prints. Hand `--run <run_id>` to the dedupe script and to [[analyze]], [[update-json]] and [[coverage]] so every step of one backfill shares one run.
 
 ## Process

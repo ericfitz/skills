@@ -23,6 +23,10 @@ When the invoking skill asks for this contract's schema, also reply with the abs
 
     /discover:stack [path] [--run <id>]
 
+In this file `runfiles.py` is short for `${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py`, where
+`${CLAUDE_PLUGIN_ROOT}` is this plugin's install root (if it is not substituted, resolve it
+from the directory holding this SKILL.md, two levels up).
+
 Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
 and `scan_root` it prints; otherwise run `runfiles.py open [path] --skill discover:stack`
 and use the same. `<run_dir>` below is that `directory`. Profile `scan_root`: `path`

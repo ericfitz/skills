@@ -919,12 +919,14 @@ SCAN_EXEMPT_PATHS = frozenset(
 )
 
 
-def _runfiles_importers():
+def _runfiles_importers(paths=None, root=REPO):
     """Repository-relative paths of tracked scripts under the plugins and ``scripts/`` that reach the resolver
-    (see ``uses_runfiles``), minus the resolver's copies and its generator."""
+    (see ``uses_runfiles``), minus the resolver's copies and its generator. ``paths`` and ``root`` let a test
+    scan a planted tree."""
     from runfiles_structure import runfiles_scan_scripts, uses_runfiles
 
-    return [p for p in runfiles_scan_scripts() if p not in SCAN_EXEMPT_PATHS and uses_runfiles(REPO / p)]
+    scan = runfiles_scan_scripts() if paths is None else paths
+    return [p for p in scan if p not in SCAN_EXEMPT_PATHS and uses_runfiles(root / p, root)]
 
 
 def _declared_by_command():
@@ -1102,3 +1104,14 @@ def test_the_scan_exempts_the_resolver_by_exact_path_not_by_name():
     assert {"scripts/runfiles.py", "scripts/gen_runfiles.py", "discover/scripts/runfiles.py"} <= SCAN_EXEMPT_PATHS
     assert "discover/scripts/helpers/runfiles.py" not in SCAN_EXEMPT_PATHS
     assert "discover/scripts/gen_runfiles.py" not in SCAN_EXEMPT_PATHS
+
+
+def test_the_scan_exemption_does_not_spare_a_same_named_file_elsewhere(tmp_path):
+    exempt = "discover/scripts/runfiles.py"
+    elsewhere = "discover/scripts/helpers/runfiles.py"
+    other_plugin = "other/scripts/runfiles.py"
+    for rel in (exempt, elsewhere, other_plugin):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("import runfiles\n", encoding="utf-8")
+    found = _runfiles_importers([exempt, elsewhere, other_plugin], tmp_path)
+    assert found == [elsewhere, other_plugin]

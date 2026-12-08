@@ -28,6 +28,10 @@ Safely add, update, or remove keys in a JSON i18n file while preserving formatti
 
 ## Run
 
+In this file `runfiles.py` is short for `${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py`, where
+`${CLAUDE_PLUGIN_ROOT}` is this plugin's install root (if it is not substituted, resolve it
+from the directory holding this SKILL.md, two levels up).
+
 Handed `--run <id>`, use it; otherwise run `runfiles.py open --skill localization:update-json` and use the `run_id` it prints. The run holds the backup of the file's original (see "Safe write").
 
 ## Process

@@ -12,6 +12,11 @@ their contracts, and render one offline HTML report.
 
 ## Steps
 
+In this file `runfiles.py` is short for
+`${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py`, where `${CLAUDE_PLUGIN_ROOT}` is
+this plugin's install root (if it is not substituted, resolve it from the
+directory holding this SKILL.md, two levels up).
+
 0. Preflight and setup. Check that these `discover` skills are available:
    `discover:stack`, `discover:docs`, `discover:personas`, `discover:journeys`,
    `discover:access-matrix` and `discover:topology`. If any is not, stop and

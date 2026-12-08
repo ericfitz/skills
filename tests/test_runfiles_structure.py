@@ -336,25 +336,20 @@ def _span_of(text: str, start: int, end: int) -> tuple[int, int]:
 
 
 def bare_depscan_mentions(text: str) -> list[int]:
-    """Offsets of ``depscan.json`` that name no run-id form: neither the same backtick span nor the same sentence
-    holds ``runfiles.py path`` or ``sealed in the run``. A bullet, a table row and a heading each start a sentence:
-    a line beginning ``- ``, ``* ``, ``|`` or ``#`` is split off before whitespace is collapsed."""
+    """Offsets of ``depscan.json`` whose own sentence holds neither ``runfiles.py path`` nor ``sealed in the run``.
+    A bullet, a table row and a heading each start a sentence: a line beginning ``- ``, ``* ``, ``|`` or ``#`` is
+    split off before whitespace is collapsed. Backticks play no part: a backtick span is read as plain text."""
     text = " ".join(re.sub(r"\n(?=[ \t]*(?:[-*] |[|#]))", " . ", text).split())
     bare = []
     for hit in re.finditer(r"depscan\.json", text):
         lo, hi = _span_of(text, hit.start(), hit.end())
         sentence = text[lo:hi]
-        ticks = [i for i in range(lo, hi) if text[i] == "`"]  # paired within the mention's own sentence
-        span = ""
-        for a, b in zip(ticks[::2], ticks[1::2], strict=False):
-            if a < hit.start() < b:
-                span = text[a:b]
-        if not any(form in part for part in (span, sentence) for form in ("runfiles.py path", "sealed in the run")):
+        if not any(form in sentence for form in ("runfiles.py path", "sealed in the run")):
             bare.append(hit.start())
     return bare
 
 
-def test_a_depscan_mention_needs_its_run_id_form_in_its_own_span_or_sentence():
+def test_a_depscan_mention_needs_its_run_id_form_in_its_own_sentence():
     unrelated = "See `runfiles.py path` for the root. " + "x" * 12 + " Then read depscan.json now."
     assert bare_depscan_mentions(unrelated)  # an earlier sentence's mention does not count, however near
     assert bare_depscan_mentions("Mentions runfiles.py path here. " + "y" * 50 + " The depscan.json is next.")
@@ -372,14 +367,14 @@ def test_an_abbreviation_does_not_end_the_sentence_for_the_depscan_rule(abbrevia
     assert not bare_depscan_mentions(text)
 
 
-def test_a_stray_backtick_in_an_earlier_sentence_does_not_pair_with_a_later_one():
+def test_a_stray_backtick_does_not_change_the_sentence_rule():
     assert not bare_depscan_mentions("A stray ` here. Run `runfiles.py path depscan.json` now.")
     assert bare_depscan_mentions("A stray ` here. Read depscan.json now.")
-    # the old whole-text pairing let a stray backtick stretch a span over a later bare mention
+    # a stray backtick never stretches a span over a later bare mention
     assert bare_depscan_mentions("A stray ` here. Read depscan.json now. Use runfiles.py path` later.")
 
 
-def test_a_fenced_block_s_triple_backticks_are_not_span_delimiters():
+def test_a_fenced_block_is_read_by_the_sentence_rule():
     assert not bare_depscan_mentions("Run it:\n```\nrunfiles.py path RUN depscan.json\n```\n")
     assert bare_depscan_mentions("Run it:\n```\ncat depscan.json\n```\n")
 
@@ -585,3 +580,30 @@ def test_a_non_literal_add_parser_raises_with_the_file_and_line(tmp_path):
 def test_two_scripts_with_one_name_in_two_plugins_stay_two_entries():
     paths = ["a/scripts/tool.py", "b/scripts/tool.py", "a/scripts/lib/inner.py"]
     assert entry_scripts(paths) == ["a/scripts/tool.py", "b/scripts/tool.py"]
+
+
+_SHORT_FORM = re.compile(r"(?<![/\w])runfiles\.py\s+[a-z]")
+_PREFIXED_FORM = "${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py"
+
+
+def short_form_without_declaration(text: str) -> bool:
+    """True when ``text`` runs the short form ``runfiles.py <verb>`` but never names the prefixed script path."""
+    return bool(_SHORT_FORM.search(text)) and _PREFIXED_FORM not in text
+
+
+def test_the_short_form_check_flags_an_undeclared_use():
+    assert short_form_without_declaration("run `runfiles.py open --skill a:b` first")
+    assert not short_form_without_declaration(
+        "run `runfiles.py open x`; `runfiles.py` is `${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py`"
+    )
+    assert not short_form_without_declaration("run `${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py open x`")
+    assert not short_form_without_declaration("the runfiles.py, in prose")
+
+
+def test_every_skill_using_the_short_runfiles_form_names_the_prefixed_script_path():
+    undeclared = [
+        path for path in skill_files() if short_form_without_declaration((ROOT / path).read_text(encoding="utf-8"))
+    ]
+    assert not undeclared, (
+        f"short `runfiles.py <verb>` with no ${{CLAUDE_PLUGIN_ROOT}}/scripts/runfiles.py: {undeclared}"
+    )

@@ -20,6 +20,10 @@ Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/state.example.json
 
     /test-integration:state [path] [--run <id>]
 
+In this file `runfiles.py` is short for `${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py`, where
+`${CLAUDE_PLUGIN_ROOT}` is this plugin's install root (if it is not substituted, resolve it
+from the directory holding this SKILL.md, two levels up).
+
 Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
 and `scan_root` it prints; otherwise run `runfiles.py open [path] --skill test-integration:state` and use
 the same. Read the target at `scan_root`.

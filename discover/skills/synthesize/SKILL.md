@@ -27,6 +27,10 @@ When the invoking skill asks for this contract's schema, also reply with the abs
 
     /discover:synthesize [path] [--ref <branch>] [--run <id>]
 
+In this file `runfiles.py` is short for `${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py`, where
+`${CLAUDE_PLUGIN_ROOT}` is this plugin's install root (if it is not substituted, resolve it
+from the directory holding this SKILL.md, two levels up).
+
 Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
 and `scan_root` it prints; otherwise run
 `runfiles.py open [path] [--ref <branch>] --skill discover:synthesize` and use the same.
@@ -34,7 +38,7 @@ and `scan_root` it prints; otherwise run
 the ref it was opened with.
 
 Standalone invocation: if you were not handed the six discovery envelopes, run
-`depscan.py --run <run_id>` once first (unless `runfiles.py path [path] --run <run_id> depscan.json`
+`${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>` once first (unless `runfiles.py path [path] --run <run_id> depscan.json`
 already prints a scan; the tree to read is `scan_root`), then invoke `discover:topology`
 (which invokes `discover:stack`) with `--run <run_id>` and `scan_root` as the target — with
 `--ref` that is the snapshot, not the live tree: it seals `topology.json` in the run and

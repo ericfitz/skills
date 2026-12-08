@@ -27,6 +27,10 @@ Any failure prints one `{"error": ...}` JSON object on stderr and exits 2: fix t
 
     /test-integration:chaos-plan [path] [--ref <branch>] [--run <id>] [--profile <name>] [--accept-proposed <mode>[,<mode>...]]
 
+In this file `runfiles.py` is short for `${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py`, where
+`${CLAUDE_PLUGIN_ROOT}` is this plugin's install root (if it is not substituted, resolve it
+from the directory holding this SKILL.md, two levels up).
+
 Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory` it prints; otherwise run
 `runfiles.py open [path] [--ref <branch>] --skill test-integration:chaos-plan` and use the same. `--ref` belongs to
 `open`, and a joined run keeps the ref it was opened with; the scripts do not take it.

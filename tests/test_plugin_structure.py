@@ -2,6 +2,7 @@
 import json
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -15,9 +16,11 @@ PLUGIN_ROOT_REF = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}(/[A-Za-z0-9_./-]+)")
 BUNDLED_PATH = re.compile(r"(?<![A-Za-z0-9_./${}-])((?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]+)")
 
 # Bundled paths a SKILL.md may name without the plugin root, keyed by (skill file, path).
-# Each is a passing prose mention, not a path the agent resolves at runtime; the value is
-# (count, reason). Anything else naming a file under the plugin directory must be
-# written ${CLAUDE_PLUGIN_ROOT}/<path> (#167).
+# The rule sees only a path with a directory part and a file extension (BUNDLED_PATH) that
+# exists as a file under the plugin root; bare file names, directories and skill-relative
+# reads are outside it. Each listed key is a passing prose mention, not a path the agent
+# resolves at runtime; the value is (count, reason). Any other such path must be written
+# ${CLAUDE_PLUGIN_ROOT}/<path> (#167).
 PASSING_MENTIONS = {
     ("environment/skills/check/SKILL.md", "scripts/env_check.py"): (
         2,
@@ -34,6 +37,34 @@ PASSING_MENTIONS = {
     ("session/skills/go/SKILL.md", "scripts/repo-state.sh"): (1, "prose naming the helper"),
     ("session/skills/handoff/SKILL.md", "scripts/repo-state.sh"): (1, "prose naming the helper"),
 }
+
+# Listed keys whose file never names the path with the plugin root (the rest each have a prefixed twin).
+NO_PREFIXED_TWIN = {("localization/skills/backfill/SKILL.md", "scripts/check-i18n.py")}
+
+
+def unprefixed_bundled_paths(plugin, text):
+    """Count each mention of a file under ``plugin`` written without ${CLAUDE_PLUGIN_ROOT}/."""
+    found = {}
+    for match in BUNDLED_PATH.finditer(text):
+        path = match.group(1)
+        if (plugin / path).is_file():
+            found[path] = found.get(path, 0) + 1
+    return found
+
+
+def unlisted_or_miscounted(found, listed):
+    """Messages for each (skill, path) whose count of unprefixed mentions differs from the listed count."""
+    expected = {key: count for key, (count, _reason) in listed.items()}
+    messages = [
+        f"{key[0]}: {count} mention(s) of {key[1]} without ${{CLAUDE_PLUGIN_ROOT}}/ (listed: {expected.get(key, 0)})"
+        for key, count in sorted(found.items())
+        if expected.get(key, 0) != count
+    ]
+    messages += [
+        f"{key[0]}: listed passing mention of {key[1]} is gone; drop it from PASSING_MENTIONS"
+        for key in sorted(set(expected) - set(found))
+    ]
+    return messages
 
 
 def plugin_dirs():
@@ -118,6 +149,38 @@ class TestPluginStructure(unittest.TestCase):
                 with self.subTest(hooks=plugin.name, ref=ref):
                     self.assertTrue((plugin / ref.lstrip("/")).exists(), f"{hooks_file} references missing {ref}")
 
+    def test_a_bundled_path_carries_the_plugin_root_or_is_a_listed_passing_mention(self):
+        found = {}
+        for skill in skill_files():
+            rel = str(skill.relative_to(REPO))
+            for path, count in unprefixed_bundled_paths(skill.parents[2], skill.read_text(encoding="utf-8")).items():
+                found[(rel, path)] = count
+        self.assertEqual([], unlisted_or_miscounted(found, PASSING_MENTIONS))
+
+    def test_a_listed_passing_mention_has_its_prefixed_twin_in_the_same_file(self):
+        for (rel, path), _value in sorted(PASSING_MENTIONS.items()):
+            text = (REPO / rel).read_text(encoding="utf-8")
+            twin = "${CLAUDE_PLUGIN_ROOT}/" + path
+            with self.subTest(skill=rel, path=path):
+                if (rel, path) in NO_PREFIXED_TWIN:
+                    self.assertNotIn(twin, text, "now has a twin; drop it from NO_PREFIXED_TWIN")
+                else:
+                    self.assertIn(twin, text, "a passing mention needs the prefixed form named once in the file")
+
+    def test_the_plugin_root_rule_flags_planted_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plugin = Path(tmp)
+            (plugin / "scripts").mkdir()
+            (plugin / "scripts" / "tool.py").write_text("", encoding="utf-8")
+            self.assertEqual(unprefixed_bundled_paths(plugin, "run scripts/tool.py now"), {"scripts/tool.py": 1})
+            self.assertEqual(unprefixed_bundled_paths(plugin, "run ${CLAUDE_PLUGIN_ROOT}/scripts/tool.py now"), {})
+            self.assertEqual(unprefixed_bundled_paths(plugin, "run scripts/other.py now"), {})
+            found = {("planted/SKILL.md", "scripts/tool.py"): 1}
+            # an unlisted passing mention fails; a listed one with the right count passes; a stale listing fails
+            self.assertEqual(len(unlisted_or_miscounted(found, {})), 1)
+            self.assertEqual(unlisted_or_miscounted(found, {("planted/SKILL.md", "scripts/tool.py"): (1, "x")}), [])
+            self.assertEqual(len(unlisted_or_miscounted({}, {("planted/SKILL.md", "scripts/tool.py"): (1, "x")})), 1)
+
 
 MD_LINK = re.compile(r"\[[^\]]*\]\((?!https?://|#|mailto:)([^)#]+?)(?:#[^)]*)?\)")
 SUBAGENT_REF = re.compile(r"\bsub-?agents?\b", re.IGNORECASE)
@@ -141,27 +204,6 @@ class TestCodexParity(unittest.TestCase):
                 continue
             with self.subTest(skill=str(skill.relative_to(REPO))):
                 self.assertIn(FALLBACK_MARKER, text, "skill dispatches subagents but has no fallback note")
-
-    def test_a_bundled_path_carries_the_plugin_root_or_is_a_listed_passing_mention(self):
-        found = {}
-        for skill in skill_files():
-            rel = str(skill.relative_to(REPO))
-            plugin = skill.parents[2]
-            for match in BUNDLED_PATH.finditer(skill.read_text(encoding="utf-8")):
-                path = match.group(1)
-                if (plugin / path).is_file():
-                    found[(rel, path)] = found.get((rel, path), 0) + 1
-        expected = {key: count for key, (count, _reason) in PASSING_MENTIONS.items()}
-        for key, count in sorted(found.items()):
-            with self.subTest(skill=key[0], path=key[1]):
-                self.assertEqual(
-                    expected.get(key, 0),
-                    count,
-                    f"{key[0]}: {count} mention(s) of {key[1]} without ${{CLAUDE_PLUGIN_ROOT}}/ (listed: {expected.get(key, 0)})",
-                )
-        for key in sorted(set(expected) - set(found)):
-            with self.subTest(skill=key[0], path=key[1]):
-                self.fail(f"{key[0]}: listed passing mention of {key[1]} is gone; drop it from PASSING_MENTIONS")
 
 
 if __name__ == "__main__":
