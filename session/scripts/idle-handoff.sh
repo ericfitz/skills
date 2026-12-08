@@ -6,15 +6,19 @@
 # claude: wakes the session before its 1-hour prompt cache expires (exit 2 with the prompt
 # on stderr). codex: no cache probe; it waits SESSION_IDLE_TTL_1H x SESSION_IDLE_FACTOR
 # (48 minutes by default), then runs `codex queue --thread <session_id> --message <wake>`
-# (never --resume) if the recorded TUI PID is still a codex process; it never exits 2 and
-# prints nothing. The idle check there is the rollout (transcript) mtime only.
+# (never --resume, bounded by SESSION_IDLE_QUEUE_TIMEOUT seconds, default 30; a timeout is a
+# failed queue) if the recorded TUI PID is still a codex process with the start time seen at
+# arm (a reused PID differs); it never exits 2 and prints nothing. The guard looks the TUI up
+# once per hook (main), and do_arm reads that answer. The idle check there is the rollout (transcript) mtime only.
 #   arm     Stop hook (asyncRewake): when the transcript shows the 1h cache bucket, sleep
 #           until 0.8 x TTL after the hook started, then print the wake prompt on stderr
 #           and exit 2. Any newer arm, cancel or end silences an older sleeper.
 #   cancel  UserPromptSubmit hook: remove armed, record the time in canceled-at, and
 #           remove fired unless the prompt is harness-injected: it starts
 #           <task-notification> or <cross-session-message, or a delivered marker at most
-#           120 s old exists (the wake turn). Always removes delivered. No python3 or perl
+#           120 s old exists (the wake turn; for codex the prompt must also contain the
+#           queued wake text's fixed start, so a typed prompt in the window clears fired).
+#           Always removes delivered. No python3 or perl
 #           (builtins plus date, mkdir and rm), so every prompt stays fast.
 #   end     SessionEnd hook: delete the session's state directory.
 # State: ${XDG_STATE_HOME:-~/.local/state}/session-plugin/idle/<session_id>/ with files
@@ -28,9 +32,13 @@
 # blocked), not idle. If python3 fails there, the transcript mtime is compared instead.
 # Env overrides (tests): SESSION_IDLE_ACTIVITY_SLACK, SESSION_IDLE_TTL_1H,
 # SESSION_IDLE_FACTOR (clamped to at most 0.85: idle compaction lands near 0.91 x TTL, with margin),
-# SESSION_IDLE_SLICE, SESSION_IDLE_TRANSCRIPT_WAIT.
+# SESSION_IDLE_SLICE, SESSION_IDLE_TRANSCRIPT_WAIT, SESSION_IDLE_QUEUE_TIMEOUT (codex).
 # Fails open: every path exits 0 and prints nothing except a claude fire (exit 2). Run
 # with --self-test to check.
+
+# The fixed start of the text codex queues; the queued turn's prompt equals the queued text
+WAKE_START='Idle watchdog (session plugin): this session has been idle about'
+CODEX_TUI=
 
 # parse_session <json>: set sid from top-level "session_id" using builtins only
 parse_session() {
@@ -207,7 +215,7 @@ transcript_active() {
 }
 
 do_arm() {
-  local sid tui=""
+  local sid tui="" tui_start="" tui_now=""
   parse_session "$1" || return 0
   local base=${XDG_STATE_HOME:-$HOME/.local/state}/session-plugin/idle
   local dir=$base/$sid
@@ -239,10 +247,17 @@ do_arm() {
   [[ $slice =~ ^[0-9]+(\.[0-9]+)?$ && ! $slice =~ ^0+(\.0+)?$ ]] || slice=30
   [[ $slack =~ ^[0-9]+(\.[0-9]+)?$ ]] || slack=10
   [[ $wait =~ ^[0-9]+$ ]] || wait=10
+  local qt=${SESSION_IDLE_QUEUE_TIMEOUT:-30}
+  [[ $qt =~ ^[0-9]+$ && ! $qt =~ ^0+$ ]] || qt=30
 
   # Codex: the TUI that must still be alive, and still codex, at the deadline
   if [[ $harness == codex ]]; then
-    tui=$(codex_tui_pid) || return 0
+    # main's guard already found the TUI: do not look it up a second time
+    tui=${CODEX_TUI:-}
+    [[ -n $tui ]] || return 0
+    # The start time tells this process from a later one that reuses the PID
+    tui_start=$(ps -o lstart= -p "$tui" 2>/dev/null) || tui_start=
+    [[ -n $tui_start ]] || return 0
   fi
 
   # The transcript is written asynchronously: retry once per second for up to $wait
@@ -306,10 +321,12 @@ do_arm() {
     rm -f "$dir/armed" 2>/dev/null
     idle=$(((now - start_s) / 60))
     if [[ $harness == codex ]]; then
-      # The wake must reach this very TUI: still alive and still codex, else back out
+      # The wake must reach this very TUI: still alive, still codex and with the start time
+      # recorded at arm (a reused PID differs), else back out
       local comm
       comm=$(ps -o comm= -p "$tui" 2>/dev/null) || comm=
-      if ! kill -0 "$tui" 2>/dev/null || [[ ${comm##*/} != codex ]]; then
+      tui_now=$(ps -o lstart= -p "$tui" 2>/dev/null) || tui_now=
+      if ! kill -0 "$tui" 2>/dev/null || [[ ${comm##*/} != codex || $tui_now != "$tui_start" ]]; then
         rm -f "$dir/fired" 2>/dev/null
         return 0
       fi
@@ -318,8 +335,10 @@ do_arm() {
         rm -f "$dir/fired" 2>/dev/null
         return 0
       fi
-      printf -v text 'Idle watchdog (session plugin): this session has been idle about %s minutes. The user is away. Run the session:handoff skill now as an end-of-session handoff, including its go-quiet step. Do not start other work.' "$idle"
-      if ! codex queue --thread "$sid" --message "$text" </dev/null >/dev/null 2>&1; then
+      printf -v text '%s %s minutes. The user is away. Run the session:handoff skill now as an end-of-session handoff, including its go-quiet step. Do not start other work.' "$WAKE_START" "$idle"
+      # A hung codex queue must not hold the hook: perl's alarm survives the exec and kills it
+      # (the group's redirect also silences bash's "Alarm clock" job message)
+      if ! { perl -e 'alarm shift; exec(@ARGV) or exit 127' "$qt" codex queue --thread "$sid" --message "$text" </dev/null >/dev/null 2>&1; } 2>/dev/null; then
         rm -f "$dir/fired" "$dir/delivered" 2>/dev/null
       fi
       return 0
@@ -333,7 +352,7 @@ do_arm() {
 }
 
 do_cancel() {
-  local sid base dir
+  local sid base dir harness=${2:-}
   parse_session "$1" || return 0
   # Harness-injected prompts (asyncRewake wake turn, background-task notifications) also
   # fire UserPromptSubmit and start work, so they disarm, but they must not clear fired
@@ -342,12 +361,20 @@ do_cancel() {
   base=${XDG_STATE_HOME:-$HOME/.local/state}/session-plugin/idle
   dir=$base/$sid
   mkdir -p "$dir" 2>/dev/null || return 0
-  # A fresh delivered marker means this prompt is the wake turn, whatever its prefix
+  # A fresh delivered marker means this prompt is the wake turn (claude: whatever its prefix)
   local dtime="" now
   if [[ -f $dir/delivered ]]; then
     read -r dtime _ 2>/dev/null <"$dir/delivered"
     now=$(date +%s)
-    [[ $dtime =~ ^[0-9]+$ ]] && ((now - 10#$dtime <= 120)) && keep_fired=1
+    if [[ $dtime =~ ^[0-9]+$ ]] && ((now - 10#$dtime <= 120)); then
+      # Codex queues the wake text, so its wake turn's prompt starts with that text; a typed
+      # prompt in the window does not. The Claude wake prompt is not recorded: any prompt counts.
+      if [[ $harness == codex ]]; then
+        [[ $1 == *"$WAKE_START"* ]] && keep_fired=1
+      else
+        keep_fired=1
+      fi
+    fi
   fi
   rm -f "$dir/delivered" 2>/dev/null
   { printf '%s\n' "$(date +%s)" >"$dir/canceled-at"; } 2>/dev/null
@@ -562,6 +589,14 @@ k1
 --message
 $want" ]] || fail "(g3) queued args: $(<"$tmp/queued")"
   [[ -e $idle/k1/fired && -e $idle/k1/delivered && ! -e $idle/k1/armed ]] || fail "(g3) state after delivery"
+  # (g3b) codex cancel after a delivery: a typed prompt clears fired, the wake text keeps it
+  printf '{"session_id":"k1","prompt":"%s"}' "$want" >"$tmp/in.k1c"
+  "$tmp/fakebin/codex" -c 'bash "$@"; exit $?' x "$self" cancel --harness codex <"$tmp/in.k1c" >/dev/null 2>&1
+  [[ -e $idle/k1/fired && ! -e $idle/k1/delivered ]] || fail "(g3b) wake text cleared fired"
+  printf '%s\n' "$(date +%s)" >"$idle/k1/delivered"
+  printf '{"session_id":"k1","prompt":"typed"}' >"$tmp/in.k1c"
+  "$tmp/fakebin/codex" -c 'bash "$@"; exit $?' x "$self" cancel --harness codex <"$tmp/in.k1c" >/dev/null 2>&1
+  [[ ! -e $idle/k1/fired ]] || fail "(g3b) typed prompt kept fired under codex"
   rm -f "$tmp/queued"
   printf '{"session_id":"k2","transcript_path":"%s"}' "$tmp/tx1h" >"$tmp/in.k2"
   PATH="$tmp/qbin:$PATH" "$tmp/fakebin/codex" -c 'bash "$@"; exit $?' x "$self" arm --harness codex \
@@ -623,7 +658,7 @@ main() {
       ;;
     codex)
       case $sub in
-        arm | cancel | end) codex_tui_pid >/dev/null || return 0 ;;
+        arm | cancel | end) CODEX_TUI=$(codex_tui_pid) || return 0 ;;
         *) return 0 ;;
       esac
       ;;
@@ -632,7 +667,7 @@ main() {
   IFS= read -r -d '' input 2>/dev/null || true
   case $sub in
     arm) do_arm "$input" ;;
-    cancel) do_cancel "$input" ;;
+    cancel) do_cancel "$input" "$harness" ;;
     end) do_end "$input" ;;
   esac
 }

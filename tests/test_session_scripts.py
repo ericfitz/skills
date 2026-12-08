@@ -875,24 +875,36 @@ class TestIdleHandoff(unittest.TestCase):
 
     # --- Codex arm: timing, activity and delivery ---
 
-    def codex_env(self, with_codex=True, ps_marker=None, **over):
+    def codex_env(self, with_codex=True, ps_marker=None, lstart_marker=None, ps_count=None, **over):
         """Env for a codex arm: a fake codex on PATH that records its arguments (separate from
-        the fake TUI), optionally a fake ps that reports vim for comm once ps_marker exists."""
+        the fake TUI; FAKE_CODEX_SLEEP makes it wait), optionally a fake ps that reports vim for
+        comm once ps_marker exists, a different start time for lstart once lstart_marker exists,
+        and one line appended to ps_count per comm lookup."""
         dirs = []
         if with_codex:
             q = self.tmp / "qbin"
             q.mkdir(exist_ok=True)
             (q / "codex").write_text(
-                f"#!/bin/bash\nprintf '%s\\n' \"$@\" >> {self.tmp}/queued\nexit ${{FAKE_CODEX_RC:-0}}\n"
+                f"#!/bin/bash\nprintf '%s\\n' \"$@\" >> {self.tmp}/queued\n"
+                '[ -n "$FAKE_CODEX_SLEEP" ] && sleep "$FAKE_CODEX_SLEEP"\n'
+                "exit ${FAKE_CODEX_RC:-0}\n"
             )
             (q / "codex").chmod(0o755)
             dirs.append(str(q))
-        if ps_marker is not None:
+        if ps_marker is not None or lstart_marker is not None or ps_count is not None:
             pb = self.tmp / "psbin"
             pb.mkdir(exist_ok=True)
-            (pb / "ps").write_text(
-                f'#!/bin/bash\nif [ -e {ps_marker} ] && [[ "$*" == *comm=* ]]; then echo vim; exit 0; fi\nexec /bin/ps "$@"\n'
-            )
+            lines = ["#!/bin/bash"]
+            if ps_count is not None:
+                lines.append(f'[[ "$*" == *comm=* ]] && echo x >> {ps_count}')
+            if ps_marker is not None:
+                lines.append(f'if [ -e {ps_marker} ] && [[ "$*" == *comm=* ]]; then echo vim; exit 0; fi')
+            if lstart_marker is not None:
+                lines.append(
+                    f'if [ -e {lstart_marker} ] && [[ "$*" == *lstart=* ]]; then echo "Thu Jan  1 00:00:00 1970"; exit 0; fi'
+                )
+            lines.append('exec /bin/ps "$@"')
+            (pb / "ps").write_text("\n".join(lines) + "\n")
             (pb / "ps").chmod(0o755)
             dirs.insert(0, str(pb))
         rest = [d for d in os.environ["PATH"].split(os.pathsep) if not os.access(os.path.join(d, "codex"), os.X_OK)]
@@ -1010,6 +1022,63 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertEqual(self.fake_codex("arm", self.codex_payload(), env=env), (0, "", ""))
         self.assertLess(time.monotonic() - t0, 1.5)
         self.assertEqual(len(self.queued()), 5)
+
+    def test_codex_queue_timeout_backs_out(self):
+        env = self.codex_env(SESSION_IDLE_QUEUE_TIMEOUT="1", FAKE_CODEX_SLEEP="30")
+        t0 = time.monotonic()
+        rc, out, err = self.fake_codex("arm", self.codex_payload(), env=env)
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertLess(time.monotonic() - t0, 10)
+        self.assertIsNotNone(self.queued())
+        self.assertFalse((self.sdir() / "fired").exists())
+        self.assertFalse((self.sdir() / "delivered").exists())
+
+    def test_codex_invalid_queue_timeout_reads_as_30(self):
+        # a timeout that read as 0 or garbage must not abort a fast queue call
+        for bad in ("abc", "", "0", "-1"):
+            with self.subTest(value=bad):
+                shutil.rmtree(self.sdir(), ignore_errors=True)
+                (self.tmp / "queued").unlink(missing_ok=True)
+                env = self.codex_env(SESSION_IDLE_QUEUE_TIMEOUT=bad)
+                self.assertEqual(self.fake_codex("arm", self.codex_payload(), env=env), (0, "", ""))
+                self.assertEqual(len(self.queued()), 5)
+                self.assertTrue((self.sdir() / "fired").exists())
+
+    def test_codex_typed_prompt_after_delivery_clears_fired(self):
+        env = self.codex_env()
+        self.fake_codex("arm", self.codex_payload(), env=env)
+        self.assertTrue((self.sdir() / "delivered").exists())
+        rc, out, err = self.fake_codex("cancel", {"session_id": "s1", "prompt": "typed"}, env=env)
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertFalse((self.sdir() / "fired").exists())
+        self.assertFalse((self.sdir() / "delivered").exists())
+
+    def test_claude_cancel_after_delivery_is_unchanged(self):
+        self.sdir().mkdir(parents=True)
+        (self.sdir() / "fired").touch()
+        (self.sdir() / "delivered").write_text(f"{int(time.time())}\n")
+        rc, out, err = self.run_hook("cancel", payload={"session_id": "s1", "prompt": "typed"})
+        self.assertEqual((rc, out, err), (0, "", ""))
+        self.assertTrue((self.sdir() / "fired").exists())
+
+    def test_codex_no_queue_when_pid_was_reused(self):
+        marker = self.tmp / "lstart-marker"
+        env = self.codex_env(lstart_marker=marker)
+        p = self.fake_codex_start("arm", self.codex_payload(), env=env)
+        self.wait_armed()
+        marker.touch()
+        self.assertEqual(self.finish(p), (0, "", ""))
+        self.assertIsNone(self.queued())
+        self.assertFalse((self.sdir() / "fired").exists())
+        self.assertFalse((self.sdir() / "delivered").exists())
+
+    def test_codex_guard_runs_once_per_arm(self):
+        count = self.tmp / "ps-count"
+        env = self.codex_env(ps_count=count)
+        self.assertEqual(self.fake_codex("arm", self.codex_payload(), env=env), (0, "", ""))
+        self.assertIsNotNone(self.queued())
+        # one comm lookup for the guard, one for the liveness check at the deadline
+        self.assertEqual(len(count.read_text().split()), 2)
 
     def test_codex_cancel_stops_sleeper(self):
         env = self.codex_env()
