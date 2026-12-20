@@ -93,13 +93,13 @@ class Row:
     outcome: str | None = None
 
 
-def _hints(inv: Inventory, branch: str | None, activity: float, now: float) -> str:
+def _hints(inv: Inventory, branch: str | None, activity: float, now: float, remote: bool = False) -> str:
     hints = []
     if branch is not None and any(p.state == "CLOSED" and p.head_ref == branch for p in inv.prs):
         hints.append(
             f"PR #{next(p.number for p in inv.prs if p.state == 'CLOSED' and p.head_ref == branch)} closed unmerged"
         )
-    if branch in inv.upstream and inv.upstream[branch][1]:
+    if not remote and branch in inv.upstream and inv.upstream[branch][1]:
         hints.append("upstream gone")
     hints.append(f"idle {max(0, int((now - activity) // 86400))}d")
     return "; ".join(["not merged", *hints])
@@ -194,6 +194,6 @@ def classify(inv: Inventory, now: float) -> list[Row]:
             action, reason = "delete remote", evidence
         else:
             committed = float(run(inv.main_root, "git", "log", "-1", "--format=%ct", tip).strip())
-            reason = _hints(inv, name, committed, now)
+            reason = _hints(inv, name, committed, now, remote=True)
         remote_rows.append(Row("remote", name, action, reason, tip))
     return [*rows, *local_rows, *remote_rows]

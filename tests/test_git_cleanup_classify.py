@@ -215,3 +215,41 @@ def test_d_vs_D(tmp_path):
     assert _action(rows, "local", "a") == ("delete -d", "ancestor of main")
     assert _action(rows, "local", "b") == ("delete -D", "ancestor of part-2")
     assert _action(rows, "local", "c-pick")[0] == "delete -d"
+
+
+def test_patch_id_and_pr_merged_use_D(tmp_path):
+    fx = make_fixture(tmp_path)
+    _branch(fx, "pick")
+    pr_tip = _branch(fx, "squashed")
+    fx.commit("diverge")
+    fx.git("cherry-pick", "pick")
+    fx.git("push", "-q", "origin", "main")
+    fx.set_gh(prs=[{"number": 8, "state": "MERGED", "headRefName": "squashed", "headRefOid": pr_tip}])
+    rows = _rows(fx)
+    assert _action(rows, "local", "pick") == ("delete -D", "patch-id on main")
+    assert _action(rows, "local", "squashed") == ("delete -D", "PR #8 merged")
+
+
+def test_detached_worktree_not_on_target_is_kept(tmp_path):
+    fx = make_fixture(tmp_path)
+    tip = _branch(fx, "feat")
+    wt = tmp_path / "wt"
+    fx.git("worktree", "add", "-q", "--detach", str(wt), tip)
+    action, reason = _action(_rows(fx), "worktree", wt)
+    assert action == "keep" and reason.startswith("not merged")
+
+
+def test_upstream_gone_hint_not_on_remote_rows(tmp_path):
+    fx = make_fixture(tmp_path)
+    _branch(fx, "feat", push=True)
+    _merge_main(fx, "feat")  # local feat is merged and will be deleted, so only the remote hint path remains
+    _branch(fx, "ahead")
+    fx.git("rebase", "-q", "feat", "ahead")
+    fx.git("push", "-q", "-f", "origin", "ahead:feat")
+    fx.git("push", "-q", "origin", "feat:other")
+    fx.git("fetch", "-q", "origin")
+    fx.git("branch", "--set-upstream-to=origin/other", "feat")
+    fx.git("push", "-q", "origin", "--delete", "other")
+    rows = _rows(fx)
+    assert _action(rows, "local", "feat")[0].startswith("delete")
+    assert rows[("remote", "feat")].reason == "not merged; idle 30d"
