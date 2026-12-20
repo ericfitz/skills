@@ -53,6 +53,7 @@ def test_pr_merged_needs_same_tip(tmp_path):
     assert _evidence(fx, tip, prs=[merged]) == "PR #5 merged"
     assert _evidence(fx, tip, prs=[Pr(5, "MERGED", "feat", first)]) is None
     assert _evidence(fx, tip, prs=[Pr(5, "OPEN", "feat", tip)]) is None
+    assert _evidence(fx, tip, prs=[Pr(5, "MERGED", "other", tip)]) is None
 
 
 def test_patch_id(tmp_path):
@@ -115,3 +116,12 @@ def test_activity(tmp_path):
         assert activity >= Path(index).stat().st_mtime
     assert abs(branch_activity(fx.root, "feat") - time.time()) < 60
     assert worktree_activity(tmp_path / "nope") == 0.0
+
+
+def test_branch_activity_uses_reflog_time_not_commit_date(tmp_path):
+    fx = make_fixture(tmp_path)
+    fx.env["GIT_COMMITTER_DATE"] = "2020-01-01T00:00:00"
+    old = fx.commit("old")
+    del fx.env["GIT_COMMITTER_DATE"]
+    fx.git("branch", "x", old)
+    assert abs(branch_activity(fx.root, "x") - time.time()) < 60

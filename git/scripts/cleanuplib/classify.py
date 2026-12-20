@@ -1,5 +1,6 @@
 """Evidence and rules for git:cleanup: what is merged, dirty, in progress or recently active."""
 
+import contextlib
 import subprocess
 from pathlib import Path
 
@@ -68,11 +69,14 @@ def worktree_activity(path: Path) -> float:
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
         if lines:
             # "<old> <new> <name> <<email>> <epoch> <tz>\t<message>"
-            times.append(float(lines[-1].split("\t", 1)[0].split()[-2]))
+            with contextlib.suppress(ValueError, IndexError):  # a malformed line only loses this signal
+                times.append(float(lines[-1].split("\t", 1)[0].split()[-2]))
     return max(times)
 
 
 def branch_activity(cwd: Path, name: str) -> float:
-    """Newest reflog entry of the local branch, else the tip's committer date."""
-    out = run(cwd, "git", "reflog", "show", "--format=%ct", "-n1", f"refs/heads/{name}", check=False).strip()
-    return float(out or run(cwd, "git", "log", "-1", "--format=%ct", f"refs/heads/{name}").strip())
+    """Time of the newest reflog entry of the local branch, else the tip's committer date."""
+    entry = run(cwd, "git", "reflog", "show", "--date=unix", "--format=%gd", "-n1", f"refs/heads/{name}", check=False)
+    if entry.strip().endswith("}"):
+        return float(entry.strip().rsplit("@{", 1)[1].removesuffix("}"))
+    return float(run(cwd, "git", "log", "-1", "--format=%ct", f"refs/heads/{name}").strip())
