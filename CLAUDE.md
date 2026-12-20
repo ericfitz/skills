@@ -34,6 +34,8 @@ Several files are derived from the plugin/skill tree; editing the tree without t
 
 **Adding, removing, or renaming a skill:** items 3, 4, and 5, plus the skill's `SKILL.md` frontmatter `name` must equal its directory name and the directory must live under `<plugin>/skills/`. Changing a skill's `disable-model-invocation` needs only item 4, which writes or removes its generated `agents/openai.yaml`.
 
+**Editing `scripts/runfiles.py`:** run `uv run scripts/gen_runfiles.py` and commit every copy; a plugin that gains the resolver joins `PLUGINS` there and `SCRIPTS` in `scripts/verify-marketplace.sh`.
+
 **Changing what one plugin hands another** (a contract schema, a well-known artifact path, a `.local/` config file): update `docs/ARCHITECTURE.md`. If the Mermaid dependency graph changes, re-render it rather than eyeballing it:
 
 ```bash
