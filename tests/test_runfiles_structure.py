@@ -42,7 +42,7 @@ from runfiles_structure import (
 
 
 def test_the_plugin_list_comes_from_the_marketplace():
-    assert len(PLUGINS) == 11
+    assert len(PLUGINS) == 12
     assert all((ROOT / name).is_dir() for name in PLUGINS)
     assert set(LANDING_2) == {"test-api-fuzzing"}
 

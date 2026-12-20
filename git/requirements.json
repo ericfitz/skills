@@ -1,0 +1,44 @@
+{
+  "requirements_version": "1.0.0",
+  "plugin": "git",
+  "tools": [
+    {
+      "name": "git",
+      "required": true,
+      "why": "cleanup lists worktrees and branches, runs git fetch --prune, and removes merged ones; it needs git 2.38 or later",
+      "probe": ["git", "--version"],
+      "install": {
+        "macos": "brew install git",
+        "docs": "https://git-scm.com/downloads"
+      }
+    },
+    {
+      "name": "gh",
+      "required": true,
+      "why": "cleanup reads open and merged PRs and branch protection from GitHub on every run; without gh it would silently skip the open-PR keep rule, so it refuses to run",
+      "probe": ["gh", "--version"],
+      "install": {
+        "macos": "brew install gh",
+        "docs": "https://cli.github.com"
+      }
+    },
+    {
+      "name": "uv",
+      "required": false,
+      "why": "cleanup's script (scripts/cleanup.py) normally runs through uv; the skill documents a python3 fallback when uv is unavailable",
+      "probe": ["uv", "--version"],
+      "install": {
+        "macos": "brew install uv",
+        "docs": "https://docs.astral.sh/uv/getting-started/installation/"
+      }
+    }
+  ],
+  "auth": [
+    {
+      "name": "GitHub (gh)",
+      "probe": ["gh", "auth", "status"],
+      "why": "cleanup queries PRs and branch protection for this repository",
+      "remedy": "gh auth login"
+    }
+  ]
+}

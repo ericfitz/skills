@@ -48,7 +48,7 @@ def test_plugin_is_registered():
     assert '"report:development:profile,project"' in verify
     assert '"report/scripts/project_report.py"' in verify
     readme = (REPO / "README.md").read_text()
-    assert "Eleven plugins" in readme and "### report" in readme
+    assert "Twelve plugins" in readme and "### report" in readme
 
 
 def test_requirements_declare_uv_as_required():

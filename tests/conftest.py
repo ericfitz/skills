@@ -23,3 +23,12 @@ def estack_tmp(tmp_path_factory, monkeypatch):
 def restore_cwd(monkeypatch):
     """Put the working directory back after any test; ``bump``'s verbs change into the git top level (#156)."""
     monkeypatch.chdir(os.getcwd())
+
+
+@pytest.fixture(autouse=True)
+def restore_environ():
+    """Put ``os.environ`` back after any test; fixtures such as ``gitcleanup_fixture`` set PATH and git identity."""
+    saved = dict(os.environ)
+    yield
+    os.environ.clear()
+    os.environ.update(saved)

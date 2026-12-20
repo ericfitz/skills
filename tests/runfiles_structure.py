@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 LANDING_1 = ("discover", "test-integration", "report", "test-api-workflows")
 LANDING_2 = ("test-api-fuzzing",)
-LANDING_3 = ("localization", "environment", "dependencies", "issues", "session")
+LANDING_3 = ("localization", "environment", "dependencies", "issues", "session", "git")
 
 CLASSES = ("value", "run", "target", "project-file")
 
@@ -283,6 +283,7 @@ ARGV_BY_HAND = {
 }
 
 ARGUMENTS: dict[str, list[tuple[str, str]]] = {
+    "git/scripts/cleanup.py": [("--target", "value"), ("--apply", "value"), ("--remote", "value")],
     "discover/scripts/depgraph.py": [("--run", "run"), ("--indent", "value")],
     "discover/scripts/depscan.py": [
         ("path", "target"),

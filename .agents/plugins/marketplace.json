@@ -82,6 +82,14 @@
       }
     },
     {
+      "name": "git",
+      "category": "development",
+      "source": {
+        "source": "local",
+        "path": "./git"
+      }
+    },
+    {
       "name": "session",
       "category": "productivity",
       "source": {

@@ -44,6 +44,7 @@ declare -a PLUGINS=(
   "issues:development:backlog,create-issue"
   "test-ui:development:vrt"
   "dependencies:development:bump"
+  "git:development:cleanup"
   "test-api-fuzzing:testing:analyze,api-fuzz,fp,init,report,run"
   "discover:development:access-matrix,config,dependency-model,dependency-report,docs,exposure,journeys,network,package,personas,platform,resilience,security,service,stack,synthesize,topology"
   "test-integration:development:chaos-plan,conventions,critique,integration-test-plan,state"
@@ -115,6 +116,7 @@ hdr "Bundled scripts: presence at plugin-root scripts/"
 
 declare -a SCRIPTS=(
   "dependencies/scripts/runfiles.py"
+  "git/scripts/cleanup.py"
   "localization/scripts/runfiles.py"
   "localization/scripts/i18n_files.py"
   "localization/scripts/check-i18n.py"

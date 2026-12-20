@@ -51,6 +51,7 @@ known-first-party = ["inventorylib", "depscanlib", "depgraphlib", "jsonargs", "r
 extra-paths = [
     "test-api-fuzzing/scripts",
     "dependencies/scripts",
+    "git/scripts",
     "discover/scripts",
     "report/scripts",
     "test-integration/scripts",
@@ -76,6 +77,7 @@ testpaths = ["tests"]
 pythonpath = [
     "test-api-fuzzing/scripts",
     "dependencies/scripts",
+    "git/scripts",
     "scripts",
     "tests",
 ]
