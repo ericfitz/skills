@@ -535,6 +535,7 @@ NOT_READERS = {
     "README.md": "description",
     "environment/references/requirements.schema.json": "description",
     "environment/skills/check/SKILL.md": "describes how env_check.py looks up a repo-scope path",
+    "git/scripts/cleanuplib/classify.py": "inv.local is the inventory's dict of local branches",
     "scripts/install.sh": "comment",
     "session/scripts/apply-title.sh": "XDG state home, ~/.local/state",
     "session/scripts/handoff-hint.sh": "XDG state home, ~/.local/state",

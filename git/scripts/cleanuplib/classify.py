@@ -2,9 +2,10 @@
 
 import contextlib
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
-from cleanuplib.inventory import Pr, run
+from cleanuplib.inventory import Inventory, Pr, run
 
 AGE_GUARD_SECONDS = 24 * 3600  # shortcut: fixed 24h guard, add --min-age if a run needs a different window
 
@@ -80,3 +81,119 @@ def branch_activity(cwd: Path, name: str) -> float:
     if entry.strip().endswith("}"):
         return float(entry.strip().rsplit("@{", 1)[1].removesuffix("}"))
     return float(run(cwd, "git", "log", "-1", "--format=%ct", f"refs/heads/{name}").strip())
+
+
+@dataclass
+class Row:
+    kind: str  # worktree / local / remote
+    name: str  # the path for a worktree
+    action: str  # remove / prune / keep / delete -d / delete -D / delete remote
+    reason: str
+    sha: str | None
+    outcome: str | None = None
+
+
+def _hints(inv: Inventory, branch: str | None, activity: float, now: float) -> str:
+    hints = []
+    if branch is not None and any(p.state == "CLOSED" and p.head_ref == branch for p in inv.prs):
+        hints.append(
+            f"PR #{next(p.number for p in inv.prs if p.state == 'CLOSED' and p.head_ref == branch)} closed unmerged"
+        )
+    if branch in inv.upstream and inv.upstream[branch][1]:
+        hints.append("upstream gone")
+    hints.append(f"idle {max(0, int((now - activity) // 86400))}d")
+    return "; ".join(["not merged", *hints])
+
+
+def _has_open_pr(inv: Inventory, branch: str) -> int | None:
+    return next((p.number for p in inv.prs if p.state == "OPEN" and p.head_ref == branch), None)
+
+
+def _delete_action(inv: Inventory, branch: str, tip: str, evidence: str) -> str:
+    if evidence.startswith("ancestor of"):
+        up = inv.upstream.get(branch)
+        base = up[0] if up and not up[1] else "HEAD"
+        if subprocess.run(["git", "merge-base", "--is-ancestor", tip, base], cwd=inv.current).returncode == 0:
+            return "delete -d"
+    return "delete -D"
+
+
+def _classify_worktree(inv: Inventory, wt, refs, now: float) -> Row:
+    path = str(wt.path)
+
+    def keep(reason: str) -> Row:
+        return Row("worktree", path, "keep", reason, wt.head)
+
+    # The main worktree may be bare and a prunable one has no directory: decide these before any git call on the path.
+    if wt.is_main:
+        return keep("main worktree")
+    if wt.path == inv.current:
+        return keep("current worktree")
+    if wt.locked:
+        return keep("locked")
+    if wt.prunable:
+        return Row("worktree", path, "prune", "directory missing", wt.head)
+    if marker := operation_in_progress(wt.path):
+        return keep(f"operation in progress: {marker}")
+    if is_dirty(wt.path):
+        return keep("uncommitted changes")
+    activity = worktree_activity(wt.path)
+    if now - activity < AGE_GUARD_SECONDS:
+        return keep("active within 24h")
+    if wt.head and (evidence := merged_evidence(inv.main_root, wt.head, wt.branch, refs, inv.prs)):
+        return Row("worktree", path, "remove", evidence, wt.head)
+    return keep(_hints(inv, wt.branch, activity, now))
+
+
+def classify(inv: Inventory, now: float) -> list[Row]:
+    """Rows for every worktree, local branch and origin branch: what to do and why. Reads only."""
+    refs = target_refs(inv.main_root, inv.targets)
+    origin_refs = [(t, r) for t, r in refs if r.startswith("refs/remotes/")]
+    rows = [_classify_worktree(inv, wt, refs, now) for wt in inv.worktrees]
+    kept_at = {
+        wt.branch: row.name for wt, row in zip(inv.worktrees, rows, strict=True) if wt.branch and row.action == "keep"
+    }
+
+    def protected_name(name: str) -> str | None:
+        if name == inv.default_branch:
+            return "default branch"
+        return "target branch" if name in inv.targets else None
+
+    local_rows = []
+    for name, tip in sorted(inv.local.items()):
+        action, reason = "keep", None
+        if reason := protected_name(name):
+            pass
+        elif name in kept_at:
+            reason = f"checked out in kept worktree {kept_at[name]}"
+        elif (pr := _has_open_pr(inv, name)) is not None:
+            reason = f"open PR #{pr}"
+        else:
+            activity = branch_activity(inv.main_root, name)
+            if now - activity < AGE_GUARD_SECONDS:
+                reason = "active within 24h"
+            elif evidence := merged_evidence(inv.main_root, tip, name, refs, inv.prs):
+                action, reason = _delete_action(inv, name, tip, evidence), evidence
+            else:
+                reason = _hints(inv, name, activity, now)
+        local_rows.append(Row("local", name, action, reason, tip))
+    kept_local = {r.name for r in local_rows if r.action == "keep"}
+
+    remote_rows = []
+    for name, tip in sorted(inv.remote.items()):
+        action, reason = "keep", None
+        if reason := protected_name(name):
+            pass
+        elif name in inv.protected:
+            reason = "protected on GitHub"
+        elif (pr := _has_open_pr(inv, name)) is not None:
+            reason = f"open PR #{pr}"
+        elif name in kept_local:
+            reason = "local branch kept"
+        elif evidence := merged_evidence(inv.main_root, tip, name, origin_refs, inv.prs):
+            action, reason = "delete remote", evidence
+        else:
+            committed = float(run(inv.main_root, "git", "log", "-1", "--format=%ct", tip).strip())
+            reason = _hints(inv, name, committed, now)
+        remote_rows.append(Row("remote", name, action, reason, tip))
+    return [*rows, *local_rows, *remote_rows]
