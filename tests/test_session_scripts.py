@@ -348,6 +348,13 @@ class TestSessionSkills(unittest.TestCase):
         self.assertIn("WAITING ON ERIC:", cont)  # legacy heading still accepted
         self.assertNotIn("WAITING ON ERIC:", handoff)
 
+    def test_defaults_heading_in_sync(self):
+        handoff = (PLUGIN / "skills" / "handoff" / "SKILL.md").read_text(encoding="utf-8")
+        cont = (PLUGIN / "skills" / "go" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("DEFAULTS I CHOSE:", handoff)
+        self.assertIn("DEFAULTS I CHOSE:", cont)
+        self.assertIn("**Defaults I chose:**", cont)
+
     def test_go_hands_off_to_backlog(self):
         cont = (PLUGIN / "skills" / "go" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("issues:backlog", cont)

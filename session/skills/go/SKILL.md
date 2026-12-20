@@ -87,6 +87,9 @@ root, and use that absolute path.
    - **Waiting on the user:** each item with the exact command to run (absolute paths) or the
      exact `Approve: <action and target>` line to send. Read the handoff's `WAITING ON USER:`
      section; also accept the legacy heading `WAITING ON ERIC:` in existing handoff files.
+   - **Defaults I chose:** each line of the handoff's `DEFAULTS I CHOSE:` section, verbatim, or
+     "none", so the user can confirm or overrule them in one pass. These lines do not count
+     toward the 10-line limit and never block step 6.
    - **Proposed next action:** one item, the first open NEXT item (never a pick-from-backlog item) unless drift changes it.
      When NEXT has no open item but IN FLIGHT is not empty, it is the first IN FLIGHT item.
      When step 6 applies, it is "run `/issues:backlog`".

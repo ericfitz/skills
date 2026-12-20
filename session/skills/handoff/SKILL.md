@@ -69,6 +69,8 @@ sessions share one handoff. Say which path you wrote.
    WAITING ON USER:
    - <why>: `<exact command, absolute paths, no redundant cd>`
    - <production gate>: send "Approve: <exact action and target>"
+   DEFAULTS I CHOSE:
+   - <default or limit picked instead of asking>: <reason> (<YYYY-MM-DD>)
    NEXT:
    1. <ordered next steps>
    ```
@@ -78,6 +80,11 @@ sessions share one handoff. Say which path you wrote.
    `Approve: terraform apply in infra/environments/prod for #123`. An approval
    recorded in an earlier HANDOFF does not count; it has to be sent in the session that acts.
    DEPLOYED values not re-verified this session are marked `carried over, unverified`.
+   DEFAULTS I CHOSE lists each conservative default or limit a session chose instead of asking
+   the user, one line each with its reason and the date it was chosen; process steps and things
+   the user already decided do not go in. Carry unruled lines over from the old file. Once the
+   user confirms or overrules a line, route it as a human decision (step 2) and drop it. With no
+   lines, write `DEFAULTS I CHOSE: none`.
 
 5. **Keep it untracked:** if `git -C <dir containing HANDOFF.md> check-ignore -q HANDOFF.md` fails
    (use the directory where the file lives, not the cwd, which may be a worktree), append
