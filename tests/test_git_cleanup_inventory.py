@@ -2,7 +2,7 @@ import shutil
 import subprocess
 
 import pytest
-from cleanuplib.inventory import PreconditionError, check_preconditions, collect, fetch
+from cleanuplib.inventory import PR_LIMIT, PreconditionError, check_preconditions, collect, fetch
 from gitcleanup_fixture import make_fixture
 
 
@@ -107,3 +107,29 @@ def test_preconditions_name_the_offender(tmp_path, case, message):
             fx.git("remote", "set-head", "origin", "-d")
             fx.git("config", "remote.origin.followRemoteHEAD", "never")  # git >= 2.48 fetch would recreate it
             _inventory(fx)
+
+
+def test_gh_failure_is_a_precondition_error(tmp_path):
+    fx = make_fixture(tmp_path)
+    fx.set_gh(pr_list_fails=True)
+    with pytest.raises(PreconditionError, match=r"gh pr list.*network down"):
+        _inventory(fx)
+
+
+def test_dangling_origin_head_gets_the_set_head_hint(tmp_path):
+    fx = make_fixture(tmp_path)
+    fx.git("push", "-q", "origin", "main:gone")
+    fx.git("fetch", "-q", "origin")
+    fx.git("remote", "set-head", "origin", "gone")
+    fx.git("push", "-q", "origin", "--delete", "gone")
+    fx.git("config", "remote.origin.followRemoteHEAD", "never")
+    with pytest.raises(PreconditionError, match="git remote set-head origin --auto"):
+        _inventory(fx)
+
+
+def test_pr_limit_warns_on_stderr(tmp_path, capsys):
+    fx = make_fixture(tmp_path)
+    prs = [{"number": n, "state": "MERGED", "headRefName": f"b{n}", "headRefOid": "0"} for n in range(PR_LIMIT)]
+    fx.set_gh(prs=prs)
+    _inventory(fx)
+    assert f"exactly {PR_LIMIT} PRs" in capsys.readouterr().err

@@ -23,6 +23,9 @@ if args[:2] == ["repo", "view"]:
     print("o/r")
     sys.exit(0)
 if args[:2] == ["pr", "list"]:
+    if state.get("pr_list_fails"):
+        print("network down", file=sys.stderr)
+        sys.exit(1)
     print(json.dumps(state["prs"]))
     sys.exit(0)
 if args[:1] == ["api"]:
@@ -54,8 +57,8 @@ class Fixture:
         self.git("commit", "-q", "-m", msg, cwd=where)
         return self.git("rev-parse", "HEAD", cwd=where).strip()
 
-    def set_gh(self, prs=None, protected=None, auth_ok=True):
-        state = {"prs": prs or [], "protected": protected or [], "auth_ok": auth_ok}
+    def set_gh(self, prs=None, protected=None, auth_ok=True, pr_list_fails=False):
+        state = {"pr_list_fails": pr_list_fails, "prs": prs or [], "protected": protected or [], "auth_ok": auth_ok}
         (self.base / "gh-state.json").write_text(json.dumps(state))
 
 

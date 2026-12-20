@@ -77,8 +77,20 @@ def check_preconditions(cwd: Path, apply: bool, remote: bool) -> str:
     return slug.strip()
 
 
+def _run_or_fail(cwd: Path, *argv: str) -> str:
+    """`run`, but a failing command becomes a PreconditionError naming it (exit 2, nothing changed)."""
+    try:
+        return run(cwd, *argv)
+    except subprocess.CalledProcessError as err:
+        raise PreconditionError(
+            f"`{' '.join(argv)}` failed: {err.stderr.strip() or f'exit {err.returncode}'}"
+        ) from None
+    except FileNotFoundError:
+        raise PreconditionError(f"`{argv[0]}` not found while running `{' '.join(argv)}`") from None
+
+
 def fetch(cwd: Path) -> None:
-    run(cwd, "git", "fetch", "--prune", "origin")
+    _run_or_fail(cwd, "git", "fetch", "--prune", "origin")
 
 
 def _worktrees(cwd: Path) -> tuple[Worktree, ...]:
@@ -98,13 +110,15 @@ def _worktrees(cwd: Path) -> tuple[Worktree, ...]:
 
 
 def _refs(cwd: Path, fmt: str, ns: str) -> list[list[str]]:
-    return [line.split("\0") for line in run(cwd, "git", "for-each-ref", f"--format={fmt}", ns).splitlines()]
+    # split on "\n" only: str.splitlines() also splits on U+2028/U+0085, which are legal in ref names
+    out = run(cwd, "git", "for-each-ref", f"--format={fmt}", ns)
+    return [line.split("\0") for line in out.split("\n") if line]
 
 
 def collect(cwd: Path, slug: str, targets: list[str]) -> Inventory:
     """Read the repo after `fetch`. Raises PreconditionError for an unresolved origin/HEAD or a missing target."""
     head = _try(cwd, "git", "symbolic-ref", "refs/remotes/origin/HEAD")
-    if head is None:
+    if head is None or _try(cwd, "git", "rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD") is None:
         raise PreconditionError("origin/HEAD is not set: run `git remote set-head origin --auto`")
     default = head.strip().removeprefix("refs/remotes/origin/")
     ordered = tuple(dict.fromkeys([default, *targets]))
@@ -124,9 +138,9 @@ def collect(cwd: Path, slug: str, targets: list[str]) -> Inventory:
         for ref, sha in _refs(cwd, "%(refname)%00%(objectname)", prefix.rstrip("/"))
         if ref != prefix + "HEAD"
     }
-    names = run(cwd, "gh", "api", "--paginate", f"repos/{slug}/branches?protected=true", "--jq", ".[].name")
+    names = _run_or_fail(cwd, "gh", "api", "--paginate", f"repos/{slug}/branches?protected=true", "--jq", ".[].name")
     raw = json.loads(
-        run(
+        _run_or_fail(
             cwd,
             *("gh", "pr", "list", "-R", slug, "--state", "all", "--limit", str(PR_LIMIT)),
             *("--json", "number,state,headRefName,headRefOid"),

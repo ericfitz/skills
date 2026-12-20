@@ -5,7 +5,7 @@
     {
       "name": "git",
       "required": true,
-      "why": "cleanup lists worktrees and branches, runs git fetch --prune, and removes merged ones; it needs git 2.38 or later",
+      "why": "cleanup lists worktrees and branches, runs git fetch --prune, and removes merged ones",
       "probe": ["git", "--version"],
       "install": {
         "macos": "brew install git",
