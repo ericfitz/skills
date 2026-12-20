@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 from cleanuplib.classify import Row, classify
-from cleanuplib.inventory import PreconditionError, check_preconditions, collect, fetch, run
+from cleanuplib.inventory import Inventory, PreconditionError, check_preconditions, collect, fetch, run
 
 ACTION_ORDER = ("remove", "prune", "delete -d", "delete -D", "delete remote", "keep")
 
@@ -27,6 +27,53 @@ def render(rows: list[Row], applied: bool) -> str:
     return "\n".join(lines)
 
 
+def _first_line(err: subprocess.CalledProcessError) -> str:
+    lines = (err.stderr or "").strip().splitlines()
+    return lines[0] if lines else f"exit {err.returncode}"
+
+
+def _attempt(row: Row, cwd: Path, *argv: str) -> None:
+    """Run one git command for ``row`` and record done or failed (git's first message line)."""
+    try:
+        run(cwd, *argv)
+        row.outcome = "done"
+    except subprocess.CalledProcessError as err:
+        row.outcome = f"failed: {_first_line(err)}"
+
+
+def apply(inv: Inventory, rows: list[Row], remote: bool) -> None:
+    """Act on the rows, setting each acted row's outcome. The only code that deletes anything.
+
+    Everything runs from the current worktree: it is kept, so it is never the one being removed, and
+    `branch -d` judges merged-ness against the same HEAD the classification used.
+    """
+    cwd = inv.current
+    for row in rows:
+        if row.kind == "worktree" and row.action == "remove":
+            _attempt(row, cwd, "git", "worktree", "remove", row.name)  # never --force
+    if prunes := [r for r in rows if r.action == "prune"]:
+        _attempt(prunes[0], cwd, "git", "worktree", "prune")  # one prune covers every prunable worktree
+        for row in prunes:
+            row.outcome = prunes[0].outcome
+    for row in rows:
+        if row.kind == "local" and row.action in ("delete -d", "delete -D"):
+            try:
+                tip = run(cwd, "git", "rev-parse", f"refs/heads/{row.name}").strip()
+            except subprocess.CalledProcessError:
+                tip = None
+            if tip != row.sha:
+                row.outcome = "skipped: changed during run"
+                continue
+            _attempt(row, cwd, "git", "branch", row.action[-2:], row.name)  # "-d" or "-D"; -d refusal is a failure
+    for row in rows:
+        if row.kind == "remote" and row.action == "delete remote":
+            if not remote:
+                row.outcome = "skipped: --remote not given"
+                continue
+            lease = f"--force-with-lease=refs/heads/{row.name}:{row.sha}"
+            _attempt(row, cwd, "git", "push", lease, "origin", f":refs/heads/{row.name}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", action="append", default=[], metavar="BRANCH", help="extra merge target")
@@ -40,13 +87,18 @@ def main(argv: list[str] | None = None) -> int:
             raise PreconditionError("not inside a git work tree") from None
         slug = check_preconditions(top, args.apply, args.remote)
         fetch(top)
-        rows = classify(collect(top, slug, args.target), time.time())
+        inv = collect(top, slug, args.target)
+        rows = classify(inv, time.time())
     except PreconditionError as err:
         print(f"error: {err}", file=sys.stderr)
         return 2
-    # Task 5: when args.apply, run the actions on `rows` here (fills Row.outcome, sets the exit code).
+    except subprocess.CalledProcessError as err:  # exit 1 means "an action failed", so never let this traceback
+        print(f"error: {' '.join(map(str, err.cmd))} failed: {_first_line(err)}", file=sys.stderr)
+        return 2
+    if args.apply:
+        apply(inv, rows, args.remote)
     print(render(rows, args.apply))
-    return 0
+    return 1 if any((r.outcome or "").startswith("failed") for r in rows) else 0
 
 
 if __name__ == "__main__":
