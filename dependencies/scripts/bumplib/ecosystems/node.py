@@ -638,11 +638,12 @@ def handle(verb, argv):
         def _checked(cmd):
             r = _run(cmd)
             if r.returncode != 0:
+                error = f"{' '.join(cmd)}: " + output_tail(r)
                 return {
                     "applied": [],
                     # the lockfile and every manifest touched so far (#165)
-                    "filesModified": changed_files(sorted(modified), cwd=root),
-                    "error": f"{' '.join(cmd)}: " + output_tail(r),
+                    "filesModified": changed_files(sorted(modified), cwd=root, context=error),
+                    "error": error,
                 }
             return None
 

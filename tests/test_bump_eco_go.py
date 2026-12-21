@@ -286,6 +286,21 @@ class TestGoOutdatedFailure(unittest.TestCase):
         self.assertNotIn("pw@", err.getvalue())
 
 
+class TestGoOutdatedVendored(unittest.TestCase):
+    def test_the_upgrade_listing_bypasses_the_vendor_directory(self):
+        # Recorded: a vendored module fails a plain `go list -m -u all` with "can't determine
+        # available upgrades using the vendor directory (Use -mod=mod or -mod=readonly ...)".
+        calls = []
+
+        def fake(cmd):
+            calls.append(cmd)
+            return mock.Mock(returncode=0, stdout="example.com/m\nexample.com/dep v1.0.0 [v1.1.0]\n", stderr="")
+
+        with mock.patch("bumplib.ecosystems.go._run", side_effect=fake):
+            go.handle("outdated", [])
+        self.assertEqual(calls[0], ["go", "list", "-mod=readonly", "-m", "-u", "all"])
+
+
 class _ApplyBase(unittest.TestCase):
     def setUp(self):
         self._tmp = TemporaryDirectory()
@@ -298,7 +313,9 @@ class _ApplyBase(unittest.TestCase):
         self.enterContext(mock.patch("bumplib.ecosystems.go.Path", side_effect=self._path))
         self.enterContext(mock.patch("bumplib.ecosystems.go._run", side_effect=self._record))
         self.enterContext(
-            mock.patch("bumplib.ecosystems.go.changed_files", side_effect=lambda cands, cwd=None: list(cands))
+            mock.patch(
+                "bumplib.ecosystems.go.changed_files", side_effect=lambda cands, cwd=None, context="": list(cands)
+            )
         )
 
     def _path(self, p):
@@ -523,14 +540,18 @@ class TestApplyReadsBack(_ApplyBase):
 
     def test_workspace_candidates_include_go_work_and_each_member_on_success(self):
         self._workspace_with_member()
-        with mock.patch("bumplib.ecosystems.go.changed_files", side_effect=lambda c, cwd=None: list(c)) as cf:
+        with mock.patch(
+            "bumplib.ecosystems.go.changed_files", side_effect=lambda c, cwd=None, context="": list(c)
+        ) as cf:
             go.handle("apply", [TEXT])
         self.assertEqual(cf.call_args.args[0], WORKSPACE_CANDIDATES)
 
     def test_workspace_candidates_include_go_work_and_each_member_on_error(self):
         self._workspace_with_member()
         self.fail_on = "sync"
-        with mock.patch("bumplib.ecosystems.go.changed_files", side_effect=lambda c, cwd=None: list(c)) as cf:
+        with mock.patch(
+            "bumplib.ecosystems.go.changed_files", side_effect=lambda c, cwd=None, context="": list(c)
+        ) as cf:
             res = go.handle("apply", [TEXT])
         self.assertIn("error", res)
         self.assertEqual(cf.call_args.args[0], WORKSPACE_CANDIDATES)
@@ -548,9 +569,37 @@ class TestApplyReadsBack(_ApplyBase):
         (repo / "go.work").write_text("go 1.22\n\nuse (\n\t.\n\t../outside\n)\n")
         (repo / "go.mod").write_text("module root\n")
         self.enterContext(mock.patch("bumplib.ecosystems.go.proj.enter_root", return_value=repo))
-        with mock.patch("bumplib.ecosystems.go.changed_files", side_effect=lambda c, cwd=None: list(c)) as cf:
+        with mock.patch(
+            "bumplib.ecosystems.go.changed_files", side_effect=lambda c, cwd=None, context="": list(c)
+        ) as cf:
             go.handle("apply", [TEXT])
         self.assertEqual(cf.call_args.args[0], ["go.mod", "go.sum", "go.work", "go.work.sum"])
+
+    def test_a_dropped_workspace_member_is_warned_about(self):
+        import subprocess
+
+        outer = self.root / "outer"
+        repo = outer / "repo"
+        (outer / "outside").mkdir(parents=True)
+        (outer / "outside" / "go.mod").write_text("module outside\n")
+        (repo / "sub").mkdir(parents=True)
+        (repo / "sub" / "go.mod").write_text("module sub\n")
+        for d in (repo, repo / "sub"):  # `sub` is a nested repository, as a submodule is
+            subprocess.run(["git", "init", "-q"], cwd=d, check=True, capture_output=True)
+        (repo / "go.work").write_text("go 1.22\n\nuse (\n\t.\n\t../outside\n\t./sub\n)\n")
+        (repo / "go.mod").write_text("module root\n")
+        self.enterContext(mock.patch("bumplib.ecosystems.go.proj.enter_root", return_value=repo))
+        err = io.StringIO()
+        with (
+            mock.patch(
+                "bumplib.ecosystems.go.changed_files", side_effect=lambda c, cwd=None, context="": list(c)
+            ) as cf,
+            contextlib.redirect_stderr(err),
+        ):
+            go.handle("apply", [TEXT])
+        self.assertEqual(cf.call_args.args[0], ["go.mod", "go.sum", "go.work", "go.work.sum"])
+        self.assertIn("go.work member ../outside is outside the repository", err.getvalue())
+        self.assertIn("go.work member sub is in a submodule or nested repository", err.getvalue())
 
     def test_a_failed_go_work_vendor_is_an_error_result_listing_its_files(self):
         self._vendored(workspace=True)

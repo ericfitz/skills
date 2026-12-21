@@ -845,7 +845,9 @@ class TestApplyReportsFailure(_LockRepo):
         super().setUp()
         self.set_locks([("tqdm", "4.60.0")], [("tqdm", "4.70.0")])
         self.enterContext(
-            mock.patch("bumplib.ecosystems.python.changed_files", side_effect=lambda cands, cwd=None: list(cands))
+            mock.patch(
+                "bumplib.ecosystems.python.changed_files", side_effect=lambda cands, cwd=None, context="": list(cands)
+            )
         )
 
     def test_uv_lock_failure_surfaces_error(self):
@@ -1077,7 +1079,7 @@ class TestPipApplyReadsBack(_Repo):
 
 
 class TestRecordedReadback(unittest.TestCase):
-    """uv.lock and `pip list --format json` as recorded (uv 0.x, pip 26.3)."""
+    """uv.lock and `pip list --format json` as recorded (uv.lock revision 3 from uv 0.11.x, pip 26.3)."""
 
     LOCK = (FIX / "uv_lock_readback.lock").read_text()
     LISTING = (FIX / "pip_list.json").read_text()

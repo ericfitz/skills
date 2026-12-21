@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from bumplib.gitfiles import changed_files
+from bumplib.gitfiles import changed_files, repo_toplevel
 
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "t",
@@ -76,20 +76,45 @@ class TestChangedFiles(unittest.TestCase):
     def test_the_directory_match_is_by_whole_path_component(self):
         # git's own pathspec already filters a sibling out, so stub git: the prefix test in
         # changed_files must not treat "vendor-other/x" as lying under "vendor/".
-        def fake(cmd, **kw):
-            out = "" if "--show-prefix" in cmd else " M vendor-other/x\n M vendor/y\n"
-            return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+        def stub(status):
+            def fake(cmd, **kw):
+                out = {"--show-toplevel": "/repo\n", "--show-prefix": ""}.get(cmd[-1], status)
+                return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
 
-        with mock.patch("bumplib.gitfiles.subprocess.run", side_effect=fake):
+            return fake
+
+        with mock.patch("bumplib.gitfiles.subprocess.run", side_effect=stub(" M vendor-other/x\0 M vendor/y\0")):
             self.assertEqual(changed_files(["vendor/"], cwd="."), ["vendor/"])
-        only_sibling = " M vendor-other/x\n"
-        with mock.patch(
-            "bumplib.gitfiles.subprocess.run",
-            side_effect=lambda cmd, **kw: subprocess.CompletedProcess(
-                cmd, 0, stdout="" if "--show-prefix" in cmd else only_sibling, stderr=""
-            ),
-        ):
+        with mock.patch("bumplib.gitfiles.subprocess.run", side_effect=stub(" M vendor-other/x\0")):
             self.assertEqual(changed_files(["vendor/", "vendor-other/x"], cwd="."), ["vendor-other/x"])
+
+    def test_a_renamed_candidate_and_its_origin_both_count(self):
+        (self.root / "my go.sum").write_text("")
+        _git(self.root, "add", "my go.sum")
+        _git(self.root, "commit", "-qm", "spaced")
+        _git(self.root, "mv", "my go.sum", "go.sum.new")
+        self.assertEqual(
+            changed_files(["my go.sum", "go.sum.new", "go.mod"], cwd=self.root), ["my go.sum", "go.sum.new"]
+        )
+
+    def test_a_path_git_would_quote_is_matched_verbatim(self):
+        (self.root / "caf\u00e9.lock").write_text("x")
+        self.assertEqual(changed_files(["caf\u00e9.lock"], cwd=self.root), ["caf\u00e9.lock"])
+
+    def test_the_error_names_the_candidates_and_the_step_error(self):
+        with self.assertRaises(RuntimeError) as ctx:
+            changed_files(["go.mod", "../outside/go.mod"], cwd=self.root, context="go get x: boom")
+        self.assertIn("working tree may already be modified", str(ctx.exception))
+        self.assertIn("../outside/go.mod", str(ctx.exception))
+        self.assertIn("go get x: boom", str(ctx.exception))
+
+    def test_a_git_failure_that_is_not_a_missing_repository_raises(self):
+        err = subprocess.CalledProcessError(128, "git", stderr="fatal: detected dubious ownership")
+        with (
+            mock.patch("bumplib.gitfiles.subprocess.run", side_effect=err),
+            self.assertRaisesRegex(RuntimeError, "dubious ownership"),
+        ):
+            repo_toplevel(".")
 
     def test_a_dot_slash_candidate_is_normalized(self):
         self._commit_vendor()

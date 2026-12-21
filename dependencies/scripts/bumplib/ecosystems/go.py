@@ -416,7 +416,9 @@ def handle(verb, argv):
     if verb == "cache-clear":
         return {"warnings": []}  # go refreshes via `go list`; no aggressive clean
     if verb == "outdated":
-        out = _run(["go", "list", "-m", "-u", "all"])
+        # -mod=readonly: in a vendored module a plain `go list -m -u` fails with "can't determine
+        # available upgrades using the vendor directory".
+        out = _run(["go", "list", "-mod=readonly", "-m", "-u", "all"])
         if out.returncode != 0 and not out.stdout.strip():
             warn(f"`go list -m -u all` failed; no records {exit_note(out)}")
             return []
@@ -463,7 +465,13 @@ def handle(verb, argv):
             bound = repo_toplevel(root) or root.resolve()
             for m in _workspace_gomods(root):
                 d = os.path.relpath(m.parent, root).replace(os.sep, "/")
-                if d != "." and m.parent.resolve().is_relative_to(bound):
+                if d == ".":
+                    continue
+                if not m.parent.resolve().is_relative_to(bound):
+                    warn(f"go.work member {d} is outside the repository; its files are not reported")
+                elif repo_toplevel(m.parent) not in (None, bound):
+                    warn(f"go.work member {d} is in a submodule or nested repository; its files are not reported")
+                else:
                     candidates += [f"{d}/go.mod", f"{d}/go.sum"]
         if vendored:
             candidates.append("vendor/")
@@ -473,10 +481,11 @@ def handle(verb, argv):
                 text = output_tail(r)
                 # An error result still names what the failed step left changed (#165): the
                 # skill resets exactly those files and no others.
+                error = f"{' '.join(cmd)}: " + text
                 res = {
                     "applied": [],
-                    "filesModified": changed_files(candidates, cwd=root),
-                    "error": f"{' '.join(cmd)}: " + text,
+                    "filesModified": changed_files(candidates, cwd=root, context=error),
+                    "error": error,
                 }
                 if renamed := parse_renamed(text):
                     res["renamed"] = renamed

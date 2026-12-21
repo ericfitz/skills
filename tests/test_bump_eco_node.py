@@ -280,7 +280,9 @@ class TestApply(unittest.TestCase):
         self.enterContext(mock.patch("bumplib.ecosystems.node.proj.enter_root", return_value=self.root))
         self.enterContext(mock.patch("bumplib.ecosystems.node._run", side_effect=self._record))
         self.enterContext(
-            mock.patch("bumplib.ecosystems.node.changed_files", side_effect=lambda cands, cwd=None: list(cands))
+            mock.patch(
+                "bumplib.ecosystems.node.changed_files", side_effect=lambda cands, cwd=None, context="": list(cands)
+            )
         )
 
     def _record(self, args):
@@ -364,7 +366,9 @@ class TestApplyReportsFailure(unittest.TestCase):
         self.enterContext(mock.patch("bumplib.ecosystems.node.proj.enter_root", return_value=self.root))
         self.enterContext(mock.patch("bumplib.ecosystems.node._run", side_effect=self._record))
         self.enterContext(
-            mock.patch("bumplib.ecosystems.node.changed_files", side_effect=lambda cands, cwd=None: list(cands))
+            mock.patch(
+                "bumplib.ecosystems.node.changed_files", side_effect=lambda cands, cwd=None, context="": list(cands)
+            )
         )
 
     def _record(self, args):
@@ -565,7 +569,9 @@ class TestApplyTransitive(unittest.TestCase):
         self.enterContext(mock.patch("bumplib.ecosystems.node.proj.enter_root", return_value=self.root))
         self.enterContext(mock.patch("bumplib.ecosystems.node._run", side_effect=self._record))
         self.enterContext(
-            mock.patch("bumplib.ecosystems.node.changed_files", side_effect=lambda cands, cwd=None: list(cands))
+            mock.patch(
+                "bumplib.ecosystems.node.changed_files", side_effect=lambda cands, cwd=None, context="": list(cands)
+            )
         )
 
     def _record(self, args):

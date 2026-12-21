@@ -501,10 +501,11 @@ def handle(verb, argv):
         for cmd in steps:
             r = _run(cmd)
             if r.returncode != 0:
+                error = f"{' '.join(cmd)}: " + output_tail(r)
                 return {
                     "applied": [],
-                    "filesModified": changed_files(candidates, cwd=root),  # what the failed step left (#165)
-                    "error": f"{' '.join(cmd)}: " + output_tail(r),
+                    "filesModified": changed_files(candidates, cwd=root, context=error),  # what the step left (#165)
+                    "error": error,
                 }
         modified = changed_files(candidates, cwd=root)
         if mgr == "uv":
