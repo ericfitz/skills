@@ -52,6 +52,7 @@ class TestVersionKey(unittest.TestCase):
     def test_lenient_reads_the_release_prefix(self):
         self.assertIsNone(version_key("1.0.0.build5"))
         self.assertEqual(version_key("1.0.0.build5", lenient=True), version_key("1.0.0"))
+        self.assertEqual(version_key("1.0.0-abc", lenient=True), version_key("1.0.0"))
 
     @unittest.skipIf(Version is None, "packaging is not installed")
     def test_agrees_with_packaging(self):

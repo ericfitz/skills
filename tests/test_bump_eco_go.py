@@ -281,7 +281,7 @@ class TestGoOutdatedFailure(unittest.TestCase):
             contextlib.redirect_stderr(io.StringIO()) as err,
         ):
             self.assertEqual(go.handle("outdated", []), [])
-        self.assertIn("warning: `go list -m -u all` failed", err.getvalue())
+        self.assertIn("warning: `go list -mod=readonly -m -u all` failed", err.getvalue())
         self.assertNotIn("pw@", err.getvalue())
 
 

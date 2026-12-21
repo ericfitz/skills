@@ -38,25 +38,27 @@ def parse_semver(v: str):
     return _release(v)[0]
 
 
-_RELEASE_KEY = (1, 1, (2,), (0,), (1,))  # the tail a plain release gets from `pep440.version_key`
+_PYPI = "python"  # the `ecosystem` the Python adapter stamps on its records and advisories
+_RELEASE_KEY = (1, 1, *version_key("0")[2:5])  # the tail a plain release gets from `pep440.version_key`
 
 
-def _tail_key(version: str) -> tuple:
+def _tail_key(version: str, ecosystem: str = "") -> tuple:
     """Order of what follows the `MAJOR.MINOR.PATCH` prefix: `(1, ...)` for a release and
     `(0, ...)` for a pre-release, which is below its release.
 
-    A version that is valid PEP 440 (`rc1`, `.dev2`, `1.0.post1`, the implicit post `1.0-1`)
-    ranks by `pep440.version_key` without its local part, which is build metadata. Any other
-    tail starting with `-` is a semver pre-release (Go pseudo-versions and npm): the part
-    before any `+` splits on `.`, numeric identifiers below text and compared as numbers.
-    Anything else (empty, `+build`, a fourth component) is the release.
+    For PyPI a version that is valid PEP 440 (`rc1`, `.dev2`, `1.0.post1`, the implicit post
+    `1.0-1`) ranks by `pep440.version_key` without its local part, which is build metadata.
+    Any other tail starting with `-` (every other ecosystem, where `2.0.0-0` is a pre-release;
+    Go pseudo-versions and npm) is a semver pre-release: the part before any `+` splits on `.`,
+    numeric identifiers below text and compared as numbers. Anything else (empty, `+build`, a
+    fourth component) is the release.
     """
     end = _release(version)[1]
     if end == 0:
         return _RELEASE_KEY
-    k = version_key(version)
+    k = version_key(version) if ecosystem == _PYPI else None
     if k is not None:
-        return (0 if k[2] != (2,) else 1, 1, *k[2:5])
+        return (0 if k[2] != _RELEASE_KEY[2] else 1, 1, *k[2:5])
     tail = (version or "")[end:]
     if tail.startswith("-"):
         ids = tail[1:].split("+", 1)[0].split(".")
@@ -64,12 +66,12 @@ def _tail_key(version: str) -> tuple:
     return _RELEASE_KEY
 
 
-def _version_key(v: str) -> tuple:
+def _version_key(v: str, ecosystem: str = "") -> tuple:
     """Total order of two versions: the release triple, then the pre-release tail."""
-    return parse_semver(v), _tail_key(v)
+    return parse_semver(v), _tail_key(v, ecosystem)
 
 
-def classify_bump(current: str, latest: str) -> str:
+def classify_bump(current: str, latest: str, ecosystem: str = "") -> str:
     for name, v in (("current", current), ("latest", latest)):
         if not isinstance(v, str):
             raise ValueError(f"classify_bump: {name} version must be a string, got {v!r}")
@@ -77,7 +79,7 @@ def classify_bump(current: str, latest: str) -> str:
     if lat == cur:
         # Same release: only a newer pre-release tail (pseudo-version timestamp, rc number,
         # or the final release after its rc) makes it an update, the smallest class.
-        if current.lstrip("v") != latest.lstrip("v") and _tail_key(latest) > _tail_key(current):
+        if current.lstrip("v") != latest.lstrip("v") and _tail_key(latest, ecosystem) > _tail_key(current, ecosystem):
             return c.BUMP_PATCH
         return c.BUMP_NONE
     if lat < cur:
@@ -133,12 +135,13 @@ def _merge_part(advs, current) -> c.Advisory:
     if fixes:
         # `fixNote` only describes an empty `fixed`.
         meta.pop("fixNote", None)
+    ecosystem = next((a.ecosystem for a in advs if a.ecosystem), "")
     return c.Advisory(
         package=advs[0].package,
-        ecosystem=next((a.ecosystem for a in advs if a.ecosystem), ""),
+        ecosystem=ecosystem,
         severity=max((a.severity for a in advs), key=lambda s: _SEVERITY_RANK.get(s.upper(), 0)),
         current=current,
-        fixed=max(fixes, key=_version_key) if fixes else "",
+        fixed=max(fixes, key=lambda v: _version_key(v, ecosystem)) if fixes else "",
         ids=ids,
         summary=next((a.summary for a in advs if a.summary), ""),
         source=", ".join(dict.fromkeys(a.source for a in advs if a.source)),
@@ -160,12 +163,14 @@ def _merge(advs) -> list:
     return [_merge_part(part, current) for part in (fixed, noted, unfixed) if part]
 
 
-def _unordered(current: str, fixed: str) -> bool:
+def _unordered(current: str, fixed: str, ecosystem: str) -> bool:
     """True when two different version strings of one release order equal under `_version_key`
     (`1.0` and `1.0.0`, two builds `+a` and `+b`), so nothing says which is newer. An advisory
     with such a current and fix is reported as `cannot order`; any pair `_version_key` can rank
     is a security fix when the current is below the fix and already fixed otherwise."""
-    return current.lstrip("v") != fixed.lstrip("v") and _version_key(current) == _version_key(fixed)
+    return current.lstrip("v") != fixed.lstrip("v") and _version_key(current, ecosystem) == _version_key(
+        fixed, ecosystem
+    )
 
 
 def _place_advisory(out, adv, project, covered, exclude, holds, replace_targets):
@@ -174,7 +179,11 @@ def _place_advisory(out, adv, project, covered, exclude, holds, replace_targets)
     It becomes a `transitive` record (current from the advisory, latest = its fix) so
     that it is applied or planned like any other update instead of disappearing."""
     known = bool(adv.current and adv.fixed)
-    bump = classify_bump(adv.current, adv.fixed) if known else (c.BUMP_NONE if adv.current else c.BUMP_UNKNOWN)
+    bump = (
+        classify_bump(adv.current, adv.fixed, adv.ecosystem)
+        if known
+        else (c.BUMP_NONE if adv.current else c.BUMP_UNKNOWN)
+    )
     rec = c.UpdateRecord(
         name=adv.package,
         current=adv.current,
@@ -205,7 +214,7 @@ def _place_advisory(out, adv, project, covered, exclude, holds, replace_targets)
         out.needsPlan.append(_item(rec, reason, adv, project))
     elif not adv.current:
         out.needsPlan.append(_item(rec, f"current version unknown; fixed in {adv.fixed}", adv, project))
-    elif _unordered(adv.current, adv.fixed):
+    elif _unordered(adv.current, adv.fixed, adv.ecosystem):
         out.needsPlan.append(_item(rec, f"cannot order {adv.current} and fix {adv.fixed}", adv, project))
     elif bump == c.BUMP_NONE:
         out.skipped.append(_item(rec, f"advisory already fixed ({adv.current} >= {adv.fixed})", adv, project))
@@ -266,7 +275,9 @@ def categorize(updates, advisories, exclude, holds, replace_targets, projects=No
             # with the record's version standing in for a `current` the advisory lacks.
             fill_current(rec, project)
             continue
-        if adv is not None and (_plan_only(adv) or _version_key(rec.latest) < _version_key(adv.fixed)):
+        if adv is not None and (
+            _plan_only(adv) or _version_key(rec.latest, rec.ecosystem) < _version_key(adv.fixed, rec.ecosystem)
+        ):
             # The advisory is placed by `_place_advisory` below, so the record is
             # bucketed as a plain update and the pair is not recorded. A record that stops
             # short of the fix does not fix the finding, so it is no security fix.

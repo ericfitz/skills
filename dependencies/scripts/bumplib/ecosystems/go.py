@@ -420,7 +420,7 @@ def handle(verb, argv):
         # available upgrades using the vendor directory".
         out = _run(["go", "list", "-mod=readonly", "-m", "-u", "all"])
         if out.returncode != 0 and not out.stdout.strip():
-            warn(f"`go list -m -u all` failed; no records {exit_note(out)}")
+            warn(f"`go list -mod=readonly -m -u all` failed; no records {exit_note(out)}")
             return []
         required = {}
         for gomod in _workspace_gomods(root):

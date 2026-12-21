@@ -900,40 +900,6 @@ class TestApplyReportsFailure(_LockRepo):
         self.assertIn("error", res)
 
 
-class TestReleaseKey(unittest.TestCase):
-    def test_ordering(self):
-        k = py.release_key
-        self.assertGreater(k("2.32.4"), k("2.31.0"))
-        self.assertGreater(k("26.3"), k("26.2"))
-        self.assertLess(k("2.0.0rc1"), k("2.0.0"))
-        self.assertGreaterEqual(k("2.0.0.post1"), k("2.0.0"))
-        self.assertLess(k("1.0.dev1"), k("1.0"))
-        self.assertLess(k("1.0-Beta2"), k("1.0"))
-        self.assertEqual(k("2.0"), k("2.0.0"))
-        self.assertIsNone(k("abc"))
-
-    def test_a_word_after_the_release_is_not_a_pre_release(self):
-        k = py.release_key
-        self.assertEqual(k("1.0.0.build5"), k("1.0.0"))
-        self.assertEqual(k("1.0.0-abc"), k("1.0.0"))
-
-    def test_pre_release_stages_order(self):
-        k = py.release_key
-        self.assertLess(k("2.0.0a1"), k("2.0.0b1"))
-        self.assertLess(k("2.0.0b1"), k("2.0.0rc1"))
-        self.assertLess(k("2.0.0rc1"), k("2.0.0rc2"))
-        self.assertLess(k("2.0.0rc2"), k("2.0.0"))
-        self.assertLess(k("1.0.dev1"), k("1.0a1"))
-        self.assertEqual(k("2.0.0c1"), k("2.0.0rc1"))
-        self.assertEqual(k("2.0.0preview1"), k("2.0.0rc1"))
-
-    def test_an_epoch_leads(self):
-        k = py.release_key
-        self.assertGreater(k("1!1.0"), k("2.0"))
-        self.assertEqual(k("0!1.0"), k("1.0"))
-        self.assertIsNone(k("1!abc"))
-
-
 class TestLockedVersions(unittest.TestCase):
     TEXT = lock_text(("Requests", "2.31.0"), ("typing_extensions", "4.1"), ("typing-extensions", "4.12"))
 

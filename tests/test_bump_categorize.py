@@ -11,7 +11,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures" / "bump"
 
 
 def rec(name, current, latest, **kw):
-    bump = cat.classify_bump(current, latest)
+    bump = cat.classify_bump(current, latest, kw.get("ecosystem", ""))
     return c.UpdateRecord(
         name=name,
         current=current,
@@ -21,6 +21,7 @@ def rec(name, current, latest, **kw):
         kind=kw.get("kind", "direct"),
         location=kw.get("location", "manifest"),
         pinned=kw.get("pinned", False),
+        ecosystem=kw.get("ecosystem", ""),
     )
 
 
@@ -59,7 +60,17 @@ class TestSemver(unittest.TestCase):
             ("1.0", "1.0.0", "none"),
         ]:
             with self.subTest(current=current, latest=latest):
-                self.assertEqual(cat.classify_bump(current, latest), expected)
+                self.assertEqual(cat.classify_bump(current, latest, "python"), expected)
+
+    def test_a_semver_dash_number_tail_is_a_pre_release_outside_pypi(self):
+        for ecosystem in ("node", "go"):
+            with self.subTest(ecosystem=ecosystem):
+                self.assertEqual(cat.classify_bump("2.0.0-0", "2.0.0", ecosystem), "patch")
+                self.assertEqual(cat.classify_bump("1.0.0", "1.0.0-1", ecosystem), "none")
+                out = cat.categorize([], [adv("p", "2.0.0-0", "2.0.0", ecosystem=ecosystem)], [], {}, set())
+                [item] = out.securityFixes
+                self.assertEqual(item["bump"], "patch")
+                self.assertEqual(out.skipped, [])
 
     def test_classify_bump_rejects_a_non_string_version_naming_it(self):
         for current, latest in [(None, None), ("1.0.0", None), (None, "1.0.0"), (1, "2")]:
