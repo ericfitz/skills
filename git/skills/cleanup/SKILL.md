@@ -23,7 +23,7 @@ uv run "${CLAUDE_PLUGIN_ROOT}/scripts/cleanup.py" [--target BRANCH]... [--apply 
 
 1. Run the script with no `--apply` (a dry run). Add `--target BRANCH` for each extra branch the user wants merges checked against, beyond the default branch.
 2. Show the table to the user verbatim. Explain the hints on kept rows (for example "PR #n closed unmerged", "upstream gone", "idle Nd") so the user can see why each was kept.
-3. Ask the user whether to delete what the table marks for removal, and tell them that removing a worktree also deletes its ignored files (`.env`, `HANDOFF.md`, `.local/`, build output). Only on a yes, run the same command again with `--apply`.
+3. Ask the user whether to delete what the table marks for removal, and tell them that removing a worktree also deletes its ignored files (such as `.env`, `HANDOFF.md`, machine-local config and build output). Only on a yes, run the same command again with `--apply`.
 4. Origin branches are separate. Ask again, as its own question, before adding `--remote`.
 
 Never pass `--force`, and never delete a worktree or branch by hand: removal goes through the script, which re-checks each item before it deletes it.
