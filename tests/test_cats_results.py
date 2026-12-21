@@ -567,3 +567,37 @@ def test_read_only_uri_opens_an_immutable_database_in_an_awkward_directory(tmp_p
     finally:
         conn.close()
     assert sorted(p.name for p in db.parent.iterdir()) == before
+
+
+def test_read_only_uri_is_plain_beside_a_classify_marker(tmp_path):
+    db = _uri_db(tmp_path)
+    results.classifying_marker(db).touch()
+    assert results.read_only_uri(db).endswith("?mode=ro")
+
+
+def test_classify_marks_its_write_and_removes_the_marker_on_success_and_error(tmp_path):
+    from unittest import mock
+
+    from catslib import classify
+
+    db = _uri_db(tmp_path)
+    marker = results.classifying_marker(db)
+    marker.touch()  # a crashed classify's leftover
+    seen = []
+    real = classify._write_classification
+
+    def spy(*args):
+        seen.append((marker.exists(), results.read_only_uri(db).endswith("?mode=ro")))
+        return real(*args)
+
+    with mock.patch.object(classify, "_write_classification", spy):
+        classify.classify_db(db, [], allow_5xx=False)
+    assert seen == [(True, True)]
+    assert not marker.exists()
+
+    boom = mock.Mock(side_effect=RuntimeError("boom"))
+    with mock.patch.object(classify, "_write_classification", boom), pytest.raises(RuntimeError):
+        classify.classify_db(db, [], allow_5xx=False)
+    assert not marker.exists()
+    classify.classify_db(db, [], allow_5xx=False, dry_run=True)
+    assert not marker.exists()

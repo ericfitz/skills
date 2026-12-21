@@ -22,6 +22,7 @@ RAW_KEY = "cats-report.raw"  # a directory
 REPORT_KEY = "cats-report.html"
 MARKER_KEY = "cats-results.running"  # an empty file `execute` holds from start to return (#159)
 LATEST = "latest.db"
+CLASSIFYING_SUFFIX = ".classifying"  # an empty file beside a database while a non-dry `fp` classify writes it (#190)
 
 _LEGACY_PATTERN = r"\d{8}T\d{6}Z"
 _LEGACY_ID = re.compile(_LEGACY_PATTERN, re.ASCII)
@@ -102,6 +103,11 @@ def marker_name(run_id: str) -> str:
     return f"cats-results-{run_id}.running"
 
 
+def classifying_marker(db: Path) -> Path:
+    """The marker a non-dry classify holds beside *db* while it writes (#190)."""
+    return db.with_name(db.name + CLASSIFYING_SUFFIX)
+
+
 def finished(db: Path) -> bool:
     """True only when *db* opens read-only as SQLite and ``run_meta.finished_at`` is set; anything else is False.
 
@@ -129,22 +135,23 @@ def read_only_uri(db: Path) -> str:
 
     A plain read-only open of a cleanly closed WAL database creates ``-wal``/``-shm`` files. ``immutable=1`` avoids that
     but cannot see a row still only in the WAL, so it is used only when all hold for the resolved file: its name is a
-    run database's and no in-progress marker of that run sits beside it; no non-empty ``-wal`` sits beside it; and
+    run database's, no in-progress marker of that run sits beside it, and no classify marker (``classifying_marker``)
+    sits beside it; no non-empty ``-wal`` sits beside it; and
     ``finished`` is true. Anything else, a missing file included, gets the plain ``mode=ro`` and the caller's
     ``sqlite3.connect`` reports the problem.
 
-    A race remains and is accepted: ``fp classify`` (which writes) may commit to the ``-wal`` of a finished run just
-    after the size check above. A reader that already opened with ``immutable=1`` is not protected against that: it can
-    miss the change, read torn data, or raise ``database disk image is malformed``, because it ignores the WAL and
-    locks while a non-dry classify writes the same run. A fresh reader is always right. Closing the gap would take a
-    lock on a file this function must not touch, which is the point of the immutable open.
+    A narrower race remains and is accepted (#190): a reader that is already open with ``immutable=1`` when a non-dry
+    ``fp`` classify starts writing the same run is not protected: it can miss the change, read torn data, or raise
+    ``database disk image is malformed``, because it ignores the WAL and locks. A reader that starts during or after
+    the write sees the classify marker and opens plain ``mode=ro``. A marker left by a crashed classify only costs
+    readers the immutable open until the next classify of that run removes it.
     """
     resolved = db.resolve()
     uri = f"{resolved.as_uri()}?mode=ro"
     run_id = run_id_of(resolved.name)
     if run_id is None:
         return uri
-    if os.path.lexists(resolved.with_name(marker_name(run_id))):
+    if os.path.lexists(resolved.with_name(marker_name(run_id))) or os.path.lexists(classifying_marker(resolved)):
         return uri
     try:
         if os.lstat(resolved.with_name(resolved.name + "-wal")).st_size > 0:

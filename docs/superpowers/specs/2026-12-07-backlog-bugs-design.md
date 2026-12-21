@@ -666,6 +666,15 @@ Tests (fail before): each of the four readers, on a finished, cleanly closed WAL
 leaves no `-wal` and no `-shm` (today each creates both). With a marker, with an unfinished database, or with a
 non-empty `-wal`, `read_only_uri` has no `immutable`, and a row committed only to the WAL is read.
 
+**Torn reads beside `fp` classify (#190, human decision, Eric, 2026-12-19).** A non-dry `classify_db` touches
+`<db>.classifying` (`results.classifying_marker`) before its first write and removes it in a `finally`;
+`read_only_uri` returns plain `mode=ro` while it exists, so a reader that starts during the write never opens
+immutable. A reader already open with `immutable=1` when the write starts stays exposed (documented in the
+docstring). A finished run with no marker still opens immutable, so #181's no-sidecar behavior is unchanged. A
+crashed classify leaves the marker, which only costs readers the immutable open until the next classify of that run
+re-touches and removes it. Overlapping classifies share one marker; the first to finish removes it, a window the
+SQLite write lock keeps small.
+
 ### #182 a prune killed midway leaves files no pass removes
 
 A new `runner.prune_leftovers(results_dir, *, now=None, dry_run=False) -> list[Path]` removes, once older than

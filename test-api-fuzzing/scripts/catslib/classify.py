@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 from dataclasses import dataclass, field
@@ -9,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .results import read_only_uri
+from .results import classifying_marker, read_only_uri
 from .rules import Rule, classify_record
 
 
@@ -153,12 +154,15 @@ def _is_first_pass(conn: sqlite3.Connection) -> bool:
 
 def classify_db(db_path: Path, rules: list[Rule], *, allow_5xx: bool, dry_run: bool = False) -> ClassifyResult:
     """Classify every candidate row. A dry run opens the database read-only and writes nothing."""
+    marker = None if dry_run else classifying_marker(db_path.resolve())
     conn = sqlite3.connect(read_only_uri(db_path), uri=True) if dry_run else sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     result = ClassifyResult()
     counts = {rule.id: 0 for rule in rules}
     updates: list[tuple[int, str | None, int]] = []
     try:
+        if marker is not None:
+            marker.touch()  # new readers skip immutable while we write; a crashed run's leftover is reset here (#190)
         has_column = _ensure_classified_at_column(conn, db_path, alter=not dry_run)
         first_pass = _is_first_pass(conn) if has_column else True
         for row in conn.execute(SELECT_CANDIDATES, {"test_row_id": None}):
@@ -186,6 +190,9 @@ def classify_db(db_path: Path, rules: list[Rule], *, allow_5xx: bool, dry_run: b
         result.by_rule = {k: v for k, v in counts.items() if v}
     finally:
         conn.close()
+        if marker is not None:
+            with contextlib.suppress(OSError):
+                marker.unlink(missing_ok=True)
     return result
 
 
