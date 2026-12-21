@@ -17,9 +17,9 @@
 #           and exit 2. Any newer arm, cancel or end silences an older sleeper.
 #   cancel  UserPromptSubmit hook: remove armed, record the time in canceled-at, and
 #           remove fired unless the prompt is harness-injected: it starts
-#           <task-notification> or <cross-session-message, or a delivered marker at most
-#           120 s old exists (the wake turn; for codex the prompt must also contain the
-#           queued wake text's fixed start, so a typed prompt in the window clears fired).
+#           <task-notification> or <cross-session-message, or (claude) a delivered marker at
+#           most 120 s old exists (the wake turn), or (codex) the prompt is exactly the queued
+#           wake text, whatever the marker (a prompt typed during the queue call removes it).
 #           Always removes delivered. No python3 or perl
 #           (builtins plus date, mkdir and rm), so every prompt stays fast.
 #   end     SessionEnd hook: delete the session's state directory.
@@ -38,8 +38,9 @@
 # Fails open: every path exits 0 and prints nothing except a claude fire (exit 2). Run
 # with --self-test to check.
 
-# The fixed start of the text codex queues; the queued turn's prompt equals the queued text
+# The fixed text codex queues around the idle minutes; the queued turn's prompt equals it
 WAKE_START='Idle watchdog (session plugin): this session has been idle about'
+WAKE_TAIL='minutes. The user is away. Run the session:handoff skill now as an end-of-session handoff, including its go-quiet step. Do not start other work.'
 CODEX_TUI=
 
 # parse_session <json>: set sid from top-level "session_id" using builtins only
@@ -337,7 +338,7 @@ do_arm() {
         rm -f "$dir/fired" 2>/dev/null
         return 0
       fi
-      printf -v text '%s %s minutes. The user is away. Run the session:handoff skill now as an end-of-session handoff, including its go-quiet step. Do not start other work.' "$WAKE_START" "$idle"
+      printf -v text '%s %s %s' "$WAKE_START" "$idle" "$WAKE_TAIL"
       # A hung codex queue must not hold the hook: perl's alarm survives the exec and kills it
       # (the group's redirect also silences bash's "Alarm clock" job message)
       if ! { perl -e 'alarm shift; exec(@ARGV) or exit 127' "$qt" codex queue --thread "$sid" --message "$text" </dev/null >/dev/null 2>&1; } 2>/dev/null; then
@@ -363,22 +364,18 @@ do_cancel() {
   base=${XDG_STATE_HOME:-$HOME/.local/state}/session-plugin/idle
   dir=$base/$sid
   mkdir -p "$dir" 2>/dev/null || return 0
-  # A fresh delivered marker means this prompt is the wake turn (claude: whatever its prefix)
-  local dtime="" now
-  if [[ -f $dir/delivered ]]; then
+  # Codex: the wake turn's prompt is exactly the queued text (minutes in the middle), so the
+  # text alone identifies it; a prompt typed during the queue call, which removes the
+  # delivered marker, cannot hide it. The quoted parts of the pattern match literally.
+  if [[ $harness == codex ]]; then
+    local re_prompt='"prompt"[[:space:]]*:[[:space:]]*"'
+    [[ $1 =~ $re_prompt"$WAKE_START"[[:space:]][0-9]+[[:space:]]"$WAKE_TAIL"\" ]] && keep_fired=1
+  elif [[ -f $dir/delivered ]]; then
+    # Claude: a fresh delivered marker means this prompt is the wake turn, whatever its prefix
+    local dtime="" now
     read -r dtime _ 2>/dev/null <"$dir/delivered"
     now=$(date +%s)
-    if [[ $dtime =~ ^[0-9]+$ ]] && ((now - 10#$dtime <= 120)); then
-      # Codex queues the wake text, so its wake turn's prompt starts with that text; a typed
-      # prompt in the window does not. The Claude wake prompt is not recorded: any prompt counts.
-      if [[ $harness == codex ]]; then
-        # the quoted "$WAKE_START" part of the pattern matches literally
-        local re_prompt='"prompt"[[:space:]]*:[[:space:]]*"'
-        [[ $1 =~ $re_prompt"$WAKE_START" ]] && keep_fired=1
-      else
-        keep_fired=1
-      fi
-    fi
+    [[ $dtime =~ ^[0-9]+$ ]] && ((now - 10#$dtime <= 120)) && keep_fired=1
   fi
   rm -f "$dir/delivered" 2>/dev/null
   { printf '%s\n' "$(date +%s)" >"$dir/canceled-at"; } 2>/dev/null
@@ -594,8 +591,17 @@ k1
 --message
 $want" ]] || fail "(g3) queued args: $(<"$tmp/queued")"
   [[ -e $idle/k1/fired && -e $idle/k1/delivered && ! -e $idle/k1/armed ]] || fail "(g3) state after delivery"
-  # (g3b) codex cancel after a delivery: a typed prompt clears fired, the wake text keeps it
+  # (g3b) codex cancel after a delivery: a typed prompt clears fired, the wake text keeps it;
+  # a prompt typed during the queue call removed the marker, the wake text must still keep fired
   printf '{"session_id":"k1","prompt":"%s"}' "$want" >"$tmp/in.k1c"
+  : >"$idle/k1/fired"
+  rm -f "$idle/k1/delivered"
+  "$tmp/fakebin/codex" -c 'bash "$@"; exit $?' x "$self" cancel --harness codex <"$tmp/in.k1c" >/dev/null 2>&1
+  [[ -e $idle/k1/fired ]] || fail "(g3c) wake text without marker cleared fired"
+  printf '{"session_id":"k1","prompt":"%s extra"}' "$want" >"$tmp/in.k1d"
+  "$tmp/fakebin/codex" -c 'bash "$@"; exit $?' x "$self" cancel --harness codex <"$tmp/in.k1d" >/dev/null 2>&1
+  [[ ! -e $idle/k1/fired ]] || fail "(g3c) wake text plus extra kept fired"
+  : >"$idle/k1/fired"
   "$tmp/fakebin/codex" -c 'bash "$@"; exit $?' x "$self" cancel --harness codex <"$tmp/in.k1c" >/dev/null 2>&1
   [[ -e $idle/k1/fired && ! -e $idle/k1/delivered ]] || fail "(g3b) wake text cleared fired"
   printf '%s\n' "$(date +%s)" >"$idle/k1/delivered"

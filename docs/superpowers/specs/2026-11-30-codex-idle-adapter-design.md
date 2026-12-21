@@ -49,8 +49,14 @@ lands in a dead or different process; re-firing every cycle; slowing every promp
   must not be revived). A dead TUI, or a failed `codex queue`, backs out quietly (fired
   removed, nothing printed). The wake text is harness-neutral: it names the `session:handoff`
   skill without the Claude-only "Skill tool" wording.
-- **Cancel.** Unchanged logic: the queued turn's UserPromptSubmit carries the wake text as
-  `prompt`, and the fresh `delivered` marker keeps `fired`, so the trigger does not re-fire.
+- **Cancel.** The queued turn's UserPromptSubmit carries the wake text as `prompt`. Codex
+  recognizes that turn by the text alone: the prompt must equal the full queued text (the idle
+  minutes are the only variable part), and then `fired` is kept so the trigger does not
+  re-fire. The `delivered` marker's age plays no part for Codex (it still gates a failed
+  `delivered` write before queueing); the Claude adapter keeps the fresh-marker test.
+  Human decision (Eric, 2026-12-20, #192): a prompt typed during the up-to-30 s `codex queue`
+  call removes the marker, so the marker-based test missed the wake turn and the next idle
+  period sent one extra handoff; matching the text closes that race.
 - **Docs.** README's idle-trigger paragraph: Codex 0.131+ is supported once the session
   plugin's hooks are trusted in the TUI ("Review hooks"); grok and agy stay unsupported.
 
