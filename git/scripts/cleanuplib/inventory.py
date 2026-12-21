@@ -35,6 +35,7 @@ class Pr:
     state: str
     head_ref: str
     head_oid: str
+    base_ref: str
 
 
 @dataclass(frozen=True)
@@ -143,12 +144,12 @@ def collect(cwd: Path, slug: str, targets: list[str]) -> Inventory:
         _run_or_fail(
             cwd,
             *("gh", "pr", "list", "-R", slug, "--state", "all", "--limit", str(PR_LIMIT)),
-            *("--json", "number,state,headRefName,headRefOid"),
+            *("--json", "number,state,headRefName,headRefOid,baseRefName"),
         )
     )
     if len(raw) == PR_LIMIT:
         print(f"warning: gh returned exactly {PR_LIMIT} PRs; older PRs may be missing", file=sys.stderr)
-    prs = tuple(Pr(p["number"], p["state"], p["headRefName"], p["headRefOid"]) for p in raw)
+    prs = tuple(Pr(p["number"], p["state"], p["headRefName"], p["headRefOid"], p["baseRefName"]) for p in raw)
     current = Path(run(cwd, "git", "rev-parse", "--show-toplevel").strip())
     return Inventory(
         worktrees[0].path,

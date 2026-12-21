@@ -69,6 +69,7 @@ build.
 - Dry run by default, `--apply`, separate `--remote` flag; `git branch -d` except where the
   report names stronger evidence (from the request Eric approved).
 - Unmerged work is always kept, with review hints; never deleted by the tool. (2026-12-20)
+- PR evidence requires a target base: a merged PR counts only when its base branch is a target; fail closed. (2026-12-20)
 
 ## Design
 
@@ -105,13 +106,14 @@ The default branch plus each `--target`. A commit is "on a target" when it is re
 ### Evidence that a tip is merged (first match wins, reported)
 
 1. `ancestor of <target>`: `git merge-base --is-ancestor <tip> <target-ref>`.
-2. `PR #n merged`: a merged PR whose head branch is this branch and whose `headRefOid` equals
-   the current tip. A tip that moved after the merge is not merged. Covers squash merges.
+2. `PR #n merged into <base>`: a merged PR whose head branch is this branch, whose `headRefOid`
+   equals the current tip, and whose base branch is a target. A PR merged into a non-target base
+   is no evidence; the row is kept with the hint `PR #n merged into <base>`. A tip that moved after the merge is not merged. Covers squash merges.
 3. `patch-id on <target>`: every line of `git cherry <target-ref> <tip>` starts with `-`.
    Covers rebase merges and single-commit squashes.
 
 PR data comes from one `gh pr list --state all --limit 1000 --json
-number,state,headRefName,headRefOid` per run (`shortcut: 1000 PRs, paginate if a repo
+number,state,headRefName,headRefOid,baseRefName` per run (`shortcut: 1000 PRs, paginate if a repo
 exceeds it`; the script warns when it hits the limit).
 
 ### Keep rules (checked first; the first that applies is the reason)
@@ -121,7 +123,7 @@ Worktrees:
 - locked;
 - an operation in progress in that worktree's git dir (`rebase-merge`, `rebase-apply`,
   `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `BISECT_LOG`);
-- any change in `git status --porcelain` (staged, unstaged, untracked; ignored files do not
+- any change in `git status --porcelain --untracked-files=normal` (read without the optional index lock, so the check neither rewrites the index nor depends on `status.showUntrackedFiles`) (staged, unstaged, untracked; ignored files do not
   count, and `git worktree remove` deletes them with the worktree);
 - active within 24h (age guard);
 - HEAD not merged by the evidence above.
@@ -148,7 +150,7 @@ Remote branches are always classified and shown; they are deleted only with
 
 ### Review hints for kept, unmerged items
 
-Appended to the reason, all that apply: `PR #n closed unmerged`, `upstream gone` (local branch
+Appended to the reason, all that apply: `PR #n merged into <base>` (non-target base), `PR #n closed unmerged`, `upstream gone` (local branch
 whose configured upstream no longer exists), `idle <N>d` (days since last activity). No
 thresholds: the hints sort, they never delete.
 

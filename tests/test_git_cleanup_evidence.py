@@ -49,11 +49,11 @@ def test_second_target(tmp_path):
 def test_pr_merged_needs_same_tip(tmp_path):
     fx = make_fixture(tmp_path)
     first, tip = _feat(fx, 2)
-    merged = Pr(5, "MERGED", "feat", tip)
-    assert _evidence(fx, tip, prs=[merged]) == "PR #5 merged"
-    assert _evidence(fx, tip, prs=[Pr(5, "MERGED", "feat", first)]) is None
-    assert _evidence(fx, tip, prs=[Pr(5, "OPEN", "feat", tip)]) is None
-    assert _evidence(fx, tip, prs=[Pr(5, "MERGED", "other", tip)]) is None
+    merged = Pr(5, "MERGED", "feat", tip, "main")
+    assert _evidence(fx, tip, prs=[merged]) == "PR #5 merged into main"
+    assert _evidence(fx, tip, prs=[Pr(5, "MERGED", "feat", first, "main")]) is None
+    assert _evidence(fx, tip, prs=[Pr(5, "OPEN", "feat", tip, "main")]) is None
+    assert _evidence(fx, tip, prs=[Pr(5, "MERGED", "other", tip, "main")]) is None
 
 
 def test_patch_id(tmp_path):
@@ -125,3 +125,21 @@ def test_branch_activity_uses_reflog_time_not_commit_date(tmp_path):
     del fx.env["GIT_COMMITTER_DATE"]
     fx.git("branch", "x", old)
     assert abs(branch_activity(fx.root, "x") - time.time()) < 60
+
+
+def test_is_dirty_leaves_the_index_alone(tmp_path):
+    fx = make_fixture(tmp_path)
+    wt = tmp_path / "wt"
+    fx.git("worktree", "add", "-q", "-b", "feat", str(wt))
+    index = Path(fx.git("rev-parse", "--absolute-git-dir", cwd=wt).strip()) / "index"
+    before = index.stat().st_mtime_ns
+    time.sleep(0.05)
+    is_dirty(wt)
+    assert index.stat().st_mtime_ns == before  # a status that refreshed the index would look like activity
+
+
+def test_pr_merged_into_a_non_target_gives_no_evidence(tmp_path):
+    fx = make_fixture(tmp_path)
+    (tip,) = _feat(fx)
+    assert _evidence(fx, tip, prs=[Pr(5, "MERGED", "feat", tip, "main")]) == "PR #5 merged into main"
+    assert _evidence(fx, tip, prs=[Pr(5, "MERGED", "feat", tip, "stack")]) is None

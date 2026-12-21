@@ -34,8 +34,9 @@ def merged_evidence(
         if subprocess.run(["git", "merge-base", "--is-ancestor", tip, ref], cwd=cwd).returncode == 0:
             return f"ancestor of {target}"
     for pr in prs:
-        if pr.state == "MERGED" and branch is not None and pr.head_ref == branch and pr.head_oid == tip:
-            return f"PR #{pr.number} merged"
+        is_this = pr.state == "MERGED" and branch is not None and pr.head_ref == branch and pr.head_oid == tip
+        if is_this and pr.base_ref in {t for t, _ in refs}:  # a PR merged into a non-target proves nothing
+            return f"PR #{pr.number} merged into {pr.base_ref}"
     for target, ref in refs:
         lines = run(cwd, "git", "cherry", ref, tip).splitlines()
         if lines and all(line.startswith("-") for line in lines):
@@ -44,7 +45,7 @@ def merged_evidence(
 
 
 def is_dirty(path: Path) -> bool:
-    return bool(run(path, "git", "status", "--porcelain").strip())
+    return bool(run(path, "git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal").strip())
 
 
 def _git_dir(path: Path) -> Path:
@@ -93,8 +94,16 @@ class Row:
     outcome: str | None = None
 
 
-def _hints(inv: Inventory, branch: str | None, activity: float, now: float, remote: bool = False) -> str:
+def _hints(
+    inv: Inventory, branch: str | None, tip: str | None, activity: float, now: float, remote: bool = False
+) -> str:
     hints = []
+    if branch is not None:
+        hints += [
+            f"PR #{p.number} merged into {p.base_ref}"
+            for p in inv.prs
+            if p.state == "MERGED" and p.head_ref == branch and p.head_oid == tip
+        ][:1]
     if branch is not None and any(p.state == "CLOSED" and p.head_ref == branch for p in inv.prs):
         hints.append(
             f"PR #{next(p.number for p in inv.prs if p.state == 'CLOSED' and p.head_ref == branch)} closed unmerged"
@@ -142,7 +151,7 @@ def _classify_worktree(inv: Inventory, wt, refs, now: float) -> Row:
         return keep("active within 24h")
     if wt.head and (evidence := merged_evidence(inv.main_root, wt.head, wt.branch, refs, inv.prs)):
         return Row("worktree", path, "remove", evidence, wt.head)
-    return keep(_hints(inv, wt.branch, activity, now))
+    return keep(_hints(inv, wt.branch, wt.head, activity, now))
 
 
 def classify(inv: Inventory, now: float) -> list[Row]:
@@ -175,7 +184,7 @@ def classify(inv: Inventory, now: float) -> list[Row]:
             elif evidence := merged_evidence(inv.main_root, tip, name, refs, inv.prs):
                 action, reason = _delete_action(inv, name, tip, evidence), evidence
             else:
-                reason = _hints(inv, name, activity, now)
+                reason = _hints(inv, name, tip, activity, now)
         local_rows.append(Row("local", name, action, reason, tip))
     kept_local = {r.name for r in local_rows if r.action == "keep"}
 
@@ -194,6 +203,6 @@ def classify(inv: Inventory, now: float) -> list[Row]:
             action, reason = "delete remote", evidence
         else:
             committed = float(run(inv.main_root, "git", "log", "-1", "--format=%ct", tip).strip())
-            reason = _hints(inv, name, committed, now, remote=True)
+            reason = _hints(inv, name, tip, committed, now, remote=True)
         remote_rows.append(Row("remote", name, action, reason, tip))
     return [*rows, *local_rows, *remote_rows]

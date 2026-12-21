@@ -18,7 +18,10 @@ def test_collect_lists_worktrees_branches_and_remote(tmp_path):
     fx.git("push", "-q", "origin", "feat/x")
     wt = tmp_path / "wt dir ü"
     fx.git("worktree", "add", "-q", str(wt), "feat/x")
-    fx.set_gh(prs=[{"number": 7, "state": "OPEN", "headRefName": "feat/x", "headRefOid": "abc"}], protected=["main"])
+    fx.set_gh(
+        prs=[{"number": 7, "state": "OPEN", "headRefName": "feat/x", "headRefOid": "abc", "baseRefName": "main"}],
+        protected=["main"],
+    )
     inv = _inventory(fx)
     assert inv.default_branch == "main" and inv.targets == ("main",)
     assert [w.path for w in inv.worktrees] == [fx.root, wt]
@@ -129,7 +132,10 @@ def test_dangling_origin_head_gets_the_set_head_hint(tmp_path):
 
 def test_pr_limit_warns_on_stderr(tmp_path, capsys):
     fx = make_fixture(tmp_path)
-    prs = [{"number": n, "state": "MERGED", "headRefName": f"b{n}", "headRefOid": "0"} for n in range(PR_LIMIT)]
+    prs = [
+        {"number": n, "state": "MERGED", "headRefName": f"b{n}", "headRefOid": "0", "baseRefName": "main"}
+        for n in range(PR_LIMIT)
+    ]
     fx.set_gh(prs=prs)
     _inventory(fx)
     assert f"exactly {PR_LIMIT} PRs" in capsys.readouterr().err

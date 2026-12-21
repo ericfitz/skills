@@ -130,7 +130,7 @@ def test_local_keep_reasons(tmp_path):
     wt = tmp_path / "wt"
     fx.git("worktree", "add", "-q", str(wt), "wip")
     (wt / "u.txt").write_text("x")
-    fx.set_gh(prs=[{"number": 4, "state": "OPEN", "headRefName": "pr", "headRefOid": "x"}])
+    fx.set_gh(prs=[{"number": 4, "state": "OPEN", "headRefName": "pr", "headRefOid": "x", "baseRefName": "main"}])
     rows = _rows(fx, targets=["part-2"])
     assert _action(rows, "local", "main") == ("keep", "default branch")
     assert _action(rows, "local", "part-2") == ("keep", "target branch")
@@ -157,7 +157,7 @@ def test_hints(tmp_path):
     fx = make_fixture(tmp_path)
     _branch(fx, "feat", push=True)
     fx.git("push", "-q", "origin", "--delete", "feat")
-    fx.set_gh(prs=[{"number": 9, "state": "CLOSED", "headRefName": "feat", "headRefOid": "x"}])
+    fx.set_gh(prs=[{"number": 9, "state": "CLOSED", "headRefName": "feat", "headRefOid": "x", "baseRefName": "main"}])
     reason = _action(_rows(fx), "local", "feat")[1]
     assert reason == "not merged; PR #9 closed unmerged; upstream gone; idle 30d"
 
@@ -169,7 +169,7 @@ def test_remote_rules(tmp_path):
     _merge_main(fx, "merged")
     fx.git("branch", "-D", "merged", "pr", "prot")
     fx.set_gh(
-        prs=[{"number": 3, "state": "OPEN", "headRefName": "pr", "headRefOid": "x"}],
+        prs=[{"number": 3, "state": "OPEN", "headRefName": "pr", "headRefOid": "x", "baseRefName": "main"}],
         protected=["prot"],
     )
     rows = _rows(fx)
@@ -224,10 +224,12 @@ def test_patch_id_and_pr_merged_use_D(tmp_path):
     fx.commit("diverge")
     fx.git("cherry-pick", "pick")
     fx.git("push", "-q", "origin", "main")
-    fx.set_gh(prs=[{"number": 8, "state": "MERGED", "headRefName": "squashed", "headRefOid": pr_tip}])
+    fx.set_gh(
+        prs=[{"number": 8, "state": "MERGED", "headRefName": "squashed", "headRefOid": pr_tip, "baseRefName": "main"}]
+    )
     rows = _rows(fx)
     assert _action(rows, "local", "pick") == ("delete -D", "patch-id on main")
-    assert _action(rows, "local", "squashed") == ("delete -D", "PR #8 merged")
+    assert _action(rows, "local", "squashed") == ("delete -D", "PR #8 merged into main")
 
 
 def test_detached_worktree_not_on_target_is_kept(tmp_path):
@@ -253,3 +255,23 @@ def test_upstream_gone_hint_not_on_remote_rows(tmp_path):
     rows = _rows(fx)
     assert _action(rows, "local", "feat")[0].startswith("delete")
     assert rows[("remote", "feat")].reason == "not merged; idle 30d"
+
+
+def test_untracked_file_keeps_worktree_even_if_config_hides_untracked(tmp_path):
+    fx = make_fixture(tmp_path)
+    _branch(fx, "feat")
+    wt = tmp_path / "wt"
+    fx.git("worktree", "add", "-q", str(wt), "feat")
+    _merge_main(fx, "feat")
+    fx.git("config", "status.showUntrackedFiles", "no")
+    (wt / "notes.txt").write_text("x")
+    assert _action(_rows(fx), "worktree", wt) == ("keep", "uncommitted changes")
+
+
+def test_pr_merged_into_a_non_target_is_kept_with_a_hint(tmp_path):
+    fx = make_fixture(tmp_path)
+    tip = _branch(fx, "feat")
+    fx.set_gh(prs=[{"number": 9, "state": "MERGED", "headRefName": "feat", "headRefOid": tip, "baseRefName": "stack"}])
+    assert _action(_rows(fx), "local", "feat") == ("keep", "not merged; PR #9 merged into stack; idle 30d")
+    fx.git("push", "-q", "origin", "main:stack")
+    assert _action(_rows(fx, targets=["stack"]), "local", "feat") == ("delete -D", "PR #9 merged into stack")
