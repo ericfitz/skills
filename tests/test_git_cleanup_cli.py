@@ -68,3 +68,16 @@ def test_gh_failure_exits_2_naming_the_command(tmp_path):
     fx.set_gh(pr_list_fails=True)
     result = _cli(fx)
     assert result.returncode == 2 and "gh pr list" in result.stderr and "network down" in result.stderr
+
+
+def test_gh_not_logged_in_exits_2_naming_gh(tmp_path):
+    fx = make_fixture(tmp_path)
+    fx.set_gh(auth_ok=False)
+    result = _cli(fx)
+    assert result.returncode == 2 and "gh is missing or not logged in" in result.stderr
+
+
+def test_missing_target_exits_2_naming_it(tmp_path):
+    fx = make_fixture(tmp_path)
+    result = _cli(fx, "--target", "nope")
+    assert result.returncode == 2 and "target branch nope does not exist on origin" in result.stderr

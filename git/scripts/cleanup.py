@@ -52,6 +52,13 @@ def apply(inv: Inventory, rows: list[Row], remote: bool) -> None:
     cwd = inv.current
     for row in rows:
         if row.kind == "worktree" and row.action == "remove":
+            try:
+                head = run(Path(row.name), "git", "rev-parse", "HEAD").strip()
+            except (subprocess.CalledProcessError, OSError):
+                head = None
+            if head != row.sha:
+                row.outcome = "skipped: changed during run"
+                continue
             _attempt(row, cwd, "git", "worktree", "remove", row.name)  # never --force
     if prunes := [r for r in rows if r.action == "prune"]:
         _attempt(prunes[0], cwd, "git", "worktree", "prune")  # one prune covers every prunable worktree

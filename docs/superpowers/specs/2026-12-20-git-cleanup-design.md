@@ -109,8 +109,8 @@ The default branch plus each `--target`. A commit is "on a target" when it is re
 2. `PR #n merged into <base>`: a merged PR whose head branch is this branch, whose `headRefOid`
    equals the current tip, and whose base branch is a target. A PR merged into a non-target base
    is no evidence; the row is kept with the hint `PR #n merged into <base>`. A tip that moved after the merge is not merged. Covers squash merges.
-3. `patch-id on <target>`: every line of `git cherry <target-ref> <tip>` starts with `-`.
-   Covers rebase merges and single-commit squashes.
+3. `patch-id on <target>`: no merge commit in `<target-ref>..<tip>` (`git cherry` skips merges) and
+   every line of `git cherry <target-ref> <tip>` starts with `-`. Covers rebase merges and single-commit squashes.
 
 PR data comes from one `gh pr list --state all --limit 1000 --json
 number,state,headRefName,headRefOid,baseRefName` per run (`shortcut: 1000 PRs, paginate if a repo
@@ -143,6 +143,8 @@ Remote branches (`origin/*`):
 - protected on GitHub (`gh api --paginate repos/{owner}/{repo}/branches?protected=true`);
 - an open PR with this head;
 - a kept local branch of the same name;
+- tip committed under 24h ago (age guard; **human decision, Eric, 2026-12-20, #197**: remote rows
+  get the same guard as worktrees and local branches);
 - not merged.
 
 Remote branches are always classified and shown; they are deleted only with
@@ -154,19 +156,26 @@ Appended to the reason, all that apply: `PR #n merged into <base>` (non-target b
 whose configured upstream no longer exists), `idle <N>d` (days since last activity). No
 thresholds: the hints sort, they never delete.
 
+### Could not classify
+
+A git, value or OS error while classifying one item keeps that item with the reason
+`could not classify: git <subcommand> failed` (or the error class name); the run goes on and
+nothing is deleted for it.
+
 ### Age guard
 
-A worktree or local branch whose last activity is under 24 hours old is kept with reason
+A worktree, local branch or remote branch whose last activity is under 24 hours old is kept with reason
 `active within 24h`. Last activity: for a worktree, the newest of its `HEAD` reflog entry and
 its index file's modification time; for a branch, its newest reflog entry, else its tip's
-committer date. This protects a worktree a live agent just created. The limit is a constant
+committer date; for a remote branch, its tip's committer date. This protects a worktree a live agent just created. The limit is a constant
 (`shortcut: fixed 24h guard, add --min-age if a run needs a different window`).
 
 ### Actions (only with `--apply`)
 
 Order: worktrees, then `git worktree prune`, then local branches, then remote branches.
 
-- Worktree: `git worktree remove <path>` (never `--force`). If git refuses (submodules, a
+- Worktree: re-read its HEAD; if it changed since classification, skip it (`changed during
+  run`). Otherwise `git worktree remove <path>` (never `--force`). If git refuses (submodules, a
   change made since classification), the item is reported `failed` with git's message and the
   run continues.
 - Local branch: re-read the tip; if it changed since classification, skip it (`changed during

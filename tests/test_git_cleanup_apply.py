@@ -140,3 +140,15 @@ def test_branch_named_like_an_option_is_deleted_by_name(fx):
     fx.git("update-ref", "refs/heads/-x", "HEAD")
     assert cleanup.main(["--apply"]) == 0
     assert "-x" not in _refs(fx)
+
+
+def test_worktree_head_moved_after_classify_is_skipped(fx):
+    wt = fx.base / "detached"
+    fx.git("worktree", "add", "-q", "--detach", str(wt))
+    inv = _inventory(fx)
+    rows = classify(inv, time.time())
+    row = next(r for r in rows if r.name == str(wt))
+    assert row.action == "remove"
+    fx.commit("late", cwd=wt)
+    cleanup.apply(inv, rows, remote=False)
+    assert row.outcome == "skipped: changed during run" and wt.exists()

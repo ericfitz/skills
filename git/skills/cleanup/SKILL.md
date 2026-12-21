@@ -22,7 +22,8 @@ uv run "${CLAUDE_PLUGIN_ROOT}/scripts/cleanup.py" [--target BRANCH]... [--apply 
 ## Steps
 
 1. Run the script with no `--apply` (a dry run). Add `--target BRANCH` for each extra branch the user wants merges checked against, beyond the default branch.
-2. Show the table to the user verbatim. Explain the hints on kept rows (for example "PR #n closed unmerged", "upstream gone", "idle Nd") so the user can see why each was kept.
+2. Show the table to the user verbatim. Explain the hints on kept rows (for example "PR #n closed unmerged", "upstream gone", "idle Nd") so the user can see why each was kept. A hint "PR #n merged into <base>" means the PR was merged into a branch that is not a target; if that base should count, rerun with `--target <base>`.
+   Items kept as "active within 24h" include origin branches whose tip commit is under a day old. An item shown as "could not classify" hit a git error and was left alone.
 3. Ask the user whether to delete what the table marks for removal, and tell them that removing a worktree also deletes its ignored files (such as `.env`, `HANDOFF.md`, machine-local config and build output). Only on a yes, run the same command again with `--apply`.
 4. Origin branches are separate. Ask again, as its own question, before adding `--remote`.
 

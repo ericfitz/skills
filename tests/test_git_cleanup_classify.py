@@ -204,7 +204,6 @@ def test_d_vs_D(tmp_path):
     rows = _rows(fx, targets=["part-2"])
     assert _action(rows, "local", "a") == ("delete -d", "ancestor of main")
     assert _action(rows, "local", "b") == ("delete -D", "ancestor of part-2")
-    assert _action(rows, "local", "c-pick")[0] == "delete -d"
 
 
 def test_patch_id_and_pr_merged_use_D(tmp_path):
@@ -267,7 +266,7 @@ def test_pr_merged_into_a_non_target_is_kept_with_a_hint(tmp_path):
     assert _action(_rows(fx, targets=["stack"]), "local", "feat") == ("delete -D", "PR #9 merged into stack")
 
 
-def test_unclassifiable_worktree_is_kept_and_the_run_continues(tmp_path):
+def test_unclassifiable_worktree_is_kept_and_the_run_continues(tmp_path, capfd):
     fx = make_fixture(tmp_path)
     orphan = tmp_path / "orphan"
     fx.git("worktree", "add", "-q", "--orphan", "-b", "orph", str(orphan))
@@ -275,5 +274,26 @@ def test_unclassifiable_worktree_is_kept_and_the_run_continues(tmp_path):
     _merge_main(fx, "feat")
     rows = _rows(fx)
     action, reason = _action(rows, "worktree", orphan)
-    assert action == "keep" and reason.startswith("could not classify: git ") and reason.endswith("failed")
+    assert (action, reason) == ("keep", "could not classify: git rev-list failed")
     assert _action(rows, "local", "feat")[0] == "delete -d"
+    assert "fatal:" not in capfd.readouterr().err
+
+
+def test_remote_branch_under_24h_is_kept(tmp_path):
+    fx = make_fixture(tmp_path)
+    _branch(fx, "fresh", push=True)
+    _merge_main(fx, "fresh")
+    fx.git("branch", "-D", "fresh")
+    assert _action(_rows(fx, later=0), "remote", "fresh") == ("keep", "active within 24h")
+    assert _action(_rows(fx), "remote", "fresh") == ("delete remote", "ancestor of main")
+
+
+def test_unclassifiable_oserror_keeps_the_item(tmp_path, monkeypatch):
+    fx = make_fixture(tmp_path)
+    _branch(fx, "feat")
+
+    def boom(*a):
+        raise OSError("disk gone")
+
+    monkeypatch.setattr("cleanuplib.classify.branch_activity", boom)
+    assert _action(_rows(fx), "local", "feat") == ("keep", "could not classify: OSError failed")

@@ -23,12 +23,18 @@ def target_refs(local: Iterable[str], targets: tuple[str, ...]) -> list[tuple[st
     return refs
 
 
+def _is_ancestor(cwd: Path, tip: str, ref: str) -> bool:
+    """``git merge-base --is-ancestor`` with git's stderr captured: an unusable ref is simply "no"."""
+    result = subprocess.run(["git", "merge-base", "--is-ancestor", tip, ref], cwd=cwd, capture_output=True)
+    return result.returncode == 0
+
+
 def merged_evidence(
     cwd: Path, tip: str, branch: str | None, refs: list[tuple[str, str]], prs: tuple[Pr, ...]
 ) -> str | None:
     """Why `tip` counts as merged: ancestor of a target, a merged PR with this exact tip, or patch-id equivalence."""
     for target, ref in refs:
-        if subprocess.run(["git", "merge-base", "--is-ancestor", tip, ref], cwd=cwd).returncode == 0:
+        if _is_ancestor(cwd, tip, ref):
             return f"ancestor of {target}"
     for pr in prs:
         is_this = pr.state == "MERGED" and branch is not None and pr.head_ref == branch and pr.head_oid == tip
@@ -112,7 +118,7 @@ def _delete_action(inv: Inventory, branch: str, tip: str, evidence: str) -> str:
     if evidence.startswith("ancestor of"):
         up = inv.upstream.get(branch)
         base = up[0] if up and not up[1] else "HEAD"
-        if subprocess.run(["git", "merge-base", "--is-ancestor", tip, base], cwd=inv.current).returncode == 0:
+        if _is_ancestor(inv.current, tip, base):
             return "delete -d"
     return "delete -D"
 
@@ -145,8 +151,16 @@ def _classify_worktree(inv: Inventory, wt, refs, now: float) -> Row:
     return keep(_hints(inv, wt.branch, wt.head, activity, now))
 
 
-def _unclassifiable(err: subprocess.CalledProcessError) -> str:
-    return f"could not classify: {' '.join(map(str, err.cmd))} failed"
+_CLASSIFY_ERRORS = (
+    subprocess.CalledProcessError,
+    ValueError,
+    OSError,
+)  # each keeps the item
+
+
+def _unclassifiable(err: Exception) -> str:
+    what = f"git {err.cmd[1]}" if isinstance(err, subprocess.CalledProcessError) else type(err).__name__
+    return f"could not classify: {what} failed"
 
 
 def _protected_name(inv: Inventory, name: str) -> str | None:
@@ -179,9 +193,11 @@ def _remote_decision(inv: Inventory, name: str, tip: str, origin_refs, kept_loca
         return "keep", f"open PR #{pr}"
     if name in kept_local:
         return "keep", "local branch kept"
+    committed = float(run(inv.main_root, "git", "log", "-1", "--format=%ct", tip).strip())
+    if now - committed < AGE_GUARD_SECONDS:
+        return "keep", "active within 24h"
     if evidence := merged_evidence(inv.main_root, tip, name, origin_refs, inv.prs):
         return "delete remote", evidence
-    committed = float(run(inv.main_root, "git", "log", "-1", "--format=%ct", tip).strip())
     return "keep", _hints(inv, name, tip, committed, now, remote=True)
 
 
@@ -196,7 +212,7 @@ def classify(inv: Inventory, now: float) -> list[Row]:
     for wt in inv.worktrees:
         try:
             rows.append(_classify_worktree(inv, wt, refs, now))
-        except subprocess.CalledProcessError as err:
+        except _CLASSIFY_ERRORS as err:
             rows.append(Row("worktree", str(wt.path), "keep", _unclassifiable(err), wt.head))
     kept_at = {
         wt.branch: row.name for wt, row in zip(inv.worktrees, rows, strict=True) if wt.branch and row.action == "keep"
@@ -205,7 +221,7 @@ def classify(inv: Inventory, now: float) -> list[Row]:
     for name, tip in sorted(inv.local.items()):
         try:
             action, reason = _local_decision(inv, name, tip, refs, kept_at, now)
-        except subprocess.CalledProcessError as err:
+        except _CLASSIFY_ERRORS as err:
             action, reason = "keep", _unclassifiable(err)
         local_rows.append(Row("local", name, action, reason, tip))
     kept_local = {r.name for r in local_rows if r.action == "keep"}
@@ -213,7 +229,7 @@ def classify(inv: Inventory, now: float) -> list[Row]:
     for name, tip in sorted(inv.remote.items()):
         try:
             action, reason = _remote_decision(inv, name, tip, origin_refs, kept_local, now)
-        except subprocess.CalledProcessError as err:
+        except _CLASSIFY_ERRORS as err:
             action, reason = "keep", _unclassifiable(err)
         remote_rows.append(Row("remote", name, action, reason, tip))
     return [*rows, *local_rows, *remote_rows]
