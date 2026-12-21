@@ -5,7 +5,7 @@ import shutil
 import subprocess
 
 from .. import contracts as c
-from ..failures import exit_note, warn
+from ..failures import exit_note, mask, warn
 
 # GitHub's package ecosystem names -> the contract's ecosystem names.
 _ECOSYSTEMS = {"pip": "python", "npm": "node", "go": "go"}
@@ -157,7 +157,7 @@ def resolve_default_branch():
     if r.returncode == 0 and out.startswith("origin/") and len(out) > len("origin/"):
         return {"ok": True, "branch": out[len("origin/") :], "source": "origin/HEAD"}
     tried.append(
-        "git symbolic-ref --short refs/remotes/origin/HEAD: " + (r.stderr.strip() or out or "no usable output")
+        "git symbolic-ref --short refs/remotes/origin/HEAD: " + mask(r.stderr.strip() or out or "no usable output")
     )
     if shutil.which("gh") is None:
         tried.append("gh repo view: gh not installed")
@@ -166,7 +166,7 @@ def resolve_default_branch():
         out = r.stdout.strip()
         if r.returncode == 0 and out:
             return {"ok": True, "branch": out, "source": "gh repo view"}
-        tried.append("gh repo view --json defaultBranchRef: " + (r.stderr.strip() or out or "no usable output"))
+        tried.append("gh repo view --json defaultBranchRef: " + mask(r.stderr.strip() or out or "no usable output"))
     return {
         "ok": False,
         "output": "Could not resolve the default branch. Tried: "
@@ -229,7 +229,7 @@ def handle(verb, argv):
         # skill scrapes the URL out of `output` on success and gh may still emit
         # unrelated warnings on stderr in that case (#36).
         ok = r.returncode == 0
-        return {"output": (r.stdout if ok else r.stdout + r.stderr).strip(), "ok": ok}
+        return {"output": mask((r.stdout if ok else r.stdout + r.stderr).strip()), "ok": ok}
 
     if verb == "default-branch":
         return resolve_default_branch()
@@ -240,13 +240,13 @@ def handle(verb, argv):
             return {"error": "gh not installed"}
         number = argv[0]
         r = _run(["gh", "pr", "view", str(number), "--json", "state,mergeable,mergeStateStatus,reviewDecision"])
-        return json.loads(r.stdout) if r.returncode == 0 else {"error": r.stderr.strip()}
+        return json.loads(r.stdout) if r.returncode == 0 else {"error": mask(r.stderr.strip())}
 
     if verb == "merge-pr":
         # Check if gh is installed for write operations
         if shutil.which("gh") is None:
             return {"ok": False, "output": "gh not installed"}
         r = _run(merge_cmd(argv[0]))
-        return {"ok": r.returncode == 0, "output": (r.stdout + r.stderr).strip()}
+        return {"ok": r.returncode == 0, "output": mask((r.stdout + r.stderr).strip())}
 
     raise ValueError(f"github codehost: unknown verb {verb}")

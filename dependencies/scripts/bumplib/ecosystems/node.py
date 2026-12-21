@@ -11,7 +11,7 @@ from pathlib import Path
 from .. import contracts as c
 from .. import projects as proj
 from ..categorize import classify_bump
-from ..failures import exit_note, mask, warn
+from ..failures import exit_note, mask, output_tail, warn
 from ..gitfiles import changed_files
 
 # Directories that never hold a workspace manifest. node_modules is the one that
@@ -606,9 +606,13 @@ def handle(verb, argv):
         return {"warnings": warnings}
     if verb == "outdated":
         if shutil.which(mgr) is None:
+            warn(f"{mgr} not found; node outdated skipped")
             return []
         cmd = ["pnpm", "outdated", "--format", "json"] if mgr == "pnpm" else ["npm", "outdated", "--json"]
         out = _run(cmd)
+        if out.returncode != 0 and not out.stdout.strip():  # a non-zero exit with output is "updates exist"
+            warn(f"`{mgr} outdated` failed; no records {exit_note(out)}")
+            return []
         return parse_outdated(out.stdout, mgr, dep_index(root))
     if verb == "audit":
         if shutil.which(mgr) is None:
@@ -638,7 +642,7 @@ def handle(verb, argv):
                     "applied": [],
                     # the lockfile and every manifest touched so far (#165)
                     "filesModified": changed_files(sorted(modified), cwd=root),
-                    "error": f"{' '.join(cmd)}: " + (r.stdout + r.stderr)[-4000:],
+                    "error": f"{' '.join(cmd)}: " + output_tail(r),
                 }
             return None
 
@@ -693,6 +697,6 @@ def handle(verb, argv):
         for step, cmd in cmds:
             r = _run_shell(cmd)  # trusted: mgr is 'pnpm'|'npm', not user data
             results[step] = "pass" if r.returncode == 0 else "fail"
-            results[step + "_output"] = (r.stdout + r.stderr)[-4000:]
+            results[step + "_output"] = output_tail(r)
         return results
     raise ValueError(f"node: unknown verb {verb}")

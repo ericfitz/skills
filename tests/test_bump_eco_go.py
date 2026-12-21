@@ -274,6 +274,18 @@ class TestGoParseVuln(unittest.TestCase):
         self.assertIn("warning: govulncheck not found; go audit skipped", err.getvalue())
 
 
+class TestGoOutdatedFailure(unittest.TestCase):
+    def test_failed_list_warns_and_returns_empty(self):
+        failed = mock.Mock(returncode=1, stdout="", stderr="fetch https://user:pw@proxy.example/x failed")
+        with (
+            mock.patch("bumplib.ecosystems.go._run", return_value=failed),
+            contextlib.redirect_stderr(io.StringIO()) as err,
+        ):
+            self.assertEqual(go.handle("outdated", []), [])
+        self.assertIn("warning: `go list -m -u all` failed", err.getvalue())
+        self.assertNotIn("pw@", err.getvalue())
+
+
 class _ApplyBase(unittest.TestCase):
     def setUp(self):
         self._tmp = TemporaryDirectory()
@@ -304,6 +316,16 @@ class _ApplyBase(unittest.TestCase):
 
 class TestApplyReportsFailure(_ApplyBase):
     """apply must surface a failed go command, never report success (#32)."""
+
+    def test_failed_step_and_validate_tails_mask_a_url_credential(self):
+        leak = mock.Mock(returncode=1, stdout="", stderr="fetch https://user:pw@proxy.example/x failed")
+        with mock.patch("bumplib.ecosystems.go._run", return_value=leak):
+            res = go.handle("apply", ["github.com/foo/bar@v9.9.9"])
+        with mock.patch("bumplib.ecosystems.go._run_shell", return_value=leak):
+            val = go.handle("validate", [])
+        for text in (res["error"], val["build_output"]):
+            self.assertIn("://***@proxy.example", text)
+            self.assertNotIn("pw@", text)
 
     def test_go_get_failure_surfaces_error(self):
         self.fail_on = "get"

@@ -21,6 +21,12 @@ def error_tail(result, *, stdout_fallback: bool = True) -> str:
     return mask(text)[-300:]
 
 
+def output_tail(result) -> str:
+    """The last 4000 characters of stdout then stderr, masked before the cut: what a
+    failed apply step or a validate step prints, whole enough to read the failure."""
+    return mask(result.stdout + result.stderr)[-4000:]
+
+
 def exit_note(result, tail: str | None = None) -> str:
     """`(exit N)`, then `: <tail>` only when there is a tail: the one exit format of every
     failure message. `tail` defaults to the result's masked error tail."""

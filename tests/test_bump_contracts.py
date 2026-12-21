@@ -236,7 +236,7 @@ class TestAdvisoryProse(unittest.TestCase):
         for needle in (
             "For `audit`, `alerts`, `prs` and `issues`, adapters **degrade gracefully**",
             "`<what>` is `go audit`, `node audit`, `python audit`, `alerts`, `prs` or `issues`",
-            "`outdated` is different: it returns `[]` without a warning",
+            "`outdated` also returns `[]` when its tool is missing or fails, and prints a `warning: ` line",
             "`<source> skipped: <tool> not installed; advisories unknown`",
             "`PR context unknown: <error>`",
             "`Issue context unknown: <error>`",

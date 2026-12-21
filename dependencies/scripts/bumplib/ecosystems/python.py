@@ -11,7 +11,7 @@ import runfiles
 from .. import contracts as c
 from .. import projects as proj
 from ..categorize import _PEP440_PRE, _PEP440_RANK, classify_bump
-from ..failures import error_tail, exit_note, mask, warn
+from ..failures import error_tail, exit_note, mask, output_tail, warn
 from ..gitfiles import changed_files
 
 BUMP_SCRIPT = Path(__file__).resolve().parents[2] / "bump.py"
@@ -259,12 +259,12 @@ def parse_audit(json_text: str) -> list:
     data = json.loads(json_text)
     if not isinstance(data, dict) or not isinstance(data.get("dependencies"), list):
         raise ValueError("not a pip-audit report: no `dependencies` list")
-    advs = []
+    advs, skipped = [], []
     for dep in data["dependencies"]:
         if not isinstance(dep, dict):
             raise ValueError("not a pip-audit report: a dependency entry is not an object")
         if "skip_reason" in dep:  # pip-audit could not audit this one: not clean, and not a failed run
-            warn(mask(f"pip-audit skipped {dep.get('name', '(unnamed)')}: {dep['skip_reason']}"))
+            skipped.append((dep.get("name", "(unnamed)"), dep["skip_reason"]))
             continue
         current = dep.get("version", "")
         vulns = dep.get("vulns", [])
@@ -294,6 +294,12 @@ def parse_audit(json_text: str) -> list:
                     meta=meta,
                 )
             )
+    if len(skipped) <= 3:
+        for name, reason in skipped:
+            warn(mask(f"pip-audit skipped {name}: {reason}"))
+    elif skipped:
+        names = ", ".join(str(n) for n, _ in skipped[:3])
+        warn(mask(f"pip-audit skipped {len(skipped)} dependencies (first 3: {names})"))
     return advs
 
 
@@ -469,6 +475,9 @@ def handle(verb, argv):
         if mgr == "uv":
             return [r for p in det["projects"] for r in _outdated_uv(root, p["dir"])]
         out = _run(["pip", "list", "--outdated", "--format", "json"])
+        if out.returncode != 0 and not out.stdout.strip():
+            warn(f"`pip list --outdated` failed; no records {exit_note(out)}")
+            return []
         return parse_outdated(out.stdout)
     if verb == "audit":
         # detect() picks uv only when uv is on the path, so only pip-audit can be missing here
@@ -515,7 +524,7 @@ def handle(verb, argv):
                 return {
                     "applied": [],
                     "filesModified": changed_files(candidates, cwd=root),  # what the failed step left (#165)
-                    "error": f"{' '.join(cmd)}: " + (r.stdout + r.stderr)[-4000:],
+                    "error": f"{' '.join(cmd)}: " + output_tail(r),
                 }
         modified = changed_files(candidates, cwd=root)
         if mgr == "uv":
@@ -543,6 +552,6 @@ def handle(verb, argv):
                 continue
             r = _run_shell(cmd, cwd=cwd)  # trusted default/config strings
             results[step] = "pass" if r.returncode == 0 else "fail"
-            results[step + "_output"] = (r.stdout + r.stderr)[-4000:]
+            results[step + "_output"] = output_tail(r)
         return results
     raise ValueError(f"python: unknown verb {verb}")

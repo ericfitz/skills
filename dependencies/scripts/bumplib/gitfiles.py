@@ -3,6 +3,8 @@
 import subprocess
 from pathlib import Path
 
+from .failures import mask
+
 
 def repo_toplevel(cwd="."):
     """The git top level containing cwd, or None when cwd is not inside a repository."""
@@ -31,7 +33,7 @@ def changed_files(candidates, cwd="."):
             ["git", "status", "--porcelain", "--", *candidates], cwd=cwd, capture_output=True, text=True, check=True
         )
     except (OSError, subprocess.CalledProcessError) as e:
-        detail = (getattr(e, "stderr", "") or str(e)).strip()
+        detail = mask((getattr(e, "stderr", "") or str(e)).strip())
         raise RuntimeError(f"git status failed in {cwd}; cannot tell which files changed: {detail}") from e
     # porcelain paths are repo-root-relative; strip cwd's prefix so they compare against
     # the (cwd-relative) candidates as given.

@@ -84,6 +84,12 @@ class TestPython(unittest.TestCase):
             "internal-lib (1.0.0)\n",
         )
 
+    def test_many_skipped_dependencies_warn_once(self):
+        deps = [{"name": f"p{i}", "skip_reason": "path"} for i in range(4)]
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            py.parse_audit(json.dumps({"dependencies": deps}))
+        self.assertEqual(err.getvalue(), "warning: pip-audit skipped 4 dependencies (first 3: p0, p1, p2)\n")
+
     def test_audit_missing_binary_pip(self):
         """Regression test: audit verb should return [] when pip-audit binary is missing (pip manager)."""
         with (
@@ -327,6 +333,15 @@ class TestOutdatedFromLockfile(_Repo):
         self.assertIn("://***@idx.example", err.getvalue())
         self.assertNotIn("pw@", err.getvalue())
 
+    def test_pip_failure_warns_and_returns_empty(self):
+        self.responses["pip"] = (1, "")
+        with (
+            mock.patch("bumplib.ecosystems.python.detect", return_value={"packageManager": "pip", "present": True}),
+            contextlib.redirect_stderr(io.StringIO()) as err,
+        ):
+            self.assertEqual(py.handle("outdated", []), [])
+        self.assertIn("warning: `pip list --outdated` failed", err.getvalue())
+
     def test_pip_manager_path_unchanged(self):
         with mock.patch("bumplib.ecosystems.python.detect", return_value={"packageManager": "pip", "present": True}):
             py.handle("outdated", [])
@@ -494,6 +509,17 @@ class TestValidateRunsWhatIsDeclared(_Repo):
         res = py.handle("validate", [])
         self.assertEqual((res["test"], res["lint"]), ("skipped", "skipped"))
         self.assertEqual(self.calls, [])
+
+    def test_failed_step_and_validate_tails_mask_a_url_credential(self):
+        self._pyproject("pyproject.toml", "[tool.pytest.ini_options]\n[tool.ruff]\n")
+        leak = mock.Mock(returncode=1, stdout="", stderr="fetch https://user:pw@idx.example/x failed")
+        with mock.patch("bumplib.ecosystems.python._run", return_value=leak):
+            res = py.handle("apply", ["requests@2.0.0"])
+        with mock.patch("bumplib.ecosystems.python._run_shell", return_value=leak):
+            val = py.handle("validate", [])
+        for text in (res["error"], val["test_output"]):
+            self.assertIn("://***@idx.example", text)
+            self.assertNotIn("pw@", text)
 
     def test_failure_is_still_fail(self):
         self._pyproject("pyproject.toml", "[tool.pytest.ini_options]\n[tool.ruff]\n")

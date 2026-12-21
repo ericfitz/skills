@@ -97,8 +97,21 @@ class TestNode(unittest.TestCase):
     def test_outdated_missing_binary(self):
         """Regression test: outdated verb should return [] when binary is missing."""
         with mock.patch("bumplib.ecosystems.node.shutil.which", return_value=None):
-            result = node.handle("outdated", [])
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                result = node.handle("outdated", [])
             self.assertEqual(result, [])
+            self.assertIn("warning: ", err.getvalue())
+
+    def test_outdated_failure_warns_with_a_masked_tail_and_returns_empty(self):
+        failed = mock.Mock(returncode=1, stdout="", stderr="fetch https://user:pw@reg.example/x failed")
+        with (
+            mock.patch("bumplib.ecosystems.node.shutil.which", return_value="/bin/npm"),
+            mock.patch("bumplib.ecosystems.node._run", return_value=failed),
+            contextlib.redirect_stderr(io.StringIO()) as err,
+        ):
+            self.assertEqual(node.handle("outdated", []), [])
+        self.assertIn("warning: `npm outdated` failed", err.getvalue())
+        self.assertNotIn("pw@", err.getvalue())
 
 
 class TestParseOutdatedShapes(unittest.TestCase):
@@ -275,6 +288,16 @@ class TestApply(unittest.TestCase):
         if "ls" in args:
             return mock.Mock(returncode=0, stdout=_ls_json(_REACHED), stderr="")
         return mock.Mock(returncode=0, stdout="", stderr="")
+
+    def test_failed_step_and_validate_tails_mask_a_url_credential(self):
+        leak = mock.Mock(returncode=1, stdout="", stderr="fetch https://user:pw@reg.example/x failed")
+        with mock.patch("bumplib.ecosystems.node._run", return_value=leak):
+            res = node.handle("apply", ["eslint@10.8.0"])
+        with mock.patch("bumplib.ecosystems.node._run_shell", return_value=leak):
+            val = node.handle("validate", [])
+        for text in (res["error"], val["test_output"]):
+            self.assertIn("://***@reg.example", text)
+            self.assertNotIn("pw@", text)
 
     def test_in_range_target_uses_update_only(self):
         node.handle("apply", ["eslint@10.8.0"])

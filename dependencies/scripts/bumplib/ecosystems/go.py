@@ -11,7 +11,7 @@ from .. import contracts as c
 from .. import projects as proj
 from ..categorize import classify_bump, parse_semver
 from ..failures import error_tail as _error_tail
-from ..failures import exit_note, mask, warn
+from ..failures import exit_note, mask, output_tail, warn
 from ..gitfiles import changed_files, repo_toplevel
 
 _OUTDATED = re.compile(r"^(\S+)\s+(\S+)\s+\[(\S+)\]")
@@ -417,6 +417,9 @@ def handle(verb, argv):
         return {"warnings": []}  # go refreshes via `go list`; no aggressive clean
     if verb == "outdated":
         out = _run(["go", "list", "-m", "-u", "all"])
+        if out.returncode != 0 and not out.stdout.strip():
+            warn(f"`go list -m -u all` failed; no records {exit_note(out)}")
+            return []
         required = {}
         for gomod in _workspace_gomods(root):
             required.update(required_modules(gomod.read_text()))
@@ -467,7 +470,7 @@ def handle(verb, argv):
         for cmd in steps:
             r = _run(cmd)
             if r.returncode != 0:
-                text = (r.stdout + r.stderr)[-4000:]
+                text = output_tail(r)
                 # An error result still names what the failed step left changed (#165): the
                 # skill resets exactly those files and no others.
                 res = {
@@ -489,6 +492,6 @@ def handle(verb, argv):
         for step, cmd in (("build", "go build ./..."), ("test", "go test ./..."), ("lint", "go vet ./...")):
             r = _run_shell(cmd)  # trusted config/default strings
             results[step] = "pass" if r.returncode == 0 else "fail"
-            results[step + "_output"] = (r.stdout + r.stderr)[-4000:]
+            results[step + "_output"] = output_tail(r)
         return results
     raise ValueError(f"go: unknown verb {verb}")

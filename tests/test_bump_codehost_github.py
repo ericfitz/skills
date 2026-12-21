@@ -279,6 +279,22 @@ class TestOpenPrBase(unittest.TestCase):
         argv = run.call_args[0][0]
         self.assertEqual(argv[argv.index("--base") + 1], "trunk")
 
+    def test_default_branch_open_pr_and_pr_status_mask_a_url_credential(self):
+        leak = mock.Mock(returncode=1, stdout="", stderr="fatal: https://user:pw@git.example/r.git denied")
+        with (
+            mock.patch("bumplib.codehosts.github.shutil.which", return_value="/usr/bin/gh"),
+            mock.patch("bumplib.codehosts.github._run", return_value=leak),
+        ):
+            outs = [
+                gh.handle("default-branch", [])["output"],
+                gh.handle("open-pr", ["b", "main", "t", "b"])["output"],
+                gh.handle("pr-status", ["7"])["error"],
+                gh.handle("merge-pr", ["7"])["output"],
+            ]
+        for text in outs:
+            self.assertIn("://***@git.example", text)
+            self.assertNotIn("pw@", text)
+
     def test_open_pr_verb_without_base_is_error(self):
         with (
             mock.patch("bumplib.codehosts.github.shutil.which", return_value="/usr/bin/gh"),
