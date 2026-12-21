@@ -1,3 +1,4 @@
+import shutil
 import time
 
 import cleanup
@@ -90,7 +91,7 @@ def test_remote_tip_moved_after_classify_fails_and_exits_1(fx, capsys):
     fx.git("push", "-q", "origin", "moved", cwd=other)
     cleanup.apply(inv, rows, remote=True)
     row = next(r for r in rows if r.kind == "remote" and r.name == "moved")
-    assert row.outcome.startswith("failed") and "refs/heads/moved" in _origin(fx)
+    assert row.outcome.startswith("failed") and "stale info" in row.outcome and "refs/heads/moved" in _origin(fx)
     assert cleanup.render(rows, applied=True).count("OUTCOME") == 1
 
 
@@ -125,3 +126,17 @@ def test_failed_action_exits_1_and_other_git_errors_exit_2(fx, monkeypatch, caps
     monkeypatch.setattr(cleanup, "classify", boom)
     assert cleanup.main(["--apply"]) == 2
     assert "error: git log failed: fatal: bad object" in capsys.readouterr().err
+
+
+def test_apply_prunes_a_missing_worktree_directory(fx, capsys):
+    wt = fx.base / "gone"
+    fx.git("worktree", "add", "-q", "-b", "gone", str(wt))
+    shutil.rmtree(wt)
+    assert cleanup.main(["--apply"]) == 0
+    assert "prune" in capsys.readouterr().out and str(wt) not in fx.git("worktree", "list", "--porcelain")
+
+
+def test_branch_named_like_an_option_is_deleted_by_name(fx):
+    fx.git("update-ref", "refs/heads/-x", "HEAD")
+    assert cleanup.main(["--apply"]) == 0
+    assert "-x" not in _refs(fx)

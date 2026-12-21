@@ -275,3 +275,15 @@ def test_pr_merged_into_a_non_target_is_kept_with_a_hint(tmp_path):
     assert _action(_rows(fx), "local", "feat") == ("keep", "not merged; PR #9 merged into stack; idle 30d")
     fx.git("push", "-q", "origin", "main:stack")
     assert _action(_rows(fx, targets=["stack"]), "local", "feat") == ("delete -D", "PR #9 merged into stack")
+
+
+def test_unclassifiable_worktree_is_kept_and_the_run_continues(tmp_path):
+    fx = make_fixture(tmp_path)
+    orphan = tmp_path / "orphan"
+    fx.git("worktree", "add", "-q", "--orphan", "-b", "orph", str(orphan))
+    _branch(fx, "feat")
+    _merge_main(fx, "feat")
+    rows = _rows(fx)
+    action, reason = _action(rows, "worktree", orphan)
+    assert action == "keep" and reason.startswith("could not classify: git ") and reason.endswith("failed")
+    assert _action(rows, "local", "feat")[0] == "delete -d"

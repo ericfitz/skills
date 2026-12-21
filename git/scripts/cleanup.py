@@ -29,7 +29,9 @@ def render(rows: list[Row], applied: bool) -> str:
 
 def _first_line(err: subprocess.CalledProcessError) -> str:
     lines = (err.stderr or "").strip().splitlines()
-    return lines[0] if lines else f"exit {err.returncode}"
+    # git push prints "To <url>" first; the reason is the " ! [rejected] ..." or error:/fatal: line
+    best = next((ln for ln in lines if ln.startswith((" !", "error:", "fatal:"))), lines[0] if lines else None)
+    return best.strip() if best else f"exit {err.returncode}"
 
 
 def _attempt(row: Row, cwd: Path, *argv: str) -> None:
@@ -64,7 +66,9 @@ def apply(inv: Inventory, rows: list[Row], remote: bool) -> None:
             if tip != row.sha:
                 row.outcome = "skipped: changed during run"
                 continue
-            _attempt(row, cwd, "git", "branch", row.action[-2:], row.name)  # "-d" or "-D"; -d refusal is a failure
+            _attempt(
+                row, cwd, "git", "branch", row.action[-2:], "--", row.name
+            )  # "-d" or "-D"; -d refusal is a failure
     for row in rows:
         if row.kind == "remote" and row.action == "delete remote":
             if not remote:

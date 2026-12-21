@@ -38,6 +38,8 @@ def merged_evidence(
         if is_this and pr.base_ref in {t for t, _ in refs}:  # a PR merged into a non-target proves nothing
             return f"PR #{pr.number} merged into {pr.base_ref}"
     for target, ref in refs:
+        if int(run(cwd, "git", "rev-list", "--count", "--merges", f"{ref}..{tip}")):
+            continue  # git cherry skips merge commits, so a merge could carry changes it never compared
         lines = run(cwd, "git", "cherry", ref, tip).splitlines()
         if lines and all(line.startswith("-") for line in lines):
             return f"patch-id on {target}"
@@ -154,55 +156,75 @@ def _classify_worktree(inv: Inventory, wt, refs, now: float) -> Row:
     return keep(_hints(inv, wt.branch, wt.head, activity, now))
 
 
+def _unclassifiable(err: subprocess.CalledProcessError) -> str:
+    return f"could not classify: {' '.join(map(str, err.cmd))} failed"
+
+
+def _protected_name(inv: Inventory, name: str) -> str | None:
+    if name == inv.default_branch:
+        return "default branch"
+    return "target branch" if name in inv.targets else None
+
+
+def _local_decision(inv: Inventory, name: str, tip: str, refs, kept_at: dict[str, str], now: float) -> tuple[str, str]:
+    if reason := _protected_name(inv, name):
+        return "keep", reason
+    if name in kept_at:
+        return "keep", f"checked out in kept worktree {kept_at[name]}"
+    if (pr := _has_open_pr(inv, name)) is not None:
+        return "keep", f"open PR #{pr}"
+    activity = branch_activity(inv.main_root, name)
+    if now - activity < AGE_GUARD_SECONDS:
+        return "keep", "active within 24h"
+    if evidence := merged_evidence(inv.main_root, tip, name, refs, inv.prs):
+        return _delete_action(inv, name, tip, evidence), evidence
+    return "keep", _hints(inv, name, tip, activity, now)
+
+
+def _remote_decision(inv: Inventory, name: str, tip: str, origin_refs, kept_local: set[str], now: float):
+    if reason := _protected_name(inv, name):
+        return "keep", reason
+    if name in inv.protected:
+        return "keep", "protected on GitHub"
+    if (pr := _has_open_pr(inv, name)) is not None:
+        return "keep", f"open PR #{pr}"
+    if name in kept_local:
+        return "keep", "local branch kept"
+    if evidence := merged_evidence(inv.main_root, tip, name, origin_refs, inv.prs):
+        return "delete remote", evidence
+    committed = float(run(inv.main_root, "git", "log", "-1", "--format=%ct", tip).strip())
+    return "keep", _hints(inv, name, tip, committed, now, remote=True)
+
+
 def classify(inv: Inventory, now: float) -> list[Row]:
-    """Rows for every worktree, local branch and origin branch: what to do and why. Reads only."""
+    """Rows for every worktree, local branch and origin branch: what to do and why. Reads only.
+
+    A git failure on one item keeps that item and the run goes on.
+    """
     refs = target_refs(inv.main_root, inv.targets)
     origin_refs = [(t, r) for t, r in refs if r.startswith("refs/remotes/")]
-    rows = [_classify_worktree(inv, wt, refs, now) for wt in inv.worktrees]
+    rows = []
+    for wt in inv.worktrees:
+        try:
+            rows.append(_classify_worktree(inv, wt, refs, now))
+        except subprocess.CalledProcessError as err:
+            rows.append(Row("worktree", str(wt.path), "keep", _unclassifiable(err), wt.head))
     kept_at = {
         wt.branch: row.name for wt, row in zip(inv.worktrees, rows, strict=True) if wt.branch and row.action == "keep"
     }
-
-    def protected_name(name: str) -> str | None:
-        if name == inv.default_branch:
-            return "default branch"
-        return "target branch" if name in inv.targets else None
-
     local_rows = []
     for name, tip in sorted(inv.local.items()):
-        action, reason = "keep", None
-        if reason := protected_name(name):
-            pass
-        elif name in kept_at:
-            reason = f"checked out in kept worktree {kept_at[name]}"
-        elif (pr := _has_open_pr(inv, name)) is not None:
-            reason = f"open PR #{pr}"
-        else:
-            activity = branch_activity(inv.main_root, name)
-            if now - activity < AGE_GUARD_SECONDS:
-                reason = "active within 24h"
-            elif evidence := merged_evidence(inv.main_root, tip, name, refs, inv.prs):
-                action, reason = _delete_action(inv, name, tip, evidence), evidence
-            else:
-                reason = _hints(inv, name, tip, activity, now)
+        try:
+            action, reason = _local_decision(inv, name, tip, refs, kept_at, now)
+        except subprocess.CalledProcessError as err:
+            action, reason = "keep", _unclassifiable(err)
         local_rows.append(Row("local", name, action, reason, tip))
     kept_local = {r.name for r in local_rows if r.action == "keep"}
-
     remote_rows = []
     for name, tip in sorted(inv.remote.items()):
-        action, reason = "keep", None
-        if reason := protected_name(name):
-            pass
-        elif name in inv.protected:
-            reason = "protected on GitHub"
-        elif (pr := _has_open_pr(inv, name)) is not None:
-            reason = f"open PR #{pr}"
-        elif name in kept_local:
-            reason = "local branch kept"
-        elif evidence := merged_evidence(inv.main_root, tip, name, origin_refs, inv.prs):
-            action, reason = "delete remote", evidence
-        else:
-            committed = float(run(inv.main_root, "git", "log", "-1", "--format=%ct", tip).strip())
-            reason = _hints(inv, name, tip, committed, now, remote=True)
+        try:
+            action, reason = _remote_decision(inv, name, tip, origin_refs, kept_local, now)
+        except subprocess.CalledProcessError as err:
+            action, reason = "keep", _unclassifiable(err)
         remote_rows.append(Row("remote", name, action, reason, tip))
     return [*rows, *local_rows, *remote_rows]

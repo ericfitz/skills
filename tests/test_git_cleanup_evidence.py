@@ -143,3 +143,21 @@ def test_pr_merged_into_a_non_target_gives_no_evidence(tmp_path):
     (tip,) = _feat(fx)
     assert _evidence(fx, tip, prs=[Pr(5, "MERGED", "feat", tip, "main")]) == "PR #5 merged into main"
     assert _evidence(fx, tip, prs=[Pr(5, "MERGED", "feat", tip, "stack")]) is None
+
+
+def test_patch_id_is_not_evidence_when_a_merge_commit_may_carry_changes(tmp_path):
+    fx = make_fixture(tmp_path)
+    fx.git("checkout", "-q", "-b", "x")
+    a = fx.commit("a")
+    fx.git("checkout", "-q", "-b", "y", "main")
+    b = fx.commit("b")
+    fx.git("checkout", "-q", "x")
+    fx.git("merge", "-q", "--no-ff", "--no-commit", "y")
+    (fx.root / "extra.txt").write_text("only in the merge")
+    fx.git("add", "extra.txt")
+    fx.git("commit", "-q", "-m", "merge y")
+    tip = fx.git("rev-parse", "HEAD").strip()
+    fx.git("checkout", "-q", "main")
+    fx.git("cherry-pick", a, b)
+    fx.git("push", "-q", "origin", "main")
+    assert _evidence(fx, tip, branch="x") is None
