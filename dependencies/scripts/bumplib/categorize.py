@@ -5,6 +5,7 @@ from dataclasses import asdict, replace
 
 from . import contracts as c
 from . import projects as proj
+from .pep440 import version_key
 
 _SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 # Fallbacks for releases that carry fewer than three components. PyPI is full of them
@@ -37,32 +38,29 @@ def parse_semver(v: str):
     return _release(v)[0]
 
 
-# A PEP 440 pre-release marker right after the release: optional separator, the marker
-# (not followed by another letter, so `rcx` and `post` do not match), an optional number.
-_PEP440_PRE = re.compile(r"[._-]?(dev|alpha|a|beta|b|rc|c|preview|pre)(?![a-z])[._-]?(\d+)?", re.IGNORECASE)
-_PEP440_RANK = {"dev": 0, "a": 1, "alpha": 1, "b": 2, "beta": 2, "c": 3, "rc": 3, "pre": 3, "preview": 3}
-_RELEASE_KEY = (1,)
+_RELEASE_KEY = (1, 1, (2,), (0,), (1,))  # the tail a plain release gets from `pep440.version_key`
 
 
 def _tail_key(version: str) -> tuple:
-    """Order of what follows the `MAJOR.MINOR.PATCH` prefix: `(1,)` for a release and
+    """Order of what follows the `MAJOR.MINOR.PATCH` prefix: `(1, ...)` for a release and
     `(0, ...)` for a pre-release, which is below its release.
 
-    A tail starting with `-` is a semver pre-release (Go pseudo-versions and npm): the
-    part before any `+` splits on `.`, numeric identifiers below text and compared as
-    numbers. A PEP 440 marker (`rc1`, `.dev2`, `a1`) ranks dev < a < b < rc, then by its
-    number. Anything else (empty, `+build`, `.post1`, a fourth component) is the release.
+    A version that is valid PEP 440 (`rc1`, `.dev2`, `1.0.post1`, the implicit post `1.0-1`)
+    ranks by `pep440.version_key` without its local part, which is build metadata. Any other
+    tail starting with `-` is a semver pre-release (Go pseudo-versions and npm): the part
+    before any `+` splits on `.`, numeric identifiers below text and compared as numbers.
+    Anything else (empty, `+build`, a fourth component) is the release.
     """
     end = _release(version)[1]
     if end == 0:
         return _RELEASE_KEY
+    k = version_key(version)
+    if k is not None:
+        return (0 if k[2] != (2,) else 1, 1, *k[2:5])
     tail = (version or "")[end:]
     if tail.startswith("-"):
         ids = tail[1:].split("+", 1)[0].split(".")
         return (0, 0, tuple((0, int(i), "") if i.isdecimal() else (1, 0, i) for i in ids))
-    m = _PEP440_PRE.match(tail)
-    if m:
-        return (0, 1, _PEP440_RANK[m.group(1).lower()], int(m.group(2) or 0))
     return _RELEASE_KEY
 
 

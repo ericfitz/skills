@@ -49,7 +49,10 @@ class TestSemver(unittest.TestCase):
             ("2.0.0", "2.0.0rc1", "none"),
             ("2.0.0rc2", "2.0.0rc1", "none"),
             ("v2.0.0+incompatible", "v2.0.0", "none"),
-            ("1.0.0", "1.0.0.post1", "none"),
+            ("1.0.0", "1.0.0.post1", "patch"),
+            ("1.0.0.post1", "1.0.0", "none"),
+            ("1.0.0", "1.0.0-1", "patch"),  # implicit post-release, not a semver pre-release
+            ("1.0.0-1", "1.0.0", "none"),
             ("1.0", "1.0.0", "none"),
         ]:
             with self.subTest(current=current, latest=latest):
@@ -66,7 +69,7 @@ class TestSemver(unittest.TestCase):
         self.assertEqual(cat.classify_bump("rc", "next"), "none")
 
     def test_a_non_ascii_digit_in_a_tail_does_not_raise(self):
-        self.assertEqual(cat.classify_bump("1.0.0-1", "1.0.0-\u00b2"), "patch")
+        self.assertEqual(cat.classify_bump("1.0.0-0.1", "1.0.0-\u00b2"), "patch")
 
     def test_the_newest_of_two_same_release_fixes_wins_whatever_the_order(self):
         old, new = "v0.0.0-20210101000000-aaaaaaaaaaaa", "v0.0.0-20220101000000-bbbbbbbbbbbb"
