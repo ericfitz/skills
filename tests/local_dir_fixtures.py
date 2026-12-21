@@ -1,8 +1,8 @@
 """The shared fixture of the one ``.local/`` rule (#161): every reader is driven through these cases.
 
-``expected`` is what ``runfiles.local_dir`` answers on the case's working directory, never a hand-written path.
-Each case that has the marker file (``.local/<marker>``, ``thing.json`` unless ``build`` is given another name)
-holds it in exactly one directory, ``holders``.
+``expected`` is a hand-pinned directory for every case, independent of ``runfiles.local_dir``, so each reader is
+compared to an answer the resolver did not produce. Each case that has the marker file (``.local/<marker>``,
+``thing.json`` unless ``build`` is given another name) holds it in exactly one directory, ``holders``.
 """
 
 from __future__ import annotations
@@ -11,8 +11,6 @@ import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-
-import runfiles
 
 _ENV = {
     "GIT_AUTHOR_NAME": "t",
@@ -51,8 +49,8 @@ def _worktree(main: Path, path: Path, branch: str) -> Path:
     return path
 
 
-def _case(cwd: Path, *holders: Path, planted: tuple[Path, ...] = ()) -> Case:
-    return Case(cwd, runfiles.local_dir(cwd, ""), tuple(holders), planted)
+def _case(cwd: Path, expected: Path, *holders: Path, planted: tuple[Path, ...] = ()) -> Case:
+    return Case(cwd, expected, tuple(holders), planted)
 
 
 def _plant(local: Path, marker: str) -> Path:
@@ -127,20 +125,20 @@ def build(base: Path, marker: str = "thing.json") -> dict[str, Case]:
 
     held = main / ".local"
     cases = {
-        "main": _case(main, held),
-        "main-subdir": _case(main / "sub" / "dir", held),
-        "worktree-no-local": _case(wt, held),
-        "worktree-own-empty-local": _case(own),
-        "worktree-subdir": _case(wt / "sub" / "dir", held),
-        "worktree-neither": _case(neither),
-        "bare-worktree": _case(bare_wt, bare.parent / ".local"),
-        "submodule": _case(sub, planted=(sub_planted,)),
-        "submodule-worktree": _case(sub_wt, planted=(sub_planted,)),
-        "separate-git-dir": _case(sep, planted=(sep_planted,)),
-        "separate-git-dir-worktree": _case(sep_wt, planted=(sep_planted,)),
-        "dotgit-bare-worktree": _case(dotbare_wt, dotbare.parent / ".local"),
-        "bare-worktreeconfig-worktree": _case(bare3_wt, bare3.parent / ".local"),
-        "plain": _case(other),
+        "main": _case(main, held, held),
+        "main-subdir": _case(main / "sub" / "dir", held, held),
+        "worktree-no-local": _case(wt, held, held),
+        "worktree-own-empty-local": _case(own, own / ".local"),
+        "worktree-subdir": _case(wt / "sub" / "dir", held, held),
+        "worktree-neither": _case(neither, neither / ".local"),
+        "bare-worktree": _case(bare_wt, bare.parent / ".local", bare.parent / ".local"),
+        "submodule": _case(sub, sub / ".local", planted=(sub_planted,)),
+        "submodule-worktree": _case(sub_wt, sub_wt / ".local", planted=(sub_planted,)),
+        "separate-git-dir": _case(sep, sep / ".local", planted=(sep_planted,)),
+        "separate-git-dir-worktree": _case(sep_wt, sep_wt / ".local", planted=(sep_planted,)),
+        "dotgit-bare-worktree": _case(dotbare_wt, dotbare.parent / ".local", dotbare.parent / ".local"),
+        "bare-worktreeconfig-worktree": _case(bare3_wt, bare3.parent / ".local", bare3.parent / ".local"),
+        "plain": _case(other, other / ".local"),
     }
     # every case with a work tree gets a twin whose cwd is a subdirectory of it (worktree-subdir is wt's twin)
     for name, case in list(cases.items()):
@@ -148,7 +146,7 @@ def build(base: Path, marker: str = "thing.json") -> dict[str, Case]:
             continue
         deep = case.cwd / "sub" / "dir"
         deep.mkdir(parents=True, exist_ok=True)
-        cases[f"{name}-subdir"] = _case(deep, *case.holders, planted=case.planted)
+        cases[f"{name}-subdir"] = _case(deep, case.expected, *case.holders, planted=case.planted)
     return cases
 
 

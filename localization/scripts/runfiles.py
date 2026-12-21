@@ -44,6 +44,7 @@ _RECORD_PAUSE = 0.02
 _REMOVE_ATTEMPTS = 5  # walks of a tree another prune keeps deleting under
 KEEP_RUNS = 5  # runs of one target that retention keeps, newest first
 KEEP_SECONDS = 24 * 60 * 60  # nothing modified within this long is deleted
+GIT_TIMEOUT = 10  # seconds per git call, the bound ``env_check.py`` uses
 PROFILE_PATTERN = r"[a-z0-9][a-z0-9-]*"
 _COMMIT_PATTERN = r"[0-9a-f]{7,64}"
 
@@ -285,8 +286,13 @@ def _check_run_id(run_id: object) -> str:
 
 
 def _git(cwd: Path, *args: str) -> str | None:
+    command = ["git", "-C", str(cwd), *args]
     try:
-        done = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, check=False)
+        done = subprocess.run(command, capture_output=True, text=True, check=False, timeout=GIT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise RunFilesError(
+            f"`git {' '.join(args)}` in {cwd} did not finish within {GIT_TIMEOUT}s; check the repository, then retry"
+        ) from None
     except OSError:
         return None
     return done.stdout.strip() if done.returncode == 0 and done.stdout.strip() else None

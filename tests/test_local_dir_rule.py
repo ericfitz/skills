@@ -90,7 +90,7 @@ def _refresher(case: local_dir_fixtures.Case, tmp_path: Path) -> Path:
 def _repo_state(case: local_dir_fixtures.Case, tmp_path: Path) -> Path:
     """The directory whose ``state-checks.sh`` ``repo-state.sh`` ran: each fixture script prints ``LOCAL=<its directory>``.
 
-    With no script to run the report says ``not configured``; that is only right when the expected directory has none.
+    The fixture plants a script at the expected directory in every case, so "not configured" is a wrong answer.
     """
     gh = tmp_path / "gh"
     gh.write_text("#!/bin/sh\nexit 1\n")
@@ -102,12 +102,9 @@ def _repo_state(case: local_dir_fixtures.Case, tmp_path: Path) -> Path:
     done = subprocess.run(["bash", str(REPO_STATE)], cwd=case.cwd, env=env, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     named = re.search(r"^LOCAL=(.+)$", done.stdout, re.MULTILINE)
-    if named:
-        assert Path(named.group(1)) not in case.planted
-        return Path(named.group(1))
-    assert "STATE-CHECKS: not configured" in done.stdout, done.stdout
-    assert not (case.expected / "state-checks.sh").exists(), "a script was there but did not run"
-    return case.expected
+    assert named, done.stdout
+    assert Path(named.group(1)) not in case.planted
+    return Path(named.group(1))
 
 
 SNIPPET = """\
@@ -124,7 +121,7 @@ if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
     fi
   fi
 elif git rev-parse --git-dir >/dev/null 2>&1; then
-  echo "no work tree here (inside .git/ or a bare repository); run from a checkout" >&2
+  echo "no work tree here ($PWD is inside .git/ or a bare repository); run from a checkout" >&2
   exit 1
 else
   LOCAL=$PWD/.local
@@ -211,7 +208,9 @@ def marked_cases(tmp_path_factory):
         for reader, marker in MARKERS.items()
     }
     for case in built["repo_state"].values():
-        for held in (*case.holders, *case.planted):
+        # a script at every answer too, so a wrong root is seen in every case, not only where a holder sits
+        for held in (*case.holders, *case.planted, case.expected):
+            held.mkdir(parents=True, exist_ok=True)
             (held / "state-checks.sh").write_text(SCRIPT_BODY)
     return built
 
@@ -247,6 +246,21 @@ def test_the_fixture_is_what_it_claims(cases):
         assert cases[name].planted, name
     assert cases["dotgit-bare-worktree"].expected.parent.name == "dotbare"
     assert cases["bare-worktreeconfig-worktree"].expected.parent.name == "bare3"
+
+
+def test_the_resolver_bounds_a_hanging_git(tmp_path, monkeypatch):
+    import runfiles
+
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "git").write_text("#!/bin/sh\nsleep 30\n")
+    (fake / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake}{os.pathsep}{os.environ.get('PATH', '')}")
+    monkeypatch.setattr(runfiles, "GIT_TIMEOUT", 0.5)
+    with pytest.raises(
+        runfiles.RunFilesError, match=r"git rev-parse --is-inside-work-tree.*" + re.escape(str(tmp_path))
+    ):
+        runfiles.local_dir(tmp_path, "")
 
 
 def test_the_snippet_outside_a_repository_names_the_working_directory(tmp_path):

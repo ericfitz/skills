@@ -26,7 +26,7 @@ if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
     fi
   fi
 elif git rev-parse --git-dir >/dev/null 2>&1; then
-  echo "no work tree here (inside .git/ or a bare repository); run from a checkout" >&2
+  echo "no work tree here ($PWD is inside .git/ or a bare repository); run from a checkout" >&2
   exit 1
 else
   LOCAL=$PWD/.local
