@@ -46,6 +46,9 @@ class TestSemver(unittest.TestCase):
             ("1.0.0a1", "1.0.0b1", "patch"),
             ("1.0.0b1", "1.0.0rc1", "patch"),
             ("1.2.3", "1.2.3-rc.1", "none"),
+            ("1.2.3-rc.1", "1.2.3rc2", "patch"),  # semver and PEP 440 tails share the stage ranks
+            ("1.2.3rc2", "1.2.3-rc.1", "none"),
+            ("1.2.3-alpha.2", "1.2.3-beta.1", "patch"),
             ("2.0.0", "2.0.0rc1", "none"),
             ("2.0.0rc2", "2.0.0rc1", "none"),
             ("v2.0.0+incompatible", "v2.0.0", "none"),
@@ -76,7 +79,7 @@ class TestSemver(unittest.TestCase):
         for fixes in ((old, new), (new, old)):
             advs = [adv("m", "v0.0.0-20200101000000-cccccccccccc", f, ids=[f"A{i}"]) for i, f in enumerate(fixes)]
             out = cat.categorize([], advs, [], {}, set())
-            [item] = out.needsPlan
+            [item] = out.securityFixes
             self.assertEqual(item["advisory"]["fixed"], new)
 
     def test_classify(self):
@@ -169,7 +172,7 @@ class TestCategorize(unittest.TestCase):
         self.assertIn("Hold", out.needsPlan[0]["reason"])
 
     def test_replace_target_skipped(self):
-        out = cat.categorize([rec("local/mod", "1.0.0", "1.1.0")], [], [], {}, {"local/mod"})
+        out = cat.categorize([rec("local/mod", "1.0.0", "1.1.0")], [], [], {}, {(".", "local/mod")})
         self.assertEqual(len(out.skipped), 1)
 
     def test_uptodate_skipped(self):
@@ -559,7 +562,7 @@ class TestRenamed(unittest.TestCase):
         self.assertEqual(no_fix["current"], "v0.1.0")
 
     def test_renamed_replace_target_and_up_to_date_still_skipped(self):
-        out = cat.categorize([self._renamed()], [], [], {}, {"github.com/google/cel-go"})
+        out = cat.categorize([self._renamed()], [], [], {}, {(".", "github.com/google/cel-go")})
         self.assertEqual(out.skipped[0]["reason"], "replace directive")
         same = self._renamed(cur="v0.32.0")
         out = cat.categorize([same], [], [], {}, set())
@@ -674,18 +677,30 @@ class TestAdvisoryMeta(unittest.TestCase):
         self.assertEqual(item["advisory"]["meta"], {"level": "symbol", "fixVia": "a@1.0.0"})
 
     def test_versions_that_cannot_be_ordered_are_planned_not_skipped(self):
-        for current, fixed in [
-            ("v0.0.0-20200116001909-b77594299b42", "v0.0.0-20220412211240-33da011f77ad"),
-            ("2.0.0rc1", "2.0.0"),
-            ("1.0", "1.0.0"),
-            ("2.0.0", "2.0.0rc1"),
-        ]:
+        for current, fixed in [("1.0", "1.0.0"), ("1.0.0+a", "1.0.0+b")]:
             with self.subTest(current=current, fixed=fixed):
                 out = cat.categorize([], [adv("p", current, fixed)], [], {}, set())
                 [item] = out.needsPlan
                 self.assertEqual(item["reason"], f"cannot order {current} and fix {fixed}")
-                self.assertEqual(out.skipped, [])
-        for current, fixed in [("v1.9.1", "1.9.1"), ("1.2.3", "1.2.3"), ("4.1.0", "3.2.16")]:
+                self.assertEqual(item["bump"], "none")
+                self.assertEqual(out.skipped + out.securityFixes, [])
+        for current, fixed in [
+            ("v0.0.0-20200116001909-b77594299b42", "v0.0.0-20220412211240-33da011f77ad"),
+            ("2.0.0rc1", "2.0.0"),
+            ("1.0.0-1", "1.0.0-2"),
+        ]:
+            with self.subTest(ordered_current=current, fixed=fixed):
+                out = cat.categorize([], [adv("p", current, fixed)], [], {}, set())
+                [item] = out.securityFixes
+                self.assertEqual(item["bump"], "patch")
+                self.assertEqual(out.needsPlan + out.skipped, [])
+        for current, fixed in [
+            ("v1.9.1", "1.9.1"),
+            ("1.2.3", "1.2.3"),
+            ("4.1.0", "3.2.16"),
+            ("2.0.0", "2.0.0rc1"),
+            ("1.0.0-1", "1.0.0"),  # implicit post-release: above the release
+        ]:
             with self.subTest(current=current, fixed=fixed):
                 out = cat.categorize([], [adv("p", current, fixed)], [], {}, set())
                 [item] = out.skipped
@@ -708,8 +723,8 @@ class TestAdvisoryMeta(unittest.TestCase):
         fix = "v0.0.0-20220412211240-33da011f77ad"
         a = adv("golang.org/x/sys", pseudo, fix, ecosystem="go")
         out = cat.categorize([rec("golang.org/x/sys", pseudo, pseudo)], [a], [], {}, set())
-        [item] = out.needsPlan
-        self.assertTrue(item["reason"].startswith("cannot order"))
+        [item] = out.securityFixes
+        self.assertEqual(item["reason"], "transitive security fix (HIGH)")
         self.assertEqual(out.skipped, [])
         out = cat.categorize([rec("p", "1.2.3", "1.2.3")], [adv("p", "1.2.3", "1.2.3")], [], {}, set())
         [item] = out.skipped
@@ -717,7 +732,7 @@ class TestAdvisoryMeta(unittest.TestCase):
         self.assertEqual(out.needsPlan + out.securityFixes + out.safe, [])
         out = cat.categorize([rec("p", "1.2.3", "1.2.3")], [], [], {}, set())
         self.assertEqual(out.skipped[0]["reason"], "up to date")
-        out = cat.categorize([rec("p", "1.2.3", "1.2.3")], [adv("p", "1.2.3", "1.2.4")], [], {}, {"p"})
+        out = cat.categorize([rec("p", "1.2.3", "1.2.3")], [adv("p", "1.2.3", "1.2.4")], [], {}, {(".", "p")})
         [item] = out.skipped
         self.assertEqual(item["reason"], "replace directive")
         self.assertIsNone(item["advisory"])
@@ -742,45 +757,61 @@ class TestAdvisoryMeta(unittest.TestCase):
     def test_a_finding_on_a_replaced_module_with_a_record_is_planned(self):
         record = rec(self.GIN, "v1.6.3", "v1.7.0")
         self.assertEqual(record.bump, "minor")
-        out = cat.categorize([record], [self._gin()], [], {}, {self.GIN})
+        out = cat.categorize([record], [self._gin()], [], {}, {(".", self.GIN)})
         [item] = out.skipped
         self.assertEqual(item["reason"], "replace directive")
         self.assertIsNone(item["advisory"])
         self._check_replaced_plan(out, "; advisory not applied (v1.6.3 -> v1.9.1)")
 
     def test_a_finding_on_a_replaced_module_without_a_record_is_planned(self):
-        out = cat.categorize([], [self._gin()], [], {}, {self.GIN})
+        out = cat.categorize([], [self._gin()], [], {}, {(".", self.GIN)})
         self.assertEqual(out.skipped, [])
         self._check_replaced_plan(out, "; advisory not applied (v1.6.3 -> v1.9.1)")
 
     def test_a_replaced_advisory_without_current_borrows_the_records_version(self):
         a = adv(self.GIN, "", "v1.9.1", ids=["GO-2023-1737"], ecosystem="go")
-        out = cat.categorize([rec(self.GIN, "v1.6.3", "v1.7.0")], [a], [], {}, {self.GIN})
+        out = cat.categorize([rec(self.GIN, "v1.6.3", "v1.7.0")], [a], [], {}, {(".", self.GIN)})
         self._check_replaced_plan(out, "; advisory not applied (v1.6.3 -> v1.9.1)")
 
     def test_a_replaced_module_with_no_fix_says_so(self):
-        out = cat.categorize([], [self._gin(fixed="")], [], {}, {self.GIN})
+        out = cat.categorize([], [self._gin(fixed="")], [], {}, {(".", self.GIN)})
         self._check_replaced_plan(out, "; advisory not applied (v1.6.3 -> no fixed version)")
 
     def test_a_replaced_module_with_a_record_and_no_fix_is_planned(self):
-        out = cat.categorize([rec(self.GIN, "v1.6.3", "v1.7.0")], [self._gin(fixed="")], [], {}, {self.GIN})
+        out = cat.categorize([rec(self.GIN, "v1.6.3", "v1.7.0")], [self._gin(fixed="")], [], {}, {(".", self.GIN)})
         self.assertEqual(len(out.skipped), 1)
         self._check_replaced_plan(out, "; advisory not applied (v1.6.3 -> no fixed version)")
 
     def test_a_replaced_up_to_date_record_is_skipped_without_the_advisory(self):
-        out = cat.categorize([rec(self.GIN, "v1.6.3", "v1.6.3")], [self._gin()], [], {}, {self.GIN})
+        out = cat.categorize([rec(self.GIN, "v1.6.3", "v1.6.3")], [self._gin()], [], {}, {(".", self.GIN)})
         [item] = out.skipped
         self.assertEqual(item["reason"], "replace directive")
         self.assertIsNone(item["advisory"])
         self._check_replaced_plan(out, "; advisory not applied (v1.6.3 -> v1.9.1)")
 
     def test_a_replaced_module_without_an_advisory_is_skipped_as_before(self):
-        out = cat.categorize([rec(self.GIN, "v1.6.3", "v1.7.0")], [], [], {}, {self.GIN})
+        out = cat.categorize([rec(self.GIN, "v1.6.3", "v1.7.0")], [], [], {}, {(".", self.GIN)})
         self.assertEqual([i["reason"] for i in out.skipped], ["replace directive"])
         self.assertEqual(out.needsPlan + out.securityFixes + out.safe, [])
 
+    def test_a_replace_directive_covers_only_its_own_project(self):
+        projects = [{"dir": "a", "members": ["a"]}, {"dir": "b", "members": ["b"]}]
+        records = [rec(self.GIN, "v1.6.3", "v1.7.0", location=f"{d}/go.mod") for d in "ab"]
+        out = cat.categorize(records, [], [], {}, {("a", self.GIN)}, projects)
+        self.assertEqual([i["project"] for i in out.skipped], ["a"])
+        self.assertEqual([i["project"] for i in out.safe], ["b"])
+
+    def test_a_record_short_of_the_fix_is_not_a_security_fix(self):
+        out = cat.categorize([rec("p", "1.0.0", "1.0.1")], [adv("p", "1.0.0", "1.0.5", ids=["GHSA-1"])], [], {}, set())
+        self.assertEqual([(i["latest"], i["reason"]) for i in out.safe], [("1.0.1", "patch update")])
+        [item] = out.securityFixes
+        self.assertEqual((item["latest"], item["kind"]), ("1.0.5", "transitive"))
+        out = cat.categorize([rec("p", "1.0.0", "1.0.5")], [adv("p", "1.0.0", "1.0.5", ids=["GHSA-1"])], [], {}, set())
+        self.assertEqual(out.safe, [])
+        self.assertEqual([i["reason"] for i in out.securityFixes], ["security fix (GHSA-1)"])
+
     def test_a_finding_on_another_module_is_not_planned_as_replaced(self):
-        out = cat.categorize([], [self._gin()], [], {}, {"example.com/other"})
+        out = cat.categorize([], [self._gin()], [], {}, {(".", "example.com/other")})
         self.assertEqual(out.needsPlan, [])
         self.assertEqual(len(out.securityFixes), 1)
 

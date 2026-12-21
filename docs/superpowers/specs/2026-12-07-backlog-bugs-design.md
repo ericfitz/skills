@@ -369,6 +369,13 @@ closing comment.
 unconfirmed). A record whose bump was `none` only because of the tie is now `patch`, and an advisory on it
 follows the record as a `security fix`, like any other record.
 
+**Superseded (Eric's decision, 2026-12-19, #186):** this agent call is replaced by a human decision. When
+`_version_key` orders the current version below the fix, `_place_advisory` places the advisory as a security fix
+(or already fixed, when the current is at or above it). "cannot order" stays only for two different strings that
+`_version_key` ranks equal (`1.0` and `1.0.0`), and such an item carries bump `none`. Two follow-ups travel with
+it (#186): a record whose `latest` is below the advisory's `fixed` is a plain update and the advisory is placed
+on its own (the same route as a plan-only advisory), and `replaceTargets` entries are `{project, name}` pairs.
+
 Tests (fail before): `classify_bump("v0.0.0-20200116001909-b77594299b42",
 "v0.0.0-20220412211240-33da011f77ad") == "patch"` and `none` reversed; `("1.2.3-rc.1", "1.2.3")` and
 `("2.0.0rc1", "2.0.0")` are `patch`; `("1.2.3-rc.9", "1.2.3-rc.10")` and `("2.0.0rc1", "2.0.0rc2")` are `patch`;

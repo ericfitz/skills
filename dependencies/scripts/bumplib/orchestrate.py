@@ -10,6 +10,13 @@ from . import categorize, config, projects
 from . import contracts as c
 
 
+def _replace_target(t) -> tuple:
+    """`(project dir, module)` of one `replaceTargets` entry; anything but `{project, name}` strings is rejected."""
+    if not (isinstance(t, dict) and isinstance(t.get("project"), str) and isinstance(t.get("name"), str)):
+        raise ValueError(f"replaceTargets entry must be {{project: str, name: str}}, got {t!r}")
+    return projects.norm(t["project"]), t["name"]
+
+
 def categorize_payload(payload: dict, root: Path | str = ".") -> c.Categories:
     """Categorize a gathered payload of updates + advisories.
 
@@ -18,7 +25,7 @@ def categorize_payload(payload: dict, root: Path | str = ".") -> c.Categories:
       advisories:     [Advisory dicts]             (required, may be empty)
       exclude:        [glob pattern, ...]          (optional; pinned names, etc.)
       holds:          {name: reason}               (optional)
-      replaceTargets: [name, ...]                  (optional; Go replace targets)
+      replaceTargets: [{project, name}, ...]       (optional; Go replace targets per project dir)
       projects:       [{dir, members}, ...]        (optional; every ecosystem's detect.projects;
                                                     default: one root project)
 
@@ -30,6 +37,6 @@ def categorize_payload(payload: dict, root: Path | str = ".") -> c.Categories:
     disk_excl, disk_holds = config.merged_exclusions(Path(root))
     exclude = list(disk_excl) + list(payload.get("exclude", []))
     holds = {**disk_holds, **payload.get("holds", {})}
-    replace_targets = set(payload.get("replaceTargets", []))
     merged = projects.merge(payload.get("projects") or projects.DEFAULT)
+    replace_targets = {_replace_target(t) for t in payload.get("replaceTargets", [])}
     return categorize.categorize(updates, advisories, exclude, holds, replace_targets, merged)

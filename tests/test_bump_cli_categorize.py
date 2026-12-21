@@ -30,7 +30,7 @@ class TestCategorizePayload(unittest.TestCase):
                 _rec("local/mod", "1.0.0", "1.1.0", "minor"),
             ],
             "advisories": [],
-            "replaceTargets": ["local/mod"],
+            "replaceTargets": [{"project": ".", "name": "local/mod"}],
         }
         # tempfile root: no CLAUDE.md / .bump-config.json, so disk merge is a no-op.
         with tempfile.TemporaryDirectory() as td:

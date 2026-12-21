@@ -161,11 +161,11 @@ def _merge(advs) -> list:
 
 
 def _unordered(current: str, fixed: str) -> bool:
-    """True when two different version strings are of one release (the same major, minor
-    and patch), for example two pseudo-versions or a release candidate and its release.
-    An advisory with such a current and fix is reported as `cannot order`, kept
-    conservative, though `classify_bump` can order the pair by its pre-release."""
-    return parse_semver(current) == parse_semver(fixed) and current.lstrip("v") != fixed.lstrip("v")
+    """True when two different version strings of one release order equal under `_version_key`
+    (`1.0` and `1.0.0`, two builds `+a` and `+b`), so nothing says which is newer. An advisory
+    with such a current and fix is reported as `cannot order`; any pair `_version_key` can rank
+    is a security fix when the current is below the fix and already fixed otherwise."""
+    return current.lstrip("v") != fixed.lstrip("v") and _version_key(current) == _version_key(fixed)
 
 
 def _place_advisory(out, adv, project, covered, exclude, holds, replace_targets):
@@ -189,7 +189,7 @@ def _place_advisory(out, adv, project, covered, exclude, holds, replace_targets)
         out.needsPlan.append(
             _item(rec, f"advisory in {adv.location}, a separate project this run does not cover", adv, project)
         )
-    elif adv.package in replace_targets:
+    elif (project, adv.package) in replace_targets:
         # A replace directive overrides the module, so no update can fix the finding.
         reason = (
             f"replaced module: a replace directive overrides {adv.package}; "
@@ -228,6 +228,7 @@ def _plan_only(adv) -> bool:
 def categorize(updates, advisories, exclude, holds, replace_targets, projects=None) -> c.Categories:
     """Bucket updates and advisories. A package is matched per project: two projects
     locking the same package at different versions each get their own advisory.
+    `replace_targets` is a set of `(project, name)` pairs.
 
     `projects` (see projects.py) defaults to one root project, which treats every
     manifest in a subdirectory as a separate project this run does not cover."""
@@ -253,7 +254,7 @@ def categorize(updates, advisories, exclude, holds, replace_targets, projects=No
         # every member keeps its own directory as its project.
         project = proj.resolve(rec.location, projects) or proj.parent_of(rec.location)
         adv = adv_index.get((rec.name, project))
-        if rec.name in replace_targets:
+        if (project, rec.name) in replace_targets:
             # No update applies to a replaced module; its advisory is placed by
             # `_place_advisory` below as a replaced-module finding, not on this record.
             if adv is not None:
@@ -265,9 +266,10 @@ def categorize(updates, advisories, exclude, holds, replace_targets, projects=No
             # with the record's version standing in for a `current` the advisory lacks.
             fill_current(rec, project)
             continue
-        if adv is not None and _plan_only(adv):
+        if adv is not None and (_plan_only(adv) or _version_key(rec.latest) < _version_key(adv.fixed)):
             # The advisory is placed by `_place_advisory` below, so the record is
-            # bucketed as a plain update and the pair is not recorded.
+            # bucketed as a plain update and the pair is not recorded. A record that stops
+            # short of the fix does not fix the finding, so it is no security fix.
             fill_current(rec, project)
             adv = None
         else:

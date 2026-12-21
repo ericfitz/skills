@@ -186,8 +186,7 @@ class TestGoParseVuln(unittest.TestCase):
         self.assertEqual(len(advs), 1)
         out = _cat(advs)
         self.assertEqual(out.skipped, [])
-        self.assertEqual(_names(out.needsPlan), ["golang.org/x/sys"])
-        self.assertTrue(out.needsPlan[0]["reason"].startswith("cannot order"))
+        self.assertEqual(_names(out.securityFixes), ["golang.org/x/sys"])
 
     def test_level_is_the_highest_reported_for_the_module(self):
         for a in _fx("govulncheck_findings_gin.json"):

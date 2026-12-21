@@ -166,7 +166,7 @@ class TestAdvisoryProse(unittest.TestCase):
             "a package can appear twice",
             "apart from one another (three ways)",
             "two versions of one release by their pre-release",
-            "only an advisory's current and fix of one release is kept as `cannot order`",
+            "different strings that `categorize` ranks equal",
         ):
             self.assertIn(needle, skill, needle)
         row = self.row("| `meta` |")
