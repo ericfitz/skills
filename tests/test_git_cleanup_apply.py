@@ -4,7 +4,7 @@ import time
 import cleanup
 import pytest
 from cleanuplib.classify import classify
-from cleanuplib.inventory import check_preconditions, collect, fetch
+from cleanuplib.inventory import check_preconditions, collect, run
 from gitcleanup_fixture import make_fixture
 
 LATER = 30 * 86400
@@ -33,8 +33,8 @@ def _unmerged(fx, name):
 
 
 def _inventory(fx):
-    fetch(fx.root)
-    return collect(fx.root, check_preconditions(fx.root, True, False), [])
+    run(fx.root, "git", "fetch", "--prune", "origin")
+    return collect(fx.root, check_preconditions(fx.root), [])
 
 
 def _refs(fx):

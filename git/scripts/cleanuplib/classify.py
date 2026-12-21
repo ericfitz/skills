@@ -2,6 +2,7 @@
 
 import contextlib
 import subprocess
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,16 +13,12 @@ AGE_GUARD_SECONDS = 24 * 3600  # shortcut: fixed 24h guard, add --min-age if a r
 _OPERATION_MARKERS = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG")
 
 
-def _exists(cwd: Path, ref: str) -> bool:
-    return subprocess.run(["git", "rev-parse", "--verify", "-q", ref], cwd=cwd, capture_output=True).returncode == 0
-
-
-def target_refs(cwd: Path, targets: tuple[str, ...]) -> list[tuple[str, str]]:
+def target_refs(local: Iterable[str], targets: tuple[str, ...]) -> list[tuple[str, str]]:
     """(target, ref) pairs: the origin ref of each target, plus its local branch when one exists."""
     refs = []
     for t in targets:
         refs.append((t, f"refs/remotes/origin/{t}"))
-        if _exists(cwd, f"refs/heads/{t}"):
+        if t in local:
             refs.append((t, f"refs/heads/{t}"))
     return refs
 
@@ -54,17 +51,12 @@ def _git_dir(path: Path) -> Path:
     return Path(run(path, "git", "rev-parse", "--absolute-git-dir").strip())
 
 
-def operation_in_progress(path: Path) -> str | None:
-    git_dir = _git_dir(path)
+def operation_in_progress(git_dir: Path) -> str | None:
     return next((m for m in _OPERATION_MARKERS if (git_dir / m).exists()), None)
 
 
-def worktree_activity(path: Path) -> float:
+def worktree_activity(git_dir: Path) -> float:
     """Newest of the worktree's HEAD reflog entry and index mtime, epoch seconds; 0.0 when neither exists."""
-    try:
-        git_dir = _git_dir(path)
-    except (subprocess.CalledProcessError, OSError):
-        return 0.0
     times = [0.0]
     if (git_dir / "index").exists():
         times.append((git_dir / "index").stat().st_mtime)
@@ -100,16 +92,12 @@ def _hints(
     inv: Inventory, branch: str | None, tip: str | None, activity: float, now: float, remote: bool = False
 ) -> str:
     hints = []
-    if branch is not None:
-        hints += [
-            f"PR #{p.number} merged into {p.base_ref}"
-            for p in inv.prs
-            if p.state == "MERGED" and p.head_ref == branch and p.head_oid == tip
-        ][:1]
-    if branch is not None and any(p.state == "CLOSED" and p.head_ref == branch for p in inv.prs):
-        hints.append(
-            f"PR #{next(p.number for p in inv.prs if p.state == 'CLOSED' and p.head_ref == branch)} closed unmerged"
-        )
+    merged = next((p for p in inv.prs if p.state == "MERGED" and p.head_ref == branch and p.head_oid == tip), None)
+    if merged:
+        hints.append(f"PR #{merged.number} merged into {merged.base_ref}")
+    closed = next((p for p in inv.prs if p.state == "CLOSED" and p.head_ref == branch), None)
+    if closed:
+        hints.append(f"PR #{closed.number} closed unmerged")
     if not remote and branch in inv.upstream and inv.upstream[branch][1]:
         hints.append("upstream gone")
     hints.append(f"idle {max(0, int((now - activity) // 86400))}d")
@@ -144,11 +132,12 @@ def _classify_worktree(inv: Inventory, wt, refs, now: float) -> Row:
         return keep("locked")
     if wt.prunable:
         return Row("worktree", path, "prune", "directory missing", wt.head)
-    if marker := operation_in_progress(wt.path):
+    git_dir = _git_dir(wt.path)
+    if marker := operation_in_progress(git_dir):
         return keep(f"operation in progress: {marker}")
     if is_dirty(wt.path):
         return keep("uncommitted changes")
-    activity = worktree_activity(wt.path)
+    activity = worktree_activity(git_dir)
     if now - activity < AGE_GUARD_SECONDS:
         return keep("active within 24h")
     if wt.head and (evidence := merged_evidence(inv.main_root, wt.head, wt.branch, refs, inv.prs)):
@@ -201,7 +190,7 @@ def classify(inv: Inventory, now: float) -> list[Row]:
 
     A git failure on one item keeps that item and the run goes on.
     """
-    refs = target_refs(inv.main_root, inv.targets)
+    refs = target_refs(inv.local, inv.targets)
     origin_refs = [(t, r) for t, r in refs if r.startswith("refs/remotes/")]
     rows = []
     for wt in inv.worktrees:

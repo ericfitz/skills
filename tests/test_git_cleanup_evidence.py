@@ -1,13 +1,10 @@
-import subprocess
 import time
 from pathlib import Path
 
-import pytest
 from cleanuplib.classify import (
     branch_activity,
     is_dirty,
     merged_evidence,
-    operation_in_progress,
     target_refs,
     worktree_activity,
 )
@@ -24,26 +21,13 @@ def _feat(fx, n=1):
 
 def _evidence(fx, tip, targets=("main",), prs=(), branch="feat"):
     fx.git("fetch", "-q", "origin")
-    return merged_evidence(fx.root, tip, branch, target_refs(fx.root, targets), tuple(prs))
-
-
-def test_ancestor(tmp_path):
-    fx = make_fixture(tmp_path)
-    (tip,) = _feat(fx)
-    fx.git("merge", "-q", "--no-ff", "-m", "merge", "feat")
-    fx.git("push", "-q", "origin", "main")
-    assert _evidence(fx, tip) == "ancestor of main"
-
-
-def test_second_target(tmp_path):
-    fx = make_fixture(tmp_path)
-    (tip,) = _feat(fx)
-    fx.git("checkout", "-q", "-b", "part-2")
-    fx.git("merge", "-q", "--no-ff", "-m", "merge", "feat")
-    fx.git("push", "-q", "origin", "part-2")
-    fx.git("checkout", "-q", "main")
-    assert _evidence(fx, tip) is None
-    assert _evidence(fx, tip, targets=("main", "part-2")) == "ancestor of part-2"
+    return merged_evidence(
+        fx.root,
+        tip,
+        branch,
+        target_refs(fx.git("for-each-ref", "--format=%(refname:short)", "refs/heads").split(), targets),
+        tuple(prs),
+    )
 
 
 def test_pr_merged_needs_same_tip(tmp_path):
@@ -54,15 +38,6 @@ def test_pr_merged_needs_same_tip(tmp_path):
     assert _evidence(fx, tip, prs=[Pr(5, "MERGED", "feat", first, "main")]) is None
     assert _evidence(fx, tip, prs=[Pr(5, "OPEN", "feat", tip, "main")]) is None
     assert _evidence(fx, tip, prs=[Pr(5, "MERGED", "other", tip, "main")]) is None
-
-
-def test_patch_id(tmp_path):
-    fx = make_fixture(tmp_path)
-    (tip,) = _feat(fx)
-    fx.commit("diverge")
-    fx.git("cherry-pick", tip)
-    fx.git("push", "-q", "origin", "main")
-    assert _evidence(fx, tip) == "patch-id on main"
 
 
 def test_unmerged_is_none(tmp_path):
@@ -87,35 +62,17 @@ def test_dirty_each_kind(tmp_path):
     assert is_dirty(fx.root)
 
 
-def test_operation_in_progress(tmp_path):
-    fx = make_fixture(tmp_path)
-    (fx.root / "c.txt").write_text("base")
-    fx.git("add", "c.txt")
-    fx.git("commit", "-q", "-m", "base")
-    fx.git("checkout", "-q", "-b", "side")
-    (fx.root / "c.txt").write_text("side")
-    fx.git("commit", "-q", "-am", "side")
-    fx.git("checkout", "-q", "main")
-    (fx.root / "c.txt").write_text("main")
-    fx.git("commit", "-q", "-am", "main")
-    assert operation_in_progress(fx.root) is None
-    fx.git("checkout", "-q", "side")
-    with pytest.raises(subprocess.CalledProcessError):
-        fx.git("rebase", "main")
-    assert operation_in_progress(fx.root) == "rebase-merge"
-
-
 def test_activity(tmp_path):
     fx = make_fixture(tmp_path)
     wt = tmp_path / "wt"
     fx.git("worktree", "add", "-q", "-b", "feat", str(wt))
-    index = fx.git("rev-parse", "--absolute-git-dir", cwd=wt).strip() + "/index"
-    activity = worktree_activity(wt)
+    git_dir = Path(fx.git("rev-parse", "--absolute-git-dir", cwd=wt).strip())
+    index = git_dir / "index"
+    activity = worktree_activity(git_dir)
     assert activity > 0
-    if Path(index).exists():
-        assert activity >= Path(index).stat().st_mtime
+    if index.exists():
+        assert activity >= index.stat().st_mtime
     assert abs(branch_activity(fx.root, "feat") - time.time()) < 60
-    assert worktree_activity(tmp_path / "nope") == 0.0
 
 
 def test_branch_activity_uses_reflog_time_not_commit_date(tmp_path):

@@ -53,3 +53,18 @@ def test_precondition_failure_exits_2(tmp_path):
     fx = make_fixture(tmp_path)
     result = _cli(fx, "--remote")
     assert result.returncode == 2 and "--remote needs --apply" in result.stderr and result.stdout == ""
+
+
+def test_outside_a_work_tree_exits_2(tmp_path):
+    fx = make_fixture(tmp_path)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    result = _cli(fx, cwd=plain)
+    assert result.returncode == 2 and "not inside a git work tree" in result.stderr
+
+
+def test_gh_failure_exits_2_naming_the_command(tmp_path):
+    fx = make_fixture(tmp_path)
+    fx.set_gh(pr_list_fails=True)
+    result = _cli(fx)
+    assert result.returncode == 2 and "gh pr list" in result.stderr and "network down" in result.stderr

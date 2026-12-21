@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 from cleanuplib.classify import Row, classify
-from cleanuplib.inventory import Inventory, PreconditionError, check_preconditions, collect, fetch, run
+from cleanuplib.inventory import Inventory, PreconditionError, check_preconditions, collect, run
 
 ACTION_ORDER = ("remove", "prune", "delete -d", "delete -D", "delete remote", "keep")
 
@@ -22,7 +22,7 @@ def render(rows: list[Row], applied: bool) -> str:
     lines += ["", "Summary:"]
     for kind in dict.fromkeys(r.kind for r in rows):
         counts = Counter(r.action for r in rows if r.kind == kind)
-        ordered = [a for a in ACTION_ORDER if a in counts] + [a for a in counts if a not in ACTION_ORDER]
+        ordered = [a for a in ACTION_ORDER if a in counts]
         lines.append(f"  {kind}: " + ", ".join(f"{a} {counts[a]}" for a in ordered))
     return "\n".join(lines)
 
@@ -84,13 +84,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--apply", action="store_true", help="delete what is proven merged (default: dry run)")
     parser.add_argument("--remote", action="store_true", help="with --apply, also delete merged origin branches")
     args = parser.parse_args(argv)
+    if args.remote and not args.apply:
+        parser.error("--remote needs --apply")
     try:
         try:
             top = Path(run(None, "git", "rev-parse", "--show-toplevel").strip())  # None: git reads the cwd itself
         except (subprocess.CalledProcessError, FileNotFoundError):
-            raise PreconditionError("not inside a git work tree") from None
-        slug = check_preconditions(top, args.apply, args.remote)
-        fetch(top)
+            raise PreconditionError(f"not inside a git work tree: {Path.cwd()}") from None
+        slug = check_preconditions(top)
+        run(top, "git", "fetch", "--prune", "origin")
         inv = collect(top, slug, args.target)
         rows = classify(inv, time.time())
     except PreconditionError as err:

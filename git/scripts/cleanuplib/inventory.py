@@ -42,7 +42,6 @@ class Pr:
 class Inventory:
     main_root: Path
     current: Path
-    repo_slug: str
     default_branch: str
     targets: tuple[str, ...]
     worktrees: tuple[Worktree, ...]
@@ -61,12 +60,8 @@ def _try(cwd: Path | None, *argv: str) -> str | None:
         return None
 
 
-def check_preconditions(cwd: Path, apply: bool, remote: bool) -> str:
+def check_preconditions(cwd: Path) -> str:
     """Raise PreconditionError for the first failed precondition; return the GitHub `owner/repo` slug."""
-    if (_try(cwd, "git", "rev-parse", "--is-inside-work-tree") or "").strip() != "true":
-        raise PreconditionError(f"not inside a git work tree: {cwd}")
-    if remote and not apply:
-        raise PreconditionError("--remote needs --apply")
     if _try(cwd, "gh", "auth", "status") is None:
         raise PreconditionError("gh is missing or not logged in: run `gh auth login` (gh auth status failed)")
     url = _try(cwd, "git", "remote", "get-url", "origin")
@@ -76,22 +71,6 @@ def check_preconditions(cwd: Path, apply: bool, remote: bool) -> str:
     if not slug or not slug.strip():
         raise PreconditionError(f"gh cannot resolve origin ({url.strip()}) to a GitHub repository")
     return slug.strip()
-
-
-def _run_or_fail(cwd: Path, *argv: str) -> str:
-    """`run`, but a failing command becomes a PreconditionError naming it (exit 2, nothing changed)."""
-    try:
-        return run(cwd, *argv)
-    except subprocess.CalledProcessError as err:
-        raise PreconditionError(
-            f"`{' '.join(argv)}` failed: {err.stderr.strip() or f'exit {err.returncode}'}"
-        ) from None
-    except FileNotFoundError:
-        raise PreconditionError(f"`{argv[0]}` not found while running `{' '.join(argv)}`") from None
-
-
-def fetch(cwd: Path) -> None:
-    _run_or_fail(cwd, "git", "fetch", "--prune", "origin")
 
 
 def _worktrees(cwd: Path) -> tuple[Worktree, ...]:
@@ -139,9 +118,9 @@ def collect(cwd: Path, slug: str, targets: list[str]) -> Inventory:
         for ref, sha in _refs(cwd, "%(refname)%00%(objectname)", prefix.rstrip("/"))
         if ref != prefix + "HEAD"
     }
-    names = _run_or_fail(cwd, "gh", "api", "--paginate", f"repos/{slug}/branches?protected=true", "--jq", ".[].name")
+    names = run(cwd, "gh", "api", "--paginate", f"repos/{slug}/branches?protected=true", "--jq", ".[].name")
     raw = json.loads(
-        _run_or_fail(
+        run(
             cwd,
             *("gh", "pr", "list", "-R", slug, "--state", "all", "--limit", str(PR_LIMIT)),
             *("--json", "number,state,headRefName,headRefOid,baseRefName"),
@@ -150,11 +129,9 @@ def collect(cwd: Path, slug: str, targets: list[str]) -> Inventory:
     if len(raw) == PR_LIMIT:
         print(f"warning: gh returned exactly {PR_LIMIT} PRs; older PRs may be missing", file=sys.stderr)
     prs = tuple(Pr(p["number"], p["state"], p["headRefName"], p["headRefOid"], p["baseRefName"]) for p in raw)
-    current = Path(run(cwd, "git", "rev-parse", "--show-toplevel").strip())
     return Inventory(
         worktrees[0].path,
-        current,
-        slug,
+        cwd,
         default,
         ordered,
         worktrees,

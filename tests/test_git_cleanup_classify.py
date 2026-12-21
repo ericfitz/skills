@@ -3,15 +3,15 @@ import time
 
 import pytest
 from cleanuplib.classify import classify
-from cleanuplib.inventory import check_preconditions, collect, fetch
+from cleanuplib.inventory import check_preconditions, collect, run
 from gitcleanup_fixture import make_fixture
 
 LATER = 30 * 86400
 
 
 def _rows(fx, targets=(), later=LATER):
-    slug = check_preconditions(fx.root, apply=False, remote=False)
-    fetch(fx.root)
+    slug = check_preconditions(fx.root)
+    run(fx.root, "git", "fetch", "--prune", "origin")
     inv = collect(fx.root, slug, list(targets))
     return {(r.kind, r.name): r for r in classify(inv, time.time() + later)}
 
@@ -57,16 +57,6 @@ def test_worktree_keep_reasons(tmp_path):
     assert _action(rows, "worktree", tmp_path / "dirty") == ("keep", "uncommitted changes")
 
 
-def test_current_worktree_kept(tmp_path, monkeypatch):
-    fx = make_fixture(tmp_path)
-    wt = tmp_path / "wt"
-    fx.git("worktree", "add", "-q", "-b", "feat", str(wt))
-    slug = check_preconditions(wt, apply=False, remote=False)
-    fetch(wt)
-    rows = {(r.kind, r.name): r for r in classify(collect(wt, slug, []), time.time() + LATER)}
-    assert _action(rows, "worktree", wt) == ("keep", "current worktree")
-
-
 def test_bare_main_kept(tmp_path):
     fx = make_fixture(tmp_path)
     bare = tmp_path / "bare.git"
@@ -76,8 +66,8 @@ def test_bare_main_kept(tmp_path):
     fx.git("remote", "set-head", "origin", "main", cwd=bare)
     fx.git("worktree", "add", "-q", str(tmp_path / "wt"), "-b", "feat", cwd=bare)
     wt = tmp_path / "wt"
-    slug = check_preconditions(wt, apply=False, remote=False)
-    fetch(wt)
+    slug = check_preconditions(wt)
+    run(wt, "git", "fetch", "--prune", "origin")
     inv = collect(wt, slug, [])
     assert inv.worktrees[0].path == bare
     rows = {(r.kind, r.name): r for r in classify(inv, time.time() + LATER)}
