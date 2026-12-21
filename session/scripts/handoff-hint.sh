@@ -18,7 +18,7 @@ print(v if isinstance(v, str) else "")' "$2" 2>/dev/null || true
 
 # hint <json>: print the hint when it applies
 hint() {
-  local input=$1 source cwd root common
+  local input=$1 source cwd root common gitdir
   source=$(field "$input" source)
   case "$source" in
     startup | resume) ;;
@@ -26,12 +26,17 @@ hint() {
   esac
   cwd=$(field "$input" cwd)
   [[ -n $cwd && -d $cwd ]] || cwd=$PWD
+  [[ $(git -C "$cwd" rev-parse --is-inside-work-tree 2>/dev/null) == true ]] || return 0
   root=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || return 0
   if [[ ! -f $root/HANDOFF.md ]]; then
-    # linked worktree: fall back to the main checkout (parent of the common git dir)
+    # the #179 rule: fall back to the main checkout (parent of the common git dir) only from a real linked
+    # worktree of a normal checkout (common dir ends /.git) or of a bare repository; a submodule and a
+    # separate git dir use their own top level
+    gitdir=$(git -C "$cwd" rev-parse --path-format=absolute --git-dir 2>/dev/null) || return 0
     common=$(git -C "$cwd" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
-    [[ $common == /* ]] || common=$cwd/$common
-    root=$(dirname "$common")
+    [[ $gitdir != "$common" && $common == /*/* ]] || return 0
+    [[ $common == */.git || $(git --git-dir="$common" rev-parse --is-bare-repository 2>/dev/null) == true ]] || return 0
+    root=${common%/*}
   fi
   [[ -f $root/HANDOFF.md ]] && printf '%s\n' "$HINT"
   return 0

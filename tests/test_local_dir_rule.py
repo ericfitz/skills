@@ -577,3 +577,38 @@ def test_every_file_naming_dot_local_is_accounted_for():
     assert not unaccounted, f"name .local/ but are in neither READERS_BY_FILE nor NOT_READERS: {unaccounted}"
     stale = [f for f in [*READERS_BY_FILE, *NOT_READERS] if f not in naming]
     assert not stale, f"listed but no longer name .local/: {stale}"
+
+
+HANDOFF_HINT = REPO / "session" / "scripts" / "handoff-hint.sh"
+
+
+def _hints(cwd: Path, tmp_path: Path) -> bool:
+    env = {**_clean_env(), "XDG_STATE_HOME": str(tmp_path / "state")}
+    done = subprocess.run(
+        ["bash", str(HANDOFF_HINT)],
+        input=json.dumps({"source": "startup", "cwd": str(cwd)}),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    return "HANDOFF.md exists" in done.stdout
+
+
+@pytest.mark.parametrize("name", CASE_NAMES)
+def test_handoff_hint_looks_where_the_rule_says(cases, tmp_path, name):
+    """HANDOFF.md follows the .local/ rule (#188): found beside the answered directory, never beside a planted one."""
+    case = cases[name]
+    for held, want in [(case.expected.parent, True), *[(p.parent, False) for p in case.planted]]:
+        marker = held / "HANDOFF.md"
+        marker.write_text("x")
+        try:
+            assert _hints(case.cwd, tmp_path) is want, f"{marker} should{'' if want else ' not'} be found"
+        finally:
+            marker.unlink()
+
+
+@pytest.mark.parametrize("refusal", REFUSAL_NAMES)
+def test_handoff_hint_is_silent_where_there_is_no_work_tree(cases, tmp_path, refusal):
+    assert _hints(_refusal_dirs(cases)[refusal], tmp_path) is False

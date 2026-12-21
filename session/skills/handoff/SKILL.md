@@ -20,9 +20,13 @@ root, and use that absolute path.
 ## Where HANDOFF.md lives
 
 Check `<git rev-parse --show-toplevel>/HANDOFF.md` first. If it is absent, use the main
-checkout root: the parent of `git rev-parse --path-format=absolute --git-common-dir`. Write to
-the file you found. If neither exists, create it at the main checkout root, so worktree
-sessions share one handoff. Say which path you wrote.
+checkout root, the parent of `git rev-parse --path-format=absolute --git-common-dir`, but only in a
+real linked worktree (`--git-dir` differs from the common dir) whose common dir is named `.git` or is a
+bare repository; a submodule or `--separate-git-dir` checkout uses its own top level only. With no work
+tree (`git rev-parse --is-inside-work-tree` is not `true`: inside `.git/` or a bare repository), stop and
+say "no work tree here; run from a checkout". (A worktree session shares the main checkout's handoff.)
+Write to the file you found. If neither exists, create it at that root (the main checkout root in a
+linked worktree, else the top level), so worktree sessions share one handoff. Say which path you wrote.
 
 ## Steps
 
