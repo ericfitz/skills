@@ -2,6 +2,8 @@
 
 A dual-harness agent-skills marketplace. Each top-level directory is a plugin bundling one or more skills, installable into Claude Code or OpenAI Codex CLI. Skills are invoked as `/<plugin>:<skill>`.
 
+Use cases: Eric, solo, local CLI and agent skills on his own GitHub repos.
+
 ## Exit criteria
 
 Run all five CI checks (`.github/workflows/ci.yml`) before calling any change complete, whatever the change was:

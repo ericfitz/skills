@@ -120,7 +120,7 @@ files under the boundary (`cats_tool.py init --spec --rules`, the localization s
 
 ## Landing 2 addendum (2026-12-06)
 
-Calls made by the planning agent under the no-questions rule; not yet confirmed by Eric
+Calls made by the planning agent under the no-questions rule; all 12 confirmed by Eric (2026-12-21).
 
 1. The flag is `--run <id>|latest` on every reader, not `--db`.
 2. Two table rows are added: `cats-report.html` (the rendering `report` writes) and `cats-report.raw` (the raw CATS
@@ -143,8 +143,8 @@ became `parse --run <id>`; `classify --rules` became `--draft` on standard input
 
 ## Landing 3 addendum (2026-12-06)
 
-Calls made by the planning agent and the controller under the no-questions rule; none is a decision by Eric, and each
-is not yet confirmed by him.
+Calls made by the planning agent and the controller under the no-questions rule. Calls 1-6 and 8-16 confirmed by
+Eric (2026-12-21); call 7 is superseded by the #161 human decision below.
 
 1. One ladder for process-private temp use: remove the file; else a sibling of the file it replaces; else run scratch.
    A resolver copy is added only where scratch is needed.
@@ -192,7 +192,7 @@ into another plugin's directory by path.
 
 This supersedes call 7 of the landing 3 addendum (`env_check.py`, `issues` and `test-ui` not falling back).
 
-### Calls made by the design agent applying it; not yet confirmed by Eric
+### Calls made by the design agent applying it; confirmed by Eric (2026-12-21), with the Task 10 controller ruling
 
 Rationale for each: `docs/superpowers/specs/2026-12-06-backlog-157-162-design.md`, section "#161".
 
@@ -205,7 +205,7 @@ Rationale for each: `docs/superpowers/specs/2026-12-06-backlog-157-162-design.md
 3. A skill that must itself open or create a `.local/` path carries one lookup snippet, identical wherever it
    appears. A skill that only says where a script looks carries the landing 2 phrase ("at the git top level; the
    main checkout's in a linked worktree that has none").
-   **Controller ruling (agent, unconfirmed), Task 10 review:** the snippet is shipped as a subshell that prints the
+   **Controller ruling (agent; confirmed by Eric 2026-12-21), Task 10 review:** the snippet is shipped as a subshell that prints the
    path, and later steps use the printed path literally as `<local>`; the three `test-api-workflows` skills add
    `cd "<path>" || exit 1` as the subshell's first line, so the inner lookup is identical everywhere and the wrapper
    has two fixed forms. `tests/test_local_dir_rule.py` pins both. `repo-state.sh` carries the same logic as a function of its own. The
@@ -249,7 +249,7 @@ before.
 A linked worktree of a `--separate-git-dir` store whose directory is itself named `.git` still falls back to that
 directory's parent: the conditions cannot tell it from a main checkout. Accepted.
 
-### Calls made by the design agent applying it; not yet confirmed by Eric
+### Calls made by the design agent applying it; 1, 2 and 4 confirmed by Eric (2026-12-21), 3 superseded by #188
 
 1. A bare common dir is recognized with `git --git-dir=<common dir> rev-parse --is-bare-repository` printing `true`;
    that command reads `core.bare` wherever git keeps it (including `config.worktree`), and a failure counts as not
@@ -258,6 +258,7 @@ directory's parent: the conditions cannot tell it from a main checkout. Accepted
    exits 2; `env_check.py` reports the detail `no work tree here`; the refresher prints the message under `--verbose`
    and exits 0.
 3. The `HANDOFF.md` lookups (`session:go`, `session:handoff`, `handoff-hint.sh`) take the parent of the common git
-   dir and are not changed here; a follow-up issue tracks them.
+   dir and are not changed here; a follow-up issue tracks them. **Superseded (2026-12-21):** #188 applies the rule
+   above to all three lookups.
 4. #180 widened the conformance matrix (subdirectories, a plain repository, the no-work-tree refusals) and the
    phrase test.
