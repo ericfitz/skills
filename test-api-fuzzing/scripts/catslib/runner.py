@@ -723,7 +723,7 @@ def prune_run_dbs(
             logger.warning("prune_run_dbs: failed to delete %s, continuing: %s", db_path, exc)
             continue
         deleted.append(db_path)
-        for suffix in ("-wal", "-shm"):
+        for suffix in results.SIDECAR_SUFFIXES:
             sidecar = db_path.with_name(db_path.name + suffix)
             try:
                 sidecar.unlink(missing_ok=True)
@@ -887,9 +887,10 @@ def _leftover_candidates(entries: list[Path]) -> list[Path]:
     found: list[Path] = []
     for entry in entries:
         name = entry.name
-        if name.endswith(("-wal", "-shm")):
-            sidecar_id = results.run_id_of(name[:-4])
-            if sidecar_id is not None and name[:-4] not in names and results.marker_name(sidecar_id) not in names:
+        if suffix := next((s for s in results.SIDECAR_SUFFIXES if name.endswith(s)), None):
+            db_name = name.removesuffix(suffix)
+            sidecar_id = results.run_id_of(db_name)
+            if sidecar_id is not None and db_name not in names and results.marker_name(sidecar_id) not in names:
                 found.append(entry)
             continue
         key, run_id = runfiles.key_of(name)
@@ -902,12 +903,12 @@ def _leftover_candidates(entries: list[Path]) -> list[Path]:
 def prune_leftovers(results_dir: Path, *, now: float | None = None, dry_run: bool = False) -> list[Path]:
     """Remove the files a prune killed midway leaves behind, once they are ``runfiles.KEEP_SECONDS`` old (#182).
 
-    Two kinds: a ``-wal`` or ``-shm`` file whose database does not exist, and an HTML report whose run has neither a
-    database nor a raw report directory. A sidecar beside an existing database is never touched, and neither is any
-    file of a run that has an in-progress marker (``results.may_be_running`` looks for the same names), so a live run
-    is never touched. Only a regular file is removed (checked with ``lstat``), never a link or a directory. Each
-    removal is logged. Returns the files removed (or, under *dry_run*, that would be); never raises, and a second
-    call finds nothing.
+    Two kinds: a sidecar (``results.SIDECAR_SUFFIXES``) whose database does not exist, and an HTML report
+    whose run has neither a database nor a raw report directory. A sidecar beside an existing database is never
+    touched, and neither is any file of a run that has an in-progress marker (``results.may_be_running`` looks for the
+    same names), so a live run is never touched. Only a regular file is removed (checked with ``lstat``), never a link
+    or a directory. Each removal is logged. Returns the files removed (or, under *dry_run*, that would be); never
+    raises, and a second call finds nothing.
     """
     moment = time.time() if now is None else now
     try:

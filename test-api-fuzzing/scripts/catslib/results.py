@@ -23,6 +23,7 @@ REPORT_KEY = "cats-report.html"
 MARKER_KEY = "cats-results.running"  # an empty file `execute` holds from start to return (#159)
 LATEST = "latest.db"
 CLASSIFYING_SUFFIX = ".classifying"  # an empty file beside a database while a non-dry `fp` classify writes it (#190)
+SIDECAR_SUFFIXES = ("-wal", "-shm", CLASSIFYING_SUFFIX)  # files that belong to a database and go with it
 
 _LEGACY_PATTERN = r"\d{8}T\d{6}Z"
 _LEGACY_ID = re.compile(_LEGACY_PATTERN, re.ASCII)

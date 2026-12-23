@@ -25,7 +25,7 @@ pruned in the same order. A retained raw report with no database (a
 report with no database is pruned once it is beyond `keep_runs` and a day old
 (the window counts databases and such reports together, but a report never
 displaces a database), together with its HTML report. A prune also removes a
-`-wal` or `-shm` file whose database is gone and an HTML report whose run has
+`-wal`, `-shm` or `.classifying` file whose database is gone and an HTML report whose run has
 neither a database nor a raw report, once they are 24 hours old. If a historical query
 needs to look back further than that window, raise `keep_runs` (or set it to `0` to disable pruning
 entirely) before the runs you want to keep are produced — pruning cannot be

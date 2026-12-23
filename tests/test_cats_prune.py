@@ -158,12 +158,15 @@ class TestPruneRunDbs(unittest.TestCase):
         [oldest, *_rest] = self._seed(RUN_IDS[:2])
         wal = oldest.with_name(oldest.name + "-wal")
         shm = oldest.with_name(oldest.name + "-shm")
+        classifying = oldest.with_name(oldest.name + ".classifying")
         wal.write_text("w")
         shm.write_text("s")
+        classifying.touch()
 
         run.prune_run_dbs(self.root, keep=1)
 
         self.assertFalse(oldest.exists())
+        self.assertFalse(classifying.exists())
         self.assertFalse(wal.exists())
         self.assertFalse(shm.exists())
 
@@ -792,6 +795,11 @@ class TestPruneLeftovers(unittest.TestCase):
         removed = run.prune_leftovers(self.root, now=self.now)
         self.assertEqual(sorted(removed), sorted([wal, shm]))
         self.assertFalse(wal.exists() or shm.exists())
+
+    def test_an_orphan_classify_marker_is_removed_when_old(self):
+        marker = self._file(f"cats-results.{self.UNIVERSAL}.db.classifying")
+        self.assertEqual(run.prune_leftovers(self.root, now=self.now), [marker])
+        self.assertFalse(marker.exists())
 
     def test_young_orphan_sidecars_stay(self):
         wal = self._file(f"cats-results.{self.UNIVERSAL}.db-wal", age=3600)

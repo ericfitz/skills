@@ -211,7 +211,7 @@ goes the same way. This cleanup shares the pruning gate: it is skipped by
 `--no-prune`, by `keep_runs: 0`, by a run with `--skip-parse` and by a
 contaminated run. The sweep prints nothing (it logs one line per removed file);
 `run` prints the count of removed raw reports on its own line, and `prune` lists
-them. A prune also removes a `-wal` or `-shm` file whose database is gone and an
+them. A prune also removes a `-wal`, `-shm` or `.classifying` file whose database is gone and an
 HTML report whose run has neither a database nor a raw report, once they are 24
 hours old (what a prune killed midway leaves behind); a run with a `.running`
 marker is never touched, and the same gate as above applies.

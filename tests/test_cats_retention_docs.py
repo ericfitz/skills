@@ -25,7 +25,7 @@ def test_run_says_readers_of_a_finished_run_leave_no_sidecars_and_a_prune_remove
     text = flat(SKILLS[0])
     assert "a reader of a finished run opens it immutable and leaves no `-wal` or `-shm` files" in text
     assert (
-        "A prune also removes a `-wal` or `-shm` file whose database is gone and an HTML report whose run has "
+        "A prune also removes a `-wal`, `-shm` or `.classifying` file whose database is gone and an HTML report whose run has "
         "neither a database nor a raw report, once they are 24 hours old" in text
     )
 
