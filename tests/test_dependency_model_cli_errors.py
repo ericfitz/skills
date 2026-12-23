@@ -8,12 +8,12 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parents[1] / "discover" / "scripts"
 
 # Every dependency-model CLI that reports failures as {"error": ...} on stderr.
-JSON_ERROR_CLIS = ("idmap.py", "depgraph.py", "health.py", "depscan.py", "pkglifecycle.py")
+JSON_ERROR_CLIS = ("idmap.py", "depgraph.py", "health.py", "depscan.py", "pkglifecycle.py", "pkggraph.py")
 
 # Arguments that satisfy each CLI's required ones, so an unknown flag is the
 # only usage error left to report.
 RUN = ("--run", "20261206T141503Z-3fa9c1")
-VALID_ARGS = dict.fromkeys(("pkglifecycle.py", "idmap.py", "depgraph.py", "health.py"), RUN)
+VALID_ARGS = dict.fromkeys(("pkglifecycle.py", "pkggraph.py", "idmap.py", "depgraph.py", "health.py"), RUN)
 
 
 def run(script, *args):

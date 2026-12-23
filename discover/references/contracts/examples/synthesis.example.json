@@ -232,5 +232,23 @@
       "claim": "the api component is the only caller of postgres-primary on the request path",
       "why_unconfirmed": "no call-graph evidence beyond the static import of the pgx client was collected"
     }
-  ]
+  ],
+  "package_graph": {
+    "profiles": [
+      {"id": "go.mod", "ecosystem": "go", "relationships": "cataloger"}
+    ],
+    "nodes": [
+      {"id": "component:api", "kind": "component", "name": "api", "evidence": ["cmd/api/main.go:1"]},
+      {"id": "file:cmd/api/main.go", "kind": "file", "name": "cmd/api/main.go", "evidence": ["cmd/api/main.go"]},
+      {"id": "file:go.mod", "kind": "file", "name": "go.mod", "evidence": ["go.mod"]},
+      {"id": "pkg:golang/github.com/jackc/pgx/v5@v5.5.0", "kind": "package", "name": "github.com/jackc/pgx/v5", "version": "v5.5.0", "profiles": ["go.mod"], "evidence": ["go.mod"]},
+      {"id": "pkg:golang/github.com/jackc/puddle/v2@v2.2.1", "kind": "package", "name": "github.com/jackc/puddle/v2", "version": "v2.2.1", "profiles": ["go.mod"], "evidence": ["go.mod"]}
+    ],
+    "edges": [
+      {"from": "component:api", "to": "file:cmd/api/main.go", "kind": "contains", "evidence": ["cmd/api/main.go:1"]},
+      {"from": "file:cmd/api/main.go", "to": "pkg:golang/github.com/jackc/pgx/v5@v5.5.0", "kind": "imports", "profile": "go.mod", "evidence": ["cmd/api/main.go:8"]},
+      {"from": "file:go.mod", "to": "pkg:golang/github.com/jackc/pgx/v5@v5.5.0", "kind": "declares", "profile": "go.mod", "evidence": ["go.mod:5"]},
+      {"from": "pkg:golang/github.com/jackc/pgx/v5@v5.5.0", "to": "pkg:golang/github.com/jackc/puddle/v2@v2.2.1", "kind": "depends_on", "profile": "go.mod", "evidence": ["go.mod"]}
+    ]
+  }
 }

@@ -712,6 +712,7 @@ CONSUMERS = [
     *(("discover", ["validate.py", "discovery", "--run", "RUN", key], (key,)) for key in ENVELOPE_KEYS),
     ("discover", ["depgraph.py", "--run", "RUN"], (*ENVELOPE_KEYS, "topology.json", "ids.json")),
     ("discover", ["idmap.py", "--run", "RUN", "--force"], ("topology.json",)),
+    ("discover", ["pkggraph.py", "--run", "RUN"], ("topology.json", "ids.json")),
     (
         "discover",
         ["exposure.py", "resolve", "--run", "RUN", "--force"],
@@ -769,6 +770,8 @@ NOT_READ_BY_A_SCRIPT = {
 NOT_A_READ = {
     ("discover/scripts/pkglifecycle.py", "package.json"): "the npm manifest name, not the run's envelope",
     ("discover/scripts/idmap.py", "ids.json"): "idmap.py writes it",
+    ("discover/scripts/pkggraph.py", "package.json"): "the npm manifest name, not the run's envelope",
+    ("discover/scripts/pkggraph.py", "synthesis.json"): "the draft it edits; the sealed file is never read",
     ("discover/scripts/docs_fanout.py", "docs.json"): "docs_fanout.py writes it",
     ("test-api-workflows/scripts/arazzo_lint.py", "arazzo.lint.json"): "arazzo_lint.py writes it",
     ("discover/scripts/exposure.py", "synthesis.exposure.json"): "enrich writes it",
@@ -777,6 +780,7 @@ READER_SOURCES = {
     "discover/scripts/validate.py": ["discover/scripts/validate.py"],
     "discover/scripts/depgraph.py": ["discover/scripts/depgraph.py", "discover/scripts/depgraphlib"],
     "discover/scripts/idmap.py": ["discover/scripts/idmap.py"],
+    "discover/scripts/pkggraph.py": ["discover/scripts/pkggraph.py", "discover/scripts/pkggraphlib"],
     "discover/scripts/exposure.py": ["discover/scripts/exposure.py", "discover/scripts/exposurelib"],
     "discover/scripts/exposure_report.py": ["discover/scripts/exposure_report.py"],
     "discover/scripts/resilience_evidence.py": [
@@ -877,7 +881,7 @@ LIBRARY_MODULES = {
     "discover/scripts/exposurelib/contract.py": "discover/scripts/exposure.py: reaches the resolver through a sibling module",
     "discover/scripts/exposurelib/enrich.py": "discover/scripts/exposure.py: reaches the resolver through a sibling module",
     "discover/scripts/exposurelib/journeys.py": "discover/scripts/exposure.py: uses the resolver directly",
-    "discover/scripts/pkggraphlib/sources.py": "discover/scripts/pkglifecycle.py: reaches the resolver through a sibling module",
+    "discover/scripts/pkggraphlib/sources.py": "discover/scripts/pkggraph.py: reaches the resolver through a sibling module",
     "discover/scripts/resiliencelib/check.py": "discover/scripts/resilience_check.py: reaches the resolver through a sibling module (import validate)",
     "discover/scripts/resiliencelib/evidence.py": "discover/scripts/resilience_evidence.py: uses the resolver directly",
     "report/scripts/runreport/apis.py": "report/scripts/project_report.py: reaches the resolver through a sibling module",

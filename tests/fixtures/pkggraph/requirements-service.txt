@@ -1,0 +1,4 @@
+example-client==1.2.3
+    # via example-app (pyproject.toml)
+example-codec==4.5.6
+    # via example-client

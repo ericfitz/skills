@@ -176,6 +176,64 @@
         }
       }
     },
+    "package_graph": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profiles", "nodes", "edges"],
+      "description": "Optional source-to-package paths, set by scripts/pkggraph.py: component to file to pinned package to pinned package. It is large: query it with a script or jq, do not read it into context. A consumer following a chain keeps to one profile. An import that yields no edge is not listed.",
+      "properties": {
+        "profiles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "ecosystem", "relationships"],
+            "properties": {
+              "id": { "type": "string", "description": "Repo-relative path of one lockfile or requirements file." },
+              "ecosystem": { "enum": ["python", "go", "node"] },
+              "relationships": {
+                "enum": ["cataloger", "pip-via", "unavailable"],
+                "description": "Where this profile's package edges came from: syft, or a requirements file's `# via` annotations. unavailable means none were found, never that there are none."
+              }
+            }
+          }
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "kind", "name", "evidence"],
+            "properties": {
+              "id": { "type": "string", "description": "A components[] id, file:<path>, or a package's purl, which carries the exact version and joins to an inventory entry's details.purl or name and version." },
+              "kind": { "enum": ["component", "file", "package"] },
+              "name": { "type": "string" },
+              "version": { "type": "string" },
+              "profiles": { "type": "array", "items": { "type": "string" }, "description": "Every profile that pins the package." },
+              "evidence": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to", "kind", "evidence"],
+            "properties": {
+              "from": { "type": "string" },
+              "to": { "type": "string" },
+              "kind": {
+                "enum": ["contains", "imports", "declares", "depends_on"],
+                "description": "contains: component to file. imports: file to package. declares: manifest file to package. depends_on: package to package."
+              },
+              "profile": { "type": "string", "description": "On every kind but contains. The same edge in two profiles is two edges." },
+              "evidence": { "type": "array", "items": { "type": "string" }, "description": "'file:line', or the bare path where the source gives no line." }
+            }
+          }
+        }
+      }
+    },
     "assumptions": {
       "type": "array",
       "items": {

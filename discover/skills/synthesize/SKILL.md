@@ -11,8 +11,8 @@ inventory and graph, and derive the health view: which dependencies carry a
 condition that can be stated with evidence. Emits the `synthesis` contract.
 
 **This skill executes nothing against the target system.** It reads the six
-discovery envelopes and `depgraph.py`'s output; nothing is resolved, probed,
-or run against the target.
+discovery envelopes and `depgraph.py`'s output, and `pkggraph.py` reads the
+target's sources; nothing is resolved, probed, or run against the target.
 
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/synthesis.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/synthesis.example.json`
@@ -20,6 +20,7 @@ Validate and seal the output with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validat
 Definitions: `${CLAUDE_PLUGIN_ROOT}/references/definitions.md`
 Merge script: `${CLAUDE_PLUGIN_ROOT}/scripts/depgraph.py`
 Health script: `${CLAUDE_PLUGIN_ROOT}/scripts/health.py`
+Package graph script: `${CLAUDE_PLUGIN_ROOT}/scripts/pkggraph.py`
 
 When the invoking skill asks for this contract's schema, also reply with the absolute path of `${CLAUDE_PLUGIN_ROOT}/references/contracts/synthesis.schema.json`.
 
@@ -207,12 +208,30 @@ repo. A new run is a new file; a sealed `synthesis.json` is never replaced.
    `inventory.categories.<cat>.assumptions` (most of them do); they stay
    there, unchanged and not copied up, and `dependency-report` reads both locations.
    Write it to the draft path `runfiles.py draft` printed, with the file-writing tool,
-   as exact JSON with `run_id` set to the run's id, and seal it
+   as exact JSON with `run_id` set to the run's id, and seal it once the package graph is in.
+
+   **Add the package graph** to the saved draft:
+
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/pkggraph.py --run <run_id>
+
+   It reads the run's sealed `syft.json`, `topology.json`, `ids.json` and the sources,
+   sets `package_graph` (component to file to pinned package to pinned package) in the
+   draft and prints counts. Never write that section by hand, and do not read it into
+   context. Add one assumption to `assumptions[]` with the printed counts: unmatched
+   imports per language, unparsed files, files in no component, and the profiles whose
+   relationships are unavailable. When it exits 0 without writing, the run has no sealed
+   `syft.json` (the package scan failed): record that as the assumption instead. Run it
+   after **every** save of the draft, this one included: a re-saved draft may have lost
+   the section. On exit 2, fix what it names; the draft is unchanged.
+
+   Then seal it
    (`validate.py synthesis --run <run_id>`, exit 0 = valid and sealed, printing the
-   sealed path); fix what it names and save the draft again until it passes. Then reply with the path and a
+   sealed path); fix what it names, save the draft again and re-run `pkggraph.py` until
+   it passes. Then reply with the path and a
    short prose summary: service and component
    count, condition count by `kind`, any category whose status is
-   `failed`, and every category whose scan confidence is not `high`.
+   `failed`, every category whose scan confidence is not `high`, and the package
+   graph's profile, node and edge counts (or that it has none).
 
 ## Rules
 

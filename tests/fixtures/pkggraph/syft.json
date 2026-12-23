@@ -1,0 +1,94 @@
+{
+  "artifacts": [
+    {
+      "id": "dd9ede7238d2c690",
+      "name": "example-client",
+      "version": "1.2.3",
+      "type": "python",
+      "purl": "pkg:pypi/example-client@1.2.3",
+      "locations": [
+        {
+          "path": "/requirements-service.txt"
+        }
+      ]
+    },
+    {
+      "id": "dbd23878c7d3ec0b",
+      "name": "example-client",
+      "version": "1.3.0",
+      "type": "python",
+      "purl": "pkg:pypi/example-client@1.3.0",
+      "locations": [
+        {
+          "path": "/requirements-dev.txt"
+        }
+      ]
+    },
+    {
+      "id": "7e0bd6c2e4aeed37",
+      "name": "example-codec",
+      "version": "4.5.6",
+      "type": "python",
+      "purl": "pkg:pypi/example-codec@4.5.6",
+      "locations": [
+        {
+          "path": "/requirements-service.txt"
+        }
+      ]
+    },
+    {
+      "id": "a63da23a55ae8272",
+      "name": "example-codec",
+      "version": "4.6.0",
+      "type": "python",
+      "purl": "pkg:pypi/example-codec@4.6.0",
+      "locations": [
+        {
+          "path": "/requirements-dev.txt"
+        }
+      ]
+    }
+  ],
+  "artifactRelationships": [
+    {
+      "parent": "4e56c07256a41175438875345e39a9604464cb8f1d0809d1964e6dc98caec1b9",
+      "child": "7e0bd6c2e4aeed37",
+      "type": "contains"
+    },
+    {
+      "parent": "4e56c07256a41175438875345e39a9604464cb8f1d0809d1964e6dc98caec1b9",
+      "child": "a63da23a55ae8272",
+      "type": "contains"
+    },
+    {
+      "parent": "4e56c07256a41175438875345e39a9604464cb8f1d0809d1964e6dc98caec1b9",
+      "child": "dbd23878c7d3ec0b",
+      "type": "contains"
+    },
+    {
+      "parent": "4e56c07256a41175438875345e39a9604464cb8f1d0809d1964e6dc98caec1b9",
+      "child": "dd9ede7238d2c690",
+      "type": "contains"
+    },
+    {
+      "parent": "7e0bd6c2e4aeed37",
+      "child": "ac813236c0165b7a",
+      "type": "evident-by"
+    },
+    {
+      "parent": "a63da23a55ae8272",
+      "child": "4ba17b6e41ad51a8",
+      "type": "evident-by"
+    },
+    {
+      "parent": "dbd23878c7d3ec0b",
+      "child": "4ba17b6e41ad51a8",
+      "type": "evident-by"
+    },
+    {
+      "parent": "dd9ede7238d2c690",
+      "child": "ac813236c0165b7a",
+      "type": "evident-by"
+    }
+  ]
+}
