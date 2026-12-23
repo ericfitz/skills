@@ -85,7 +85,11 @@ Hydrogen). Hand it the draft path, the run id, the target,
 cite table. It reads the run's sealed files, each printed by
 `runfiles.py path [path] --run <run_id> stack.json` (and likewise for the other
 files), plus the scan root's `docs/journeys.md` (the snapshot's for a `--ref` run) and the run's chaos plan under `.local/chaos/` (at the git top
-level; the main checkout's in a linked worktree that has none) when they exist, and nothing else. It writes only the
+level; the main checkout's in a linked worktree that has none) when they exist, and nothing else.
+Tell it that `synthesis.json` and `synthesis.exposure.json` can hold a `package_graph` of over
+1 MB that no summary needs: it must not read that section into context, and reads the rest of
+each with `jq 'del(.package_graph)' <path>`, or a short python3 script that drops the same key
+when `jq` is unavailable. It writes only the
 draft, as one JSON object that carries `"run_id": "<run_id>"`, and replies when done.
 Per-journey entries are for kept journeys; an entry for a trimmed journey is replaced
 like an unresolved cite.
@@ -101,7 +105,7 @@ like an unresolved cite.
 | `requirement:` | `docs.requirements[].id` |
 | anything else | a synthesis id: `graph.nodes[].id`, `components[].id` or a dependency id |
 
-**No-subagent fallback:** If your harness cannot choose a model or dispatch a subagent, write the summaries draft yourself in the main session, from the saved contracts only.
+**No-subagent fallback:** If your harness cannot choose a model or dispatch a subagent, write the summaries draft yourself in the main session, from the saved contracts only, leaving out `package_graph` the same way.
 
 ## Check
 

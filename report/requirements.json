@@ -21,6 +21,16 @@
         "macos": "xcode-select --install",
         "docs": "https://git-scm.com/downloads"
       }
+    },
+    {
+      "name": "jq",
+      "required": false,
+      "why": "the summaries pass reads the synthesis contracts without their large package_graph section through jq; a short python3 script does the same when jq is unavailable",
+      "probe": ["jq", "--version"],
+      "install": {
+        "macos": "brew install jq",
+        "docs": "https://jqlang.org/download/"
+      }
     }
   ],
   "config": [
