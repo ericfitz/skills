@@ -208,7 +208,7 @@ repo. A new run is a new file; a sealed `synthesis.json` is never replaced.
    `inventory.categories.<cat>.assumptions` (most of them do); they stay
    there, unchanged and not copied up, and `dependency-report` reads both locations.
    Write it to the draft path `runfiles.py draft` printed, with the file-writing tool,
-   as exact JSON with `run_id` set to the run's id, and seal it once the package graph is in.
+   as exact JSON with `run_id` set to the run's id, and seal it after the package graph step.
 
    **Add the package graph** to the saved draft:
 
@@ -217,12 +217,17 @@ repo. A new run is a new file; a sealed `synthesis.json` is never replaced.
    It reads the run's sealed `syft.json`, `topology.json`, `ids.json` and the sources,
    sets `package_graph` (component to file to pinned package to pinned package) in the
    draft and prints counts. Never write that section by hand, and do not read it into
-   context. Add one assumption to `assumptions[]` with the printed counts: unmatched
-   imports per language, unparsed files, files in no component, and the profiles whose
-   relationships are unavailable. When it exits 0 without writing, the run has no sealed
-   `syft.json` (the package scan failed): record that as the assumption instead. Run it
-   after **every** save of the draft, this one included: a re-saved draft may have lost
-   the section. On exit 2, fix what it names; the draft is unchanged.
+   context. Then, in this order:
+   - Add one assumption to `assumptions[]` with the printed counts: unmatched imports per
+     language, unparsed files, files in no component, and the profiles whose relationships
+     are unavailable. When it exits 0 without writing, the run has no sealed `syft.json`
+     (the package scan failed): record that as the assumption instead.
+   - Save the draft again from your own copy, without the section. If the file tool asks
+     for a fresh read first, read only the first lines.
+   - Run the script again, after this and **every** later save: a re-saved draft has lost
+     the section.
+   On exit 2 the draft is unchanged: fix what it names and run it again. If that cannot be
+   fixed, record the error as the assumption and seal without the section, which is optional.
 
    Then seal it
    (`validate.py synthesis --run <run_id>`, exit 0 = valid and sealed, printing the

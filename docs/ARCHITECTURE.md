@@ -244,7 +244,7 @@ derives the health view with `health.py` — a deterministic pass over the
 merged graph and its resilience facts, in which a dynamically loaded package
 (one with a recorded loading site) contributes a condition — with the script filling `required_for`
 from each service's `details.used_by` and `synthesize` may only add ids, while it
-also records the gaps the envelopes cannot. `pkggraph.py` then sets `package_graph` in the draft from the run's sealed `syft.json`, `topology.json`, `ids.json` and the sources — emitting the `synthesis` contract, sealed in the run as `synthesis.json`; a skill that invokes it takes the path it reports, or the one `runfiles.py path` prints. `dependency-report` renders that contract into
+also records the gaps the envelopes cannot, and `pkggraph.py` sets `package_graph` in the draft from the run's sealed `syft.json`, `topology.json`, `ids.json` and the sources — emitting the `synthesis` contract, sealed in the run as `synthesis.json`; a skill that invokes it takes the path it reports, or the one `runfiles.py path` prints. `dependency-report` renders that contract into
 `dependencies.md` in the run and publishes it to `docs/dependencies.md`, stating any scan confidence that is not `high` and adding no facts of its own; a `--ref` run is not
 published, so the checked-out tree is never touched, and no flag names another file. `depgraph.py` pairs the envelopes by run: it reads only the run's sealed files, and a file copied in from another run is refused by its `run_id`, with no separate comparison of target and ref.
 

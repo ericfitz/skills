@@ -31,6 +31,19 @@
       }
     },
     {
+      "name": "jq",
+      "required": false,
+      "why": "dependency-report reads the synthesis contract without its large package_graph section through jq; a short python3 script does the same when jq is unavailable",
+      "probe": [
+        "jq",
+        "--version"
+      ],
+      "install": {
+        "macos": "brew install jq",
+        "docs": "https://jqlang.org/download/"
+      }
+    },
+    {
       "name": "uv",
       "required": false,
       "why": "stack runs dependency-free bundled scripts via uv run --script, docs runs docs_fanout.py and personas, journeys and access-matrix run validate.py the same way with the same python3 fallback, and the five file-scanning dependency skills run the bundled depscan.py the same way, and the resilience and exposure scripts run the same way with the same python3 fallback; each skill documents a python3 fallback when uv is unavailable",
