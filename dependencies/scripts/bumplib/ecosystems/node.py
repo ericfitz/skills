@@ -102,6 +102,10 @@ def dep_index(root: Path) -> dict:
     return index
 
 
+class OutdatedFailed(ValueError):
+    """`outdated` printed an error object instead of packages; the message is masked."""
+
+
 def parse_outdated(json_text: str, manager: str, declared: dict | None = None) -> list:
     """Build UpdateRecords from `npm outdated --json` / `pnpm outdated --format json`.
 
@@ -112,8 +116,13 @@ def parse_outdated(json_text: str, manager: str, declared: dict | None = None) -
     `declared` is a dep_index() map. With it, a package missing from the index is reported
     as transitive and a declared one gets its real manifest path. Without it every record
     keeps the old direct/package.json assumption, so pure parse tests stay meaningful.
+
+    Raises OutdatedFailed when the document is the manager's error report.
     """
     data = json.loads(json_text or "{}")
+    err = data.get("error")
+    if isinstance(err, dict) and "latest" not in err:  # a package named `error` has versions
+        raise OutdatedFailed(_failure_detail(data) or "output has an error object")
     recs, seen = [], set()
     for name, info in data.items():
         for entry in info if isinstance(info, list) else [info]:
@@ -147,7 +156,7 @@ def parse_outdated(json_text: str, manager: str, declared: dict | None = None) -
     return recs
 
 
-def _audit_failure_detail(data: dict) -> str:
+def _failure_detail(data: dict) -> str:
     """npm's two failure shapes: `error` {code, summary} and a top-level `message`; pnpm's
     `error` {code, message}."""
     err = data.get("error")
@@ -164,11 +173,11 @@ def parse_audit(json_text: str, manager: str, installed: dict | None = None) -> 
     if not isinstance(data, dict):
         raise ValueError("output is not a JSON object")
     if not isinstance(data.get("advisories"), dict) and not isinstance(data.get("vulnerabilities"), dict):
-        detail = _audit_failure_detail(data)
+        detail = _failure_detail(data)
         raise ValueError(detail or "output has neither advisories nor vulnerabilities")
     advs = _parse_advisories(data, manager, installed)
     if not advs and isinstance(data.get("error"), dict):  # an error beside no findings is not a clean audit
-        raise ValueError(_audit_failure_detail(data) or "output has an error object")
+        raise ValueError(_failure_detail(data) or "output has an error object")
     return advs
 
 
@@ -599,7 +608,7 @@ def handle(verb, argv):
             try:
                 clear_pnpm_metadata(pnpm_cache_dir())
             except (ValueError, OSError) as e:
-                warnings.append(f"pnpm metadata cache not cleared: {e}")
+                warnings.append(f"pnpm metadata cache not cleared: {mask(e)}")
         if shutil.which("npm"):
             # clears the whole _cacache, including packuments (metadata); nothing extra needed.
             _run(["npm", "cache", "clean", "--force"])
@@ -613,7 +622,11 @@ def handle(verb, argv):
         if out.returncode != 0 and not out.stdout.strip():  # a non-zero exit with output is "updates exist"
             warn(f"`{mgr} outdated` failed; no records {exit_note(out)}")
             return []
-        return parse_outdated(out.stdout, mgr, dep_index(root))
+        try:
+            return parse_outdated(out.stdout, mgr, dep_index(root))
+        except OutdatedFailed as e:
+            warn(f"`{mgr} outdated` failed; no records {exit_note(out, str(e))}")
+            return []
     if verb == "audit":
         if shutil.which(mgr) is None:
             warn(f"{mgr} not found; node audit skipped")

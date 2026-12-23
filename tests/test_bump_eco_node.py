@@ -73,7 +73,7 @@ class TestNode(unittest.TestCase):
 
     def test_audit_failure_detail_includes_the_pnpm_error_message(self):
         data = {"error": {"code": "ERR_PNPM_AUDIT_BAD_RESPONSE", "message": "The audit endpoint responded 500"}}
-        detail = node._audit_failure_detail(data)
+        detail = node._failure_detail(data)
         self.assertIn("ERR_PNPM_AUDIT_BAD_RESPONSE", detail)
         self.assertIn("The audit endpoint responded 500", detail)
 
@@ -112,6 +112,25 @@ class TestNode(unittest.TestCase):
             self.assertEqual(node.handle("outdated", []), [])
         self.assertIn("warning: `npm outdated` failed", err.getvalue())
         self.assertNotIn("pw@", err.getvalue())
+
+    def _outdated(self, stdout):
+        done = mock.Mock(returncode=1, stdout=stdout, stderr="")
+        with (
+            mock.patch("bumplib.ecosystems.node.shutil.which", return_value="/bin/npm"),
+            mock.patch("bumplib.ecosystems.node._run", return_value=done),
+            contextlib.redirect_stderr(io.StringIO()) as err,
+        ):
+            return node.handle("outdated", []), err.getvalue()
+
+    def test_outdated_error_object_on_stdout_is_a_failure_not_a_package(self):
+        recs, err = self._outdated('{"error": {"code": "E401", "summary": "bad _authToken=hunter2", "detail": ""}}')
+        self.assertEqual(recs, [])
+        self.assertIn("warning: `npm outdated` failed; no records (exit 1): E401; bad _authToken=***", err)
+
+    def test_outdated_package_named_error_is_still_a_package(self):
+        recs, err = self._outdated('{"error": {"current": "7.0.0", "wanted": "7.0.2", "latest": "10.4.0"}}')
+        self.assertEqual([(r.name, r.latest) for r in recs], [("error", "10.4.0")])
+        self.assertEqual(err, "")
 
 
 class TestParseOutdatedShapes(unittest.TestCase):

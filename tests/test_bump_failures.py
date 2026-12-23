@@ -46,8 +46,43 @@ class TestMask(unittest.TestCase):
         self.assertIn("://***@host", out)
         self.assertIn("token=***", out)
 
+    def test_masks_every_credential_form(self):
+        blob = "aB3dE5gH7jK9mN1pQ3rS5tU7vW9xY1zA3bC5"  # not a real token
+        for text in (
+            f"Authorization: Bearer {blob}",
+            f'{{"authorization": "Basic {blob}"}}',
+            f"sent bearer {blob} to host",
+            f"remote: ghp_{blob} rejected",
+            f"gho_{blob}",
+            f"github_pat_11AB_{blob}",
+            f"npm_{blob}",
+            f"glpat-{blob}",
+            f"pypi-{blob}{blob}",
+            f"//registry.npmjs.org/:_authToken={blob}",
+            f"//registry.npmjs.org/:_auth={blob}",
+            f"private_token={blob}",
+            f"--api_key={blob}",
+            f"api-key='{blob}'",
+            f'{{"access_token": "{blob}"}}',
+            f"https://user:{blob}/x@host/simple",
+            f"https://user:x/{blob}@host/simple",
+        ):
+            with self.subTest(text=text):
+                out = failures.mask(text)
+                self.assertNotIn(blob, out)
+                self.assertIn("***", out)
+
     def test_leaves_plain_text_alone(self):
-        self.assertEqual(failures.mask("ENOLOCK: no lockfile"), "ENOLOCK: no lockfile")
+        for text in (
+            "ENOLOCK: no lockfile",
+            "GET https://registry.npmjs.org/@scope/pkg/-/pkg-1.2.3.tgz 404",
+            "GET http://localhost:4873/@scope/pkg 404",
+            "SyntaxError: Unexpected token: }",
+            "npm_config_registry is set; npm_lifecycle_event=test",
+            "Bearer authentication is required",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(failures.mask(text), text)
 
 
 class TestExitNote(unittest.TestCase):

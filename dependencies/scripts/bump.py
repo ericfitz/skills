@@ -16,7 +16,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from bumplib import contracts, dispatch, orchestrate  # noqa: E402
+from bumplib import contracts, dispatch, failures, orchestrate  # noqa: E402
 
 import runfiles  # noqa: E402
 
@@ -41,7 +41,7 @@ def main(argv):
     try:
         result = dispatch.run(axis, name, verb, rest)
     except Exception as e:
-        print(json.dumps({"error": f"{type(e).__name__}: {e}"}), file=sys.stderr)
+        print(json.dumps({"error": failures.mask(f"{type(e).__name__}: {e}")}), file=sys.stderr)
         return 1
     print(contracts.dump(result))
     return 0
