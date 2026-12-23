@@ -219,6 +219,42 @@ write into the target repo.
    summary: package count by ecosystem, how many are direct, how many are pinned, and the
    category's `status`.
 
+## Pip requirements files
+
+syft picks a parser by file name. Its pip parser reads every file whose name matches
+`*requirements*.txt`, so one scan catalogs a compiled file per environment or image
+profile:
+
+    requirements-dev.txt  requirements-test.txt  requirements-service.txt
+
+It skips any other name without an error, exit 0: `requirements-service.lock` (what
+`uv pip compile -o requirements-service.lock` writes), `requirements.in`, `service.txt`,
+`requirements/dev.txt`. `uv.lock` is a different format (TOML, written by `uv lock`) with
+its own parser; renaming a pip-format file to `uv.lock` does not help. In a file it does
+read, syft catalogs only exact pins (`==`): a `requests>=2.0` line yields no package.
+
+- **A custom name is a gap to report.** For each pip-format file syft skipped, record one
+  assumption naming the file and that its packages are missing from the inventory. When it
+  leaves a repo that has manifests with zero artifacts, the `failed` rule below applies,
+  and the assumption names the skipped files as the cause.
+- **Workaround, only when the user asks for it.** The durable fix is renaming the file to
+  `requirements-<env>.txt`. To scan without changing the repo: under the directory that
+  `runfiles.py scratch` prints, make one new directory per file (`mkdir`, never
+  `mkdir -p`, so an existing one is an error), copy the file in byte-identical as
+  `requirements.txt` (`cp -n`), and run `syft scan dir:<that directory>` on each. Write
+  the original file's path as the evidence, never the copy's, and say in an assumption
+  that the packages came from a renamed copy. Then delete only the copies and directories
+  this scan created.
+- **Keep every profile.** A version found in several files is one dependency whose
+  `evidence` lists all of them (step 4, "Merge duplicates").
+- **A file name is not a lifecycle.** `requirements-dev.txt` may be what the shipped image
+  installs. Decide from what uses the profile, such as a Dockerfile `pip install -r`, a CI
+  job or a deploy script. `pkglifecycle.py` does not read requirements files, so their
+  packages default to `run` unless another manifest classifies them; when the evidence
+  shows a profile is used only to build or test, record an assumption saying so.
+
+File patterns: https://oss.anchore.com/docs/capabilities/python/
+
 ## Rules
 
 - Read-only. Nothing is installed, built, or resolved over the network.
