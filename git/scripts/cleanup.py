@@ -97,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             top = Path(run(None, "git", "rev-parse", "--show-toplevel").strip())  # None: git reads the cwd itself
         except (subprocess.CalledProcessError, FileNotFoundError):
-            raise PreconditionError("not inside a git work tree") from None
+            raise PreconditionError("not inside a git work tree; run this from the repository to clean up") from None
         slug = check_preconditions(top)
         run(top, "git", "fetch", "--prune", "origin")
         inv = collect(top, slug, args.target)

@@ -21,12 +21,13 @@ root, and use that absolute path.
 ## Steps
 
 1. **Find and read HANDOFF.md.** Check `<git rev-parse --show-toplevel>/HANDOFF.md` first. If it
-   is absent, use the main
-   checkout root, the parent of `git rev-parse --path-format=absolute --git-common-dir`, but only in a
-   real linked worktree (`--git-dir` differs from the common dir) whose common dir is named `.git` or is a
-   bare repository; a submodule or `--separate-git-dir` checkout uses its own top level only. With no work
-   tree (`git rev-parse --is-inside-work-tree` is not `true`: inside `.git/` or a bare repository), stop and
-   say "no work tree here; run from a checkout". (A worktree session shares the main checkout's handoff.) Say which path you read.
+   is absent, use the main checkout root, the parent of
+   `git rev-parse --path-format=absolute --git-common-dir`, but only in a real linked worktree
+   (`--git-dir` differs from the common dir) whose common dir is named `.git` or is a bare
+   repository; a submodule or `--separate-git-dir` checkout uses its own top level only. With no
+   work tree (`git rev-parse --is-inside-work-tree` is not `true`: inside `.git/` or a bare
+   repository), stop and say "no work tree here; run from a checkout". (A worktree session shares
+   the main checkout's handoff.) Say which path you read.
    - If it is in the legacy multi-session format (more than one dated or session section, or
      over 80 lines: `wc -l HANDOFF.md`, `rg -c '^#+ .*(20[0-9]{2}-[0-9]{2}|[Ss]ession)' HANDOFF.md`),
      read only the top current block and recommend running `/session:handoff` once to convert it.
