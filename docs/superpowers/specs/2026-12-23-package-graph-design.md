@@ -92,8 +92,9 @@ An import that yields no edge is not in the contract. The script prints a count 
      normalization. Relative imports and `sys.stdlib_module_names` are skipped, and so is a module
      that also exists beside the importing file, at the repo root or in `src/`: it may be either.
    - Go (line regex): `import "x"` and the lines of an `import (...)` block, aliased or not. The
-     longest module path in the profile that prefixes the import path. The profile's own module is
-     skipped, as is any path a longer first-party module prefixes.
+     longest module path in the profile that prefixes the import path. Standard
+     library paths (no dot in the first element) and paths under the own module of any profile are
+     skipped.
    - JS/TS (line regex): `import ... from`, `export ... from`, the closing `} from` line of a
      multi-line form, `import 'x'`, `import('x')` and `require('x')`. Lines starting `//` or `*` are
      skipped. The package part of the specifier must equal the package name. Relative and `node:`
@@ -101,8 +102,8 @@ An import that yields no edge is not in the contract. The script prints a count 
      a package of that name.
 5. **Declarations**: `pyproject.toml`, `package.json` and `go.mod`, read by `pkglifecycle.py`'s
    existing parsers; a `go.mod` line marked `// indirect` is not a declaration. The line cited is
-   the first in the file holding the quoted name (for `go.mod`, the require line), else the bare
-   path.
+   the declaration's own: the require line in `go.mod`, the `"name":` line from the dependency
+   blocks on in `package.json`, the first quoted name in `pyproject.toml`; else the bare path.
 6. **One version only**: an import or declaration of a name that the profile pins at several
    versions (`tslib` in tmi-ux) gives no edge.
 7. **Contains**: a file belongs to the component whose evidence file sits in the nearest ancestor
@@ -120,7 +121,7 @@ context; `dependency-report`, which does not render it, says the same.
 
 ## Errors and state
 
-A source file that cannot be read or parsed yields no edges and is counted on stderr. The script
+A Python file that does not parse yields no edges and is counted in the summary. The script
 only writes the draft, atomically. Two overlapping runs write the same content.
 
 ## Tests
