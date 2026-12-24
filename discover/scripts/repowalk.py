@@ -118,18 +118,20 @@ def git_ignored(root):
 
 
 def is_unsafe_link(root, rel):
-    """True for a symlink that is absolute or resolves outside root.
+    """True when rel, or a directory on its way, is a symlink that is absolute or resolves outside root.
 
     Only relative links that stay inside the repo are followed. Anything else
     in a repo under analysis is treated as hostile: following it would read
     whatever it points at (a key file, /etc) into the evidence index.
     """
-    path = Path(root) / rel
-    if not path.is_symlink():
-        return False
-    if os.path.isabs(os.readlink(path)):
-        return True
-    return not path.resolve().is_relative_to(Path(root).resolve())
+    path = Path(root)
+    for part in Path(rel).parts:
+        path /= part
+        if path.is_symlink() and (
+            os.path.isabs(os.readlink(path)) or not path.resolve().is_relative_to(Path(root).resolve())
+        ):
+            return True
+    return False
 
 
 def walk_repo_and_links(root):

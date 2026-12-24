@@ -34,9 +34,8 @@ def _path_problem(scan_root: Path, rel: str) -> str | None:
         return "path contains '..'"
     root = Path(scan_root)
     try:
-        for i in range(1, len(parts) + 1):
-            if is_unsafe_link(root, "/".join(parts[:i])):
-                return "path goes through a symlink that leaves the repository"
+        if is_unsafe_link(root, "/".join(parts)):
+            return "path goes through a symlink that leaves the repository"
         if not (root / rel).resolve().is_relative_to(root.resolve()):
             return "path resolves outside the repository"
     except (OSError, RuntimeError, ValueError):

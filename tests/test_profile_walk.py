@@ -141,6 +141,21 @@ class TestInventoryAfterWalkMerge(unittest.TestCase):
         self.assertEqual(method, "git")
         self.assertEqual(files, ["caf\u00e9.py"])
 
+    def test_an_indexed_file_behind_a_replaced_directory_is_not_listed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, outside = Path(tmp) / "repo", Path(tmp) / "outside"
+            for directory in (root / "sub", root / "real", outside):
+                directory.mkdir(parents=True)
+                (directory / "a.txt").write_text("x")
+            git_init(root)
+            git_commit_all(root, "init")
+            (root / "sub" / "a.txt").unlink()
+            (root / "sub").rmdir()
+            (root / "sub").symlink_to(outside)
+            paths, _ = walk_repo(root)
+            self.assertNotIn("sub/a.txt", paths)
+            self.assertIn("real/a.txt", paths)
+
     def test_named_delta_unsafe_symlinks_are_not_listed(self):
         """Before the merge, inventory listed absolute and out-of-root symlinks; now none is listed."""
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside:
