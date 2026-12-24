@@ -359,6 +359,22 @@ class TestDynamicLoads(unittest.TestCase):
         )
         self.assertEqual({s["language"]: s["count"] for s in skipped}, {"c": 1, "java": 1, "kotlin": 1})
 
+    def test_a_call_in_a_line_comment_is_not_a_site(self):
+        files = {
+            "a.ts": "// uses import (x)\nfoo(); // then require(name)\n",
+            "b.py": "# importlib.import_module(name)\n",
+            "c.go": "// plugin.Open(p)\n",
+            "D.java": "// Class.forName(n)\n",
+        }
+        self.assertEqual(sites(files), [])
+
+    def test_a_comment_marker_that_opens_no_comment_does_not_hide_a_call(self):
+        files = {
+            "a.js": 'get("//x"); require(n)\ns.replace(/\\//g, ""); require(n)\n  https://h/${await import(n)}\nrequire(n) // y\n',
+            "b.py": 'f("#"); __import__(n)\n',
+        }
+        self.assertEqual([line for _, _, line in sites(files)], [1, 2, 3, 4, 1])
+
     def test_no_argument_text_is_recorded(self):
         records, _ = loads({"Db.java": 'DriverManager.getConnection(url, "user", "hunter2");\n'})
         blob = json.dumps(records)

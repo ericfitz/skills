@@ -112,7 +112,13 @@ def test_an_alias_and_a_builtin_are_not_unmatched_and_an_alias_is_first_party(tm
     }
     edges, counts = run(tmp_path, files, profile("yarn.lock", "node", "dep", "exact"))
     assert list(found(edges)) == [("web/a.ts", "dep", "yarn.lock")]
-    assert counts == {"unmatched:ts": 2}  # gone, and @app outside the config's directory
+    # gone, and @app outside the config's directory; the bad and the slow config do not parse
+    assert counts == {"unmatched:ts": 2, "unparsed": 2}
+
+
+def test_a_tsconfig_over_the_size_limit_is_counted(tmp_path):
+    _, counts = run(tmp_path, {"tsconfig.json": " " * MAX_BYTES + "{}"}, profile("yarn.lock", "node", "dep"))
+    assert counts == {"unparsed": 1}
 
 
 def test_a_name_only_another_profile_pins_is_counted_apart(tmp_path):

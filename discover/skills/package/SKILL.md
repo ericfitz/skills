@@ -137,6 +137,10 @@ write into the target repo.
    `devDependencies` from the catalogue entirely. Do not try to infer it from
    the artifact's `type` or `locations`.
 
+   GitHub Actions and Terraform artifacts come back `build`: CI or provisioning uses them,
+   and the deployed artifact does not hold them. When the service itself runs Terraform,
+   set those entries to `run` and record an assumption saying so.
+
    For every entry in the returned `unresolved` list, record one assumption
    naming the ecosystem and that its packages defaulted to `run`.
 
@@ -148,7 +152,7 @@ write into the target repo.
    - `name`, `details.version`, `details.purl`, `details.ecosystem` come
      straight from the artifact.
    - `lifecycle` comes from the `pkglifecycle.py` map built in step 3 — never
-     inferred from syft's own fields.
+     inferred from syft's own fields. The one exception is Terraform (step 3).
    - `evidence` is `locations[].path` — **a bare file path, no line number.**
      syft reports file-level locations only; do not invent a line.
    - `details.resolution` is your judgment from the location it was catalogued

@@ -194,10 +194,11 @@ def _declarations(root: Path, path: str, text: str):
         yield cited.get(name, (name, None))
 
 
-def _aliases(root: Path, paths: list[str]) -> list[tuple[str, str, str]]:
+def _aliases(root: Path, paths: list[str], counts: Counter) -> list[tuple[str, str, str]]:
     """(directory, prefix, suffix) of every tsconfig or jsconfig `paths` pattern that maps to the repo's own files.
 
     `*` alone is left out: it is a fallback for every package. An exact pattern has suffix None.
+    A config that is too large or does not parse adds to `counts["unparsed"]`.
     """
     found = []
     for path in paths:
@@ -209,6 +210,7 @@ def _aliases(root: Path, paths: list[str]) -> list[tuple[str, str, str]]:
         try:
             options = _as_dict(_as_dict(json.loads(text)).get("compilerOptions"))
         except (ValueError, RecursionError):
+            counts["unparsed"] += 1
             continue
         for alias, targets in _as_dict(options.get("paths")).items():
             prefix, star, suffix = alias.partition("*")
@@ -230,12 +232,12 @@ def trace(root: Path, paths: list[str], profiles: dict[str, Profile]) -> tuple[l
     """`imports` and `declares` edges, and counts: `unparsed` files, and per language the imported names that
     gave no edge, `elsewhere:<language>` when only a profile that does not govern the file pins it, else
     `unmatched:<language>`."""
-    aliases = _aliases(root, paths)
+    counts = Counter()
+    aliases = _aliases(root, paths, counts)
     modules = _python_modules(paths)
     anywhere = {name for _, name in modules}
     own_modules = [p.own_name for p in profiles.values() if p.ecosystem == "go" and p.own_name]
     lines = {}  # (file, package id, kind, profile) -> line numbers
-    counts = Counter()
 
     def link(path: str, package: Package, kind: str, profile: Profile, line: int | None):
         lines.setdefault((f"file:{path}", package.id, kind, profile.id), set()).add(line)

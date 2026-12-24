@@ -342,6 +342,16 @@ class TestPropagate(unittest.TestCase):
         out = pkglifecycle.propagate({"pytest": "build"}, arts, self.RELS)
         self.assertEqual(out["a9"], "run")
 
+    def test_actions_and_terraform_are_build_whatever_a_manifest_names(self):
+        arts = [
+            {"id": "g1", "name": "actions/checkout", "type": "github-action"},
+            {"id": "g2", "name": "o/r/.github/workflows/x.yml", "type": "github-action-workflow"},
+            {"id": "t1", "name": "aws", "type": "terraform"},
+            {"id": "n1", "name": "aws", "type": "npm"},
+        ]
+        out = pkglifecycle.propagate({"aws": "run"}, arts, [])
+        self.assertEqual(out, {"g1": "build", "g2": "build", "t1": "build", "n1": "run"})
+
     def test_non_dependency_of_relationships_are_ignored(self):
         rels = [{"parent": "a2", "child": "a1", "type": "contains"}]
         out = pkglifecycle.propagate({"pytest": "build"}, self.ARTIFACTS, rels)

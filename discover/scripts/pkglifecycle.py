@@ -38,6 +38,9 @@ from jsonargs import JsonErrorParser
 
 BUILD, RUN = "build", "run"
 
+# syft artifact types that only CI or provisioning uses: never in the deployed artifact, and in no manifest read here.
+_BUILD_TYPES = {"github-action", "github-action-workflow", "terraform"}
+
 # Strip everything from the first specifier character on: "pyyaml>=6.0" -> "pyyaml",
 # "requests[socks]" -> "requests". Names themselves never contain these.
 _SPECIFIER = re.compile(r"[<>=!~\[\s;].*$")
@@ -197,6 +200,7 @@ def propagate(roots, artifacts, relationships):
     A dependency-of edge {parent: A, child: B} means A is a dependency of B, so
     walking outward from a root follows edges where child is the current node.
     run wins over build: a package pulled in by both a dev tool and the app ships.
+    An artifact whose type is in _BUILD_TYPES is build, whatever its name matches.
     """
     by_id = {a["id"]: str(a.get("name", "")).lower() for a in artifacts}
     children_of = {}
@@ -219,6 +223,7 @@ def propagate(roots, artifacts, relationships):
 
     for artifact_id in by_id:
         out.setdefault(artifact_id, RUN)
+    out.update({a["id"]: BUILD for a in artifacts if a.get("type") in _BUILD_TYPES})
     return out
 
 

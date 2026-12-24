@@ -19,7 +19,8 @@ callee and the location only; a skill that needs the argument opens the
 `file:line` itself and decides what to say about it.
 
 Matching is line-based. A call split across lines is a silent miss, and a call
-inside a comment or a string is a possible false match. A computed `require` or
+inside a block comment or a string is a possible false match. A call after a
+`//` (or Python `#`) comment marker is skipped. A computed `require` or
 `import` is a site; a call whose only argument is one plain string literal on
 the same line (`require("express")`, `import("./static.js")`) is not, because a
 literal names its target and the manifest already shows it. `x.require(n)` and

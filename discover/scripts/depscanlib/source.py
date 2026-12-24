@@ -196,9 +196,28 @@ def _suffix(path):
     return path[dot:].lower() if dot > 0 else ""
 
 
+# A string (one left open runs to the end of the line) or a comment marker. A `//` after `:` or a backslash is taken
+# for a URL or a regex: a comment kept is a false match, which the skill checks, but a call dropped is a silent miss.
+_STRING_OR_COMMENT = {
+    marker: re.compile(r""""(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|`(?:\\.|[^`\\])*(?:`|$)|""" + comment)
+    for marker, comment in (("#", "(#)"), ("//", r"(?<![:\\])(//)"))
+}
+
+
+def _comment_start(line, language):
+    """Where the line's `#` or `//` comment starts, or its length."""
+    tokens = _STRING_OR_COMMENT["#" if language == "python" else "//"].finditer(line)
+    return next((token.start() for token in tokens if token.group(1)), len(line))
+
+
 def _scan_dynamic_loads_line(path, language, number, line, out):
+    comment = None
     for pattern, kind in DYNAMIC_LOAD_PATTERNS.get(language, []):
         for match in pattern.finditer(line):
+            if comment is None:
+                comment = _comment_start(line, language)
+            if match.start() > comment:
+                break
             out.append({"kind": kind, "call": match.group(1), "file": path, "line": number, "language": language})
 
 
