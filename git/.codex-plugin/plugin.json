@@ -1,6 +1,6 @@
 {
   "name": "git",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Git housekeeping toolkit: find every worktree, local branch and origin branch in a repo, remove what is proven merged, and label everything kept (cleanup).",
   "author": {
     "name": "efitz"
