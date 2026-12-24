@@ -3,13 +3,16 @@
 import re
 import sys
 
-# A name that ends in one of these holds a credential. Any case, except the bare `_KEY` of an environment variable.
+# A name that ends in one of these holds a credential, also with a short suffix (`SECRET_KEY_BASE`, `API_KEY_2`). Any
+# case, except the bare `_KEY` of an environment variable.
 _NAME = (
     r"(?:(?<!unexpected )(?<!jsonweb)token|token(?==)|(?:api|access|secret|private|signing|encryption|auth)[_-]?key"
-    r"|password|passwd|secret|_auth|(?-i:_KEY))"
+    r"|password|passwd|secret|_auth|(?-i:_KEY))(?:[_-]?(?:base|value|hash|\d{1,3}))?"
 )
 # `name=`, `name: ` or `"name": `; its quote is escaped when the JSON is itself inside a JSON string.
 _ASSIGN = r"(?:\\*[\"'])?[ \t]*[:=][ \t]*"
+# A header that holds a credential. `cookie` is also an npm package: only where the value starts as `name=`.
+_HEADER = r"(?:authorization|cookie(?=(?:\\*[\"'])?[ \t]*[:=][ \t]*(?:\\*[\"'])?\w[\w.!#$%&*+^|~-]{0,200}=))"
 # The inside of a string whose opening quote is group 2, up to its own closing quote or the end of the line.
 _STRING = r"(?:\\.|(?!\2)[^\\\r\n])+"
 
@@ -25,23 +28,32 @@ _MASKS = [
         (r"://[^/\s:@]*:(?!\d{1,5}(?:/[^\s\"@]{0,1000})?/@)[^\s\"@]{0,1000}@", "://***@"),
         # a token with a raw `/` and no colon: only where the first segment cannot be a host, nor the end a version
         (r"://(?!localhost/)[^/\s:@.\"']+/[^\s\"'@]{0,1000}(?<!/)@(?!\d+\.\d+\.\d+(?![\d.]))", "://***@"),
-        # an Authorization header: a list, or unquoted to the end of the line; a quoted one is with the names below
-        (r"(?i)(authorization(?:\\*[\"'])?\s{0,20}[:=]\s{0,20})\[[^\]]{0,4000}", r"\1[***"),
-        (rf"(?i)(authorization{_ASSIGN})(?!\\*[\"'])[^\s\[][^\r\n]*", r"\1***"),
+        # a list, or an object with at most one level inside it: whatever its keys are
+        (rf"(?i)((?:authorization|cookie|{_NAME})(?:\\*[\"'])?\s{{0,20}}[:=]\s{{0,20}})\[[^\]]{{0,4000}}", r"\1[***"),
+        (
+            rf"(?i)({_NAME}(?:\\*[\"'])?\s{{0,20}}[:=]\s{{0,20}})\{{(?:[^{{}}]++|\{{[^{{}}]*+\}})*+(?:\}}|\Z)",
+            r'\1"***"',
+        ),
+        # an Authorization or Cookie header, unquoted to the end of the line; a quoted one is with the names below
+        (rf"(?i)({_HEADER}{_ASSIGN})(?!\\*[\"'])[^\s\[][^\r\n]*", r"\1***"),
+        # netrc, on one line or several
+        (r"(\b(?:machine|login|account)\s{1,20}\S{1,200}\s{1,20}password\s{1,20})\S+", r"\1***"),
         (r"(?i)\b(bearer[ \t]+)[\w.~+/=-]{16,}", r"\1***"),
         # bare tokens by prefix: GitHub, npm, GitLab, PyPI
         (r"(?:gh[pousr]_|github_pat_|glpat-)[\w-]{16,}|npm_[A-Za-z0-9]{20,}|pypi-[\w-]{40,}", "***"),
         # a URL query parameter, which ends at `&`
         (rf"(?i)([?&](?:[\w.-]{{0,100}}(?:{_NAME}|signature)|key|sig)=)[^&\s\"']*", r"\1***"),
         # a quoted value: escaped, where a deeper escape does not end it, then plain
-        (rf"(?i)((?:{_NAME}|authorization){_ASSIGN}(\\+[\"']))(?:(?!(?<!\\)\2)[^\r\n])+", r"\1***"),
-        (rf"(?i)((?:{_NAME}|authorization){_ASSIGN}([\"'])){_STRING}", r"\1***"),
+        (rf"(?i)((?:{_NAME}|{_HEADER}){_ASSIGN}(\\+[\"']))(?:(?!(?<!\\)\2)[^\r\n])+", r"\1***"),
+        (rf"(?i)((?:{_NAME}|{_HEADER}){_ASSIGN}([\"'])){_STRING}", r"\1***"),
         # an unquoted value, unless it is masked already
         (
             rf"(?i)({_NAME}{_ASSIGN})(?!\*\*\*(?:[&\s\"'\\]|$))"
             r"(?:[^\s\"'\\]|\\(?!\\*[\"']))(?:[^\s\"'\\]|\\(?![\"']))*",
             r"\1***",
         ),
+        # any other `*_key`, where the value is long and has a digit: `sort_key: created_at` stays
+        (rf"(?i)([_-]key{_ASSIGN}(?:\\*[\"'])?)(?=[^\s\"'\\]{{0,200}}\d)[^\s\"'\\]{{16,}}", r"\1***"),
         # `--password value`, and an argument list's `'--password', 'value'`
         (rf"(?i)((?<![\w-])--[\w-]{{0,100}}{_NAME}(?:[\"'],[ \t]*|[ \t]+)([\"'])){_STRING}", r"\1***"),
         (rf"(?i)((?<![\w-])--[\w-]{{0,100}}{_NAME}[ \t]+)[^\s\"'-][^\s\"']*", r"\1***"),

@@ -92,6 +92,23 @@ class TestMask(unittest.TestCase):
             f'\\"token\\":\\"ab\\\\\\"{blob}\\"',
             f"['npm', '--token', '{blob}']",
             f"https://h/x?X-Amz-Signature={blob}&a=1",
+            f"Cookie: sid={blob}; theme=dark",
+            f"theme=dark; Set-Cookie: a=b; sid={blob}",
+            f'{{"cookie": "a=b; sid={blob}"}}',
+            f'{{\\"cookie\\":\\"sid={blob}\\"}}',
+            f"'set-cookie': [ 'a=b', 'sid={blob}' ]",
+            f"machine h login u password {blob}",
+            f"machine h\n  login u\n  password {blob}\n",
+            f"machine h password {blob} login u",
+            f"SECRET_KEY_BASE={blob}",
+            f"API_KEY_2: {blob}",
+            f'"secret_value": "{blob}"',
+            f"stripe_key: {blob}",
+            f'"deploy-key": "{blob}"',
+            f'{{\\"stripe_key\\":\\"{blob}\\"}}',
+            f'{{"token": {{"value": "{blob}"}}}}',
+            f'{{"token": {{"meta": {{"a": 1}}, "value": "{blob}"}}}}',
+            f'{{"password": [\n  "{blob}"\n]}}',
         ):
             with self.subTest(text=text):
                 out = failures.mask(text)
@@ -100,6 +117,10 @@ class TestMask(unittest.TestCase):
 
     def test_a_query_value_ends_at_the_next_parameter(self):
         self.assertEqual(failures.mask("https://h/?token=abc&page=2"), "https://h/?token=***&page=2")
+
+    def test_keeps_what_follows_a_masked_cookie_or_object(self):
+        self.assertEqual(failures.mask('{"cookie": "a=b", "x": 1}'), '{"cookie": "***", "x": 1}')
+        self.assertEqual(failures.mask('{"token": {"value": "s"}, "x": 1}'), '{"token": "***", "x": 1}')
 
     def test_leaves_plain_text_alone(self):
         for text in (
@@ -115,6 +136,11 @@ class TestMask(unittest.TestCase):
             "jsonwebtoken: 9.0.2 -> 9.0.3",
             "npm_config_registry is set; npm_lifecycle_event=test",
             "Bearer authentication is required",
+            "cookie: 0.7.1 -> 0.7.2",
+            '"cookie": "^0.7.1"',
+            "password authentication failed for user",
+            "sort_key: created_at_descending_order",
+            "SyntaxError: Unexpected token: {",
         ):
             with self.subTest(text=text):
                 self.assertEqual(failures.mask(text), text)
