@@ -101,8 +101,8 @@ def _whole_document(ctx: Context, loaded) -> str:
     if isinstance(data, dict) and "package_graph" in data:
         data = {key: value for key, value in data.items() if key != "package_graph"}
         note = "package_graph is not embedded; query it in the run's file"
-    is_synthesis = loaded.kind in ("synthesis", "synthesis-exposure") and isinstance(data, dict)
-    if is_synthesis and loaded.kind == ctx.model.bundle.synthesis_kind():
+    shown = isinstance(loaded.data, dict) and loaded.data is ctx.model.bundle.synthesis()
+    if shown and "dependencies" not in ctx.failures:
         data = _without_listed(data)
         listed = "components, dependencies, graph edges and health conditions omitted; each is listed in its own row"
         note = f"{listed}; {note}" if note else listed

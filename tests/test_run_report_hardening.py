@@ -171,16 +171,16 @@ def test_the_whole_synthesis_leaves_out_the_package_graph_and_records_with_their
     }
     before = json.dumps(data)
 
-    def whole(rendered_kind):
-        bundle = SimpleNamespace(synthesis_kind=lambda: rendered_kind)
-        ctx = SimpleNamespace(raw=RawData(), model=SimpleNamespace(bundle=bundle))
+    def whole(rendered, failures=()):
+        bundle = SimpleNamespace(synthesis=lambda: rendered)
+        ctx = SimpleNamespace(raw=RawData(), model=SimpleNamespace(bundle=bundle), failures=failures)
         return _whole_document(ctx, SimpleNamespace(kind="synthesis", name="synthesis.json", data=data))
 
-    html = whole("synthesis")
+    html = whole(data)
     assert "gone-" not in html
     assert all(f"kept-{name}" in html for name in ("target", "status", "node", "service"))
     assert "package_graph is not embedded" in html and "listed in its own row" in html
-    # The sections show the exposure variant: nothing else on the page carries this file's records.
-    other = whole("synthesis-exposure")
-    assert "gone-component" in other and "gone-graph" not in other
+    # Another file is on show, or the section failed to render: nothing else on the page carries these records.
+    for other in (whole({}), whole(data, ["dependencies"])):
+        assert "gone-component" in other and "gone-graph" not in other
     assert json.dumps(data) == before
