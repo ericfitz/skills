@@ -103,6 +103,12 @@ class TestMask(unittest.TestCase):
             f"SECRET_KEY_BASE={blob}",
             f"API_KEY_2: {blob}",
             f'"secret_value": "{blob}"',
+            f"password={{noop}}{blob}",
+            f"NPM_TOKEN={{}}{blob}",
+            f"machine h login u password = {blob}",
+            f'login failed password = "a {blob}"',
+            f"API_KEY_STAGING={blob}",
+            f"SECRET_KEY_BASE_PROD={blob}",
             f"stripe_key: {blob}",
             f'"deploy-key": "{blob}"',
             f'{{\\"stripe_key\\":\\"{blob}\\"}}',
@@ -121,6 +127,9 @@ class TestMask(unittest.TestCase):
     def test_keeps_what_follows_a_masked_cookie_or_object(self):
         self.assertEqual(failures.mask('{"cookie": "a=b", "x": 1}'), '{"cookie": "***", "x": 1}')
         self.assertEqual(failures.mask('{"token": {"value": "s"}, "x": 1}'), '{"token": "***", "x": 1}')
+
+    def test_an_object_that_is_never_closed_does_not_hide_the_error_after_it(self):
+        self.assertIn("ELIFECYCLE", failures.mask("const secret = {\nError: failed\nnpm error code ELIFECYCLE"))
 
     def test_leaves_plain_text_alone(self):
         for text in (
@@ -141,6 +150,7 @@ class TestMask(unittest.TestCase):
             "password authentication failed for user",
             "sort_key: created_at_descending_order",
             "SyntaxError: Unexpected token: {",
+            "Unexpected token_type",
         ):
             with self.subTest(text=text):
                 self.assertEqual(failures.mask(text), text)
