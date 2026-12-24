@@ -38,5 +38,7 @@ def git_commit_all(base, message="init"):
         "PATH": os.environ.get("PATH", ""),
     }
     subprocess.run(["git", "-C", str(base), "add", "-A"], check=True, env=env)
-    subprocess.run(["git", "-C", str(base), "commit", "-q", "-m", message], check=True, env=env)
+    # Background maintenance would add and remove files under .git while a test lists the tree.
+    quiet = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"]
+    subprocess.run(["git", "-C", str(base), *quiet, "commit", "-q", "-m", message], check=True, env=env)
     return base

@@ -11,7 +11,7 @@ Run all five CI checks (`.github/workflows/ci.yml`) before calling any change co
 ```bash
 uv run ruff check .
 uv run ruff format --check .
-uv run pytest -q
+uv run pytest -q -n auto --dist worksteal
 uv run scripts/gen_codex_manifests.py --check
 bash scripts/verify-marketplace.sh
 ```
