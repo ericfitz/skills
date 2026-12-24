@@ -24,6 +24,7 @@ Likewise `python tests/test_cats_rules.py` no longer works on its own; use
 the `-m tests.test_cats_rules` form above.
 """
 
+import os
 import sys
 from pathlib import Path
 
@@ -38,3 +39,7 @@ for _rel in ("test-api-fuzzing/scripts", "dependencies/scripts", "tests"):
     _path = str(_ROOT / _rel)
     if _path not in sys.path:
         sys.path.insert(0, _path)
+
+from repobuilder import QUIET_GIT
+
+os.environ.update(QUIET_GIT)

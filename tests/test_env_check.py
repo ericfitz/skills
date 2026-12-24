@@ -558,6 +558,7 @@ class TestRepoScopeRoot(unittest.TestCase):
     def _linked_worktree(self, top: Path) -> Path:
         (top / "tracked.txt").write_text("x")
         env = {
+            **repobuilder.QUIET_GIT,
             "GIT_AUTHOR_NAME": "t",
             "GIT_AUTHOR_EMAIL": "t@example.com",
             "GIT_COMMITTER_NAME": "t",

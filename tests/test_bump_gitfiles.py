@@ -5,8 +5,10 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 from bumplib.gitfiles import changed_files, repo_toplevel
+from repobuilder import QUIET_GIT
 
 GIT_ENV = {
+    **QUIET_GIT,
     "GIT_AUTHOR_NAME": "t",
     "GIT_AUTHOR_EMAIL": "t@t",
     "GIT_AUTHOR_DATE": "2026-01-01T00:00:00",

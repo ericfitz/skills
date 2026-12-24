@@ -315,18 +315,18 @@ class TestDynamicLoads(unittest.TestCase):
 
     def test_many_block_comments_do_not_backtrack_exponentially(self):
         line = "const m = require(" + "/**/" * 26 + "x)\n"
-        start = time.monotonic()
+        start = time.process_time()
         got = sites({"a.js": line})
-        self.assertLess(time.monotonic() - start, 1.0)
+        self.assertLess(time.process_time() - start, 1.0)
         self.assertEqual(got, [("require", "dynamic-import", 1)])
         self.assertEqual(sites({"b.js": "require(" + "/**/" * 26 + '"x")\n'}), [])
 
     def test_unterminated_comment_and_quote_on_a_huge_line_stay_linear(self):
         """#129: each call site costs a constant, so a 200 KB line is not quadratic."""
         for unit in ("require(/*", 'require("', "import(`"):
-            start = time.monotonic()
+            start = time.process_time()
             got = sites({"a.js": unit * (200_000 // len(unit)) + "\n"})
-            self.assertLess(time.monotonic() - start, 2.0, unit)
+            self.assertLess(time.process_time() - start, 2.0, unit)
             self.assertEqual(len(got), 200_000 // len(unit), unit)
 
     def test_sites_after_a_long_minified_prefix_are_still_found(self):

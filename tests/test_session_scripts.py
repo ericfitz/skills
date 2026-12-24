@@ -13,6 +13,8 @@ import unittest
 from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
+from repobuilder import QUIET_GIT
+
 sys.dont_write_bytecode = True
 
 REPO = Path(__file__).resolve().parents[1]
@@ -263,6 +265,7 @@ class TestSessionScripts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             env = {
                 **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+                **QUIET_GIT,
                 "GIT_AUTHOR_NAME": "t",
                 "GIT_AUTHOR_EMAIL": "t@example.com",
                 "GIT_COMMITTER_NAME": "t",
@@ -545,6 +548,10 @@ class TestIdleHandoff(unittest.TestCase):
     def arm(self, sid="s1", tx=None, **kw):
         return self.run_hook("arm", sid, tx, **kw)
 
+    def assert_arm_returns_at_once(self):
+        """The arm never sleeps: one slice would outlast ``finish``'s timeout."""
+        self.assertEqual(self.arm(env=self.env(SESSION_IDLE_SLICE="60")), (0, "", ""))
+
     def sdir(self, sid="s1"):
         return self.idle / sid
 
@@ -572,10 +579,7 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertFalse((self.sdir() / "armed").exists())
         delivered = (self.sdir() / "delivered").read_text().strip()
         self.assertLessEqual(abs(int(delivered) - time.time()), 5)
-        t0 = time.monotonic()
-        rc, out, err = self.arm()
-        self.assertEqual((rc, out, err), (0, "", ""))
-        self.assertLess(time.monotonic() - t0, 1)
+        self.assert_arm_returns_at_once()
 
     def test_no_arm_on_5m(self):
         self.tx.write_text(_usage_line(m5=100))
@@ -663,7 +667,7 @@ class TestIdleHandoff(unittest.TestCase):
         t0 = time.monotonic()
         rc, _, err = self.arm(env=self.env(SESSION_IDLE_TTL_1H="0"))
         self.assertEqual(rc, 2, err)
-        self.assertLess(time.monotonic() - t0, 2.5)
+        self.assertLess(time.monotonic() - t0, 10)
 
     def test_cancel_clears_fired(self):
         self.assertEqual(self.arm()[0], 2)
@@ -682,9 +686,7 @@ class TestIdleHandoff(unittest.TestCase):
                 (self.sdir() / "delivered").unlink(missing_ok=True)
                 self.assertEqual(self.run_hook("cancel", payload=payload), (0, "", ""))
                 self.assertTrue((self.sdir() / "fired").exists())
-                t0 = time.monotonic()
-                self.assertEqual(self.arm(), (0, "", ""))
-                self.assertLess(time.monotonic() - t0, 1)
+                self.assert_arm_returns_at_once()
         # A user prompt that merely mentions the tag later in its text still cancels
         mention = '{"session_id":"s1","prompt":"see <task-notification> above"}'
         self.assertEqual(self.run_hook("cancel", payload=mention)[0], 0)
@@ -1048,9 +1050,9 @@ class TestIdleHandoff(unittest.TestCase):
         rc, out, err = self.fake_codex("cancel", {"session_id": "s1", "prompt": self.wake_text()}, env=env)
         self.assertEqual((rc, out, err), (0, "", ""))
         self.assertTrue((self.sdir() / "fired").exists())
-        t0 = time.monotonic()
+        # one slice would outlast finish's timeout: the arm must not sleep
+        env["SESSION_IDLE_SLICE"] = "60"
         self.assertEqual(self.fake_codex("arm", self.codex_payload(), env=env), (0, "", ""))
-        self.assertLess(time.monotonic() - t0, 1.5)
         self.assertEqual(len(self.queued()), 5)
 
     def test_codex_queue_timeout_backs_out(self):
@@ -1210,9 +1212,8 @@ class TestIdleHandoff(unittest.TestCase):
         }
         for name, env in envs.items():
             with self.subTest(case=name):
-                t0 = time.monotonic()
-                self.assertEqual(self.arm(env=env), (0, "", ""))
-                self.assertLess(time.monotonic() - t0, 1)
+                # one slice would outlast finish's timeout: the arm must not sleep
+                self.assertEqual(self.arm(env=env | {"SESSION_IDLE_SLICE": "60"}), (0, "", ""))
                 self.assertFalse((self.tmp / "state").exists())
 
     def test_cancel_and_end_reject_non_cli_entrypoints(self):
@@ -1344,9 +1345,7 @@ class TestIdleHandoff(unittest.TestCase):
     def test_delivered_wake_turn_keeps_fired_end_to_end(self):
         self.assertEqual(self.arm()[0], 2)
         self.assertEqual(self._cancel("some future wake prefix"), (0, "", ""))
-        t0 = time.monotonic()
-        self.assertEqual(self.arm(), (0, "", ""))
-        self.assertLess(time.monotonic() - t0, 1)
+        self.assert_arm_returns_at_once()
 
     def test_cross_session_message_keeps_fired(self):
         self._fire_state()

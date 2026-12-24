@@ -12,7 +12,10 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from repobuilder import QUIET_GIT
+
 _ENV = {
+    **QUIET_GIT,
     "GIT_AUTHOR_NAME": "t",
     "GIT_AUTHOR_EMAIL": "t@example.com",
     "GIT_COMMITTER_NAME": "t",

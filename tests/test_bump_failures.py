@@ -115,10 +115,22 @@ class TestMask(unittest.TestCase):
             f'{{"token": {{"value": "{blob}"}}}}',
             f'{{"token": {{"meta": {{"a": 1}}, "value": "{blob}"}}}}',
             f'{{"password": [\n  "{blob}"\n]}}',
+            f"stripeKey: {blob}",
+            f'"stripeKey": "{blob}"',
+            f"licensekey={blob[:8]}",
+            f"--stripe_key {blob}",
+            f"['--stripe-key', '{blob}']",
+            f"tokens: {blob}",
+            f"tokens: 12345678-{blob}",
+            f'"secrets": ["{blob}"]',
+            f"API_KEYS={blob}",
+            f"['Set-Cookie', 'sid={blob}']",
+            f'("Authorization", "Basic {blob}")',
+            f"Cookie: $Version=1; sid={blob}",
         ):
             with self.subTest(text=text):
                 out = failures.mask(text)
-                self.assertNotIn(blob, out)
+                self.assertNotIn(blob[:8], out)
                 self.assertIn("***", out)
 
     def test_a_query_value_ends_at_the_next_parameter(self):
@@ -151,6 +163,13 @@ class TestMask(unittest.TestCase):
             "sort_key: created_at_descending_order",
             "SyntaxError: Unexpected token: {",
             "Unexpected token_type",
+            "cache_key: node-modules-linux-x64-1a2b3c4d5e6f",
+            "cacheKey: node-modules-linux-x64-1a2b3c4d5e6f",
+            "login with password failed",
+            '"js-tokens": "^4.0.0"',
+            "js-tokens: 4.0.0 -> 9.0.0-beta.1",
+            "max_tokens: 4096",
+            "--sort-key created_at",
         ):
             with self.subTest(text=text):
                 self.assertEqual(failures.mask(text), text)

@@ -18,6 +18,17 @@ def build_repo(base, files):
     return base
 
 
+# Background maintenance would add and remove files under .git while a test lists or deletes the tree. The tests
+# package sets this for every test; an environment built from scratch adds it itself.
+QUIET_GIT = {
+    "GIT_CONFIG_COUNT": "2",
+    "GIT_CONFIG_KEY_0": "maintenance.auto",
+    "GIT_CONFIG_VALUE_0": "false",
+    "GIT_CONFIG_KEY_1": "gc.auto",
+    "GIT_CONFIG_VALUE_1": "0",
+}
+
+
 def git_init(base):
     """Initialize a git repo at base and stage nothing. Returns base."""
     base = Path(base)
@@ -29,6 +40,7 @@ def git_commit_all(base, message="init"):
     """Commit everything under base. Requires git_init to have run. Returns base."""
     base = Path(base)
     env = {
+        **QUIET_GIT,
         "GIT_AUTHOR_NAME": "test",
         "GIT_AUTHOR_EMAIL": "test@example.com",
         "GIT_COMMITTER_NAME": "test",
@@ -38,7 +50,5 @@ def git_commit_all(base, message="init"):
         "PATH": os.environ.get("PATH", ""),
     }
     subprocess.run(["git", "-C", str(base), "add", "-A"], check=True, env=env)
-    # Background maintenance would add and remove files under .git while a test lists the tree.
-    quiet = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"]
-    subprocess.run(["git", "-C", str(base), *quiet, "commit", "-q", "-m", message], check=True, env=env)
+    subprocess.run(["git", "-C", str(base), "commit", "-q", "-m", message], check=True, env=env)
     return base
