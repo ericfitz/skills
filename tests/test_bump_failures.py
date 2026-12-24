@@ -84,6 +84,14 @@ class TestMask(unittest.TestCase):
             f'{{\\"token\\":\\"{blob}\\"}}',
             f"AWS_SECRET_ACCESS_KEY={blob}",
             f"STRIPE_KEY: {blob}",
+            f"password=***{blob}",
+            f"password=\\\\{blob}",
+            f"unexpected token={blob}",
+            f"Authorization: \\{blob}",
+            f'"Authorization": "Digest username=\\"u\\", response=\\"{blob}\\""',
+            f'\\"token\\":\\"ab\\\\\\"{blob}\\"',
+            f"['npm', '--token', '{blob}']",
+            f"https://h/x?X-Amz-Signature={blob}&a=1",
         ):
             with self.subTest(text=text):
                 out = failures.mask(text)
@@ -103,6 +111,8 @@ class TestMask(unittest.TestCase):
             "https://github.com/org/repo@v1.2",
             "SyntaxError: Unexpected token: }",
             "primary_key: id",
+            "GET http://verdaccio/lodash@4.17.21 404",
+            "jsonwebtoken: 9.0.2 -> 9.0.3",
             "npm_config_registry is set; npm_lifecycle_event=test",
             "Bearer authentication is required",
         ):

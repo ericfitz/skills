@@ -112,18 +112,22 @@ def _gaps(summary):
     def per_language(counts):
         return ", ".join(f"{n} {language}" for language, n in sorted(counts.items()))
 
+    def named(paths):
+        """The first five; the printed summary lists them all."""
+        return ", ".join(paths[:5]) + (f" and {len(paths) - 5} more" if len(paths) > 5 else "")
+
     phrases = (
         (per_language(summary["unmatched"]), "imported names matched no single pinned package ({})"),
         (per_language(summary["pinned_elsewhere"]), "imported names are pinned only by a profile elsewhere ({})"),
-        (summary["unparsed"], "{} source or manifest files were not parsed"),
-        (summary["files_in_no_component"], "{} files are in no component"),
-        (", ".join(summary["unavailable"]), "no package relationships were found for {}"),
+        (summary["unparsed"], "source or manifest files not parsed: {}"),
+        (summary["files_in_no_component"], "files in no component: {}"),
+        (named(summary["unavailable"]), "no package relationships were found for {}"),
         (
-            ", ".join(summary["unreadable_manifests"]),
+            named(summary["unreadable_manifests"]),
             "the project's own name is unknown, so it may appear as its own package: {} did not parse",
         ),
         (
-            ", ".join(summary["pip_files_without_profile"]),
+            named(summary["pip_files_without_profile"]),
             "packages pinned only in these files are missing, because syft skips their names: {}",
         ),
     )

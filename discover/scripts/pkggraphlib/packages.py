@@ -21,7 +21,7 @@ ECOSYSTEMS = {"python": "python", "go-module": "go", "npm": "node"}
 
 _REQUIREMENTS = "*requirements*.txt"
 _PIN = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\]\s*)?==")
-_PINNED_LINE = re.compile("^" + _PIN.pattern + r"\s*\d", re.MULTILINE)
+_PINNED_LINE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*[ \t]*(?:\[[^\]\n]*\][ \t]*)?==[ \t]*\d", re.MULTILINE)
 _VIA = re.compile(r"(?:^|\s)#\s*via(?:\s+(.*))?$")
 _VIA_ENTRY = re.compile(r"\s*#\s{2,}(\S.*)$")
 _GO_MODULE = re.compile(r'^module\s+"?([^\s"]+)', re.MULTILINE)
@@ -77,12 +77,10 @@ def pip_files_without_profile(root: Path, paths: list[str]) -> list[str]:
     return [
         path
         for path in paths
-        if path.endswith((".txt", ".lock")) and not _is_profile(path) and _PINNED_LINE.search(_text(root, path))
+        if path.endswith((".txt", ".lock"))
+        and not _is_profile(path)
+        and _PINNED_LINE.search(read_capped(root, path) or "")
     ]
-
-
-def _text(root: Path, path: str) -> str:
-    return read_capped(root, path) or ""
 
 
 def _own_name(ecosystem: str, profile: str, root: Path, listed: set[str]) -> tuple[str | None, str | None]:

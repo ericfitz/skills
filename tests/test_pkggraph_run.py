@@ -106,13 +106,14 @@ def test_the_section_validates_and_seals(tmp_path, capsys):
 def test_what_the_section_misses_is_one_assumption_however_often_it_runs(tmp_path):
     run, draft, document = example_run(tmp_path)
     (run.scan_root / "src" / "more.py").write_text("import gone\n", encoding="utf-8")
-    (run.scan_root / "service.txt").write_text("client==1.0\n", encoding="utf-8")
+    for i in range(7):
+        (run.scan_root / f"service{i}.txt").write_text("client==1.0\n", encoding="utf-8")
     for _ in range(2):
         assert call(pkggraph, run.run_id)[0] == 0
     kept, mine = json.loads(draft.read_text(encoding="utf-8"))["assumptions"]
     assert [kept] == document["assumptions"]
     assert mine["claim"].startswith("package_graph: ")
-    assert "(1 python)" in mine["claim"] and "service.txt" in mine["claim"]
+    assert "(1 python)" in mine["claim"] and "service4.txt and 2 more" in mine["claim"]
 
 
 def test_an_edge_to_an_unknown_node_or_profile_does_not_seal(tmp_path, capsys):

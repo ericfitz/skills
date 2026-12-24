@@ -95,7 +95,7 @@ def test_go_import_forms_and_text_that_only_looks_like_one(tmp_path):
         'import ("example.com/a")\nimport (\n\tb "example.com/b"\n\t`example.com/raw`)\n'
         'var s = `\nimport "example.com/no"\n`\nimport "example.com/late"\n'
     )
-    assert read_imports(text, "go") == [("example.com/a", 5), ("example.com/b", 7), ("example.com/raw", 8)]
+    assert read_imports("\ufeff" + text, "go") == [("example.com/a", 5), ("example.com/b", 7), ("example.com/raw", 8)]
 
 
 def test_an_alias_and_a_builtin_are_not_unmatched_and_an_alias_is_first_party(tmp_path):
@@ -108,6 +108,7 @@ def test_an_alias_and_a_builtin_are_not_unmatched_and_an_alias_is_first_party(tm
         "web/a.ts": "import '@app/x'\nimport 'exact'\nimport 'dep'\nimport 'fs/promises'\nimport 'gone'\n",
         "b.ts": "import '@app/x'\n",
         "bad/tsconfig.json": "{",
+        "slow/tsconfig.json": '{"a": "' + '\\"' * 200_000,  # hours when each quote restarts the scan
     }
     edges, counts = run(tmp_path, files, profile("yarn.lock", "node", "dep", "exact"))
     assert list(found(edges)) == [("web/a.ts", "dep", "yarn.lock")]
@@ -189,6 +190,7 @@ def test_declarations_cite_their_line(tmp_path):
         '  "optionalDependencies": {"opt": "1"},\n  "peerDependencies": {"peer": "1"}\n}\n'
     )
     pyproject = (
+        '[dependency-groups]\ndev = ["x; extra == \'late\'", {include-group = "late"}]  # "late"\nmore = ["late"]\n'
         '[project]\nkeywords = ["example-client"]\ndependencies = [\n  "example-client-extra>=1",\n  "Example-Client[fast]>=1",\n]\n'
         '[tool.poetry.dependencies]\nidna = "*"\n'
     )
@@ -211,14 +213,15 @@ def test_declarations_cite_their_line(tmp_path):
         files,
         profile("web/pnpm-lock.yaml", "node", "vitest", "JSONStream", "opt", "peer"),
         profile("test/yarn.lock", "node", "vitest"),
-        profile("uv.lock", "python", "example-client", "idna"),
+        profile("uv.lock", "python", "example-client", "idna", "late"),
         profile("go.mod", "go", *go_pins),
     )
     assert {e["kind"] for e in edges} == {"declares"}
     assert found(edges) == {
         ("go.mod", "example.com/One", "go.mod"): ["go.mod:3"],
         ("go.mod", "example.com/two", "go.mod"): ["go.mod:6"],
-        ("pyproject.toml", "example-client", "uv.lock"): ["pyproject.toml:5"],
+        ("pyproject.toml", "example-client", "uv.lock"): ["pyproject.toml:8"],
+        ("pyproject.toml", "late", "uv.lock"): ["pyproject.toml:3"],
         ("pyproject.toml", "idna", "uv.lock"): ["pyproject.toml"],
         ("test/package.json", "vitest", "test/yarn.lock"): ["test/package.json:1"],
         ("web/package.json", "JSONStream", "web/pnpm-lock.yaml"): ["web/package.json:5"],

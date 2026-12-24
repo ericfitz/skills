@@ -88,20 +88,20 @@ files), plus the scan root's `docs/journeys.md` (the snapshot's for a `--ref` ru
 level; the main checkout's in a linked worktree that has none) when they exist, and nothing else.
 Tell it that `stack.json`, `synthesis.json` and `synthesis.exposure.json` can each hold more
 than its context does (over 3 MB), so it must never read one whole. Hand it these two commands,
-which print every fact and citable id a summary needs, and have it query anything further by id
+which print what the summaries need and every citable id except those of packages beyond the
+first 100 direct ones, and have it query anything further by id
 (without `jq`, a short python3 script that selects the same keys):
 
     jq -c 'del(.inventory)' <stack.json>
     jq -c '{target, ref, components, assumptions,
       categories: (.inventory.categories | map_values({status, assumptions, count: (.dependencies | length)})),
-      packages: [.inventory.categories.package.dependencies[]? | select(.details.direct) | .name] | unique | .[:100],
+      packages: [.inventory.categories.package.dependencies[]? | select(.details.direct) | .id] | unique | .[:100],
       dependencies: [.inventory.categories | del(.package)[] | .dependencies[]? | {id, name, lifecycle}],
       edges: [.graph.edges[]? | select([.from, .to] | all(startswith("package:") | not)) | {from, to, kind}],
       health: [.health[]? | {service_id, conditions: (.conditions | group_by(.kind) | map({(.[0].kind): length}) | add)}]
     }' <synthesis.json or synthesis.exposure.json>
 
-It writes only the
-draft, as one JSON object that carries `"run_id": "<run_id>"`, and replies when done.
+It writes only the draft, which is already claimed for it (it never runs `draft`), as one JSON object that carries `"run_id": "<run_id>"`, and replies when done.
 Per-journey entries are for kept journeys; an entry for a trimmed journey is replaced
 like an unresolved cite.
 

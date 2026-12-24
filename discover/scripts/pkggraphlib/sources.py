@@ -36,56 +36,19 @@ _NODE_DEPENDENCIES = re.compile(r'"(?:d|devD|optionalD|peerD)ependencies"\s*:\s*
 _NODE_NAME = re.compile(r'"([^"]+)"\s*:')
 _TOML_HEADER = re.compile(r"\s*\[\[?([^\[\]\"']+)\]\]?\s*(?:#.*)?$")
 _TOML_KEY = re.compile(r"\s*([\w-]+)\s*=(?!=)")
-_TOML_NAME = re.compile(r"""["']([\w.-]+)""")
+# The name a string starts with; a comment, a key and the group an include-group names are matched without one.
+_TOML_NAME = re.compile(
+    r"""#.*|include-group\s*=\s*(?:"[^"]*"|'[^']*')|(?:"[^"]*"|'[^']*')\s*=(?!=)"""
+    r"""|"\s*([\w.-]+)[^"]*"|'\s*([\w.-]+)[^']*'"""
+)
 
 _TS_CONFIG = re.compile(r"[tj]sconfig(?:\..+)?\.json")
-_JSON_COMMENT = re.compile(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?(?:\*/|\Z)', re.DOTALL)
-_JSON_TRAILING_COMMA = re.compile(r'("(?:\\.|[^"\\])*")|,(?=\s*[}\]])')
-_NODE_BUILTINS = frozenset(
-    (
-        "assert",
-        "async_hooks",
-        "buffer",
-        "child_process",
-        "cluster",
-        "console",
-        "constants",
-        "crypto",
-        "dgram",
-        "diagnostics_channel",
-        "dns",
-        "domain",
-        "events",
-        "fs",
-        "http",
-        "http2",
-        "https",
-        "inspector",
-        "module",
-        "net",
-        "os",
-        "path",
-        "perf_hooks",
-        "process",
-        "punycode",
-        "querystring",
-        "readline",
-        "repl",
-        "stream",
-        "string_decoder",
-        "sys",
-        "timers",
-        "tls",
-        "trace_events",
-        "tty",
-        "url",
-        "util",
-        "v8",
-        "vm",
-        "wasi",
-        "worker_threads",
-        "zlib",
-    )
+_JSON_COMMENT = re.compile(r'("(?:\\.|[^"\\])*(?:"|\Z))|//[^\n]*|/\*.*?(?:\*/|\Z)', re.DOTALL)
+_JSON_TRAILING_COMMA = re.compile(r'("(?:\\.|[^"\\])*(?:"|\Z))|,(?=\s*[}\]])')
+_NODE_BUILTIN = re.compile(
+    r"assert|async_hooks|buffer|child_process|cluster|console|constants|crypto|dgram|diagnostics_channel|dns|domain"
+    r"|events|fs|http|http2|https|inspector|module|net|os|path|perf_hooks|process|punycode|querystring|readline|repl"
+    r"|stream|string_decoder|sys|timers|tls|trace_events|tty|url|util|v8|vm|wasi|worker_threads|zlib"
 )
 
 
@@ -104,30 +67,27 @@ def _python_imports(text: str) -> list[tuple[str, int]]:
 
 def _go_imports(text: str) -> list[tuple[str, int]]:
     """Reads the package clause and the import declarations, which Go requires first, and stops at anything else."""
+    text = text.removeprefix("\ufeff")
     found = []
     number, position = 1, 0
     clause = importing = block = False
     while match := _GO_TOKEN.match(text, position):
         token, position = match.group(), match.end()
-        if token[0] in '"`':
-            if not importing:
-                break
+        if token[0].isspace() or token[0] in ";/":
+            pass
+        elif clause:
+            clause = False  # the package's name
+        elif token in ("package", "import"):
+            clause, importing = token == "package", token == "import"
+        elif not importing:
+            break
+        elif token[0] in '"`':
             # A first element without a dot is the standard library.
             if "." in token[1:-1].split("/")[0]:
                 found.append((token[1:-1], number))
             importing = block
         elif token in "()":
-            if not importing:
-                break
             importing = block = token == "("
-        elif clause:
-            clause = token[0] in " \t\r\n;/"  # until the package's name
-        elif token == "package":
-            clause = True
-        elif token == "import":
-            importing = True
-        elif not importing and (token[0] == "." or token[0].isalnum() or token[0] == "_"):
-            break
         number += token.count("\n")
     return found
 
@@ -206,7 +166,7 @@ def _python_names(text: str):
             "project",
             "dependencies",
         ):
-            yield from ((name, number) for name in _TOML_NAME.findall(line))
+            yield from ((a or b, number) for a, b in _TOML_NAME.findall(line) if a or b)
 
 
 def _declarations(root: Path, path: str, text: str):
@@ -332,7 +292,7 @@ def trace(root: Path, paths: list[str], profiles: dict[str, Profile]) -> tuple[l
                 if package:
                     link(path, package, "imports", profile, line)
                     matched = True
-            if matched or (ecosystem == "node" and name in _NODE_BUILTINS):
+            if matched or (ecosystem == "node" and _NODE_BUILTIN.fullmatch(name)):
                 continue
             elsewhere = not _pinned(name, candidates) and _pinned(name, others)
             missed[name] = "elsewhere" if elsewhere else "unmatched"
@@ -365,7 +325,7 @@ def contain(files: list[str], components: list[dict]) -> tuple[list[dict], int]:
     at = {}  # directory -> {component id: evidence entries}
     for component in components:
         for entry in component.get("evidence") or []:
-            place = posixpath.dirname(entry) or ("" if len(components) == 1 else re.sub(r":\d+$", "", entry))
+            place = posixpath.dirname(entry) or ("" if len(components) == 1 else re.sub(r":\d+(-\d+)?$", "", entry))
             at.setdefault(place, {}).setdefault(component["id"], set()).add(entry)
     edges, outside = [], 0
     for path in sorted(files):

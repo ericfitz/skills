@@ -52,6 +52,8 @@ path.
    `synthesis.json` whose path it reports. Its `package_graph`, when present, is large
    and this report does not render it: do not read it into context. Read the rest with
    `jq 'del(.package_graph)' <path>` (without `jq`, a short python3 script that drops the same key), and query the section itself only with a script or `jq`.
+   The rest can still be hundreds of KB, most of it the package inventory: select the fields
+   each section below renders, one section at a time, rather than printing it whole.
 
 2. Assemble the sections of the document, in order — the document
    itself is written after step 4's verification, not here:
