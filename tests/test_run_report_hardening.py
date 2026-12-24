@@ -153,3 +153,17 @@ def test_every_loaded_input_has_a_whole_document_raw_control(tmp_path):
     assert shown.pop("run_id").startswith("2026") and shown == stack  # the file as the run holds it, stamped
     # The fields that reach no other section are one click away.
     assert "sources_read" in seen["journeys.json"] and "assumptions" in seen["synthesis.json"]
+
+
+def test_the_package_graph_is_not_embedded(tmp_path):
+    from types import SimpleNamespace
+
+    from runreport.frame import _whole_document
+    from runreport.html import RawData
+
+    data = {"target": "kept", "package_graph": {"nodes": ["dropped"]}}
+    html = _whole_document(
+        SimpleNamespace(raw=RawData()), SimpleNamespace(kind="synthesis", name="synthesis.json", data=data)
+    )
+    assert "kept" in html and "dropped" not in html and "package_graph is not embedded" in html
+    assert "package_graph" in data

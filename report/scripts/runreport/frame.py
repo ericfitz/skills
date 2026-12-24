@@ -70,10 +70,15 @@ def _list(items: list[str]) -> str:
 
 
 def _whole_document(ctx: Context, loaded) -> str:
-    """The full parsed contract, closed by default. The OpenAPI spec is never embedded."""
+    """The full parsed contract, closed by default. The OpenAPI spec and a `package_graph`, which is most of a large
+    synthesis and which no section renders, are never embedded."""
     if loaded.kind == "openapi":
         return "not embedded"
-    return ctx.raw.control(loaded.data, loaded.name, "")
+    data, note = loaded.data, None
+    if isinstance(data, dict) and "package_graph" in data:
+        data = {key: value for key, value in data.items() if key != "package_graph"}
+        note = "package_graph is not embedded; query it in the run's file"
+    return ctx.raw.control(data, loaded.name, "", note)
 
 
 def _inputs_table(ctx: Context) -> str:

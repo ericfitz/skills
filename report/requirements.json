@@ -25,7 +25,7 @@
     {
       "name": "jq",
       "required": false,
-      "why": "the summaries pass reads the synthesis contracts without their large package_graph section through jq; a short python3 script does the same when jq is unavailable",
+      "why": "the summaries pass selects the parts it needs from the large stack and synthesis contracts through jq; a short python3 script does the same when jq is unavailable",
       "probe": ["jq", "--version"],
       "install": {
         "macos": "brew install jq",
