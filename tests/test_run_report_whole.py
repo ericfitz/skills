@@ -24,7 +24,7 @@ from runfiles_fixtures import install
 from runreport import render as render_module
 from runreport.model import anchor
 
-PINNED_FULL_SHA256 = "b9706d4f45ccf645f9bb913180fc26849cc820fe3c578aa13d592dc624d3f6cf"
+PINNED_FULL_SHA256 = "6472f25ec4ae64dcd9598261056dce40f6e1e4ac266ccaefceda97b28435c8a1"
 
 DISCOVERY_ONLY = ["stack.json", "docs.json", "personas.json", "journeys.json", "access-matrix.json", "topology.json"]
 SECTION_IDS = [
@@ -369,6 +369,19 @@ def test_a_matrix_persona_with_no_cells_points_at_the_bare_cells_list(tmp_path):
     assert json.loads(next(iter(bare[0].all("pre"))).text)["cells"] == []
 
 
+def _without_records_shown_elsewhere(synthesis, has_control):
+    """The whole-synthesis control's expected content; each record it leaves out must have a control of its own."""
+    left = json.loads(json.dumps(synthesis))
+    left.pop("package_graph", None)
+    lists = [(left, "components", ""), (left["graph"], "edges", "/graph")]
+    lists += [(entry, "conditions", f"/health/{i}") for i, entry in enumerate(left["health"])]
+    lists += [(c, "dependencies", f"/inventory/categories/{n}") for n, c in left["inventory"]["categories"].items()]
+    for holder, key, at in lists:
+        for i in range(len(holder.pop(key, []))):
+            assert has_control(f"{at}/{key}/{i}"), f"{at}/{key}/{i}"
+    return left
+
+
 def _check_raw_controls(page, document_of):
     """Check that every raw control shows what its pointer resolves to; returns (checked, derived, bare) counts;
     ``bare`` counts matrix controls whose pointer is ``/cells`` (a persona with no cells)."""
@@ -379,6 +392,12 @@ def _check_raw_controls(page, document_of):
     matrix_controls = {id(d) for t in matrix_tables for d in t.all("details") if "raw" in d.classes}
     assert matrix_controls
     seen_matrix = checked = derived = bare = 0
+    pointers = {
+        next(p for p in d.all("p") if "raw-src" in p.classes).text
+        for d in page.root.all("details")
+        if "raw" in d.classes
+    }
+    pointers = {tuple(source.split(" · ")[:2]) for source in pointers}
     for control in (d for d in page.root.all("details") if "raw" in d.classes):
         source = next(p for p in control.all("p") if "raw-src" in p.classes).text
         parts = source.split(" · ")
@@ -405,6 +424,8 @@ def _check_raw_controls(page, document_of):
             value = _resolve(document, pointer)
             if note and note.startswith("dependencies omitted"):
                 value = {k: v for k, v in value.items() if k != "dependencies"}
+            elif note and note.startswith("components, dependencies, graph edges"):
+                value = _without_records_shown_elsewhere(value, lambda at, c=contract: (c, at) in pointers)
             assert value == shown, source
         checked += 1
     assert seen_matrix == len(matrix_controls)

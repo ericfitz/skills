@@ -69,15 +69,43 @@ def _list(items: list[str]) -> str:
     return '<ul class="tight">' + "".join(f"<li>{item}</li>" for item in items) + "</ul>"
 
 
+def _without_listed(synthesis: dict) -> dict:
+    """The synthesis without the records `dependencies_section` gives their own raw-data control. A list entry that is
+    not an object has no row there, so it stays."""
+
+    def trimmed(holder: object, key: str) -> object:
+        if not isinstance(holder, dict) or not isinstance(holder.get(key), list):
+            return holder
+        rest = [item for item in holder[key] if not isinstance(item, dict)]
+        return {k: rest if k == key else v for k, v in holder.items() if k != key or rest}
+
+    out = dict(trimmed(synthesis, "components"))
+    if "graph" in out:
+        out["graph"] = trimmed(out["graph"], "edges")
+    if isinstance(out.get("health"), list):
+        out["health"] = [trimmed(entry, "conditions") for entry in out["health"]]
+    inventory = out.get("inventory")
+    if isinstance(inventory, dict) and isinstance(inventory.get("categories"), dict):
+        categories = {name: trimmed(body, "dependencies") for name, body in inventory["categories"].items()}
+        out["inventory"] = {**inventory, "categories": categories}
+    return out
+
+
 def _whole_document(ctx: Context, loaded) -> str:
     """The full parsed contract, closed by default. The OpenAPI spec and a `package_graph`, which is most of a large
-    synthesis and which no section renders, are never embedded."""
+    synthesis and which no section renders, are never embedded; nor are the records of the synthesis that the
+    dependencies section shows, each with its own raw-data control."""
     if loaded.kind == "openapi":
         return "not embedded"
     data, note = loaded.data, None
     if isinstance(data, dict) and "package_graph" in data:
         data = {key: value for key, value in data.items() if key != "package_graph"}
         note = "package_graph is not embedded; query it in the run's file"
+    is_synthesis = loaded.kind in ("synthesis", "synthesis-exposure") and isinstance(data, dict)
+    if is_synthesis and loaded.kind == ctx.model.bundle.synthesis_kind():
+        data = _without_listed(data)
+        listed = "components, dependencies, graph edges and health conditions omitted; each is listed in its own row"
+        note = f"{listed}; {note}" if note else listed
     return ctx.raw.control(data, loaded.name, "", note)
 
 

@@ -155,15 +155,32 @@ def test_every_loaded_input_has_a_whole_document_raw_control(tmp_path):
     assert "sources_read" in seen["journeys.json"] and "assumptions" in seen["synthesis.json"]
 
 
-def test_the_package_graph_is_not_embedded(tmp_path):
+def test_the_whole_synthesis_leaves_out_the_package_graph_and_records_with_their_own_control():
     from types import SimpleNamespace
 
     from runreport.frame import _whole_document
     from runreport.html import RawData
 
-    data = {"target": "kept", "package_graph": {"nodes": ["dropped"]}}
-    html = _whole_document(
-        SimpleNamespace(raw=RawData()), SimpleNamespace(kind="synthesis", name="synthesis.json", data=data)
-    )
-    assert "kept" in html and "dropped" not in html and "package_graph is not embedded" in html
-    assert "package_graph" in data
+    data = {
+        "target": "kept-target",
+        "components": [{"id": "gone-component"}],
+        "inventory": {"categories": {"package": {"status": "kept-status", "dependencies": [{"id": "gone-dep"}]}}},
+        "graph": {"nodes": [{"id": "kept-node"}], "edges": [{"from": "gone-edge"}]},
+        "health": [{"service_id": "kept-service", "conditions": [{"kind": "gone-condition"}]}],
+        "package_graph": {"nodes": ["gone-graph"]},
+    }
+    before = json.dumps(data)
+
+    def whole(rendered_kind):
+        bundle = SimpleNamespace(synthesis_kind=lambda: rendered_kind)
+        ctx = SimpleNamespace(raw=RawData(), model=SimpleNamespace(bundle=bundle))
+        return _whole_document(ctx, SimpleNamespace(kind="synthesis", name="synthesis.json", data=data))
+
+    html = whole("synthesis")
+    assert "gone-" not in html
+    assert all(f"kept-{name}" in html for name in ("target", "status", "node", "service"))
+    assert "package_graph is not embedded" in html and "listed in its own row" in html
+    # The sections show the exposure variant: nothing else on the page carries this file's records.
+    other = whole("synthesis-exposure")
+    assert "gone-component" in other and "gone-graph" not in other
+    assert json.dumps(data) == before
