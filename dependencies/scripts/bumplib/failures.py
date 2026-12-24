@@ -3,24 +3,44 @@
 import re
 import sys
 
+# A name that ends in one of these holds a credential. Any case, except the bare `_KEY` of an environment variable.
+_NAME = (
+    r"(?:(?<!unexpected )token|(?:api|access|secret|private|signing|encryption|auth)[_-]?key"
+    r"|password|passwd|secret|_auth|(?-i:_KEY))"
+)
+_QUOTE = r"\\*[\"']"  # escaped when the JSON is itself inside a JSON string
+
 # Applied in order. No pattern may rescan far from each start: `mask` reads a tool's whole output.
+# shortcut: a form split over lines, an unquoted value after its first space, and a dotted token before a raw `/`
+# in URL userinfo stay readable; upgrade when a tool in the bump flow prints one.
 _MASKS = [
     (re.compile(p), r)
     for p, r in (
-        # URL userinfo; then userinfo with a raw `/` in its password, but not `host:4873/@scope/pkg`
+        # URL userinfo; then userinfo with a raw `/` in its password, but not a port whose path has `/@scope` or `/@me`
         (r"://[^/\s]*@", "://***@"),
-        (r"://[^/\s:@]*:(?!\d{1,5}/@)[^\s\"@]{0,1000}@", "://***@"),
-        # an Authorization header, to the end of its line or quoted string
-        (r"(?i)(authorization[\"']?[ \t]*[:=][ \t]*[\"']?)[^\"'\r\n]+", r"\1***"),
+        (r"://[^/\s:@]*:(?!\d{1,5}(?:/[^\s\"@]{0,1000})?/@)[^\s\"@]{0,1000}@", "://***@"),
+        # a token with a raw `/` and no colon: only where the first segment cannot be a host name
+        (r"://(?!localhost/)[^/\s:@.\"']+/[^\s\"'@]{0,1000}(?<!/)@", "://***@"),
+        # an Authorization header: a list, a quoted string, or the rest of the line
+        (r"(?i)(authorization(?:\\*[\"'])?\s{0,20}[:=]\s{0,20})\[[^\]]{0,4000}", r"\1[***"),
+        (rf"(?i)(authorization(?:{_QUOTE})?[ \t]*[:=][ \t]*{_QUOTE})[^\"'\r\n]+", r"\1***"),
+        (r"(?i)(authorization(?:\\*[\"'])?[ \t]*[:=][ \t]*)[^\"'\s\\\[][^\r\n]*", r"\1***"),
         (r"(?i)\b(bearer[ \t]+)[\w.~+/=-]{16,}", r"\1***"),
         # bare tokens by prefix: GitHub, npm, GitLab, PyPI
         (r"(?:gh[pousr]_|github_pat_|glpat-)[\w-]{16,}|npm_[A-Za-z0-9]{20,}|pypi-[\w-]{40,}", "***"),
-        # `name=value`, `name='value'` and `"name": "value"`, for any name ending in one of these
+        # a URL query parameter, which ends at `&`
+        (rf"(?i)([?&](?:[\w.-]{{0,100}}{_NAME}|key)=)[^&\s\"']*", r"\1***"),
+        # `name=value` and `name: value`, either side quoted or not: a quoted value ends at its own quote
+        (rf"(?i)({_NAME}(?:{_QUOTE})?[ \t]*[:=][ \t]*\\+([\"']))(?:(?!\\+\2)[^\r\n])+", r"\1***"),
+        (rf"(?i)({_NAME}(?:{_QUOTE})?[ \t]*[:=][ \t]*([\"']))(?:\\.|(?!\2)[^\\\r\n])+", r"\1***"),
         (
-            r"(?i)((?:[?&]key|token|api[_-]?key|password|passwd|secret|_auth)"
-            r"(?:=[\"']?|[\"'][ \t]*:[ \t]*[\"']))[^&\s\"']*",
+            rf"(?i)({_NAME}(?:{_QUOTE})?[ \t]*[:=][ \t]*)(?!\*\*\*)"
+            r"(?:[^\s\"'\\]|\\(?![\\\"']))(?:[^\s\"'\\]|\\(?![\"']))*",
             r"\1***",
         ),
+        # `--password value`
+        (rf"(?i)((?<![\w-])--[\w-]{{0,100}}{_NAME}[ \t]+([\"']))(?:\\.|(?!\2)[^\\\r\n])+", r"\1***"),
+        (rf"(?i)((?<![\w-])--[\w-]{{0,100}}{_NAME}[ \t]+)[^\s\"'-][^\s\"']*", r"\1***"),
     )
 ]
 

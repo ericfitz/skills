@@ -66,18 +66,43 @@ class TestMask(unittest.TestCase):
             f'{{"access_token": "{blob}"}}',
             f"https://user:{blob}/x@host/simple",
             f"https://user:x/{blob}@host/simple",
+            f"https://{blob}/x@host/simple",
+            f"https://x/{blob}@host/simple",
+            f"password: {blob}",
+            f"--password {blob}",
+            f"npm --auth-token '{blob}' x",
+            f"password = {blob}",
+            f"password='two {blob}'",
+            f'password: "a&{blob}"',
+            f'password="a\\"{blob}"',
+            f"password=a\\{blob}",
+            f"password=a***{blob}",
+            f"password=a&{blob}",
+            f'"Authorization": ["Basic {blob}"]',
+            f'"Authorization": [\n  "Basic {blob}"\n]',
+            f'Authorization: Digest username="u", response="{blob}"',
+            f'{{\\"token\\":\\"{blob}\\"}}',
+            f"AWS_SECRET_ACCESS_KEY={blob}",
+            f"STRIPE_KEY: {blob}",
         ):
             with self.subTest(text=text):
                 out = failures.mask(text)
                 self.assertNotIn(blob, out)
                 self.assertIn("***", out)
 
+    def test_a_query_value_ends_at_the_next_parameter(self):
+        self.assertEqual(failures.mask("https://h/?token=abc&page=2"), "https://h/?token=***&page=2")
+
     def test_leaves_plain_text_alone(self):
         for text in (
             "ENOLOCK: no lockfile",
             "GET https://registry.npmjs.org/@scope/pkg/-/pkg-1.2.3.tgz 404",
             "GET http://localhost:4873/@scope/pkg 404",
+            "GET http://localhost:8080/api/users/@me 404",
+            "GET http://nexus/repo/@scope/pkg 404",
+            "https://github.com/org/repo@v1.2",
             "SyntaxError: Unexpected token: }",
+            "primary_key: id",
             "npm_config_registry is set; npm_lifecycle_event=test",
             "Bearer authentication is required",
         ):
