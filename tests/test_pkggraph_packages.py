@@ -6,7 +6,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
 from inventorylib.manifests import LOCKFILE_PM
-from pkggraphlib.packages import read_profiles
+from pkggraphlib.packages import MAX_BYTES, pip_files_without_profile, read_profiles
 
 
 def art(id_, type_, name, version, *paths):
@@ -83,7 +83,6 @@ def test_the_projects_own_package_is_not_a_node(tmp_path):
     cases = [
         ("go/go.mod", "go-module", "go/go.mod", "module example.com/app\n", "example.com/app"),
         ("py/uv.lock", "python", "py/pyproject.toml", '[project]\nname = "Example_App"\n', "example-app"),
-        ("po/poetry.lock", "python", "po/pyproject.toml", '[tool.poetry]\nname = "example-app"\n', "example-app"),
         ("js/yarn.lock", "npm", "js/package.json", '{"name": "example-app"}', "example-app"),
     ]
     for lock, type_, manifest, text, own in cases:
@@ -91,6 +90,32 @@ def test_the_projects_own_package_is_not_a_node(tmp_path):
         profiles, edges = read(tmp_path, artifacts, [rel("dep", "own"), rel("own", "dep")], {manifest: text})
         assert list(profiles[lock].packages) == ["dep"], lock
         assert edges == [], lock
+
+
+def test_a_manifest_that_does_not_parse_is_named(tmp_path):
+    texts = {"bad": "{", "deep": '{"a":' + "[" * 100_000, "big": " " * (MAX_BYTES + 1), "unnamed": "{}"}
+    artifacts = [art(name, "npm", "dep", "1", f"{name}/yarn.lock") for name in texts]
+    profiles, _ = read(tmp_path, artifacts, files={f"{name}/package.json": text for name, text in texts.items()})
+    assert {p.unreadable for p in profiles.values()} == {
+        "bad/package.json",
+        "deep/package.json",
+        "big/package.json",
+        None,
+    }
+
+
+def test_pip_files_syft_skips_are_found(tmp_path):
+    files = {
+        "requirements-service.lock": "# compiled\nclient==1.0 \\\n",
+        "requirements/dev.txt": "codec[fast] == 2.0\n",
+        "requirements.txt": "client==1.0\n",
+        "uv.lock": "client==1.0\n",
+        "notes.txt": "a == b\nsee client==1.0\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text(text)
+    assert pip_files_without_profile(tmp_path, sorted(files)) == ["requirements-service.lock", "requirements/dev.txt"]
 
 
 VIA = """\

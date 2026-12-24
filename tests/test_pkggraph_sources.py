@@ -5,7 +5,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
-from pkggraphlib.packages import Package, Profile, match_key
+from pkggraphlib.packages import MAX_BYTES, Package, Profile, match_key
 from pkggraphlib.sources import contain, read_imports, trace
 
 
@@ -89,6 +89,43 @@ def test_go_imports(tmp_path):
     assert counts == {"unmatched:go": 1}
 
 
+def test_go_import_forms_and_text_that_only_looks_like_one(tmp_path):
+    text = (
+        '// Doc: import "example.com/doc"\n/* import "example.com/c"\n*/\npackage x // import "example.com/x"\n'
+        'import ("example.com/a")\nimport (\n\tb "example.com/b"\n\t`example.com/raw`)\n'
+        'var s = `\nimport "example.com/no"\n`\nimport "example.com/late"\n'
+    )
+    assert read_imports(text, "go") == [("example.com/a", 5), ("example.com/b", 7), ("example.com/raw", 8)]
+
+
+def test_an_alias_and_a_builtin_are_not_unmatched_and_an_alias_is_first_party(tmp_path):
+    config = (
+        '{ // comment with "quotes"\n"compilerOptions": {"baseUrl": "https://x", /* c */ "paths": {\n'
+        '"@app/*": ["./src/app/*"], "exact": ["./e.ts"], "dep": ["./node_modules/dep"], "*": ["types/*"],},},}'
+    )
+    files = {
+        "web/tsconfig.base.json": config,
+        "web/a.ts": "import '@app/x'\nimport 'exact'\nimport 'dep'\nimport 'fs/promises'\nimport 'gone'\n",
+        "b.ts": "import '@app/x'\n",
+        "bad/tsconfig.json": "{",
+    }
+    edges, counts = run(tmp_path, files, profile("yarn.lock", "node", "dep", "exact"))
+    assert list(found(edges)) == [("web/a.ts", "dep", "yarn.lock")]
+    assert counts == {"unmatched:ts": 2}  # gone, and @app outside the config's directory
+
+
+def test_a_name_only_another_profile_pins_is_counted_apart(tmp_path):
+    files = {"a.py": "import dep\nimport gone\n", "x/b.go": 'import "example.com/m/sub"\n'}
+    profiles = [
+        profile("uv.lock", "python", "other"),
+        profile("svc/uv.lock", "python", "dep"),
+        profile("y/go.mod", "go", "example.com/m"),
+    ]
+    edges, counts = run(tmp_path, files, *profiles)
+    assert edges == []
+    assert counts == {"elsewhere:python": 1, "unmatched:python": 1, "elsewhere:go": 1}
+
+
 def test_js_imports(tmp_path):
     text = (
         "import a from 'a'\n"
@@ -148,10 +185,11 @@ def test_several_versions_give_no_edge(tmp_path):
 def test_declarations_cite_their_line(tmp_path):
     package_json = (
         '{\n  "scripts": {"vitest": "vitest"},\n  "devDependencies": {\n    "vitest": "1",\n'
-        '    "JSONStream": "1"\n  }\n}\n'
+        '    "JSONStream": "1"\n  },\n  "resolutions": {"opt": "1"},\n'
+        '  "optionalDependencies": {"opt": "1"},\n  "peerDependencies": {"peer": "1"}\n}\n'
     )
     pyproject = (
-        '[project]\ndependencies = [\n  "example-client-extra>=1",\n  "Example-Client[fast]>=1",\n]\n'
+        '[project]\nkeywords = ["example-client"]\ndependencies = [\n  "example-client-extra>=1",\n  "Example-Client[fast]>=1",\n]\n'
         '[tool.poetry.dependencies]\nidna = "*"\n'
     )
     go_mod = (
@@ -171,7 +209,7 @@ def test_declarations_cite_their_line(tmp_path):
     edges, counts = run(
         tmp_path,
         files,
-        profile("web/pnpm-lock.yaml", "node", "vitest", "JSONStream"),
+        profile("web/pnpm-lock.yaml", "node", "vitest", "JSONStream", "opt", "peer"),
         profile("test/yarn.lock", "node", "vitest"),
         profile("uv.lock", "python", "example-client", "idna"),
         profile("go.mod", "go", *go_pins),
@@ -180,10 +218,12 @@ def test_declarations_cite_their_line(tmp_path):
     assert found(edges) == {
         ("go.mod", "example.com/One", "go.mod"): ["go.mod:3"],
         ("go.mod", "example.com/two", "go.mod"): ["go.mod:6"],
-        ("pyproject.toml", "example-client", "uv.lock"): ["pyproject.toml:4"],
+        ("pyproject.toml", "example-client", "uv.lock"): ["pyproject.toml:5"],
         ("pyproject.toml", "idna", "uv.lock"): ["pyproject.toml"],
         ("test/package.json", "vitest", "test/yarn.lock"): ["test/package.json:1"],
         ("web/package.json", "JSONStream", "web/pnpm-lock.yaml"): ["web/package.json:5"],
+        ("web/package.json", "opt", "web/pnpm-lock.yaml"): ["web/package.json:8"],
+        ("web/package.json", "peer", "web/pnpm-lock.yaml"): ["web/package.json:9"],
         ("web/package.json", "vitest", "web/pnpm-lock.yaml"): ["web/package.json:4"],
     }
     assert counts == {}
@@ -198,9 +238,11 @@ def test_repeated_imports_are_one_edge_with_every_line(tmp_path):
 
 def test_unparsable_python_is_counted_not_fatal(tmp_path):
     files = {"bad.py": "import dep\ndef (:\n", "null.py": "import dep\n\x00\n", "ok.py": "import dep\n"}
+    files["deep.py"] = "x = " + "-" * 100_000 + "1\n"
+    files["big.py"] = "#" * MAX_BYTES + "\nimport dep\n"
     edges, counts = run(tmp_path, files, profile("uv.lock", "python", "dep"))
     assert [e["from"] for e in edges] == ["file:ok.py"]
-    assert counts == {"unparsed": 2}
+    assert counts == {"unparsed": 4}
 
 
 def test_contain_picks_the_nearest_component_and_refuses_a_tie():
@@ -210,15 +252,16 @@ def test_contain_picks_the_nearest_component_and_refuses_a_tie():
         {"id": "component:one", "evidence": ["web/a.ts:1"]},
         {"id": "component:two", "evidence": ["web/b.ts:1"]},
     ]
-    edges, outside = contain(["cmd/api/x.go", "cmd/y.go", "web/deep/z.ts"], components)
+    edges, outside = contain(["README.md", "cmd/api/x.go", "cmd/y.go", "web/deep/z.ts"], components)
     assert edges == [
         {
             "from": "component:api",
             "to": "file:cmd/api/x.go",
             "kind": "contains",
-            "evidence": ["cmd/api/main.go:9", "cmd/api/main.go:10"],
+            "evidence": ["cmd/api/main.go:10", "cmd/api/main.go:9"],
         },
-        {"from": "component:app", "to": "file:cmd/y.go", "kind": "contains", "evidence": ["README.md"]},
+        {"from": "component:app", "to": "file:README.md", "kind": "contains", "evidence": ["README.md"]},
     ]
-    assert outside == 1
+    assert outside == 2  # evidence at the root does not hold cmd/y.go
+    assert contain(["cmd/y.go"], components[1:2])[1] == 0  # unless it is the only component
     assert contain(["x.go"], []) == ([], 1)

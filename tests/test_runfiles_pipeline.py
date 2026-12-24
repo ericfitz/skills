@@ -881,6 +881,7 @@ LIBRARY_MODULES = {
     "discover/scripts/exposurelib/contract.py": "discover/scripts/exposure.py: reaches the resolver through a sibling module",
     "discover/scripts/exposurelib/enrich.py": "discover/scripts/exposure.py: reaches the resolver through a sibling module",
     "discover/scripts/exposurelib/journeys.py": "discover/scripts/exposure.py: uses the resolver directly",
+    "discover/scripts/pkggraphlib/packages.py": "discover/scripts/pkggraph.py: reaches the resolver through a sibling module",
     "discover/scripts/pkggraphlib/sources.py": "discover/scripts/pkggraph.py: reaches the resolver through a sibling module",
     "discover/scripts/resiliencelib/check.py": "discover/scripts/resilience_check.py: reaches the resolver through a sibling module (import validate)",
     "discover/scripts/resiliencelib/evidence.py": "discover/scripts/resilience_evidence.py: uses the resolver directly",

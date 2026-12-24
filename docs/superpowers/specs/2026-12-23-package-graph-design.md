@@ -44,9 +44,9 @@ differ from their distribution, languages other than those below.
 `synthesis.json`, which `synthesize` has just written, and prints a summary of counts. The agent
 never copies the section by hand. A second run replaces the section with the same content. A
 missing draft, a sealed `synthesis.json` or an unusable input exits 2 with one JSON error and
-leaves the draft as it was (`stagedwrite`). When the run has no sealed `syft.json` (the package
-scan failed) the script exits 0, writes no section and says so; `synthesize` records an
-assumption.
+leaves the draft as it was (`stagedwrite`). The script also owns one entry of `assumptions[]`,
+starting `package_graph: `, that says what the section does not cover (#200). When the run has no
+sealed `syft.json` (the package scan failed) the script exits 0 and writes only that entry.
 
 ### Contract: optional top-level `package_graph`
 
@@ -67,8 +67,9 @@ assumption.
   profile.
 - **Evidence** is `path:line`, or the bare path where the source gives no line (syft).
 
-An import that yields no edge is not in the contract. The script prints a count per language, and
-`synthesize` records it as one assumption.
+An import that yields no edge is not in the contract. The script prints a count per language and
+puts it in its assumption, apart from the names that only a profile elsewhere pins. The assumption
+also names manifests that do not parse and pip files that syft skips for their name.
 
 `contract_version` stays `1.1.0`: versions move only when Eric declares the feature done.
 
@@ -91,37 +92,40 @@ An import that yields no edge is not in the contract. The script prints a count 
    - Python (`ast`): the top-level module equals the distribution name after PEP 503
      normalization. Relative imports and `sys.stdlib_module_names` are skipped, and so is a module
      that also exists beside the importing file, at the repo root or in `src/`: it may be either.
-   - Go (line regex): `import "x"` and the lines of an `import (...)` block, aliased or not. The
+   - Go (tokens, up to the first declaration that is not an import): every import form. The
      longest module path in the profile that prefixes the import path. Standard
      library paths (no dot in the first element) and paths under the own module of any profile are
      skipped.
    - JS/TS (line regex): `import ... from`, `export ... from`, the closing `} from` line of a
      multi-line form, `import 'x'`, `import('x')` and `require('x')`. Lines starting `//` or `*` are
      skipped. The package part of the specifier must equal the package name. Relative and `node:`
-     specifiers are skipped. No list of bare built-ins (`fs`): one matches only if the profile pins
-     a package of that name.
+     specifiers are skipped, and so is one that a `paths` alias of a tsconfig or jsconfig in a
+     directory above maps to the repo's own files. A bare built-in (`fs`) matches only if the
+     profile pins a package of that name, and is not counted as unmatched.
 5. **Declarations**: `pyproject.toml`, `package.json` and `go.mod`, read by `pkglifecycle.py`'s
    existing parsers; a `go.mod` line marked `// indirect` is not a declaration. The line cited is
-   the declaration's own: the require line in `go.mod`, the `"name":` line from the dependency
-   blocks on in `package.json`, the first quoted name in `pyproject.toml`; else the bare path.
+   the declaration's own: the require line in `go.mod`, the `"name":` line inside a dependency
+   object (peer and optional ones too) in `package.json`, the quoted name inside a dependency array
+   in `pyproject.toml`; else the bare path.
 6. **One version only**: an import or declaration of a name that the profile pins at several
    versions (`tslib` in tmi-ux) gives no edge.
 7. **Contains**: a file belongs to the component whose evidence file sits in the nearest ancestor
-   directory, cited by that evidence entry. Two components at that distance: no edge.
+   directory, cited by that evidence entry. Two components at that distance: no edge. Evidence at
+   the repo root holds only the file it cites, unless the topology has a single component (#200).
 8. A `file` node exists only for a file with an `imports` or `declares` edge, and a `component` node
    only when it contains one.
 
 ### Skills
 
-`synthesize` runs the script after **every** save of its draft, then seals: a re-saved draft may have
-lost the section, and the agent never writes it by hand. It records one assumption with the counts
-of unmatched imports, files in no component, and profiles whose relationships are unavailable. The
+`synthesize` saves its draft once, runs the script once, then seals; a draft saved again needs the
+script again, because the agent never writes the section by hand. The
 schema description of `package_graph` says to query it with a script or `jq`, not to read it into
 context; `dependency-report`, which does not render it, says the same.
 
 ## Errors and state
 
-A Python file that does not parse yields no edges and is counted in the summary. The script
+A Python file that does not parse, or a file over 2 MB, yields no edges and is counted in the summary.
+`validate.py` rejects an edge whose end is not a node or whose profile is not listed. The script
 only writes the draft, atomically. Two overlapping runs write the same content.
 
 ## Tests

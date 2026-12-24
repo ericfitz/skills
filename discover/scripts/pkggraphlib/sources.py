@@ -6,6 +6,7 @@ first-party gives no edge.
 """
 
 import ast
+import json
 import posixpath
 import re
 import sys
@@ -13,27 +14,79 @@ import warnings
 from collections import Counter
 from pathlib import Path
 
-from pkglifecycle import _GO_REQUIRE, _package_json, _pyproject
-from repowalk import read_text
+from pkglifecycle import _GO_REQUIRE, _as_dict, _package_json, _pyproject
 
 from depscanlib.pathclass import classify_path
 from depscanlib.source import SOURCE_LANGUAGES
-from pkggraphlib.packages import Package, Profile, match_key
+from pkggraphlib.packages import Package, Profile, match_key, read_capped
 
 # source language (SOURCE_LANGUAGES) -> profile ecosystem
 _ECOSYSTEM = {"python": "python", "go": "go", "ts": "node", "js": "node"}
 _MANIFESTS = {"pyproject.toml": "python", "package.json": "node", "go.mod": "go"}
 
-_GO_IMPORT = re.compile(r'\s*import\s+(?:[\w.]+\s+)?"([^"]+)"')
-_GO_BLOCK = re.compile(r"\s*import\s*\(\s*(?://.*)?$")
-_GO_BLOCK_LINE = re.compile(r'\s*(?:[\w.]+\s+)?"([^"]+)"')
+# Space and `;`, comments, a string, a word (a dot import's `.` too), a parenthesis.
+_GO_TOKEN = re.compile(r'[\s;]+|//[^\n]*|/\*.*?(?:\*/|\Z)|"[^"\n]*"|`[^`]*`|[\w.]+|[()]', re.DOTALL)
 _GO_DIRECTIVE_BLOCK = re.compile(r"\s*(\w+)\s*\(")
 _JS_IMPORT = re.compile(
     r"""(?:^\s*(?:(?:import|export)\b[^'"]*?\bfrom|\}\s*from|import)\s*"""  # static forms
     r"""|(?<![\w$.])(?:import|require)\s*\(\s*)"""  # import('x'), require('x')
     r"""['"]([^'"]+)['"]"""
 )
-_DEPENDENCY_KEY = re.compile(r'"(?:dependencies|devDependencies|optionalDependencies)"\s*:')
+_NODE_DEPENDENCIES = re.compile(r'"(?:d|devD|optionalD|peerD)ependencies"\s*:\s*\{([^}]*)')
+_NODE_NAME = re.compile(r'"([^"]+)"\s*:')
+_TOML_HEADER = re.compile(r"\s*\[\[?([^\[\]\"']+)\]\]?\s*(?:#.*)?$")
+_TOML_KEY = re.compile(r"\s*([\w-]+)\s*=(?!=)")
+_TOML_NAME = re.compile(r"""["']([\w.-]+)""")
+
+_TS_CONFIG = re.compile(r"[tj]sconfig(?:\..+)?\.json")
+_JSON_COMMENT = re.compile(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?(?:\*/|\Z)', re.DOTALL)
+_JSON_TRAILING_COMMA = re.compile(r'("(?:\\.|[^"\\])*")|,(?=\s*[}\]])')
+_NODE_BUILTINS = frozenset(
+    (
+        "assert",
+        "async_hooks",
+        "buffer",
+        "child_process",
+        "cluster",
+        "console",
+        "constants",
+        "crypto",
+        "dgram",
+        "diagnostics_channel",
+        "dns",
+        "domain",
+        "events",
+        "fs",
+        "http",
+        "http2",
+        "https",
+        "inspector",
+        "module",
+        "net",
+        "os",
+        "path",
+        "perf_hooks",
+        "process",
+        "punycode",
+        "querystring",
+        "readline",
+        "repl",
+        "stream",
+        "string_decoder",
+        "sys",
+        "timers",
+        "tls",
+        "trace_events",
+        "tty",
+        "url",
+        "util",
+        "v8",
+        "vm",
+        "wasi",
+        "worker_threads",
+        "zlib",
+    )
+)
 
 
 def _python_imports(text: str) -> list[tuple[str, int]]:
@@ -50,18 +103,32 @@ def _python_imports(text: str) -> list[tuple[str, int]]:
 
 
 def _go_imports(text: str) -> list[tuple[str, int]]:
+    """Reads the package clause and the import declarations, which Go requires first, and stops at anything else."""
     found = []
-    in_block = False
-    for number, line in enumerate(text.splitlines(), 1):
-        if in_block:
-            match = _GO_BLOCK_LINE.match(line)
-            in_block = not line.lstrip().startswith(")")
-        else:
-            match = _GO_IMPORT.match(line)
-            in_block = bool(_GO_BLOCK.match(line))
-        # A first element without a dot is the standard library.
-        if match and "." in match.group(1).split("/")[0]:
-            found.append((match.group(1), number))
+    number, position = 1, 0
+    clause = importing = block = False
+    while match := _GO_TOKEN.match(text, position):
+        token, position = match.group(), match.end()
+        if token[0] in '"`':
+            if not importing:
+                break
+            # A first element without a dot is the standard library.
+            if "." in token[1:-1].split("/")[0]:
+                found.append((token[1:-1], number))
+            importing = block
+        elif token in "()":
+            if not importing:
+                break
+            importing = block = token == "("
+        elif clause:
+            clause = token[0] in " \t\r\n;/"  # until the package's name
+        elif token == "package":
+            clause = True
+        elif token == "import":
+            importing = True
+        elif not importing and (token[0] == "." or token[0].isalnum() or token[0] == "_"):
+            break
+        number += token.count("\n")
     return found
 
 
@@ -104,17 +171,47 @@ def _python_modules(paths: list[str]) -> set[tuple[str, str]]:
     return found
 
 
-def _go_module(path: str, profile: Profile) -> str:
-    """The longest module path the profile pins that prefixes the import path, else the import path."""
-    parts = path.split("/")
+def _pinned_name(name: str, profile: Profile) -> str:
+    """The name to look up: for Go, the longest module path the profile pins that prefixes the import path."""
+    if profile.ecosystem != "go":
+        return match_key(profile.ecosystem, name)
+    parts = name.split("/")
     prefixes = ("/".join(parts[:end]) for end in range(len(parts), 0, -1))
-    return next((prefix for prefix in prefixes if prefix in profile.packages), path)
+    return next((prefix for prefix in prefixes if prefix in profile.packages), name)
 
 
-def _declarations(root: Path, path: str):
+def _pinned(name: str, profiles: list[Profile]) -> bool:
+    return any(_pinned_name(name, profile) in profile.packages for profile in profiles)
+
+
+def _node_names(text: str):
+    """Yield (name, line) for the keys of package.json's dependency objects."""
+    number, position = 1, 0
+    for block in _NODE_DEPENDENCIES.finditer(text):
+        for name in _NODE_NAME.finditer(text, block.start(1), block.end(1)):
+            number += text.count("\n", position, name.start())
+            position = name.start()
+            yield name.group(1), number
+
+
+def _python_names(text: str):
+    """Yield (name, line) for the quoted names in pyproject.toml's PEP 621 and PEP 735 dependency arrays."""
+    table = key = None
+    for number, line in enumerate(text.splitlines(), 1):
+        if header := _TOML_HEADER.match(line):
+            table, key = header.group(1).strip(), None
+        elif found := _TOML_KEY.match(line):
+            key = found.group(1)
+        if table in ("project.optional-dependencies", "dependency-groups") or (table, key) == (
+            "project",
+            "dependencies",
+        ):
+            yield from ((name, number) for name in _TOML_NAME.findall(line))
+
+
+def _declarations(root: Path, path: str, text: str):
     """Yield (name, line or None) for every direct dependency the manifest declares."""
     manifest = posixpath.basename(path)
-    text = read_text(root, path)
     if manifest == "go.mod":
         block = "require"
         for number, line in enumerate(text.splitlines(), 1):
@@ -129,24 +226,51 @@ def _declarations(root: Path, path: str):
         return
     names = {}
     (_pyproject if manifest == "pyproject.toml" else _package_json)(root / path, names)
-    start = 0
-    if manifest == "package.json":
-        key = _DEPENDENCY_KEY.search(text)
-        start = key.start() if key else len(text)
+    # The parsers lowercase names; the cited text has the name as written.
+    cited = {}
+    for name, line in (_node_names if manifest == "package.json" else _python_names)(text):
+        cited.setdefault(name.lower(), (name, line))
     for name in names:
-        # The parsers lowercase names; the cited text has the name as written.
-        cited = (
-            rf'"({re.escape(name)})"\s*:' if manifest == "package.json" else rf"""["']({re.escape(name)})(?![\w.-])"""
-        )
-        found = re.compile(cited, re.IGNORECASE).search(text, start)
-        if found:
-            yield found.group(1), text.count("\n", 0, found.start()) + 1
-        else:
-            yield name, None
+        yield cited.get(name, (name, None))
+
+
+def _aliases(root: Path, paths: list[str]) -> list[tuple[str, str, str]]:
+    """(directory, prefix, suffix) of every tsconfig or jsconfig `paths` pattern that maps to the repo's own files.
+
+    `*` alone is left out: it is a fallback for every package. An exact pattern has suffix None.
+    """
+    found = []
+    for path in paths:
+        if not _TS_CONFIG.fullmatch(posixpath.basename(path)):
+            continue
+        text = read_capped(root, path) or ""
+        for pattern in (_JSON_COMMENT, _JSON_TRAILING_COMMA):
+            text = pattern.sub(lambda m: m.group(1) or "", text)
+        try:
+            options = _as_dict(_as_dict(json.loads(text)).get("compilerOptions"))
+        except (ValueError, RecursionError):
+            continue
+        for alias, targets in _as_dict(options.get("paths")).items():
+            prefix, star, suffix = alias.partition("*")
+            if (prefix or suffix) and "node_modules" not in str(targets):
+                found.append((posixpath.dirname(path), prefix, suffix if star else None))
+    return found
+
+
+def _aliased(path: str, specifier: str, aliases: list[tuple[str, str, str]]) -> bool:
+    """Whether a config in a directory above `path` maps the specifier to a file of the repo."""
+    return any(
+        (not directory or path.startswith(f"{directory}/"))
+        and (specifier == prefix if suffix is None else specifier.startswith(prefix) and specifier.endswith(suffix))
+        for directory, prefix, suffix in aliases
+    )
 
 
 def trace(root: Path, paths: list[str], profiles: dict[str, Profile]) -> tuple[list[dict], Counter]:
-    """`imports` and `declares` edges, and counts of `unmatched:<language>` imports and `unparsed` files."""
+    """`imports` and `declares` edges, and counts: `unparsed` files, and per language the imported names that
+    gave no edge, `elsewhere:<language>` when only a profile that does not govern the file pins it, else
+    `unmatched:<language>`."""
+    aliases = _aliases(root, paths)
     modules = _python_modules(paths)
     anywhere = {name for _, name in modules}
     own_modules = [p.own_name for p in profiles.values() if p.ecosystem == "go" and p.own_name]
@@ -162,10 +286,16 @@ def trace(root: Path, paths: list[str], profiles: dict[str, Profile]) -> tuple[l
         if not (language or manifest):
             continue
         path_class = classify_path(root, path)
+        if path_class in ("vendored", "generated"):
+            continue
+        text = read_capped(root, path)
+        if text is None:
+            counts["unparsed"] += 1
+            continue
 
-        if manifest and path_class not in ("vendored", "generated"):
+        if manifest:
             candidates = governing(path, profiles, manifest)
-            for name, line in _declarations(root, path) if candidates else ():
+            for name, line in _declarations(root, path, text) if candidates else ():
                 for profile in candidates:
                     package = profile.only(name)
                     if package:
@@ -174,13 +304,14 @@ def trace(root: Path, paths: list[str], profiles: dict[str, Profile]) -> tuple[l
         if not (language and path_class in ("first-party", "test")):
             continue
         try:
-            imports = read_imports(read_text(root, path), language)
-        except (SyntaxError, ValueError):
+            imports = read_imports(text, language)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
             counts["unparsed"] += 1
             continue
         ecosystem = _ECOSYSTEM[language]
         candidates = governing(path, profiles, ecosystem)
-        unmatched = set()
+        others = [p for p in profiles.values() if p.ecosystem == ecosystem and p not in candidates]
+        missed = {}  # name -> why it gave no edge
         for specifier, line in imports:
             name, shadowed = specifier, False
             if language == "go":
@@ -188,21 +319,25 @@ def trace(root: Path, paths: list[str], profiles: dict[str, Profile]) -> tuple[l
                     continue
             elif language == "python":
                 name = specifier.split(".")[0]
-                if not any(match_key(ecosystem, name) in p.packages for p in candidates) and name in anywhere:
+                if not _pinned(name, candidates) and name in anywhere:
                     continue  # first-party
                 shadowed = any((at, name) in modules for at in (posixpath.dirname(path), "", "src"))
             else:
+                if _aliased(path, specifier, aliases):
+                    continue  # first-party
                 name = "/".join(specifier.split("/")[: 2 if specifier.startswith("@") else 1])
             matched = False
             for profile in [] if shadowed else candidates:
-                package = profile.only(_go_module(name, profile) if language == "go" else name)
+                package = profile.only(_pinned_name(name, profile))
                 if package:
                     link(path, package, "imports", profile, line)
                     matched = True
-            if not matched:
-                unmatched.add(name)
-        if unmatched:
-            counts[f"unmatched:{language}"] += len(unmatched)
+            if matched or (ecosystem == "node" and name in _NODE_BUILTINS):
+                continue
+            elsewhere = not _pinned(name, candidates) and _pinned(name, others)
+            missed[name] = "elsewhere" if elsewhere else "unmatched"
+        for reason in missed.values():
+            counts[f"{reason}:{language}"] += 1
 
     edges = [
         {
@@ -221,27 +356,26 @@ def trace(root: Path, paths: list[str], profiles: dict[str, Profile]) -> tuple[l
     return edges, counts
 
 
-def _evidence_order(entry: str) -> tuple[str, int]:
-    path, line = re.match(r"(.*?)(?::(\d+))?$", entry).groups()
-    return path, int(line or 0)
-
-
 def contain(files: list[str], components: list[dict]) -> tuple[list[dict], int]:
-    """`contains` edges from the component with evidence nearest above each file, and how many files have none."""
+    """`contains` edges from the component with evidence nearest above each file, and how many files have none.
+
+    Evidence at the repo root (a Dockerfile, a server.js) says nothing about the directories below it, so with
+    several components it holds only the files it cites; an only component holds the whole tree.
+    """
     at = {}  # directory -> {component id: evidence entries}
     for component in components:
         for entry in component.get("evidence") or []:
-            at.setdefault(posixpath.dirname(entry), {}).setdefault(component["id"], set()).add(entry)
+            place = posixpath.dirname(entry) or ("" if len(components) == 1 else re.sub(r":\d+$", "", entry))
+            at.setdefault(place, {}).setdefault(component["id"], set()).add(entry)
     edges, outside = [], 0
     for path in sorted(files):
-        directory = posixpath.dirname(path)
-        while directory and directory not in at:
-            directory = posixpath.dirname(directory)
-        holders = at.get(directory, {})
+        place = path
+        while place and place not in at:
+            place = posixpath.dirname(place)
+        holders = at.get(place, {})
         if len(holders) != 1:
             outside += 1
             continue
         [(component, entries)] = holders.items()
-        evidence = sorted(entries, key=_evidence_order)
-        edges.append({"from": component, "to": f"file:{path}", "kind": "contains", "evidence": evidence})
+        edges.append({"from": component, "to": f"file:{path}", "kind": "contains", "evidence": sorted(entries)})
     return sorted(edges, key=lambda e: (e["from"], e["to"])), outside

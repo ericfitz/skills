@@ -1,5 +1,5 @@
-"""Id-reference and consistency checks for the personas, journeys and
-access-matrix contracts.
+"""Id-reference and consistency checks for the personas, journeys,
+access-matrix and synthesis contracts.
 
 Pure functions over parsed JSON. Each returns a list of "<json path>: <message>"
 strings (empty means consistent), quotes ids with repr, and never raises: a
@@ -324,4 +324,29 @@ def _cell_errors(cell, here):
                 errors.append(f"{here}.doc_code_conflict: docs_say and code_says must differ")
             if access != code_says:
                 errors.append(f"{here}.doc_code_conflict: access {access!r} must equal code_says {code_says!r}")
+    return errors
+
+
+def package_graph_errors(synthesis):
+    """Edges of the optional `package_graph` name its nodes, and all but `contains` name one of its profiles."""
+    graph = synthesis.get("package_graph") if isinstance(synthesis, dict) else None
+    if not isinstance(graph, dict):
+        return []
+    path, errors = "$.package_graph", []
+    lists = {key: _list_field(graph, key, path, errors) or [] for key in ("nodes", "profiles", "edges")}
+    nodes, profiles = (
+        {e["id"] for e in lists[key] if isinstance(e, dict) and isinstance(e.get("id"), str)}
+        for key in ("nodes", "profiles")
+    )
+    for i, edge in enumerate(lists["edges"]):
+        at = f"{path}.edges[{i}]"
+        if not isinstance(edge, dict):
+            errors.append(f"{at}: expected object")
+            continue
+        for end in ("from", "to"):
+            if not (isinstance(edge.get(end), str) and edge[end] in nodes):
+                errors.append(f"{at}.{end}: {edge.get(end)!r} is not a node of package_graph")
+        profile = edge.get("profile")
+        if edge.get("kind") != "contains" and not (isinstance(profile, str) and profile in profiles):
+            errors.append(f"{at}.profile: {profile!r} is not a profile of package_graph")
     return errors

@@ -48,8 +48,11 @@ def test_the_frozen_example_reproduces_each_profiles_path(tmp_path):
         "edges": len(graph["edges"]),
         "unavailable": [],
         "unmatched": {},
+        "pinned_elsewhere": {},
         "unparsed": 0,
         "files_in_no_component": 0,
+        "unreadable_manifests": [],
+        "pip_files_without_profile": [],
     }
     for profile, client, codec in (
         ("requirements-dev.txt", "1.3.0", "4.6.0"),
@@ -100,13 +103,44 @@ def test_the_section_validates_and_seals(tmp_path, capsys):
     assert runfiles.read_json(run, "synthesis.json")["package_graph"]["edges"]
 
 
-def test_no_syft_json_writes_nothing_and_exits_0(tmp_path):
-    run, draft, _ = example_run(tmp_path, syft=False)
-    before = draft.read_bytes()
+def test_what_the_section_misses_is_one_assumption_however_often_it_runs(tmp_path):
+    run, draft, document = example_run(tmp_path)
+    (run.scan_root / "src" / "more.py").write_text("import gone\n", encoding="utf-8")
+    (run.scan_root / "service.txt").write_text("client==1.0\n", encoding="utf-8")
+    for _ in range(2):
+        assert call(pkggraph, run.run_id)[0] == 0
+    kept, mine = json.loads(draft.read_text(encoding="utf-8"))["assumptions"]
+    assert [kept] == document["assumptions"]
+    assert mine["claim"].startswith("package_graph: ")
+    assert "(1 python)" in mine["claim"] and "service.txt" in mine["claim"]
+
+
+def test_an_edge_to_an_unknown_node_or_profile_does_not_seal(tmp_path, capsys):
+    run, draft, _ = example_run(tmp_path)
+    assert call(pkggraph, run.run_id)[0] == 0
+    document = json.loads(draft.read_text(encoding="utf-8"))
+    edges = document["package_graph"]["edges"]
+    edges[:] = [e for e in edges if e["kind"] == "imports"][:1]
+    edges.append({**edges[0], "to": "pkg:pypi/absent@1", "profile": "absent.txt"})
+    edges.append({k: v for k, v in edges[0].items() if k != "profile"})
+    draft.write_text(json.dumps(document), encoding="utf-8")
+    assert validate.main(["validate.py", "synthesis", "--run", run.run_id]) == 1
+    errors = json.loads(capsys.readouterr().err)["errors"]
+    assert [e.split(":")[0] for e in errors] == [
+        "$.package_graph.edges[1].to",
+        "$.package_graph.edges[1].profile",
+        "$.package_graph.edges[2].profile",
+    ]
+
+
+def test_no_syft_json_writes_only_the_assumption_and_exits_0(tmp_path):
+    run, draft, document = example_run(tmp_path, syft=False)
     code, out, err = call(pkggraph, run.run_id)
     assert (code, out) == (0, "")
     assert "syft.json" in err
-    assert draft.read_bytes() == before
+    written = json.loads(draft.read_text(encoding="utf-8"))
+    assert "package scan failed" in written["assumptions"].pop()["claim"]
+    assert written == document
 
 
 def test_a_sealed_synthesis_exits_2_and_is_unchanged(tmp_path):

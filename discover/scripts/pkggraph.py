@@ -12,13 +12,14 @@ Usage:
     uv run --script pkggraph.py --run RUN_ID
     python3 pkggraph.py --run RUN_ID   # fallback; no deps
 
-Only `package_graph` of the draft is set; a second run sets the same section again. The draft is replaced
-atomically and a JSON summary of counts is printed. The section is one profile per lockfile or requirements file,
-so run this again after any later save of the draft, then seal it with validate.py.
+Only `package_graph` of the draft and one entry of `assumptions`, which starts `package_graph: ` and says what the
+section does not cover, are set; a second run sets both again. The draft is replaced atomically and a JSON summary of
+counts is printed. The section is one profile per lockfile or requirements file. Saving the draft again from a copy
+without the section loses it, so run this again after such a save, then seal it with validate.py.
 
 Exit codes:
     0  section written and summary printed; or the run has no sealed `syft.json` (the package scan failed), so
-       nothing is written, nothing is printed on stdout and the reason is on stderr
+       only the assumption saying so is written, nothing is printed on stdout and the reason is on stderr
     2  the run, its draft, its scan root or one of its inputs is unusable (no draft includes a synthesis.json that
        is already sealed); the draft is left as it was
 """
@@ -32,10 +33,11 @@ from repowalk import walk_repo
 
 import runfiles
 from jsonargs import JsonErrorParser
-from pkggraphlib.packages import read_profiles
+from pkggraphlib.packages import pip_files_without_profile, read_profiles
 from pkggraphlib.sources import contain, trace
 
 DRAFT_KEY = "synthesis.json"
+CLAIM = "package_graph: "
 
 
 def _fail(message):
@@ -95,10 +97,46 @@ def build(run):
         "edges": len(section["edges"]),
         "unavailable": [p["id"] for p in section["profiles"] if p["relationships"] == "unavailable"],
         "unmatched": {k.removeprefix("unmatched:"): n for k, n in counts.items() if k.startswith("unmatched:")},
+        "pinned_elsewhere": {k.removeprefix("elsewhere:"): n for k, n in counts.items() if k.startswith("elsewhere:")},
         "unparsed": counts["unparsed"],
         "files_in_no_component": outside,
+        "unreadable_manifests": sorted({p.unreadable for p in profiles.values() if p.unreadable}),
+        "pip_files_without_profile": pip_files_without_profile(root, paths),
     }
     return section, summary
+
+
+def _gaps(summary):
+    """What the section does not cover, one phrase per nonzero count."""
+
+    def per_language(counts):
+        return ", ".join(f"{n} {language}" for language, n in sorted(counts.items()))
+
+    phrases = (
+        (per_language(summary["unmatched"]), "imported names matched no single pinned package ({})"),
+        (per_language(summary["pinned_elsewhere"]), "imported names are pinned only by a profile elsewhere ({})"),
+        (summary["unparsed"], "{} source or manifest files were not parsed"),
+        (summary["files_in_no_component"], "{} files are in no component"),
+        (", ".join(summary["unavailable"]), "no package relationships were found for {}"),
+        (
+            ", ".join(summary["unreadable_manifests"]),
+            "the project's own name is unknown, so it may appear as its own package: {} did not parse",
+        ),
+        (
+            ", ".join(summary["pip_files_without_profile"]),
+            "packages pinned only in these files are missing, because syft skips their names: {}",
+        ),
+    )
+    return [phrase.format(value) for value, phrase in phrases if value]
+
+
+def _assume(document, gaps):
+    """Replace this script's own entry of `assumptions`; no gaps leaves none."""
+    kept = [a for a in document.get("assumptions") or [] if not str(a.get("claim", "")).startswith(CLAIM)]
+    if gaps:
+        why = "imports and declarations are matched by name against lockfiles; nothing was installed or resolved"
+        kept.append({"claim": CLAIM + "; ".join(gaps), "why_unconfirmed": why})
+    document["assumptions"] = kept
 
 
 def main(argv=None):
@@ -108,24 +146,27 @@ def main(argv=None):
 
     try:
         run = runfiles.load_run(args.run, script=__file__)
-        if not runfiles.sealed_path(run, "syft.json").exists():
-            sys.stderr.write(
-                f"pkggraph.py: run {run.run_id} has no sealed syft.json (the package scan failed); "
-                "no package_graph written\n"
-            )
-            return 0
-        section, summary = build(run)
+        scanned = runfiles.sealed_path(run, "syft.json").exists()
+        section, summary = build(run) if scanned else (None, None)
         draft = runfiles.draft_path(run, DRAFT_KEY)
         text = runfiles.read_draft(run, DRAFT_KEY)
         runfiles.check_document(run, runfiles.TABLE[DRAFT_KEY], draft, text)  # a JSON object of this run
         document = runfiles.parse_json(text)
-        document["package_graph"] = section
+        if scanned:
+            document["package_graph"] = section
+        _assume(document, _gaps(summary) if scanned else ["not built, the package scan failed"])
         stagedwrite.write_text(draft, json.dumps(document, indent=2) + "\n")
     except runfiles.RunFilesError as exc:
         return _fail(str(exc))
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError) as exc:
         # syft.json is another tool's format and the draft and topology are written by agents.
         return _fail(f"cannot build package_graph: {type(exc).__name__}: {exc}")
+    if not scanned:
+        sys.stderr.write(
+            f"pkggraph.py: run {run.run_id} has no sealed syft.json (the package scan failed); "
+            "no package_graph written\n"
+        )
+        return 0
     print(json.dumps({"draft": str(draft), **summary}))
     return 0
 

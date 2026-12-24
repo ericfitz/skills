@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
+from pkglifecycle import _as_dict
 from repowalk import read_text
 
 from inventorylib.manifests import LOCKFILE_PM
@@ -19,10 +20,24 @@ from inventorylib.manifests import LOCKFILE_PM
 ECOSYSTEMS = {"python": "python", "go-module": "go", "npm": "node"}
 
 _REQUIREMENTS = "*requirements*.txt"
-_PIN = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*==")
+_PIN = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\]\s*)?==")
+_PINNED_LINE = re.compile("^" + _PIN.pattern + r"\s*\d", re.MULTILINE)
 _VIA = re.compile(r"(?:^|\s)#\s*via(?:\s+(.*))?$")
 _VIA_ENTRY = re.compile(r"\s*#\s{2,}(\S.*)$")
 _GO_MODULE = re.compile(r'^module\s+"?([^\s"]+)', re.MULTILINE)
+
+# shortcut: a file over 2 MB is not parsed, only reported; raise it when a listed repo has a real source that large.
+MAX_BYTES = 2_000_000
+
+
+def read_capped(root: Path, path: str) -> str | None:
+    """The file's text, or None when it is larger than MAX_BYTES."""
+    try:
+        if (root / path).stat().st_size > MAX_BYTES:
+            return None
+    except OSError:
+        return ""
+    return read_text(root, path)
 
 
 def match_key(ecosystem: str, name: str) -> str:
@@ -44,6 +59,7 @@ class Profile:
     own_name: str | None
     packages: dict[str, list[Package]]
     relationships: str
+    unreadable: str | None = None  # the manifest beside it, when it does not parse and the own name is unknown
 
     def only(self, name: str) -> Package | None:
         """The package of this name, when exactly one version of it is pinned."""
@@ -56,29 +72,37 @@ def _is_profile(path: str) -> bool:
     return name in LOCKFILE_PM or name == "go.mod" or fnmatchcase(name, _REQUIREMENTS)
 
 
-def _table(value):
-    return value if isinstance(value, dict) else {}
+def pip_files_without_profile(root: Path, paths: list[str]) -> list[str]:
+    """Pip-format files with exact pins that syft skips for their name, so their packages are in no profile."""
+    return [
+        path
+        for path in paths
+        if path.endswith((".txt", ".lock")) and not _is_profile(path) and _PINNED_LINE.search(_text(root, path))
+    ]
 
 
-def _own_name(ecosystem: str, profile: str, root: Path, listed: set[str]) -> str | None:
-    """The project's own name, from the manifest beside the profile."""
+def _text(root: Path, path: str) -> str:
+    return read_capped(root, path) or ""
+
+
+def _own_name(ecosystem: str, profile: str, root: Path, listed: set[str]) -> tuple[str | None, str | None]:
+    """(the project's own name from the manifest beside the profile, that manifest's path when it does not parse)."""
     manifest = {"python": "pyproject.toml", "go": "go.mod", "node": "package.json"}[ecosystem]
     path = str(PurePosixPath(profile).parent / manifest)
     if path not in listed:
-        return None
-    text = read_text(root, path)
+        return None, None
+    text = read_capped(root, path)
+    if text is None:
+        return None, path
     if ecosystem == "go":
         found = _GO_MODULE.search(text)
-        return found.group(1) if found else None
+        return (found.group(1), None) if found else (None, path)
     try:
-        data = _table(tomllib.loads(text) if ecosystem == "python" else json.loads(text))
-    except ValueError:
-        return None
-    if ecosystem == "python":
-        name = _table(data.get("project")).get("name") or _table(_table(data.get("tool")).get("poetry")).get("name")
-    else:
-        name = data.get("name")
-    return name if isinstance(name, str) else None
+        data = _as_dict(tomllib.loads(text) if ecosystem == "python" else json.loads(text))
+    except (ValueError, RecursionError):
+        return None, path
+    name = (_as_dict(data.get("project")) if ecosystem == "python" else data).get("name")
+    return (name if isinstance(name, str) else None), None
 
 
 def _via_edges(profile: Profile, text: str):
@@ -111,7 +135,7 @@ def _via_edges(profile: Profile, text: str):
 def read_profiles(syft: dict, root: Path, paths: list[str]) -> tuple[dict[str, Profile], list[dict]]:
     """Profiles by id and their `depends_on` edges; `paths` is the repo walk, and nothing outside it is read."""
     listed = set(paths)
-    found = {}  # profile -> (ecosystem, own name, {purl: Package})
+    found = {}  # profile -> (ecosystem, (own name, unreadable manifest), {purl: Package})
     placed = {}  # artifact id -> {profile: purl}
     for artifact in syft.get("artifacts") or []:
         ecosystem = ECOSYSTEMS.get(artifact.get("type"))
@@ -124,7 +148,7 @@ def read_profiles(syft: dict, root: Path, paths: list[str]) -> tuple[dict[str, P
                 continue
             if path not in found:
                 found[path] = (ecosystem, _own_name(ecosystem, path, root, listed), {})
-            _, own, packages = found[path]
+            _, (own, _), packages = found[path]
             if own and match_key(ecosystem, name) == match_key(ecosystem, own):
                 continue
             packages[purl] = Package(purl, name, str(artifact.get("version", "")))
@@ -141,12 +165,12 @@ def read_profiles(syft: dict, root: Path, paths: list[str]) -> tuple[dict[str, P
     cataloged = {path for _, _, path in evidence}
 
     profiles = {}
-    for path, (ecosystem, own, packages) in sorted(found.items()):
+    for path, (ecosystem, (own, unreadable), packages) in sorted(found.items()):
         by_name = {}
         for package in sorted(packages.values(), key=lambda p: p.id):
             by_name.setdefault(match_key(ecosystem, package.name), []).append(package)
         relationships = "cataloger" if path in cataloged else "unavailable"
-        profile = profiles[path] = Profile(path, ecosystem, own, by_name, relationships)
+        profile = profiles[path] = Profile(path, ecosystem, own, by_name, relationships, unreadable)
         if path not in cataloged and fnmatchcase(PurePosixPath(path).name, _REQUIREMENTS):
             for dependent, dependency, line in _via_edges(profile, read_text(root, path)):
                 evidence.setdefault((dependent.id, dependency.id, path), set()).add(f"{path}:{line}")

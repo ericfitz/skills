@@ -16,7 +16,8 @@ Usage: validate.py <contract-name> --run <id> [<key>]
   between the contracts are resolved.
 
   After the schema passes, the id-reference rules in contractrefs.py run for
-  three contracts:
+  four contracts:
+    synthesis      package_graph's edges name its own nodes and profiles.
     personas       persona rules.
     journeys       embedded `personas` against the personas schema, then the
                    journey rules. The run's sealed personas.json is read when
@@ -262,6 +263,8 @@ def _check(contract, instance, companions):
         return found
     if contract == "access-matrix":
         return supplied + contractrefs.matrix_errors(instance, extra["personas"], extra["journeys"])
+    if contract == "synthesis":
+        return contractrefs.package_graph_errors(instance)
     return []
 
 

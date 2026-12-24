@@ -241,7 +241,8 @@ read, syft catalogs only exact pins (`==`): a `requests>=2.0` line yields no pac
   `requirements-<env>.txt`. To scan without changing the repo: under the directory that
   `runfiles.py scratch` prints, make one new directory per file (`mkdir`, never
   `mkdir -p`, so an existing one is an error), copy the file in byte-identical as
-  `requirements.txt` (`cp -n`), and run `syft scan dir:<that directory>` on each. Write
+  `requirements.txt` (`cp -n`; only a regular file the scan's walk listed, never a symlink,
+  which `cp` follows), and run `syft scan dir:<that directory>` on each. Write
   the original file's path as the evidence, never the copy's, and say in an assumption
   that the packages came from a renamed copy. Then delete only the copies and directories
   this scan created.

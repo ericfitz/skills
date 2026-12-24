@@ -67,7 +67,7 @@ def _load_toml(path):
     try:
         with open(path, "rb") as handle:
             return tomllib.load(handle)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
 
 
@@ -108,14 +108,18 @@ def _pyproject(path, out):
 def _package_json(path, out):
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return
     if not isinstance(data, dict):
         return
-    for dep in _as_dict(data.get("dependencies")):
-        out[_name(dep)] = RUN
+    for key in ("dependencies", "optionalDependencies"):
+        for dep in _as_dict(data.get(key)):
+            out[_name(dep)] = RUN
     for dep in _as_dict(data.get("devDependencies")):
         out.setdefault(_name(dep), BUILD)
+    # A library's own dev install of a peer stays a dev tool.
+    for dep in _as_dict(data.get("peerDependencies")):
+        out.setdefault(_name(dep), RUN)
 
 
 def _cargo(path, out):
@@ -128,7 +132,7 @@ def _cargo(path, out):
         out.setdefault(_name(dep), BUILD)
 
 
-_GO_REQUIRE = re.compile(r"^\s*(?:require\s+)?([a-z0-9][\w.\-/]*\.[\w.\-/]+)\s+v\S+", re.IGNORECASE)
+_GO_REQUIRE = re.compile(r"^\s*(?:require\s+)?([a-z0-9][\w\-/]*\.[\w.\-/]+)\s+v\S+", re.IGNORECASE)
 
 
 def _go_mod(path, out):

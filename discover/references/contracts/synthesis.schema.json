@@ -227,7 +227,7 @@
                 "enum": ["contains", "imports", "declares", "depends_on"],
                 "description": "contains: component to file. imports: file to package. declares: manifest file to package. depends_on: package to package."
               },
-              "profile": { "type": "string", "description": "On every kind but contains. The same edge in two profiles is two edges." },
+              "profile": { "type": "string", "description": "Required on every kind but contains (validate.py checks it). The same edge in two profiles is two edges." },
               "evidence": { "type": "array", "items": { "type": "string" }, "description": "'file:line', or the bare path where the source gives no line." }
             }
           }
