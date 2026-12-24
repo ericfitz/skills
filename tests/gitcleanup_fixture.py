@@ -83,6 +83,8 @@ def make_fixture(tmp_path) -> Fixture:
     os.environ.update(env)
     root = base / "work"
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(base / "origin.git")], env=env, check=True)
+    # a push does not hand the environment's git settings to the receiving side
+    subprocess.run(["git", "--git-dir", str(base / "origin.git"), "config", "receive.autogc", "false"], check=True)
     subprocess.run(["git", "init", "-q", "-b", "main", str(root)], env=env, check=True)
     fx = Fixture(root=root, env=env, base=base)
     fx.git("remote", "add", "origin", str(base / "origin.git"))

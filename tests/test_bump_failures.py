@@ -126,6 +126,11 @@ class TestMask(unittest.TestCase):
             f"API_KEYS={blob}",
             f"['Set-Cookie', 'sid={blob}']",
             f'("Authorization", "Basic {blob}")',
+            f"['Proxy-Authorization', 'Basic {blob}']",
+            f"(b'authorization', b'Basic {blob}')",
+            f"API_KEYS=77+{blob}",
+            f"tokens: 123,{blob}",
+            f"secrets=1.2.3-{blob}",
             f"Cookie: $Version=1; sid={blob}",
         ):
             with self.subTest(text=text):
@@ -169,6 +174,9 @@ class TestMask(unittest.TestCase):
             '"js-tokens": "^4.0.0"',
             "js-tokens: 4.0.0 -> 9.0.0-beta.1",
             "max_tokens: 4096",
+            '{"max_tokens": 4096,"js-tokens": "^4.0"}',
+            "['body-parser', 'cookie', 'cookie-signature', 'debug']",
+            '("cookie", "0.7.1")',
             "--sort-key created_at",
         ):
             with self.subTest(text=text):

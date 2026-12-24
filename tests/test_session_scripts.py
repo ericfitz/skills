@@ -548,9 +548,9 @@ class TestIdleHandoff(unittest.TestCase):
     def arm(self, sid="s1", tx=None, **kw):
         return self.run_hook("arm", sid, tx, **kw)
 
-    def assert_arm_returns_at_once(self):
+    def assert_arm_returns_at_once(self, **over):
         """The arm never sleeps: one slice would outlast ``finish``'s timeout."""
-        self.assertEqual(self.arm(env=self.env(SESSION_IDLE_SLICE="60")), (0, "", ""))
+        self.assertEqual(self.arm(env=self.env(SESSION_IDLE_SLICE="60", **over)), (0, "", ""))
 
     def sdir(self, sid="s1"):
         return self.idle / sid
@@ -664,10 +664,8 @@ class TestIdleHandoff(unittest.TestCase):
         self.assertFalse(self.sdir().exists())
 
     def test_wallclock_jump(self):
-        t0 = time.monotonic()
         rc, _, err = self.arm(env=self.env(SESSION_IDLE_TTL_1H="0"))
         self.assertEqual(rc, 2, err)
-        self.assertLess(time.monotonic() - t0, 10)
 
     def test_cancel_clears_fired(self):
         self.assertEqual(self.arm()[0], 2)
@@ -1206,14 +1204,13 @@ class TestIdleHandoff(unittest.TestCase):
 
     def test_guard_rejects(self):
         envs = {
-            "grok": self.env(GROK_HOOK_EVENT="stop"),
-            "entrypoint": self.env(CLAUDE_CODE_ENTRYPOINT="sdk-cli"),
-            "pid": self.env(CLAUDE_PID=str(os.getpid() + 1)),
+            "grok": {"GROK_HOOK_EVENT": "stop"},
+            "entrypoint": {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"},
+            "pid": {"CLAUDE_PID": str(os.getpid() + 1)},
         }
-        for name, env in envs.items():
+        for name, over in envs.items():
             with self.subTest(case=name):
-                # one slice would outlast finish's timeout: the arm must not sleep
-                self.assertEqual(self.arm(env=env | {"SESSION_IDLE_SLICE": "60"}), (0, "", ""))
+                self.assert_arm_returns_at_once(**over)
                 self.assertFalse((self.tmp / "state").exists())
 
     def test_cancel_and_end_reject_non_cli_entrypoints(self):

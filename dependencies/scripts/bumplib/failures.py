@@ -12,22 +12,27 @@ _NAME = (
     r"(?:(?<!unexpected )(?<!jsonweb)token|token(?==)"
     r"|(?:api|access|secret|private|signing|encryption|auth|license)[_-]?key"
     r"|password|passwd|secret|_auth|(?-i:_KEY))"
-    rf"(?:s(?!{_ASSIGN}(?:\\*[\"'])?[\^~<>=v]{{0,3}}(?:\d+|\d+\.\d+\.\d+(?:-[\w.]{{1,20}})?)(?![\w.-])))?"
+    rf"(?:s(?!{_ASSIGN}(?:\\*[\"'])?[\^~<>=v]{{0,3}}\d+(?:\.\d+){{0,2}}(?:-(?:alpha|beta|rc)[\d.]{{0,10}})?"
+    r",?(?:[\s\"'\\)\]}]|$)))?"
     r"(?:(?-i:(?:_[A-Z0-9]{1,20}){1,4})|[_-]?(?:base|value|hash|\d{1,3}))?"
 )
 # Any other key name; a cache key is not a credential.
 _OTHER_KEY = r"(?<!cache)(?:[_-]key|(?<=[a-z0-9])(?-i:Key))"
+# The `name=` that starts a cookie's value.
+_PAIR = r"[\w$][\w.!#$%&*+^|~-]{0,200}="
 # A header that holds a credential. `cookie` is also an npm package: only where the value starts as `name=`.
-_HEADER = rf"(?:authorization|cookie(?={_ASSIGN}(?:\\*[\"'])?[\w$][\w.!#$%&*+^|~-]{{0,200}}=))"
+_HEADER = rf"(?:authorization|cookie(?={_ASSIGN}(?:\\*[\"'])?{_PAIR}))"
 # The inside of a string whose opening quote is group 2, up to its own closing quote or the end of the line.
 _STRING = r"(?:\\.|(?!\2)[^\\\r\n])+"
 
 # Applied in order. No pattern may rescan far from each start: `mask` reads a tool's whole output.
 # shortcut: these stay readable: a form split over lines, an unquoted value after its first space, a dotted token
-# before a raw `/` in URL userinfo, a password that reads as a port and a path, what follows a `}` in a quoted value
-# or a second level inside an object, what follows the first inner `]` of a list, a `*_key` value that is short or has
-# no digit, and a netrc password that is quoted with a space or has no other netrc word before it. An npm package named
-# like a credential (`csrf-token`) is masked. Upgrade when a tool in the bump flow prints one.
+# before a raw `/` in URL userinfo, a password that reads as a port and a path, an object that holds a `}` in a quoted
+# value or a second level inside it, what follows the first inner `]` of a list, a `*_key` value that is short or has
+# no digit, a key name that runs on (`stripekey`) or is only `key`, any `*cache_key`, a name and value pair other than
+# the Authorization and Cookie headers, and a netrc password that is quoted with a space, has no other netrc word
+# before it or belongs to the login `with`. An npm package named like a credential (`csrf-token`) is masked. Upgrade
+# when a tool in the bump flow prints one.
 _MASKS = [
     (re.compile(p), r)
     for p, r in (
@@ -47,7 +52,11 @@ _MASKS = [
         # an Authorization or Cookie header, unquoted to the end of the line; a quoted one is with the names below
         (rf"(?i)({_HEADER}{_ASSIGN})(?!\\*[\"'])[^\s\[][^\r\n]*", r"\1***"),
         # the same header as a name and value pair: `['Set-Cookie', 'sid=...']`
-        (rf"(?i)([\"'](?:authorization|(?:set-)?cookie)[\"'],\s{{0,20}}([\"'])){_STRING}", r"\1***"),
+        (
+            rf"(?i)([\"'](?:(?:proxy-)?authorization|(?:set-)?cookie(?=[\"'],\s{{0,20}}b?[\"']{_PAIR}))"
+            rf"[\"'],\s{{0,20}}b?([\"'])){_STRING}",
+            r"\1***",
+        ),
         # netrc, on one line or several; not the prose `login with password failed`
         (r"(\b(?:machine|login|account)\s{1,20}(?!with\s)\S{1,200}\s{1,20}password\s{1,20})(?![:=])\S+", r"\1***"),
         (r"(?i)\b(bearer[ \t]+)[\w.~+/=-]{16,}", r"\1***"),
@@ -65,9 +74,9 @@ _MASKS = [
             r"\1***",
         ),
         # any other `*_key`, `*Key` or `--*-key`, where the value is long and has a digit: `sort_key: created_at` stays
-        (rf"(?i)({_OTHER_KEY}{_ASSIGN}(?:\\*[\"'])?)(?=[^\s\"'\\]{{0,200}}\d)[^\s\"'\\]{{16,}}", r"\1***"),
         (
-            rf"(?i)((?<![\w-])--[\w-]{{0,100}}{_OTHER_KEY}(?:[\"'],[ \t]*|[ \t]+)[\"']?)"
+            rf"(?i)((?:{_OTHER_KEY}{_ASSIGN}|(?<![\w-])--[\w-]{{0,100}}{_OTHER_KEY}(?:[\"'],[ \t]*|[ \t]+))"
+            r"(?:\\*[\"'])?)"
             r"(?=[^\s\"'\\]{0,200}\d)[^\s\"'\\]{16,}",
             r"\1***",
         ),
