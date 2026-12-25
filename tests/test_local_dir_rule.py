@@ -150,6 +150,8 @@ CASE_NAMES = [
     "worktree-own-empty-local-subdir",
     "worktree-neither-subdir",
     "bare-worktree-subdir",
+    "bare-worktree-own-empty-local",
+    "bare-worktree-own-empty-local-subdir",
     "submodule-subdir",
     "submodule-worktree-subdir",
     "separate-git-dir-subdir",
@@ -199,7 +201,7 @@ def test_every_reader_follows_the_rule(cases, marked_cases, tmp_path, reader, na
 
 def test_the_fixture_is_what_it_claims(cases):
     assert set(cases) == set(CASE_NAMES)
-    assert len(CASE_NAMES) == 24
+    assert len(CASE_NAMES) == 26
     assert cases["plain"].expected == cases["plain"].cwd / ".local"
     for name, case in cases.items():
         if name.endswith("-subdir"):
@@ -580,23 +582,19 @@ def test_handoff_hint_is_silent_where_there_is_no_work_tree(cases, tmp_path, ref
     assert _hints(_refusal_dirs(cases)[refusal], tmp_path) is False
 
 
-@pytest.fixture(scope="module")
-def tracker_cases(tmp_path_factory):
-    return local_dir_fixtures.build(tmp_path_factory.mktemp("local-dir-tracker"), "issue-tracker.json")
-
-
 @pytest.mark.parametrize("name", CASE_NAMES)
-def test_the_hidden_setting_check_names_only_a_setting_the_worktrees_own_local_hides(tracker_cases, name):
+def test_the_hidden_setting_check_names_only_a_setting_the_worktrees_own_local_hides(cases, name):
     """The second block of finding-the-tracker.md repeats the lookup's conditions, so it runs in every case (#203)."""
-    case = tracker_cases[name]
+    case = cases[name]
     text = (REPO / "issues/references/finding-the-tracker.md").read_text(encoding="utf-8")
     (block,) = [b for b in re.findall(r"```bash\n(.*?)```", text, re.DOTALL) if "issue-tracker.json" in b]
     done = subprocess.run(
-        ["bash", "-c", block.replace("<local>", str(case.expected))],
+        ["bash", "-c", block.replace("<local>", str(case.expected)).replace("issue-tracker.json", "thing.json")],
         cwd=case.cwd,
         env=_clean_env(),
         capture_output=True,
         text=True,
     )
-    hidden = tracker_cases["main"].expected / "issue-tracker.json"
-    assert done.stdout.strip() == (str(hidden) if name.startswith("worktree-own-empty-local") else "")
+    hidden = {"worktree-own-empty-local": "main", "bare-worktree-own-empty-local": "bare-worktree"}
+    main = hidden.get(name.removesuffix("-subdir"))
+    assert done.stdout.strip() == (str(cases[main].expected / "thing.json") if main else "")

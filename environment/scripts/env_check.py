@@ -424,7 +424,7 @@ def evaluate_config(
     if target.exists():
         return "ok", None
     host = entry.get("unless_origin_host")
-    if host and entry["scope"] == "repo" and _origin_on_host(scope_root, host):
+    if host and _origin_on_host(scope_root, host):
         return "ok", None
     return status, _finding(plugin, "config", entry["path"], entry["why"], entry["remedy"], f"not found: {target}")
 

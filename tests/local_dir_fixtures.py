@@ -84,6 +84,9 @@ def build(base: Path, marker: str = "thing.json") -> dict[str, Case]:
     (bare.parent / ".local" / marker).write_text("{}")
     bare_wt = base / "bare-wt"
     _git("-C", str(bare), "worktree", "add", "-q", str(bare_wt), "HEAD", "--detach")
+    bare_own = base / "bare-wt-own"
+    _git("-C", str(bare), "worktree", "add", "-q", str(bare_own), "HEAD", "--detach")
+    (bare_own / ".local").mkdir()
 
     # a submodule: its git dir lives in super/.git/modules/s, and a .local/ planted beside it must never be answered
     sub_seed = _repo(base / "sub-seed")
@@ -135,6 +138,7 @@ def build(base: Path, marker: str = "thing.json") -> dict[str, Case]:
         "worktree-subdir": _case(wt / "sub" / "dir", held, held),
         "worktree-neither": _case(neither, neither / ".local"),
         "bare-worktree": _case(bare_wt, bare.parent / ".local", bare.parent / ".local"),
+        "bare-worktree-own-empty-local": _case(bare_own, bare_own / ".local"),
         "submodule": _case(sub, sub / ".local", planted=(sub_planted,)),
         "submodule-worktree": _case(sub_wt, sub_wt / ".local", planted=(sub_planted,)),
         "separate-git-dir": _case(sep, sep / ".local", planted=(sep_planted,)),
