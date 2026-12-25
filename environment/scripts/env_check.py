@@ -396,6 +396,12 @@ def _local_dir(repo_root: Path) -> Path:
     return local
 
 
+def _origin_on_host(repo_root: Path, host: str) -> bool:
+    """Whether the repository's `origin` is on `host`, as a URL or as git's `user@host:path`."""
+    origin = _git_out("remote", "get-url", "origin", cwd=repo_root) or ""
+    return re.match(rf"(?:\w+://)?(?:[^@/]+@)?{re.escape(host)}[:/]", origin, re.IGNORECASE) is not None
+
+
 def evaluate_config(
     plugin: str, entry: dict, *, repo_root: Path | None, home: Path, no_work_tree: bool | None = None
 ) -> tuple[str, dict | None]:
@@ -416,6 +422,9 @@ def evaluate_config(
     else:
         target = scope_root / entry["path"]
     if target.exists():
+        return "ok", None
+    host = entry.get("unless_origin_host")
+    if host and entry["scope"] == "repo" and _origin_on_host(scope_root, host):
         return "ok", None
     return status, _finding(plugin, "config", entry["path"], entry["why"], entry["remedy"], f"not found: {target}")
 

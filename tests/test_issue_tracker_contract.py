@@ -20,7 +20,8 @@ def test_each_example_validates(system):
     assert validate(example, _load(CONTRACTS / "issue-tracker.schema.json")) == []
 
 
-def test_an_unknown_system_or_extra_key_is_rejected():
+def test_an_unknown_system_an_extra_key_or_an_empty_location_is_rejected():
     schema = _load(CONTRACTS / "issue-tracker.schema.json")
     assert validate({"version": 1, "system": "linear", "location": "X"}, schema)
     assert validate({"version": 1, "system": "jira", "location": "X", "project": "Y"}, schema)
+    assert validate({"version": 1, "system": "jira", "location": ""}, schema)

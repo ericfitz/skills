@@ -136,7 +136,7 @@ otherwise `/environment:init` records the tracker in `.local/issue-tracker.json`
 the skill or tools installed for them.
 
 - **backlog** — Pick the next issue to work on: fetches open issues, applies exclusion rules, prioritizes by status/security/dependencies, and recommends one.
-- **create-issue** — File a detailed issue (bug, feature, task, chore) in the tracker of the current repository, or of one named in `.local/repos.json`. On GitHub it also sets the milestone named like the current branch and, when the repository has exactly one open linked Project, adds the issue to it with a status.
+- **create-issue** — File a detailed issue (bug, feature, task, chore) in the tracker of the current repository, or of one named in `.local/repos.json`. On GitHub it also sets the milestone named by the version in the current branch and, when the repository has exactly one open linked Project, adds the issue to it with a status.
 
 ### test-ui
 

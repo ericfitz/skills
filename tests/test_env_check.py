@@ -586,6 +586,26 @@ class TestRepoScopeRoot(unittest.TestCase):
         self.assertEqual(len(report["missing"]), 1)
         self.assertTrue(report["missing"][0]["detail"].endswith(str(wt / ".local" / "thing.json")))
 
+    def test_a_file_a_github_origin_makes_unnecessary_is_reported_only_without_one(self):
+        declaration = self.root / "thing" / "requirements.json"
+        data = json.loads(declaration.read_text())
+        data["config"][0]["unless_origin_host"] = "github.com"
+        declaration.write_text(json.dumps(data))
+        top = self._repo(with_config=False)
+        self.assertEqual(len(self._check(top)["missing"]), 1)
+        subprocess.run(["git", "-C", str(top), "remote", "add", "origin", "x"], check=True)
+        for url, reported in [
+            ("git@github.com:octo/widgets.git", 0),
+            ("https://github.com/octo/widgets", 0),
+            ("ssh://git@github.com/octo/widgets.git", 0),
+            ("git@gitlab.com:octo/widgets.git", 1),
+            ("https://gitlab.com/github.com/widgets", 1),
+            ("https://notgithub.com/octo/widgets", 1),
+        ]:
+            with self.subTest(url=url):
+                subprocess.run(["git", "-C", str(top), "remote", "set-url", "origin", url], check=True)
+                self.assertEqual(len(self._check(top)["missing"]), reported)
+
     def test_a_repo_path_outside_local_never_falls_back(self):
         top = self._repo()
         (top / "config").mkdir()

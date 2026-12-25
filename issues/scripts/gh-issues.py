@@ -120,14 +120,12 @@ def main():
 
     # Build lookup: issue_number -> {status, priority}
     project_lookup = {}
-    repo_name = repo.split("/")[-1]
     for item in project_items:
         content = item.get("content", {})
         if content.get("type") != "Issue":
             continue
-        item_repo = content.get("repository", "")
-        # repository field is "owner/repo" format
-        if item_repo == repo or item_repo.endswith(f"/{repo_name}"):
+        # "owner/repo", which GitHub compares without case
+        if content.get("repository", "").lower() == repo.lower():
             project_lookup[content["number"]] = {
                 "status": item.get("status"),
                 "priority": item.get("priority"),

@@ -578,3 +578,25 @@ def test_handoff_hint_looks_where_the_rule_says(cases, tmp_path, name):
 @pytest.mark.parametrize("refusal", REFUSAL_NAMES)
 def test_handoff_hint_is_silent_where_there_is_no_work_tree(cases, tmp_path, refusal):
     assert _hints(_refusal_dirs(cases)[refusal], tmp_path) is False
+
+
+@pytest.fixture(scope="module")
+def tracker_cases(tmp_path_factory):
+    return local_dir_fixtures.build(tmp_path_factory.mktemp("local-dir-tracker"), "issue-tracker.json")
+
+
+@pytest.mark.parametrize("name", CASE_NAMES)
+def test_the_hidden_setting_check_names_only_a_setting_the_worktrees_own_local_hides(tracker_cases, name):
+    """The second block of finding-the-tracker.md repeats the lookup's conditions, so it runs in every case (#203)."""
+    case = tracker_cases[name]
+    text = (REPO / "issues/references/finding-the-tracker.md").read_text(encoding="utf-8")
+    (block,) = [b for b in re.findall(r"```bash\n(.*?)```", text, re.DOTALL) if "issue-tracker.json" in b]
+    done = subprocess.run(
+        ["bash", "-c", block.replace("<local>", str(case.expected))],
+        cwd=case.cwd,
+        env=_clean_env(),
+        capture_output=True,
+        text=True,
+    )
+    hidden = tracker_cases["main"].expected / "issue-tracker.json"
+    assert done.stdout.strip() == (str(hidden) if name.startswith("worktree-own-empty-local") else "")

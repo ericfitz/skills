@@ -120,7 +120,7 @@ linked to it.
 ### Requirements
 
 `gh` becomes optional for `issues`, because an agentbus or Jira repository does not need it. Its
-minimum version rises from 2.40 to 2.98, which can set a project field by name (2.96 cannot).
+minimum version rises from 2.40 to 2.97, the first that can set a project field by name.
 `.local/issue-tracker.json` is declared as optional configuration with the remedy
 `/environment:init`.
 

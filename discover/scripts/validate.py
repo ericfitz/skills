@@ -131,6 +131,10 @@ def validate(instance, schema, path="$", base_dir=None):
     if "enum" in schema and instance not in schema["enum"]:
         errors.append(f"{path}: {instance!r} not in enum {schema['enum']!r}")
 
+    if isinstance(instance, str) and len(instance) < schema.get("minLength", 0):
+        n = schema["minLength"]
+        errors.append(f"{path}: expected at least {n} character{'' if n == 1 else 's'}")
+
     if isinstance(instance, dict):
         for name in schema.get("required", []):
             if name not in instance:

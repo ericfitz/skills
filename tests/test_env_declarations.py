@@ -22,7 +22,7 @@ EXEMPLAR_PLUGINS = ["environment", "issues"]
 # otherwise validate silently and just never fire. This closes that gap.
 TOP_LEVEL_KEYS = {"requirements_version", "plugin", "tools", "config", "auth"}
 TOOL_ENTRY_KEYS = {"name", "required", "why", "probe", "version_pattern", "min_version", "install"}
-CONFIG_ENTRY_KEYS = {"path", "scope", "required", "why", "remedy"}
+CONFIG_ENTRY_KEYS = {"path", "scope", "required", "why", "remedy", "unless_origin_host"}
 AUTH_ENTRY_KEYS = {"name", "probe", "why", "remedy"}
 INSTALL_KEYS = {"macos", "linux", "windows", "docs"}
 

@@ -57,3 +57,19 @@ def test_the_milestone_comes_from_the_branch(monkeypatch, tmp_path, capsys, flag
     assert json.loads(capsys.readouterr().out) == []
     (args,) = listed
     assert (args[args.index("--milestone") + 1] if "--milestone" in args else None) == milestone
+
+
+def test_project_fields_come_only_from_items_of_the_same_owner_and_repo(monkeypatch, capsys):
+    items = [
+        {"content": {"type": "Issue", "number": 7, "repository": "Octo/widgets"}, "status": "Mine"},
+        {"content": {"type": "Issue", "number": 7, "repository": "fork/widgets"}, "status": "Theirs"},
+    ]
+    replies = {
+        ("issue", "list"): [{"number": 7, "title": "t"}],
+        ("repo", "view"): {"projectsV2": {"Nodes": [{"number": 2, "closed": False}]}},
+        ("project", "item-list"): {"items": items},
+    }
+    monkeypatch.setattr(gh_issues, "run_gh", lambda args: json.dumps(replies[tuple(args[:2])]))
+    monkeypatch.setattr(sys, "argv", ["gh-issues.py", "--repo", "octo/widgets", "--branch", "main"])
+    gh_issues.main()
+    assert [i["status"] for i in json.loads(capsys.readouterr().out)] == ["Mine"]

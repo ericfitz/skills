@@ -81,7 +81,8 @@ the top level's `.local/`, or in a linked worktree (of a normal checkout or of a
 bare repository) without one, the main checkout's, chosen for the whole directory.
 A submodule and a separate git directory use their own top level; with no work
 tree (inside `.git/` or a bare repository) the check reports it and asks you to
-run from a checkout.
+run from a checkout. A file declared with `unless_origin_host` is not reported
+when the repository's `origin` is on that host.
 
 `section` is one of `"tool"`, `"config"`, `"auth"`, or `"declaration"`. A
 `"declaration"` entry means a sibling `requirements.json` exists but failed

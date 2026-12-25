@@ -86,6 +86,10 @@
           "remedy": {
             "type": "string",
             "description": "What to run or do to produce this file."
+          },
+          "unless_origin_host": {
+            "type": "string",
+            "description": "Optional, repo scope only. A host name, e.g. github.com: when the repository's origin is on it, the file is not needed and its absence is not reported."
           }
         }
       }

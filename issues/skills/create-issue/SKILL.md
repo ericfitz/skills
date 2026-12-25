@@ -17,6 +17,8 @@ directories above this SKILL.md). `<location>` below is the location found for t
 
 ## Inputs
 
+A single argument that is `bug`, `feature`, `task` or `chore` is the issue type, not a target.
+
 - **target** (optional argument): the repository that receives the issue, the current one by default.
   A named target is a key in the current repository's `<local>/repos.json`
   (`{ "<name>": { "path": "..." } }`, found by the reference's lookup). It is a different repository
@@ -103,8 +105,13 @@ gh api 'repos/<location>/milestones?state=open&per_page=100' --jq '.[].title'
 ```
 
 - Apply only labels that exist. Omit a missing one and note it. Labels carry the type.
-- Use the milestone whose title exactly equals the current branch (`git branch --show-current` in the
-  current checkout, even for a named target), if there is one. No fuzzy matching.
+- Use the milestone whose title exactly equals the version in the current branch's name, if there is
+  one (`dev/1.4.0` gives `1.4.0`). No fuzzy matching. Read the version in the current checkout, even
+  for a named target; no output means no milestone:
+
+  ```bash
+  git branch --show-current | grep -Eo '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n 1
+  ```
 
 ```bash
 gh issue create --repo '<location>' \

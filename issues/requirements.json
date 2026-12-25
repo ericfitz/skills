@@ -8,7 +8,7 @@
       "why": "every GitHub API call in backlog and create-issue",
       "probe": ["gh", "--version"],
       "version_pattern": "gh version (\\d+\\.\\d+)",
-      "min_version": "2.98",
+      "min_version": "2.97",
       "install": { "macos": "brew install gh", "docs": "https://cli.github.com" }
     }
   ],
@@ -17,8 +17,9 @@
       "path": ".local/issue-tracker.json",
       "scope": "repo",
       "required": false,
-      "why": "where backlog and create-issue find the repository's issues; absent, a github.com origin means GitHub",
-      "remedy": "run /environment:init in the target repo"
+      "why": "where backlog and create-issue find the repository's issues; not needed when origin is on github.com",
+      "remedy": "run /environment:init in the target repo",
+      "unless_origin_host": "github.com"
     },
     {
       "path": ".local/repos.json",

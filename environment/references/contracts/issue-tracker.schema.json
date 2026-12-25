@@ -10,6 +10,7 @@
     "system": { "enum": ["github", "agentbus", "jira"] },
     "location": {
       "type": "string",
+      "minLength": 1,
       "description": "The place in that system. github: owner/repo. agentbus: a task list, tasks/<name>. jira: a project key."
     }
   }
