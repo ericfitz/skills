@@ -1,171 +1,280 @@
-# Dependency HTML report: design record (issue #196)
+# Dependency HTML report: design (issue #196)
 
-Status: brainstorm record, 2026-12-25. Eric approved the direction shown in the prototype
-("I love it. I don't have any further feedback."). This is not yet a full spec: the open
-questions at the end must be settled, and the sections a spec needs (generator, contract
-changes, tests, publishing) are not written.
+Status: full spec, 2026-12-25. Eric approved the direction shown in the prototype and settled the
+open questions the same day.
 
-Prototype: `2026-12-25-dependency-html-report-prototype.html` in this directory. It uses
-fictional data (a made-up system called parcel-shop, 427 items) generated in the page's own
-script. It loads Cytoscape.js, dagre and cytoscape-dagre from CDNs, so it needs a network
-connection; the real report must not (see "Constraints").
+Prototype: `2026-12-25-dependency-html-report-prototype.html` in this directory, with fictional data
+(a made-up system called parcel-shop). It is the reference for layout, colors and interaction. Where
+this document differs from it, this document wins.
 
 ## Goal
 
-A single-page HTML report of everything a system needs in order to operate: libraries,
-external services, settings, secrets and permissions, network connections, and compute and
-platform. There are too many items to show at once, so the page opens with a summary and lets
-the reader drill down. Every label and explanation must make sense to a reasonably technical
-reader who does not know how the discover skills work.
+A single-page HTML report of everything a system needs in order to operate: libraries, external
+services, settings, secrets and permissions, network connections, and compute and platform. There are
+too many items to show at once, so the page opens with a summary and lets the reader drill down. Every
+label must make sense to a reasonably technical reader who does not know how the discover skills work.
+
+Use case: Eric, solo, on his own repositories, opening the file locally.
 
 ## Decisions Eric made
 
-These are human-made decisions from the 2026-12-25 session.
+These are human-made decisions from 2026-12-25.
 
-1. **No superpowers workflow for this design.** Eric asked for the design to be worked out
-   directly, with a prototype.
-2. **The whole graph is the centerpiece** of the Explore section (he chose this over a
-   per-item one-hop diagram and over offering both). It is full width and leads the section.
-3. **Cytoscape.js with the dagre layout**, read left to right: parts of the system, then what
-   they need, then what those need.
-4. **A summary of the system under the title**: one or two paragraphs saying what the reviewed
-   system is, before the counts paragraph.
-5. **Wording of the counts paragraph**: "427 conditions must be satisfied for parcel-shop to
-   work", not "427 things must be in place".
-6. **Every external service has one leaf node, "Transitive dependencies"**, shown when the
-   service is expanded. It marks that the service has dependencies of its own that the report
-   cannot see. It is not clickable or expandable and carries no metadata for now; more may be
-   added there later.
-7. **No to-scale bars.** The count of dependencies is not an interesting scale; impact is, and
-   it is not measured. The bars were removed, and the count-based shading in the
-   "Who needs what" table was flattened for the same reason.
-8. **Filter and pivot on the impact-related facts**: can fail while running, how many parts
-   rely on it, when it is needed, and what protection was found.
+1. **No superpowers workflow for this design.** It was worked out directly, with a prototype.
+2. **The whole graph is the centerpiece** of the Explore section, full width and first in it.
+3. **Cytoscape.js with the dagre layout**, read left to right: parts of the system, then what they
+   need, then what those need.
+4. **A summary of the system under the title**, one or two paragraphs, before the counts.
+5. **Counts wording**: "427 conditions must be satisfied for parcel-shop to work".
+6. **Every external service has one leaf node, "Transitive dependencies"**, shown when the service is
+   expanded. It is not clickable and carries no metadata.
+7. **No to-scale bars or count-based shading.** Impact is the interesting scale, and it is not
+   measured.
+8. **Filter and pivot on impact-related facts**: can fail while running, how many parts rely on it,
+   when it is needed, and what protection was found.
 9. **Pre-built lifecycle filters**: Build, Startup, Runtime.
-10. **A graphical indication of the protection found for each dependency**, color and shape
-    coded by how complete it is, rolling up so that each level shows the weakest status of
-    everything beneath it.
+10. **A graphical indication of the protection found**, color and shape coded, rolling up so each level
+    shows the weakest status beneath it.
+11. **The summary is a contract field.** `synthesize` writes it with evidence; the report only renders
+    it.
+12. **"Conditions" is the word for the things a system needs**, everywhere on the page. The section on
+    what can fail while running is called "What must stay true while the app runs", and its entries are
+    "checks".
+13. **Rollups show the weakest status and a count** beside it, for example "5 of 7 not found".
+14. **Protection is mapped by handling kind**, with a fifth status, "Could not check".
+15. **Asking for HTML runs `discover:resilience`** when the run has no resilience analysis.
+16. **Uncaught errors are left out** of this version. Discovery work is filed as #204. The page never
+    says an error is uncaught.
+17. **The "Not found in the source" list is removed.** Circular references get their own neutral line.
 
-## Page structure (as prototyped)
+## Invocation and files
 
-1. **Title band**: "What <system> needs in order to run", the system summary, the counts
-   paragraph, and a provenance line (branch, commit, date, and that nothing was executed).
-2. **Six types of requirement**: one card per type with its count, a one-line explanation, a
-   breakdown by kind, how many can fail while running, and how complete the scan was.
-3. **Who needs what**: a table of system parts against types. Each number opens the matching
-   items.
-4. **Explore everything**:
-   - Filters above the graph: group by, lifecycle, type, used by, relied on by, protection,
-     can fail while running. They apply to the graph and the list.
-   - The graph starts with the parts and one closed box per group, with counts on the arrows.
-     Clicking a box opens it. Libraries open to the direct ones; "+N" after a library means it
-     brings in N more (double-click to show them). "+?" after an external service reveals its
-     "Transitive dependencies" leaf.
-   - Clicking a node or arrow opens an inspector that slides in on the right; the graph
-     shrinks beside it. For an item it shows: what it is in one sentence, the shortest route
-     from the system's code to it (also highlighted in the graph), what needs it, what it
-     needs, other facts about the same thing, details, protection found, conditions that must
-     keep holding, where it was found, and the raw record.
-   - A grouped list below the graph is the keyboard route to every item. Choosing an item
-     there reveals it in the graph.
-5. **Protection found in the code**: a table opened level by level (part, type, item). Each
-   row shows the weakest result beneath it for each of the five kinds of protection.
-6. **What can fail while the app is running**: the health conditions per part, with a note
-   that they are read from source, not observed.
-7. **Gaps and open questions**: scan completeness per type, unconfirmed assumptions, and
-   things not found (services with no time limit, limits with no declared value, circular
-   references between libraries).
+`/discover:dependency-report [path] [--ref <branch>] [--run <id>] [--html]`
 
-## Plain-language terms
+- Without `--html` nothing changes. With it, the skill writes the Markdown as today and then the HTML.
+- `/discover:dependency-model` accepts `--html` and passes it on.
+- With `--html`, when the run has no sealed `resilience.json`, the skill invokes `discover:resilience`
+  by name with `--run <run_id>`, as it already does with `synthesize`.
+- It then runs `dependency_report.py --run <run_id>`, which writes `dependencies.html` in the
+  run and prints its path. A second run replaces the file.
+- The HTML is a run file only and is never copied to `docs/`, like `resilience.html`.
+
+The script reads the run's sealed `synthesis.json` and `resilience.json` and validates both against
+their schemas. A file that is missing, invalid or from another run stops it with one
+`{"error": ...}` object on standard error and exit 2, leaving any earlier report untouched.
+
+## Contract change
+
+`synthesis.json` gains one optional top-level field:
+
+```json
+"system_summary": {
+  "paragraphs": ["Parcel-shop is a web storefront for ...", "It runs as three containers ..."],
+  "evidence": ["README.md:1", "deploy/k8s/api.yaml:1"]
+}
+```
+
+`paragraphs` has one or two entries and `evidence` at least one. `synthesize` writes it from the README
+and `topology.json`: what the system is for and who uses it, then its parts and where they run. It
+states only what those sources say and omits the field when they do not say what the system is. The
+report then shows no summary. Older documents stay valid, and `contract_version` does not change.
+
+## What the generator computes
+
+The Python script does every join and decides every fact about a single item, so those rules can be
+tested without a browser. The page's script draws, filters and navigates. It also holds the one rollup
+function, because boxes roll up over whatever the reader has filtered and grouped.
+
+### Parts and what they rely on
+
+A part (a `components[]` entry) relies on an item when a walk from the part reaches it:
+
+- **Items other than libraries**: the neighbors of the part, and of each service it needs, as
+  `derive_health` finds them (every linked item, and network paths reached through other network
+  paths). That loop moves out of `derive_health` into a function both use.
+- **Libraries**: through `package_graph`, from the part to its files to the libraries they import or
+  declare, then along `depends_on`. The walk stays inside one profile (lockfile), so it never joins
+  two lockfiles into a route that does not exist. Package nodes match inventory entries by purl, or by
+  name and version ignoring a leading `v`. The graph draws library arrows from `package_graph` when
+  the run has it, otherwise from `graph.edges`.
+
+The walk also gives the shortest route shown in the inspector. For a library the route starts with the
+importing file and line; up to five files are listed, then "and N more". Files are not graph nodes.
+
+Items no part reaches are counted in a "Not tied to a part" row and filter, never dropped. With no
+components, the "Who needs what" table is replaced by a sentence saying that no parts were identified.
+
+### When an item is needed
+
+| Stage | Items |
+|---|---|
+| Build | `lifecycle: build`, `on_path` has `build`, and every library |
+| Startup | `on_path` has `startup`, and every library with `lifecycle: run` |
+| Runtime | `on_path` has `request` or `background`, and libraries with a loading site |
+| Not known | none of the above |
+
+An item can have several stages, and a filter matches any of them. Grouping by lifecycle puts it under
+its latest one.
+
+### Can fail while running
+
+The test in `references/definitions.md` decides: an item counts when it can fail on its own while the
+process is up. `_stands_alone` in `depgraphlib/health.py` already implements it and becomes public:
+services, credentials, network paths, resource limits, remote settings and libraries loaded by name.
+A setting read at startup does not count, even though both contracts have entries for it. Only items
+that can fail show protection.
+
+### Protection
+
+| Column | Handling kinds |
+|---|---|
+| Time limits and retries | `timeout`, `deadline`, `retry`, `circuit-breaker` |
+| Error handling | `fallback`, `validation` |
+| Logging and metrics | `metric`, `log` |
+| Health check | `health_check` |
+| Alarms | `alarm` |
+
+`other` has no column; the inspector lists it under "Other handling found".
+
+A column applies to an item when handling of one of its kinds was found, or when `failure-modes.json`
+lists one of its kinds in `floor_kinds` for a failure mode the item has a non-proposed finding for. The
+first matching rule decides:
+
+| Status | Rule | Glyph |
+|---|---|---|
+| Found | a kind in the column is cited by a `covered` finding | filled green circle |
+| Partly found | a kind is cited only by `partial` findings, or `synthesis.json` declares a timeout, retry, fallback or health check that no finding cites | half-filled yellow circle |
+| Does not apply | the column does not apply | gray dash |
+| Could not check | every finding that makes the column apply is `not_assessable` | gray ring with a question mark |
+| Not found | anything else | empty red ring |
+
+A library that can fail (one loaded by name while running) has no findings, because the resilience
+analysis excludes libraries. All its columns apply and show "Could not check".
+
+**Rollup.** From weakest: Not found, Partly found, Could not check, Found, Does not apply. The count
+beside a glyph is the number of items with that status out of the items the column applies to.
+
+## The page
+
+1. **Title band**: "What <system> needs in order to run", the summary, the counts paragraph, and a
+   provenance line with the run id, branch and commit (or "working tree"), date, and that nothing was
+   started or contacted.
+2. **Six types of condition**: one card per type with its count, a one-line explanation, a breakdown by
+   kind, how many can fail while running, and how complete the scan was.
+3. **Who needs what**: parts against types. Each number opens the matching items.
+4. **Explore everything**: filters, graph, inspector and list, as prototyped.
+   - Filters: group by, lifecycle, type, used by, relied on by, protection, can fail while running.
+     They apply to the graph and the list. Search applies to the list.
+   - The graph starts with the parts and one closed box per group. Boxes, libraries ("+N") and services
+     ("+?") open as prototyped.
+   - A node or arrow opens the inspector: a one-sentence description, the shortest route, what needs
+     it, what it needs, other facts about the same thing, details, protection with evidence, checks,
+     where it was found, and the raw record.
+   - The list is the keyboard route to every item. Choosing one reveals it in the graph.
+5. **Protection found in the code**: a table opened by part, type and item, with a glyph and a count in
+   each cell. The note that "Not found" means not seen in this repository stays.
+6. **What must stay true while the app runs**: the checks per part or service, with the declared limit
+   or "No limit found in source", and the note that they are read from source, not observed. Checks on
+   settings read at startup are left out; one line gives their number and links to Settings.
+7. **Gaps and open questions**: scan completeness per type, assumptions from both the top level and
+   each category, and one line for circular references between libraries, which says the list may not
+   be complete.
+
+Changes from the prototype besides wording:
+
+- The wheel's slices are color only, because a canvas slice cannot be half-filled. The inspector and
+  the list show the shapes for the same item.
+- On narrow screens each protection row puts its name above its five glyphs. The prototype's table
+  overflows there.
+- Descriptions say only what the contract supports. The prototype's sentences about what happens when
+  a service is slow or an error is not caught are dropped.
+
+### Scans that failed or did not run
+
+| State | Card and table | Headline |
+|---|---|---|
+| `failed` | "Scan failed", no number | "At least N conditions ...", then which types are missing |
+| no entry for the type | "Not scanned", no number | the same |
+| `not-applicable` | "Does not apply to this system" | unchanged |
+| `discovered`, empty | "None found" | unchanged |
+
+Confidence that is `partial`, `low` or not recorded shows on the card, in the inspector and in the gaps
+section. For libraries it covers only the search for places that load a library by name, never the list
+itself, so their card says "List complete; search for libraries loaded by name partly complete". No
+failed or missing scan is ever shown as zero.
+
+### Plain-language terms
 
 | Contract term | On the page |
 |---|---|
-| package | Libraries |
-| service | External services |
-| config | Settings |
-| security | Secrets and permissions |
-| network | Network connections |
-| platform | Compute and platform |
+| package, service, config | Libraries, External services, Settings |
+| security, network, platform | Secrets and permissions, Network connections, Compute and platform |
 | component | Part of the system |
-| lifecycle build / run | Needed only to build and test / Needed while running |
-| health condition | Can fail while running |
+| health condition | Check |
 | null expectation | No limit found in source |
 | assumption | Assumed but not confirmed |
-| scan confidence high / partial / low | Scan complete / partly complete / incomplete |
-| depends_on edge | "needs" |
-| relates_to edge | "two facts about the same thing" |
+| scan confidence high / partial / low / null | Scan complete / partly complete / incomplete / completeness not recorded |
+| `depends_on` / `relates_to` edge | "needs" / "two facts about the same thing" |
 
-## Protection indicators
+## Offline and safe
 
-Five kinds, in a fixed order: time limits and retries, error handling, logging and metrics,
-health check, alarms.
+- One file, opened over `file://`, with no requests: libraries, licenses, styles and data are inline,
+  and only system fonts are used.
+- A content security policy of `default-src 'none'` with hashes for the page's own styles and scripts.
+  Cytoscape injects one style rule unless an element with its id exists, so the page includes an empty
+  element with that id and puts the rule in its own styles.
+- Data sits in a `<script type="application/json">` block with `<`, `>`, `&`, U+2028 and U+2029
+  escaped. The page builds elements and sets text; it never parses values as HTML.
+- The footer says the report is only as free of secrets as the contracts it was made from.
 
-Four statuses, each with its own shape so the status does not rely on color:
+A spike on 2026-12-25 confirmed this with the prototype in headless Chrome: no policy violations, all
+filters, pivots, the inspector and the shortest route working, and 443 nodes laid out in about 0.7 s.
 
-| Status | Glyph |
+## Code
+
+| Path (under `discover/`) | Purpose |
 |---|---|
-| Found | filled green circle |
-| Partly found | half-filled yellow circle |
-| Not found | empty red ring |
-| Does not apply | gray dash |
+| `scripts/dependency_report.py` | Command: load, validate, build the sections, write |
+| `scripts/deppagelib/model.py` | Contracts to page data: parts, stages, protection, routes |
+| `scripts/deppagelib/app.js`, `app.css` | The page's script and styles, taken from the prototype |
+| `scripts/deppagelib/vendor/` | Libraries, their licenses, and a note of versions, sources and SHA-256 |
 
-Where they appear:
+- Vendored: `cytoscape` 3.35.1 and `cytoscape-dagre` 4.1.0, which has dagre built in. About 490 KB
+  together. All are MIT. The three license texts (dagre's included) are embedded in the page.
+- `render_page` in `reportlib/page.py` writes the page: it already takes the styles and script, hashes
+  them for the policy, and adds the title, navigation and footer. The libraries and `app.js` are passed
+  as one script; the data and licenses go in section bodies.
+- `scripts/runfiles.py` gains a `dependencies.html` row, and its copies are regenerated.
+- `synthesis.schema.json`, its example, and the `synthesize`, `dependency-report` and
+  `dependency-model` skills change as described. The rule in `dependency-report` that it adds no facts
+  the contract does not carry becomes "the contracts".
+- `README.md` and `docs/ARCHITECTURE.md` gain the flag, the file, and the edge from `resilience` to
+  `dependency-report`.
 
-- List rows and the Protection table: a strip of five glyphs.
-- Inspector: one row per kind with the status, a sentence, and the evidence.
-- Graph: an item that can fail while running is drawn as a larger five-slice wheel, one slice
-  per kind. Parts and closed boxes take an outline in the color of the weakest status inside.
+`shortcut:` "Open everything" is disabled above 1,000 matching items, with a line asking the reader to
+filter first. Time it on tmi-ux (958 items, the largest run at hand) before fixing the number. Upgrade
+when one of Eric's repositories needs the whole graph at once.
 
-Known weaknesses, raised with Eric and not yet resolved:
+`shortcut:` the vendored libraries are updated by hand. Upgrade when one has a security advisory that
+affects a local file.
 
-- A weakest-of rollup saturates: in the sample every part and most boxes come out red. The
-  inspector also shows counts per kind ("5 not found, 1 partly, 1 found"), which may be the
-  more useful rollup.
-- The graph wheels are color-only, because canvas slices cannot be half-filled.
-- "Not found" means the scan did not see it in the repository. Alarms and dashboards usually
-  live elsewhere. The page says so, but red may still read as an accusation.
+## Tests
 
-## Where the data comes from
+- **Model** (pytest): each protection rule; which items can fail; stages; parts and routes, including
+  two lockfiles that must not be joined; items tied to no part; no components; each scan state.
+- **Page and command** (pytest): hostile names stay inert, no external URL is loaded, and an invalid
+  input exits 2 and leaves an earlier report alone.
+- **Browser** (pytest, skipped when Chrome is not installed): the test appends a driver to the page's
+  script, runs headless Chrome with `--dump-dom` on the file, and reads one result element. It checks
+  for script errors and policy violations, then opens a box, filters, pivots, checks a rollup, selects
+  an item from the list and checks the width at 500 px.
+- **By hand**, once before Eric sees it: a report from one real repository in light and dark themes.
 
-- `synthesis.json` (discover) carries the inventory, components, graph, health conditions,
-  assumptions, scan confidence, and `package_graph`.
-- Each inventory entry's `resilience` block carries timeout, retry, fallback, health check and
-  `on_path` (the example uses `startup`, `request`, `build`), which is the source for the
-  lifecycle filters.
-- The resilience contract (`discover/references/contracts/resilience.schema.json`) already has
-  mechanism kinds `timeout`, `deadline`, `retry`, `circuit-breaker`, `fallback`, `metric`,
-  `log`, `alarm`, `health_check`, `validation`, `other`, and coverage statuses `covered`,
-  `partial`, `gap`, `not_assessable`. The report would read this contract as well as
-  synthesis. How those map onto the five kinds and four statuses is not decided.
-- No field was found for "uncaught error". It probably needs discovery work.
-- The contract has no description of the system; only the target path and each component's
-  name and role.
+## Defaults chosen in this spec
 
-## Constraints carried over from the issue
-
-- One HTML file that opens over `file://` with no HTTP requests: the graph libraries and their
-  licenses are embedded, and the page uses system fonts only.
-- Embedded JSON is escaped safely and field values are rendered as text.
-- Markdown stays the default output of `/discover:dependency-report`; HTML is opt-in.
-- Source analysis stays separate from observed runtime health.
-
-## Open questions
-
-1. **Source of the system summary.** A new contract field, or text the skill writes from the
-   README and topology?
-2. **"Conditions" versus "requirements".** The counts paragraph says conditions; the cards and
-   table say requirements; the health section uses "conditions" for its checks. One word
-   should win.
-3. **Rollup.** Weakest-of, counts, or both, in the graph and in the table.
-4. **Mapping the resilience contract** to the five kinds and four statuses, including what
-   "partly" means for each kind, what `not_assessable` shows as, and which items count as able
-   to fail.
-5. **"Uncaught error"**: add it to discovery, or drop it from the first version.
-6. **The "Not found in the source" list** in the gaps section reads close to a judgment, which
-   the Markdown report's rules forbid. Keep or remove.
-7. **Not yet designed**: a failed scan for a whole type, and the file-level path from code to
-   a library that `package_graph` carries.
-8. **Issue #196's acceptance criteria** need updating to match these decisions (for example,
-   it does not mention the summary, the protection indicators or the pivots).
-9. **Prototype not fully verified**: screenshots confirmed it renders without script errors,
-   but the filters, pivot, inspector, phone layout and dark theme were not clicked through.
+- `--html` adds the HTML to the Markdown rather than replacing it.
+- The HTML stays in the run and is not published to `docs/`.
+- No filter by lockfile, which the issue asked for. The inspector names each library's lockfiles.
+- A protection declared in `synthesis.json` that no finding cites counts as partly found, so the
+  inspector never shows a time limit beside "Not found".
+- Remediation advice stays in `resilience.html`; this page shows only what was found.
