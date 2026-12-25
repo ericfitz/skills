@@ -111,8 +111,8 @@ denylist rejected `app-server`, so arm, cancel and end did nothing.
 2. **Thread check.** The parent no longer proves that the thread is a TUI's, so under the daemon
    `arm` also needs the rollout's first line to give `originator` `codex-tui` and a string
    `source` (a subagent's is an object). Anything else, or an unreadable line, means no wake.
-3. **Closed TUI.** No own check: per the rust-v0.180.0 source (not run), the daemon unloads the
-   thread after the TUI goes, which kills the pending async hook and then runs SessionEnd. The
+3. **Closed TUI.** No own check: the daemon unloads the thread after the TUI goes, which kills
+   the pending async hook and then runs SessionEnd (confirmed live on 0.180.0, as was the wake). The
    deadline's PID check now covers a daemon restart. Known limit: a TUI closed within the unload
    delay (about 60 s) before the deadline leaves the wake queued for its next resume.
 

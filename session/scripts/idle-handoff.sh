@@ -14,8 +14,8 @@
 # (transcript) mtime only. On Linux, procps derives lstart from the boot time, so a wall-clock
 # step during the window reads as a different process and the wake is skipped. Under the daemon
 # the recorded PID is the daemon's, and arm wakes only a root thread whose rollout says it came
-# from codex-tui (probe). When a TUI closes, the daemon should unload the thread and kill this
-# hook (read in the 0.180.0 source).
+# from codex-tui (probe). When a TUI closes, the daemon unloads the thread and kills this
+# hook (confirmed live on 0.180.0).
 # shortcut: a TUI closed within the daemon's unload delay (about 60 s) before the deadline still
 # gets the wake queued for its next resume; upgrade if that is ever seen in practice.
 #   arm     Stop hook (asyncRewake): when the transcript shows the 1h cache bucket, sleep
