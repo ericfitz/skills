@@ -97,3 +97,25 @@ approved text is left as written; where it differs, this section governs.
    Codex caps SessionEnd hook timeouts at 3 s and warns on any higher value.
 7. **Delivery race.** If the `delivered` write fails (the state directory was removed by `end`),
    delivery backs out without calling `codex queue`.
+
+## Amendment (2026-12-24, #191): the managed app-server daemon
+
+Human decision (Eric, 2026-12-24): approved as below. It narrows Amendment 1.
+
+Codex now hosts TUI threads in a managed daemon (`codex app-server --listen unix:// ...
+--managed-daemon`), and hooks are its children, not the TUI's (confirmed live on 0.180.0). The
+denylist rejected `app-server`, so arm, cancel and end did nothing.
+
+1. **Guard.** A `codex` parent whose arguments contain both `app-server` and `--managed-daemon` is
+   accepted. The desktop app's own app-server lacks the flag and stays rejected.
+2. **Thread check.** The parent no longer proves that the thread is a TUI's, so under the daemon
+   `arm` also needs the rollout's first line to give `originator` `codex-tui` and a string
+   `source` (a subagent's is an object). Anything else, or an unreadable line, means no wake.
+3. **Closed TUI.** No own check: per the rust-v0.180.0 source (not run), the daemon unloads the
+   thread after the TUI goes, which kills the pending async hook and then runs SessionEnd. The
+   deadline's PID check now covers a daemon restart. Known limit: a TUI closed within the unload
+   delay (about 60 s) before the deadline leaves the wake queued for its next resume.
+
+Rejected: asking the daemon over its socket (a WebSocket client in a shell hook), and dropping the
+parent check to trust the rollout alone. Command hooks have not moved to the exec server as of
+0.180.0; that part of #191 stays a watch item.

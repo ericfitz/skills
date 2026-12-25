@@ -2,7 +2,8 @@
 # Idle-handoff hook: wake an idle Claude Code or Codex session so it can run the
 # session:handoff skill. Usage: idle-handoff.sh <arm|cancel|end> --harness claude|codex,
 # hook JSON on stdin. The claude guard needs a real interactive CLI parent (CLAUDE_PID); the
-# codex guard needs the Codex TUI as parent (codex_tui_pid).
+# codex guard needs the Codex TUI, or the managed app-server daemon that hosts TUI threads, as
+# parent (codex_tui_pid).
 # claude: wakes the session before its 1-hour prompt cache expires (exit 2 with the prompt
 # on stderr). codex: no cache probe; it waits SESSION_IDLE_TTL_1H x SESSION_IDLE_FACTOR
 # (48 minutes by default), then runs `codex queue --thread <session_id> --message <wake>`
@@ -11,7 +12,11 @@
 # arm (a reused PID differs); it never exits 2 and prints nothing. The guard looks the TUI up
 # once per hook (main), and do_arm reads that answer. The idle check there is the rollout
 # (transcript) mtime only. On Linux, procps derives lstart from the boot time, so a wall-clock
-# step during the window reads as a different process and the wake is skipped.
+# step during the window reads as a different process and the wake is skipped. Under the daemon
+# the recorded PID is the daemon's, and arm wakes only a root thread whose rollout says it came
+# from codex-tui (probe). When a TUI closes, the daemon unloads the thread and kills this hook.
+# shortcut: a TUI closed within the daemon's unload delay (about 60 s) before the deadline still
+# gets the wake queued for its next resume; upgrade if that is ever seen in practice.
 #   arm     Stop hook (asyncRewake): when the transcript shows the 1h cache bucket, sleep
 #           until 0.8 x TTL after the hook started, then print the wake prompt on stderr
 #           and exit 2. Any newer arm, cancel or end silences an older sleeper.
@@ -58,8 +63,9 @@ parse_session() {
 # start, else the cache bucket (1h or 5m) of the newest assistant transcript entry with
 # nonzero cache_creation tokens, followed by the transcript path on a second line. With
 # harness codex there is no cache bucket and the transcript is not opened: it prints 1h (or
-# canceled) once session_id and transcript_path are valid. Prints nothing when there is no
-# bucket or on any failure.
+# canceled) once session_id and transcript_path are valid. Harness codex-daemon does the same,
+# but only when the rollout's first line names originator codex-tui and a source that is a
+# string (a subagent's is an object). Prints nothing when there is no bucket or on any failure.
 probe() {
   python3 -c '
 import json, os, re, sys
@@ -74,7 +80,12 @@ try:
     tp = d.get("transcript_path")
     if not isinstance(tp, str):
         sys.exit(0)
-    codex = sys.argv[4] == "codex"
+    codex = sys.argv[4] in ("codex", "codex-daemon")
+    if sys.argv[4] == "codex-daemon":
+        with open(tp, "rb") as f:
+            meta = json.loads(f.readline())["payload"]
+        if meta["originator"] != "codex-tui" or not isinstance(meta["source"], str):
+            sys.exit(0)
     lines = []
     if not codex:
         with open(tp, "rb") as f:
@@ -135,7 +146,9 @@ arm_guard() {
 # print nothing. Codex runs hooks through at most one shell, so start at $PPID and step over
 # one sh/bash/zsh/dash/fish/ksh/tcsh/csh. Accept a process whose comm basename is exactly codex and whose args
 # have no word equal to a non-TUI subcommand (exec, e, review, app-server, exec-server,
-# remote-control, cloud, sandbox, debug, mcp, mcp-server).
+# remote-control, cloud, sandbox, debug, mcp, mcp-server). The managed daemon (words app-server
+# and --managed-daemon) is also accepted and printed as "<pid> daemon"; the desktop app's own
+# app-server lacks that flag.
 codex_tui_pid() {
   local p=$PPID c a w ws
   c=$(ps -o comm= -p "$p" 2>/dev/null) || return 1
@@ -149,6 +162,10 @@ codex_tui_pid() {
   esac
   [[ ${c##*/} == codex ]] || return 1
   a=$(ps -o args= -p "$p" 2>/dev/null) || return 1
+  if [[ " $a " == *" app-server "* && " $a " == *" --managed-daemon "* ]]; then
+    printf '%s daemon\n' "$p"
+    return 0
+  fi
   read -ra ws <<<"$a"
   for w in "${ws[@]}"; do
     case $w in
@@ -218,7 +235,7 @@ transcript_active() {
 }
 
 do_arm() {
-  local sid tui="" tui_start="" tui_now=""
+  local sid tui="" tui_start="" tui_now="" kind=$harness
   parse_session "$1" || return 0
   local base=${XDG_STATE_HOME:-$HOME/.local/state}/session-plugin/idle
   local dir=$base/$sid
@@ -256,7 +273,8 @@ do_arm() {
   # Codex: the TUI that must still be alive, and still codex, at the deadline
   if [[ $harness == codex ]]; then
     # main's guard already found the TUI: do not look it up a second time
-    tui=${CODEX_TUI:-}
+    tui=${CODEX_TUI%% *}
+    [[ $CODEX_TUI == *" daemon" ]] && kind=codex-daemon
     [[ -n $tui ]] || return 0
     # The start time tells this process from a later one that reuses the PID
     tui_start=$(ps -o lstart= -p "$tui" 2>/dev/null) || tui_start=
@@ -266,7 +284,7 @@ do_arm() {
   # The transcript is written asynchronously: retry once per second for up to $wait
   local bucket="" tpath="" out i
   for ((i = 0; i <= wait; i++)); do
-    out=$(probe "$1" "$start" "$dir/canceled-at" "$harness")
+    out=$(probe "$1" "$start" "$dir/canceled-at" "$kind")
     if [[ -n $out ]]; then
       bucket=${out%%$'\n'*}
       tpath=${out#*$'\n'}
@@ -625,6 +643,28 @@ $want" ]] || fail "(g3) queued args: $(<"$tmp/queued")"
     sleep 0.1
   done
   [[ ! -s $tmp/out.k2 && ! -e $tmp/queued && ! -e $idle/k2/armed && ! -e $idle/k2/fired && ! -e $idle/k2/delivered ]] || fail "(g3) dead TUI back-out"
+
+  # (g4) codex arm under the managed daemon: only a codex-tui root thread is woken
+  local meta='{"type":"session_meta","payload":{"originator":"%s","source":%s}}\n' dc
+  # shellcheck disable=SC2059
+  printf "$meta" codex-tui '"vscode"' >"$tmp/tx-k3"
+  # shellcheck disable=SC2059
+  printf "$meta" codex_exec '"exec"' >"$tmp/tx-k4"
+  # shellcheck disable=SC2059
+  printf "$meta" codex-tui '{"subagent":{"other":"guardian"}}' >"$tmp/tx-k5"
+  for dc in k3 k4 k5; do
+    rm -f "$tmp/queued"
+    printf '{"session_id":"%s","transcript_path":"%s"}' "$dc" "$tmp/tx-$dc" >"$tmp/in.$dc"
+    PATH="$tmp/qbin:$PATH" SESSION_IDLE_TRANSCRIPT_WAIT=0 "$tmp/fakebin/codex" -c 'shift; bash "$@"; exit $?' \
+      x --managed-daemon "$self" arm --harness codex app-server <"$tmp/in.$dc" >"$tmp/out.$dc" 2>&1
+    rc=$?
+    [[ $rc == 0 && ! -s $tmp/out.$dc ]] || fail "(g4) $dc rc=$rc"
+    if [[ $dc == k3 ]]; then
+      [[ -e $tmp/queued && -e $idle/k3/fired ]] || fail "(g4) daemon TUI thread not woken"
+    else
+      [[ ! -e $tmp/queued && ! -e $idle/$dc/armed ]] || fail "(g4) $dc woken"
+    fi
+  done
 
   # (h) bad input and bad arguments do nothing, quietly
   local in sub
