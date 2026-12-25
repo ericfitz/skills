@@ -10,9 +10,9 @@
 #
 # A codex install also removes the user-level SessionStart entry that earlier
 # versions of this installer (the codex-hook target and --codex-session-hook
-# flag, both retired) wrote into ~/.codex/hooks.json. Codex 0.149+ (verified on
-# 0.172.0) runs the issues plugin's own SessionStart hook once you trust it in Codex ("Review
-# hooks"); see #122. No other part of ~/.codex/hooks.json is modified.
+# flag, both retired) wrote into ~/.codex/hooks.json. That entry ran the issues
+# plugin's refresh script, which no longer exists, so nothing uses it; see #122. No
+# other part of ~/.codex/hooks.json is modified.
 #
 # Never touches .local/ in this repo.
 set -euo pipefail
@@ -47,7 +47,7 @@ for arg in "$@"; do
       TARGET="$arg"
       ;;
     codex-hook|--codex-session-hook)
-      echo "'$arg' is retired; the issues plugin's own SessionStart hook does the refresh once trusted in Codex (Review hooks). The installer now removes the old user-level entry. See #122." >&2
+      echo "'$arg' is retired; the issues plugin no longer has a refresh hook. The installer now removes the old user-level entry, which nothing uses. See #122." >&2
       exit 1
       ;;
     -h|--help)
@@ -128,9 +128,8 @@ sys.exit(0 if '$name@$MARKETPLACE_NAME' in ids else 1)
 }
 
 # Remove the user-level SessionStart entry earlier installer versions wrote
-# into ~/.codex/hooks.json. Codex 0.149+ (verified on 0.172.0) runs the issues
-# plugin's own SessionStart hook once trusted (#122), so the entry is redundant. Removes
-# every SessionStart handler whose command contains both refresh_gh_projects.py
+# into ~/.codex/hooks.json. The issues plugin no longer has a refresh hook (#122),
+# so nothing uses the entry. Removes every SessionStart handler whose command contains both refresh_gh_projects.py
 # and /.codex/plugins/cache/estack/ or /.codex/plugins/cache/efitz-skills/ (every form the installer ever wrote,
 # including the pre-rename cache/estack/github/ path); a matcher group left
 # with no handlers is dropped. Anything else is untouched; any other
@@ -267,7 +266,7 @@ except OSError as e:
     sys.exit(0)
 print(
     f"removed {removed} legacy estack refresh_gh_projects.py SessionStart handler(s) from {hooks_path}; "
-    "the issues plugin's own hook replaces them"
+    "nothing uses them any more"
 )
 if shifted:
     print(
@@ -330,7 +329,7 @@ sys.exit(0 if '$name@$MARKETPLACE_NAME' in ids else 1)
 
   remove_legacy_codex_session_hook
 
-  echo "Note: Codex plugin hooks stay inert until trusted. In an interactive Codex session choose \"Review hooks\" and trust the issues plugin's SessionStart refresh_gh_projects.py hook. To get the idle-handoff trigger in Codex, also trust the session plugin's three idle-handoff.sh ... --harness codex hooks. Its other hooks (the handoff hint, the title) remain optional."
+  echo "Note: Codex plugin hooks stay inert until trusted. In an interactive Codex session choose \"Review hooks\". To get the idle-handoff trigger in Codex, trust the session plugin's three idle-handoff.sh ... --harness codex hooks. Its other hooks (the handoff hint, the title) remain optional."
 }
 
 case "$TARGET" in

@@ -43,20 +43,6 @@
    "expect_text": "def main"
   },
   {
-   "id": "refresh-gh",
-   "entry_point": "refresh_gh_projects.py",
-   "evidence": [
-    "issues/scripts/refresh_gh_projects.py:346",
-    "README.md:88"
-   ],
-   "expect_resolved": true,
-   "expect_node": {
-    "file": "issues/scripts/refresh_gh_projects.py",
-    "name": "main"
-   },
-   "expect_text": "def main"
-  },
-  {
    "id": "env-check",
    "entry_point": "/environment:check",
    "evidence": [
@@ -221,19 +207,6 @@
    ]
   },
   {
-   "id": "service:github-projects",
-   "sites": [
-    {
-     "site": "issues/scripts/refresh_gh_projects.py:64",
-     "expect_node": {
-      "file": "issues/scripts/refresh_gh_projects.py",
-      "name": "_run"
-     },
-     "expect_text": "subprocess."
-    }
-   ]
-  },
-  {
    "id": "service:probe",
    "sites": [
     {
@@ -315,11 +288,6 @@
   {
    "journey": "gh-issues",
    "dependency": "service:github-issues",
-   "blind_spot": null
-  },
-  {
-   "journey": "refresh-gh",
-   "dependency": "service:github-projects",
    "blind_spot": null
   },
   {

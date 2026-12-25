@@ -333,7 +333,6 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
         ("--status", "value"),
         ("--project", "value"),
     ],
-    "issues/scripts/refresh_gh_projects.py": [("--verbose", "value"), ("--cwd", "target")],
     "localization/scripts/check-i18n.py": [
         ("file", "project-file"),
         ("--diff", "project-file"),

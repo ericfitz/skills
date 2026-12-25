@@ -15,10 +15,9 @@ scripts/install.sh claude     # Claude Code only
 scripts/install.sh codex      # Codex CLI only
 ```
 
-Codex 0.149+ (verified on 0.172.0) runs the issues plugin's SessionStart refresh hook (the
-`.local/gh-projects.json` refresh) once you trust it: in an interactive Codex session choose
-"Review hooks" and trust it. The installer removes the old user-level
-`~/.codex/hooks.json` entry that earlier versions wrote (see #122).
+Codex plugin hooks (the `session` plugin has them) stay inert until you trust them: in an
+interactive Codex session choose "Review hooks". The installer removes the old user-level
+`~/.codex/hooks.json` entry that earlier versions wrote, which nothing uses any more (see #122).
 
 Or manually, in either CLI:
 
@@ -132,8 +131,12 @@ Existing users, note four changes:
 
 ### issues
 
-- **backlog** — Pick the next GitHub issue to work on: fetches open issues, applies exclusion rules, prioritizes by status/security/dependencies, and recommends one.
-- **create-issue** — File a detailed issue (bug, feature, task, chore) against a repo, optionally adding it to a GitHub Project (v2) with milestone and initial status, using the locally-provisioned metadata cache (`.local/gh-projects.json`, found by the one `.local/` rule: the git top level's, or the main checkout's in a linked worktree (of a normal checkout or of a bare repository) that has none).
+Both skills work with the tracker the repository uses: GitHub, agentbus or Jira. A GitHub repository needs no setup;
+otherwise `/environment:init` records the tracker in `.local/issue-tracker.json`. agentbus and Jira are reached through
+the skill or tools installed for them.
+
+- **backlog** — Pick the next issue to work on: fetches open issues, applies exclusion rules, prioritizes by status/security/dependencies, and recommends one.
+- **create-issue** — File a detailed issue (bug, feature, task, chore) in the tracker of the current repository, or of one named in `.local/repos.json`. On GitHub it also sets the milestone named like the current branch and, when the repository has exactly one open linked Project, adds the issue to it with a status.
 
 ### test-ui
 

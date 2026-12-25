@@ -17,7 +17,6 @@ import local_dir_fixtures
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
-REFRESHER = REPO / "issues" / "scripts" / "refresh_gh_projects.py"
 ENV_CHECK = REPO / "environment" / "scripts" / "env_check.py"
 REPO_STATE = REPO / "session" / "scripts" / "repo-state.sh"
 
@@ -59,32 +58,6 @@ def _env_check(case: local_dir_fixtures.Case, tmp_path: Path) -> Path:
         return Path(detail.removeprefix("not found: ")).parent
     assert len(case.holders) == 1, "an ok finding is only unambiguous when one directory holds the file"
     return case.holders[0]
-
-
-def _refresher(case: local_dir_fixtures.Case, tmp_path: Path) -> Path:
-    """The directory of the cache path the refresher names on stderr; ``gh`` is a stub that always fails.
-
-    The stub is a safety net: the rows never reach it, because their cache is ``{}`` and holds no entry to refresh;
-    were it reached, a failure keeps the cached value and the cache stays untouched.
-    """
-    bindir = tmp_path / "bin"
-    bindir.mkdir()
-    gh = bindir / "gh"
-    gh.write_text("#!/bin/sh\nexit 1\n")
-    gh.chmod(0o755)
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env["PATH"] = f"{bindir}{os.pathsep}{env.get('PATH', '')}"
-    done = subprocess.run(
-        [sys.executable, str(REFRESHER), "--verbose", "--cwd", str(case.cwd)],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert done.returncode == 0, done.stderr
-    named = re.search(r"^(\S.*?)/gh-projects\.json:", done.stderr, re.MULTILINE)
-    assert named, done.stderr
-    return Path(named.group(1))
 
 
 def _repo_state(case: local_dir_fixtures.Case, tmp_path: Path) -> Path:
@@ -188,12 +161,11 @@ CASE_NAMES = [
 READERS = {
     "resolver": _resolver,
     "env_check": _env_check,
-    "refresher": _refresher,
     "repo_state": _repo_state,
     "snippet": _snippet,
 }
-# a reader that may rewrite its marker gets a fixture of its own, marked with its own file name
-MARKERS = {"refresher": "gh-projects.json", "repo_state": "state-checks.sh"}
+# a reader that looks for a file of its own name gets a fixture marked with that name
+MARKERS = {"repo_state": "state-checks.sh"}
 SCRIPT_BODY = '#!/bin/bash\necho "LOCAL=$(cd "$(dirname "$0")" && pwd -P)"\n'
 
 
@@ -223,10 +195,6 @@ def test_every_reader_follows_the_rule(cases, marked_cases, tmp_path, reader, na
     answered = READERS[reader](case, tmp_path)
     assert answered == case.expected
     assert answered not in case.planted, "answered a directory that must never be answered"
-    if reader == "refresher" and name.split("-subdir")[0] in ("worktree-neither", "bare-worktree", "plain"):
-        top = case.cwd.parents[1] if name.endswith("-subdir") else case.cwd
-        for made in (case.cwd / ".local", top / ".local"):
-            assert not made.exists(), f"the refresher never creates .local/ ({made})"
 
 
 def test_the_fixture_is_what_it_claims(cases):
@@ -285,10 +253,6 @@ REFUSAL_NAMES = ["main/.git", "main/.git/objects", "bare/repo.git", "super/.git/
 
 def _clean_env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-
-
-def _tree(path: Path) -> set[Path]:
-    return set(path.rglob("*"))
 
 
 @pytest.mark.parametrize("refusal", REFUSAL_NAMES)
@@ -356,22 +320,6 @@ def test_env_check_refuses_where_there_is_no_work_tree(cases, tmp_path, refusal)
     details = [f.get("detail", "") for f in findings if "thing.json" in json.dumps(f)]
     assert details, done.stdout
     assert all(d.startswith("no work tree here") for d in details), details
-
-
-@pytest.mark.parametrize("refusal", REFUSAL_NAMES)
-def test_the_refresher_refuses_quietly_where_there_is_no_work_tree(cases, tmp_path, refusal):
-    target = _refusal_dirs(cases)[refusal]
-    before = _tree(target)
-    done = subprocess.run(
-        [sys.executable, str(REFRESHER), "--verbose", "--cwd", str(target)],
-        env=_clean_env(),
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert done.returncode == 0, done.stderr
-    assert "no work tree" in done.stderr
-    assert _tree(target) == before, "the refresher created a file"
 
 
 @pytest.mark.parametrize("refusal", REFUSAL_NAMES)
@@ -524,7 +472,6 @@ READERS_BY_FILE = {
     "scripts/runfiles.py": "the resolver, the reference",
     **dict.fromkeys(RESOLVER_COPIES, "generated copy of the resolver"),
     "environment/scripts/env_check.py": "applies the rule to a repo-scope .local path",
-    "issues/scripts/refresh_gh_projects.py": "finds the project cache by the rule",
     "environment/skills/init/SKILL.md": "prose reader and writer, carries the snippet",
     "issues/references/finding-the-tracker.md": "prose reader, carries the snippet",
     "issues/skills/backlog/SKILL.md": "prose reader, follows finding-the-tracker.md",
