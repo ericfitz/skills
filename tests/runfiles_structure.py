@@ -284,6 +284,7 @@ ARGV_BY_HAND = {
 
 ARGUMENTS: dict[str, list[tuple[str, str]]] = {
     "git/scripts/cleanup.py": [("--target", "value"), ("--apply", "value"), ("--remote", "value")],
+    "discover/scripts/dependency_report.py": [("--run", "run")],
     "discover/scripts/depgraph.py": [("--run", "run"), ("--indent", "value")],
     "discover/scripts/depscan.py": [
         ("path", "target"),

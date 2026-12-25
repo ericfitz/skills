@@ -729,6 +729,7 @@ CONSUMERS = [
     ("discover", ["resilience_evidence.py", "--run", "RUN"], SYNTH),
     ("discover", ["resilience_check.py", "--run", "RUN"], ("resilience.json", *SYNTH)),
     ("discover", ["resilience_report.py", "--run", "RUN"], ("resilience.json",)),
+    ("discover", ["dependency_report.py", "--run", "RUN"], ("synthesis.json", "resilience.json")),
     (
         "test-integration",
         ["chaos_plan.py", "generate", "TARGET", "--run", "RUN", "--force"],
@@ -789,6 +790,7 @@ READER_SOURCES = {
     ],
     "discover/scripts/resilience_check.py": ["discover/scripts/resilience_check.py"],
     "discover/scripts/resilience_report.py": ["discover/scripts/resilience_report.py"],
+    "discover/scripts/dependency_report.py": ["discover/scripts/dependency_report.py"],
     "test-integration/scripts/chaos_plan.py": [
         "test-integration/scripts/chaos_plan.py",
         "test-integration/scripts/chaoslib",
