@@ -23,7 +23,7 @@ found.
 
 ### Step 1: Fetch Candidate Issues
 
-**On another system**, get the open issues through its skill or tools, then continue with Step 2.
+**On another system**, get the open issues through its skill or tools. If the system has milestones or versions, keep those for the version in the branch name (all of them if the branch is `main` or has no semver); otherwise take all open issues. Then continue with Step 2.
 
 **On GitHub**, use `${CLAUDE_PLUGIN_ROOT}/scripts/gh-issues.py` to fetch issues with project status and priority. The script outputs JSON with fields: number, title, milestone, assignee, status, priority, labels, body, comments.
 
@@ -129,6 +129,8 @@ If the user confirms (or picks a different issue), you MUST perform these steps 
 ### Step 6: Closing the Issue When Done
 
 When the implementation work is complete and committed, close the issue in the tracker it came from. On another system, record the commit or PR on it and mark it done through that system's skill or tools.
+
+When `<location>` is not the `origin` repository, or the issue is on another system, never write a bare `Closes #[N]` or `Fixes #[N]` in a commit: on `main` it closes that number in the `origin` repository.
 
 On GitHub, how to close depends on where the commit landed:
 
