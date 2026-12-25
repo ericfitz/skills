@@ -83,7 +83,7 @@ def _kind_for(dep, category):
     return "presence"
 
 
-def _stands_alone(dep, category):
+def stands_alone(dep, category):
     """Failable with no service link: an env/file/flag config key is read at
     startup and cannot change under a running process; remote config can."""
     if _kind_for(dep, category) is None:
@@ -153,6 +153,38 @@ def _sort_key(c):
     return (KIND_RANK[c["kind"]], c["subject_id"], (c["expectation"] or {}).get("value") or "")
 
 
+def adjacency(edges, deps):
+    """{node: ids of the dependencies it is directly linked to}: depends_on
+    targets, and relates_to in either direction."""
+    adjacent = {}
+    for e in edges:
+        pairs = [(e["from"], e["to"])]
+        if e["kind"] == "relates_to":
+            pairs.append((e["to"], e["from"]))
+        for a, b in pairs:
+            if b != a and b in deps:
+                adjacent.setdefault(a, set()).add(b)
+    return adjacent
+
+
+def reach(anchor, adjacent, category_of):
+    """{dependency: the node it was reached from} for an anchor's neighbors:
+    the nodes its edges reach directly, plus the network paths reached from
+    those through other network paths only. Breadth first, so following the
+    values back to the anchor gives a shortest chain."""
+    # ponytail: walks through every network node; a shared hub (one egress rule
+    # many hosts relate to) would attach them all. Stop at details.direction
+    # != "inbound", or at high-degree nodes, if that shows up in a real run.
+    reached = dict.fromkeys(sorted(adjacent.get(anchor, ())), anchor)
+    queue = [n for n in reached if category_of[n] == "network"]
+    for node in queue:  # grows while it is walked
+        for n in sorted(adjacent.get(node, ())):
+            if n != anchor and n not in reached and category_of[n] == "network":
+                reached[n] = node
+                queue.append(n)
+    return reached
+
+
 def derive_health(document):
     """Return {"health": [...], "unattached": [...]} from depgraph.py output.
 
@@ -173,28 +205,8 @@ def derive_health(document):
     nodes = {n["id"]: n for n in document["graph"]["nodes"]}
     anchors = {i for i, n in nodes.items() if is_anchor(n)}
 
-    adjacent = {}
-    for e in document["graph"]["edges"]:
-        pairs = [(e["from"], e["to"])]
-        if e["kind"] == "relates_to":
-            pairs.append((e["to"], e["from"]))
-        for a, b in pairs:
-            if b != a and b in deps:
-                adjacent.setdefault(a, set()).add(b)
-
-    # ponytail: walks through every network node; a shared hub (one egress rule
-    # many hosts relate to) would attach them all. Stop at details.direction
-    # != "inbound", or at high-degree nodes, if that shows up in a real run.
-    neighbors = {}
-    for anchor in anchors:
-        reached = set(adjacent.get(anchor, ()))
-        frontier = [n for n in reached if category_of[n] == "network"]
-        while frontier:
-            for n in adjacent.get(frontier.pop(), ()):
-                if n != anchor and n not in reached and category_of[n] == "network":
-                    reached.add(n)
-                    frontier.append(n)
-        neighbors[anchor] = reached
+    adjacent = adjacency(document["graph"]["edges"], deps)
+    neighbors = {anchor: reach(anchor, adjacent, category_of) for anchor in anchors}
 
     required_for = {}
     for anchor in anchors:
@@ -228,6 +240,6 @@ def derive_health(document):
             health.append({"service_id": anchor, "conditions": ordered})
 
     unattached = sorted(
-        i for i, d in deps.items() if i not in anchors and i not in linked and _stands_alone(d, category_of[i])
+        i for i, d in deps.items() if i not in anchors and i not in linked and stands_alone(d, category_of[i])
     )
     return {"health": health, "unattached": unattached}
