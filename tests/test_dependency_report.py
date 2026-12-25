@@ -53,7 +53,7 @@ def system():
     data = model(
         document,
         finding("high_latency", "covered", ("timeout", "a:1"), item=pg),
-        finding("high_latency", "gap", item=cache),
+        finding("high_latency", "gap", item=cache, confidence="low"),
     )
     # The import site is the one of the route's first library, a, not of b.
     next(i for i in data["items"] if i["id"] == b)["imports"] = {"shown": ["server.js:1"], "total": 1}
@@ -165,6 +165,8 @@ DRIVER = r"""
     out.width = [document.documentElement.scrollWidth, innerWidth];
     out.secretKinds = document.querySelectorAll('.kind[data-type="security"] .kind-split > span').length;
     out.undefinedIn = [...D.parts, ...D.items].map(x => x.id).filter(id => { select(id); return text("#detail").includes("undefined"); });
+    select("service:cache");
+    out.low = [text("#detail").includes("not found, low confidence"), text("#protect .note").includes("1 of the analysis's 2 findings is low confidence")];
     select("security:role");
     out.untied = text("#detail .d-say").split(" This report")[0];
     select("package:b@1.0.0");
@@ -211,7 +213,8 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     assert "linked to" in out["related"] and out["both"] == ["needs", "rel"]
     assert HOSTILE.replace("\u2028", "") in [n.replace("\u2028", "") for n in out["hostile"]]
     assert out["width"][0] <= out["width"][1]
-    assert {k: out[k] for k in ("undefinedIn", "secretKinds", "untied", "named", "marked")} == {
+    assert {k: out[k] for k in ("undefinedIn", "secretKinds", "untied", "named", "marked", "low")} == {
+        "low": [True, True],
         "undefinedIn": [],
         "secretKinds": len(SECRET_KINDS),
         "untied": "A secret or permission. No part of the system was found to rely on it. It must be granted.",

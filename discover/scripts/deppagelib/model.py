@@ -138,7 +138,11 @@ def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
         "checks": checks,
         "startup_checks": startup_checks,
         "cycles": sorted(c for c in synthesis["graph"]["cycles"] if all(i in deps for i in c)),
-        "assumptions": _assumptions(synthesis),
+        "findings": {
+            "total": len(resilience["findings"]),
+            "low_confidence": sum(f["confidence"] == "low" for f in resilience["findings"]),
+        },
+        "assumptions": _assumptions(synthesis, resilience),
     }
 
 
@@ -260,26 +264,29 @@ def _handling(dep, findings):
 
 
 def _protection(handling, findings, floor):
-    """One {status, evidence} per column; the first matching rule decides."""
+    """One {status, evidence, low_confidence} per column; the first matching rule decides."""
     columns = []
     for kinds in COLUMNS:
         evidence = [h for h in handling if h["kind"] in kinds]
-        covered = any(f["status"] == "covered" and any(h["kind"] in kinds for h in f["handling"]) for f in findings)
+        citing = [f for f in findings if any(h["kind"] in kinds for h in f["handling"])]
+        covered = [f for f in citing if f["status"] == "covered"]
         # The findings whose failure mode makes this column apply.
         asking = [f for f in findings if not f["proposed"] and floor.get(f["failure_mode"], set()) & set(kinds)]
+        deciding = []  # the findings the status rests on
         if covered:
-            status = "found"
+            status, deciding = "found", covered
         elif evidence:
-            status = "partial"
+            status, deciding = "partial", citing
         elif not findings:
             status = "unknown"  # never analyzed: libraries, and types whose scan did not finish
         elif not asking:
             status = "na"
         elif all(f["status"] == "not_assessable" for f in asking):
-            status = "unknown"
+            status, deciding = "unknown", asking
         else:
-            status = "none"
-        columns.append({"status": status, "evidence": evidence})
+            status, deciding = "none", asking
+        low = bool(deciding) and all(f["confidence"] == "low" for f in deciding)
+        columns.append({"status": status, "evidence": evidence, "low_confidence": low})
     return columns
 
 
@@ -318,10 +325,16 @@ def _types(synthesis):
     ]
 
 
-def _assumptions(synthesis):
+def _assumptions(synthesis, resilience):
     sources = [(None, synthesis.get("assumptions"))]
     sources += [(t, block.get("assumptions")) for t, block in synthesis["inventory"]["categories"].items()]
     found = [
-        {"type": t, "claim": a["claim"], "why": a["why_unconfirmed"]} for t, listed in sources for a in listed or []
+        {"type": t, "claim": a["claim"], "why": a["why_unconfirmed"], "from_protection": False}
+        for t, listed in sources
+        for a in listed or []
     ]
-    return sorted(found, key=lambda a: (a["type"] or "", a["claim"], a["why"]))
+    found += [
+        {"type": None, "claim": a["claim"], "why": a["why_unconfirmed"], "from_protection": True}
+        for a in resilience["assumptions"]
+    ]
+    return sorted(found, key=lambda a: (a["from_protection"], a["type"] or "", a["claim"], a["why"]))

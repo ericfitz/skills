@@ -51,19 +51,20 @@ def synthesis(*deps, edges=(), parts=(API,), health=(), **extra):
     }
 
 
-def finding(mode, status, *handling, item=PG, proposed=False):
+def finding(mode, status, *handling, item=PG, proposed=False, confidence="high"):
     return {
         "id": f"{item}/{mode}",
         "dependency_id": item,
         "failure_mode": mode,
         "status": status,
         "proposed": proposed,
+        "confidence": confidence,
         "handling": [{"kind": k, "evidence": e, "source": "scan"} for k, e in handling],
     }
 
 
 def model(document, *findings):
-    return build_model(document, {"findings": list(findings)}, MODES)
+    return build_model(document, {"findings": list(findings), "assumptions": []}, MODES)
 
 
 def items(result):
@@ -120,6 +121,21 @@ def test_protection_evidence():
     assert logging["evidence"] == [{"kind": "log", "text": None, "evidence": ["a:1"]}]
     assert health_check["evidence"] == [{"kind": "health_check", "text": None, "evidence": ["compose:19"]}]
     assert item["other_handling"] == [{"kind": "other", "text": None, "evidence": ["o:1"]}]
+
+
+@pytest.mark.parametrize(
+    ("findings", "expected"),
+    [
+        # Time limits only: low when every finding the status rests on is low.
+        ([finding("high_latency", "gap", confidence="low")], True),
+        ([finding("high_latency", "gap", confidence="low"), finding("odd", "covered", ("timeout", "a:1"))], False),
+        ([finding("high_latency", "partial", ("timeout", "a:1"), confidence="low")], True),
+        ([], False),
+    ],
+)
+def test_low_confidence(findings, expected):
+    result = model(synthesis(dep(PG)), *findings)
+    assert items(result)[PG]["protection"][0]["low_confidence"] is expected
 
 
 def test_which_items_can_fail_and_their_checks():
@@ -291,6 +307,10 @@ def test_contract_examples_give_the_same_bytes_in_any_order():
     document = json.loads((EXAMPLES / "synthesis.example.json").read_text())
     resilience = json.loads((EXAMPLES / "resilience.example.json").read_text())
     first = build_model(document, resilience, MODES)
+    assert first["findings"]["total"] == len(resilience["findings"])
+    assert [a["claim"] for a in first["assumptions"] if a["from_protection"]] == sorted(
+        a["claim"] for a in resilience["assumptions"]
+    )
     assert first["system"]["name"] == "repo"
     assert len(first["system"]["summary"]) == 2
     assert items(first)["package:puddle-v2-2.2.1"]["route"] == [

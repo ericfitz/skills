@@ -52,6 +52,17 @@ KEY_HTML = "".join(
 )
 
 
+def _confidence(findings: dict) -> str:
+    """The note on how many of the analysis's findings are low confidence; nothing when none are."""
+    low, total = findings["low_confidence"], findings["total"]
+    if not low:
+        return ""
+    return (
+        f" {low} of the analysis's {total} findings {'is' if low == 1 else 'are'} low confidence: such a result rests "
+        "on the model reading the code or on a doubtful match, not on a pattern the scan recognizes."
+    )
+
+
 def _sections(model: dict) -> list[tuple[str, str, str]]:
     """The (key, heading, body) of each section; app.js fills the containers."""
     name = e(model["system"]["name"])
@@ -125,7 +136,7 @@ def _sections(model: dict) -> list[tuple[str, str, str]]:
         "have that result. Open a row to find where it comes from.</p>"
         f'<div class="pkey">{KEY_HTML}</div><div class="ptree" id="protTree"></div>'
         '<p class="note">Not found means the scan did not see it in this repository. Alarms and dashboards that are '
-        "kept somewhere else will show as not found.</p>"
+        f"kept somewhere else will show as not found.{_confidence(model['findings'])}</p>"
     )
     watch = (
         '<p class="sec-p">A library that is built into the app cannot disappear after startup. A database, a '

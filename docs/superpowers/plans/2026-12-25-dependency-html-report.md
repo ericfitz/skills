@@ -33,7 +33,7 @@ with the five exit criteria in `CLAUDE.md` passing. No version is bumped.
 Page data (JSON object). Ids are contract ids. Lists are sorted so that two runs give the same bytes.
 
 ```text
-system      name (last segment of target), run_id, date (from the start of run_id),
+system      name (last segment of target), run_id,
             ref ({name, commit} or null), summary (list of paragraphs, empty when absent)
 types       six entries in fixed order: id, state (discovered | not-applicable | failed | missing),
             confidence (high | partial | low | null)
@@ -47,7 +47,8 @@ items       id, type, name, stages (subset of build, startup, runtime),
             lockfiles (list, libraries only),
             protection (null unless can_fail; else five entries in column order, each
                 {status: found | partial | unknown | none | na,
-                 evidence: list of {kind, text, evidence}}),
+                 evidence: list of {kind, text, evidence},
+                 low_confidence: every finding the status rests on is low; false when none decided it}),
             other_handling (same entry shape as protection evidence)
 part_needs  {part id: [item ids it is directly linked to]}
 checks      anchor, subject, kind (presence | bound | upstream_health), limit (string or null), evidence.
@@ -55,7 +56,8 @@ checks      anchor, subject, kind (presence | bound | upstream_health), limit (s
             listed as plain text
 startup_checks  number of checks left out because the setting is read at startup
 cycles      lists of item ids
-assumptions type (or null for top level), claim, why
+findings    {total, low_confidence}: the protection analysis's findings
+assumptions type (or null), claim, why, from_protection (true for resilience.json's own)
 ```
 
 Labels and wording live only in `app.js`, which reads evidence, lifecycle, kind and details from

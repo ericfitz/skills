@@ -432,9 +432,12 @@ function handlingLines(entries) {
   return entries.map(e => h("div", { class: "small" }, `${HANDLING[e.kind] ?? e.kind}${e.text ? ": " + e.text : " declared"} `, h("span", { class: "mono mute" }, e.evidence.join(", "))));
 }
 function protectionBlock(it) {
-  return h("div", { class: "prot" }, it.protection.map((p, i) => [glyph(p.status), h("div", {}, h("b", {}, COLS[i]), " ", h("span", { class: "mute" }, ST[p.status].label.toLowerCase()),
+  const grid = h("div", { class: "prot" }, it.protection.map((p, i) => [glyph(p.status), h("div", {}, h("b", {}, COLS[i]), " ",
+    h("span", { class: "mute" }, ST[p.status].label.toLowerCase() + (p.low_confidence ? ", low confidence" : "")),
     p.status === "unknown" ? h("div", { class: "small" }, it.type === "package" ? "The protection analysis does not cover libraries." : "The protection analysis did not assess this.") : null,
     handlingLines(p.evidence))]));
+  return [grid, it.protection.some(p => p.low_confidence)
+    ? h("p", { class: "mute small" }, "Low confidence means the result rests on the model reading the code or on a doubtful match, not on a pattern the scan recognizes.") : null];
 }
 function describe(it) {
   const who = it.parts.length ? list(it.parts.map(nameOf)) : null, d = details(it);
@@ -624,7 +627,7 @@ function renderGaps() {
     column("How complete each scan was", "A scan that is not complete may have missed items. An empty list from such a scan means none were found, not that none exist.",
       CAT_IDS.map(c => h("div", { class: "gap-item" }, h("div", {}, h("i", { class: "sw", css: col(c) }), " ", h("b", {}, CATS[c].label)), h("div", {}, scanChip(c))))),
     column(`${plural(D.assumptions.length, "thing")} assumed but not confirmed`, "Statements the report relies on that the source code could not prove.",
-      D.assumptions.map(a => h("div", { class: "gap-item" }, h("b", {}, a.claim), h("span", { class: "mute" }, (a.type ? CATS[a.type].label + ". " : "") + "Not confirmed because: " + a.why)))),
+      D.assumptions.map(a => h("div", { class: "gap-item" }, h("b", {}, a.claim), h("span", { class: "mute" }, (a.from_protection ? "Protection analysis. " : a.type ? CATS[a.type].label + ". " : "") + "Not confirmed because: " + a.why)))),
     column("Circular references between libraries", `${plural(D.cycles.length, "circular reference")} between libraries ${D.cycles.length === 1 ? "was" : "were"} recorded. This list may not be complete.`, circles));
 }
 

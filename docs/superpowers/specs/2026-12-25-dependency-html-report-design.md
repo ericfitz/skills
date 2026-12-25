@@ -46,6 +46,8 @@ These are human-made decisions from 2026-12-25.
 16. **Uncaught errors are left out** of this version. Discovery work is filed as #204. The page never
     says an error is uncaught.
 17. **The "Not found in the source" list is removed.** Circular references get their own neutral line.
+18. **The page says when a protection result is low confidence.** Symbols, statuses and rollups do not
+    change.
 
 ## Invocation and files
 
@@ -153,6 +155,9 @@ because the resilience analysis excludes libraries, or an item of a type whose s
 its columns apply and show "Could not check", or "Partly found" where `synthesis.json` declares the
 handling.
 
+A column is low confidence when every finding its status rests on is `confidence: low`; it is not when
+no finding decided it (does not apply, never analyzed, or a declaration in synthesis only).
+
 **Rollup.** From weakest: Not found, Partly found, Could not check, Found, Does not apply. The count
 beside a glyph is the number of items with that status out of the items the column applies to.
 
@@ -171,18 +176,20 @@ beside a glyph is the number of items with that status out of the items the colu
      ("+?") open as prototyped.
    - A node or arrow opens the inspector: a one-sentence description, the shortest route, what needs
      it, what it needs, other facts about the same thing, details, protection with evidence, checks,
-     where it was found, and the raw record.
+     where it was found, and the raw record. A low-confidence protection column says so after its
+     status, with one line below saying what that means.
    - A part or a closed box shows its weakest status as an outline and a count as text, for example
      "protection not found: 31 of 84". There each item counts once per kind of protection that applies.
    - The list is the keyboard route to every item. Choosing one reveals it in the graph and zooms to it
      and its route, or to the item alone when the route is too long to read at that size.
 5. **Protection found in the code**: a table opened by part, type and item, with a glyph and a count in
-   each cell. The note that "Not found" means not seen in this repository stays.
+   each cell. The note that "Not found" means not seen in this repository stays, and it gives how many
+   of the analysis's findings are low confidence, when any are.
 6. **What must stay true while the app runs**: the checks per part or service, with the declared limit
    or "No limit found in source", and the note that they are read from source, not observed. Checks on
    settings read at startup are left out; one line gives their number and links to Settings.
 7. **Gaps and open questions**: scan completeness per type, assumptions from both the top level and
-   each category, and one line for circular references between libraries, which says the list may not
+   each category, and those of the protection analysis, labeled so, and one line for circular references between libraries, which says the list may not
    be complete.
 
 Changes from the prototype besides wording:
