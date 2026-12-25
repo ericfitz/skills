@@ -49,6 +49,7 @@
 def test_each_example_validates(system):  # parametrized: github, agentbus, jira
     assert validate(example(system), SCHEMA) == []
 
+
 def test_an_unknown_system_or_extra_key_is_rejected():
     assert validate({"version": 1, "system": "linear", "location": "X"}, SCHEMA)
     assert validate({"version": 1, "system": "jira", "location": "X", "project": "Y"}, SCHEMA)
@@ -77,13 +78,16 @@ Import `validate` from `schema_check`, and follow its return convention as other
 - [ ] **Step 1: Write the failing test** in `tests/test_gh_issues.py`. Load the script by path and replace `run_gh` with a fake that answers only `gh repo view <repo> --json projectsV2` and fails on any other call, so the old scan cannot pass.
 
 ```python
-@pytest.mark.parametrize(("nodes", "want"), [
-    ([{"number": 2, "closed": False}], 2),
-    ([{"number": 2, "closed": False}, {"number": 3, "closed": True}], 2),
-    ([], None),
-    ([{"number": 3, "closed": True}], None),
-    ([{"number": 2, "closed": False}, {"number": 4, "closed": False}], None),
-])
+@pytest.mark.parametrize(
+    ("nodes", "want"),
+    [
+        ([{"number": 2, "closed": False}], 2),
+        ([{"number": 2, "closed": False}, {"number": 3, "closed": True}], 2),
+        ([], None),
+        ([{"number": 3, "closed": True}], None),
+        ([{"number": 2, "closed": False}, {"number": 4, "closed": False}], None),
+    ],
+)
 def test_only_a_sole_open_linked_project_is_used(nodes, want): ...
 ```
 
