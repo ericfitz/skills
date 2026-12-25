@@ -64,8 +64,9 @@ is not in the table: ask instead.
    one.
 2. When there is no setting file, `origin` (`git remote get-url origin`) is on github.com and the
    user named no other system or location, say that no setting is needed and stop. When a setting
-   exists and the request names no new one, ask whether to keep it or replace it, and stop on keep. To
-   write one, ask for the system and location unless the request named them.
+   exists and the request names no new one, ask whether to keep it or replace it, and stop on keep; a
+   setting that is unreadable or does not match the table can only be replaced. To write one, ask for
+   the system and location unless the request named them.
 3. For agentbus, warn that a task list is deleted, with all its tasks, after `task_expiry_hours`
    without task activity (14 days by default), and that the user should raise it in the agentbus
    configuration first if the list will hold a backlog.
