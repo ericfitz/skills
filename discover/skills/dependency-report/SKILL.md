@@ -1,7 +1,7 @@
 ---
 name: dependency-report
-description: Render the dependency-model synthesis contract into a human-readable document — an inventory summary by category, the health definitions, the Mermaid dependency graph, cycles, and assumptions. Read-only. Use when a system's dependency and health picture needs to be handed to a reader rather than a downstream contract consumer. Seals dependencies.md in the run and publishes it to docs/dependencies.md for a working-tree run; a --ref run leaves the checked-out tree untouched.
-argument-hint: "[path] [--ref <branch>] [--run <id>]"
+description: Render the dependency-model synthesis contract into a human-readable document — an inventory summary by category, the health definitions, the Mermaid dependency graph, cycles, and assumptions; with --html, also an offline HTML page in the run that adds the protection found in the code. Read-only. Use when a system's dependency and health picture needs to be handed to a reader rather than a downstream contract consumer. Seals dependencies.md in the run and publishes it to docs/dependencies.md for a working-tree run; a --ref run leaves the checked-out tree untouched.
+argument-hint: "[path] [--ref <branch>] [--run <id>] [--html]"
 ---
 
 # dependency-report
@@ -11,9 +11,11 @@ Render the `synthesis` contract into `dependencies.md` in the run, published to
 document covering the inventory, the health definitions, the dependency
 graph, its cycles, and the assumptions behind all of it.
 
-**This skill writes one document and executes nothing against the target.**
-It reads the `synthesis` contract; nothing is built, started, resolved, or
-queried at runtime.
+With `--html` it also writes `dependencies.html` in the run (step 5).
+
+**This skill writes its report and executes nothing against the target.**
+It reads the `synthesis` contract (and, for `--html`, the `resilience` contract);
+nothing is built, started, resolved, or queried at runtime.
 
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/synthesis.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/synthesis.example.json`
@@ -23,7 +25,11 @@ Mermaid renderer: `${CLAUDE_PLUGIN_ROOT}/scripts/depgraphlib/mermaid.py`
 
 ## Usage
 
-    /discover:dependency-report [path] [--ref <branch>] [--run <id>]
+    /discover:dependency-report [path] [--ref <branch>] [--run <id>] [--html]
+
+`--html` adds an offline HTML page after the Markdown (step 5). Without it, step 5 is
+skipped and nothing else changes. The first HTML report of a run takes longer, because
+the resilience analysis runs first.
 
 In this file `runfiles.py` is short for `${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py`, where
 `${CLAUDE_PLUGIN_ROOT}` is this plugin's install root (if it is not substituted, resolve it
@@ -35,8 +41,8 @@ and `scan_root` it prints; otherwise run
 same. `<run_dir>` below is that `directory`; the ref belongs to `open`, and a joined run
 keeps the ref it was opened with.
 
-There is no output flag: the document is a run file, and the only place it is copied to
-is the one `publish` names.
+There is no output flag: the reports are run files, and the only copy made is the
+Markdown one that `publish` names.
 
 Bootstrap: if the run has no sealed `synthesis.json` (`runfiles.py path [path] --run <run_id>
 synthesis.json` prints its path when it has), invoke `synthesize` by name with `--run <run_id>` and the target, and read the
@@ -163,18 +169,33 @@ path.
      working in that tree), or when the file already there differs from this one only in its
      run id.
 
-5. Publish the document as an Artifact only when asked to; do not publish
+5. Only with `--html`, and after step 4 has published the Markdown (or said why not):
+   - Obtain `resilience.json`: the run's sealed one (the path `runfiles.py path [path]
+     --run <run_id> resilience.json` prints), or, when the run has none, invoke
+     `discover:resilience` by name with `--run <run_id>` and the target.
+   - Run `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/dependency_report.py --run
+     <run_id>` (where `uv` is unavailable, `python3`, 3.11 or later, runs the same
+     file). It reads and validates the run's sealed `synthesis.json` and
+     `resilience.json`, writes `dependencies.html` in the run (a second run replaces
+     it) and prints `Report saved: <path>`. On failure it prints one `{"error": ...}`
+     object on standard error, exits 2 and leaves any earlier page untouched.
+   - The page stays in the run: it is not copied to `docs/` or published.
+   - If `discover:resilience` or the command fails, the Markdown still stands. Report
+     the failure plainly, with its reason, and do not write the page by hand.
+
+6. Publish the Markdown document as an Artifact only when asked to; do not publish
    one by default.
 
-6. Emit a short prose summary: the run id, the sealed path of the document and the published path (or that a `--ref` run is not published),
+7. Emit a short prose summary: the run id, the sealed path of the document and the published path (or that a `--ref` run is not published),
    category count by status, the categories whose scan confidence is not
    `high`, component count, health entry
-   count, cycle count, and whether the graph was render-verified.
+   count, cycle count, and whether the graph was render-verified. With `--html`, add the
+   path of `dependencies.html`, or why there is none.
 
 ## Rules
 
 - Read-only. Nothing is built, started, resolved, or queried at runtime;
-  this skill writes one document and reads the contract it renders.
+  this skill writes its report and reads the contracts it renders.
 - `null` in `expectation` means no declaration was found — never that a
   bound is confirmed absent.
 - An empty `dependencies` list with `status: "discovered"` is a legitimate finding.
@@ -183,8 +204,10 @@ path.
 - A missing `inventory.provenance`, a missing entry, or a `null` confidence is
   not recorded, and is never read as `high`. Never present a low-confidence
   result as settled.
-- The report is a rendering. It adds no facts the contract does not carry —
-  no criticality, ranking, or blast radius judgment, and no health state
-  beyond what `health[]` already states.
+- The report is a rendering. It adds no facts the contracts do not carry —
+  no criticality, ranking, or blast radius judgment. The Markdown renders
+  `synthesis` only and states no health state beyond what `health[]` already
+  states; the HTML page also shows the statuses in `resilience.json`.
 - Never run the inventory script by path; obtain the contract from
-  `synthesize` by name.
+  `synthesize` by name. Obtain `resilience.json` from `discover:resilience`
+  by name.

@@ -70,7 +70,7 @@ everyone else), `journeys.json` (saved by `discover:journeys`), the files
 `discover:exposure` writes (`exposure.resolution.json`,
 `graphify-out/`, `exposure.review.json`, `exposure.html`, `synthesis.exposure.json`; `exposure.py`
 and `exposure_report.py` take `--run` and no file path, and read and write all of them through the run),
-`dependencies.md` (sealed by `dependency-report`, which publishes it to `docs/dependencies.md` unless the run is a `--ref` run), `resilience.html`
+`dependencies.md` (sealed by `dependency-report`, which publishes it to `docs/dependencies.md` unless the run is a `--ref` run), `dependencies.html` (`dependency-report --html`, always in the run, never in the target), `resilience.html`
 (`discover:resilience`, always in the run, never in the target) and `profile.json`
 (`test-integration:chaos-plan`). The chaos plan itself, `chaos-plan.<run_id>.json` and its `.html`, lives in
 the project's `.local/chaos/`, not in the run dir.
