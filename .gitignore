@@ -13,7 +13,7 @@ __pycache__/
 .claude/worktrees/
 
 # Machine-local, non-tracked config and cache (per the .local/ convention):
-# e.g. sem-scope.json, sem.db, project caches, and SDD progress/reports.
+# e.g. sem-scope.json, sem.db, issue tracker setting, and SDD progress/reports.
 .local/
 
 # subagent-driven-development scratch workspace
