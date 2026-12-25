@@ -26,7 +26,6 @@ PASSING_MENTIONS = {
         2,
         "prose naming the script the skill's runner wraps",
     ),
-    ("issues/skills/backlog/SKILL.md", "scripts/gh-issues.py"): (1, "prose naming the helper script"),
     ("localization/skills/analyze/SKILL.md", "scripts/check-i18n.py"): (3, "prose naming the checker"),
     ("localization/skills/backfill/SKILL.md", "scripts/find_duplicate_localizations.py"): (
         1,

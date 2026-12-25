@@ -9,9 +9,9 @@ Pick the next issue to work on by analyzing open issues, prioritizing them, and 
 
 **IMPORTANT**: This is a backlog triage command — it has nothing to do with Next.js or any JavaScript framework. Set the session topic/title to "Working on backlog" (use `/rename Working on backlog`).
 
-## Bundled Script Location
-
-This skill bundles `gh-issues.py` inside its plugin at `scripts/gh-issues.py`. When you see `${CLAUDE_PLUGIN_ROOT}` below, it refers to this plugin's install root — typically `~/.claude/plugins/cache/estack/issues/<version>/`. If Claude Code does not pre-substitute the variable when you read this file, resolve it yourself: locate the directory containing this SKILL.md, walk up to the plugin root, and use that absolute path. Do **NOT** fall back to `~/.claude/scripts/gh-issues.py` — that path is from the legacy command and may not exist after cutover.
+`${CLAUDE_PLUGIN_ROOT}` is this plugin's install root (if it is not substituted, it is two
+directories above this SKILL.md). In the commands below, replace each `<...>` with its literal value,
+inside the single quotes (write a `'` inside a value as `'\''`).
 
 ## Process
 
@@ -30,7 +30,7 @@ found.
 **Fetch all open issues for the current milestone:**
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/gh-issues.py" --repo "<location>"
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/gh-issues.py" --repo '<location>'
 ```
 
 The script detects the branch and extracts a semver from its name to filter by milestone. If the branch is `main` or has no semver, it returns all open issues. If it warns that there is no single linked project, say so.
@@ -106,7 +106,7 @@ Found: [N] issues ([M] excluded)
 If the user agrees, fetch the open issues without the milestone filter, skip those of the current milestone (already evaluated) and repeat Steps 2-4. On GitHub:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/gh-issues.py" --repo "<location>" --branch main
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/gh-issues.py" --repo '<location>' --branch main
 ```
 
 ### Step 5: Confirm and Execute
@@ -134,12 +134,12 @@ When `<location>` is not the `origin` repository, or the issue is on another sys
 
 On GitHub, how to close depends on where the commit landed:
 
-- **Commit on `main`, and `<location>` is the `origin` repository**: A `Closes #[N]` (or `Fixes #[N]`) trailer in the commit message is sufficient — GitHub auto-closes on push.
-- **Otherwise** (feature branch, `dev/x.y.z`, or issues kept in another repository): GitHub will NOT auto-close. You must explicitly close the issue:
+- **Commit on `main`, and `<location>` is the `origin` repository**: a `Closes #[N]` (or `Fixes #[N]`) trailer in the commit message is enough.
+- **Otherwise**: close the issue explicitly:
 
   ```bash
-  gh issue comment "<N>" --repo "<location>" --body "Resolved in <commit-sha-or-PR-link> on branch <branch>."
-  gh issue close "<N>" --repo "<location>"
+  gh issue comment '<N>' --repo '<location>' --body 'Resolved in <commit-sha-or-PR-link> on branch <branch>.'
+  gh issue close '<N>' --repo '<location>'
   ```
 
   Do this as part of session completion, not later. Check the current branch with `git branch --show-current` to decide which path applies.

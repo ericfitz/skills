@@ -85,10 +85,9 @@ is not in the table: ask instead.
    ```
 
 5. If git does not already ignore `.local/`, add it to `.gitignore`: when
-   `git -C "<local>/.." check-ignore -q .local/issue-tracker.json` exits 1, append the line `.local/`
-   to `<local>/../.gitignore`. Any other exit needs no change (0: already ignored; 128: no work tree
-   there).
+   `git -C "<local>/.." check-ignore -q .local/issue-tracker.json` exits 1, add `.local/` to
+   `<local>/../.gitignore` on a line of its own, also when the file's last line has no newline. Any
+   other exit needs no change (0: already ignored; 128: no work tree there).
 6. Report every file written or changed.
 
-A second run shows the current setting and replaces it only after confirmation. The temporary name
-means a failed run leaves the old setting. Of two overlapping runs, the last one wins.
+A failed run leaves the old setting; of two overlapping runs, the last one wins.

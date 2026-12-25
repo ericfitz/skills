@@ -10,7 +10,7 @@ argument-hint: "[target] [issue-type]"
 Create a detailed, unambiguous issue where the target repository tracks its issues.
 
 Read `${CLAUDE_PLUGIN_ROOT}/references/finding-the-tracker.md`: it says how to find a repository's
-tracker and reach it. Resolve the target (under Inputs) first, then follow the reference for the
+tracker and reach it. Resolve the target (under Inputs) first, then apply the whole reference to the
 target repository only, so the current repository needs no tracker to file in a named one.
 `${CLAUDE_PLUGIN_ROOT}` is this plugin's install root (if it is not substituted, it is two
 directories above this SKILL.md). `<location>` below is the location found for the target.
@@ -19,12 +19,11 @@ directories above this SKILL.md). `<location>` below is the location found for t
 
 - **target** (optional argument): the repository that receives the issue, the current one by default.
   A named target is a key in the current repository's `<local>/repos.json`
-  (`{ "<name>": { "path": "..." } }`, found by the reference's lookup). It is a different repository:
-  apply the reference's whole "Finding the tracker" section to it, with its own `.local/`: read and
-  validate its setting file first, and look at its `origin` only when it has none. Run each shell block
-  for it in a subshell whose first line is `cd "<path>" || exit 1` (the lookup already is one); for
-  `origin`, use `git -C "<path>" remote get-url origin`. With no such key, list the known names and
-  stop; with no usable `path`, say so and stop.
+  (`{ "<name>": { "path": "..." } }`, found by the reference's lookup). It is a different repository
+  with its own `.local/`: run each of the reference's shell blocks for it in a subshell whose first
+  line is `cd "<path>" || exit 1` (the lookup already is one), and get its `origin` with
+  `git -C "<path>" remote get-url origin`. With no such key, list the known names and stop; with no
+  usable `path`, say so and stop.
 - **issue-type** (optional argument): `bug` | `feature` | `task` | `chore` | …. If omitted, infer
   from the conversation and confirm with the user before creating.
 - Conversation context: description, evidence, reproduction steps, expected vs. actual behavior,
