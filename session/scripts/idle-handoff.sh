@@ -14,7 +14,8 @@
 # (transcript) mtime only. On Linux, procps derives lstart from the boot time, so a wall-clock
 # step during the window reads as a different process and the wake is skipped. Under the daemon
 # the recorded PID is the daemon's, and arm wakes only a root thread whose rollout says it came
-# from codex-tui (probe). When a TUI closes, the daemon unloads the thread and kills this hook.
+# from codex-tui (probe). When a TUI closes, the daemon should unload the thread and kill this
+# hook (read in the 0.180.0 source).
 # shortcut: a TUI closed within the daemon's unload delay (about 60 s) before the deadline still
 # gets the wake queued for its next resume; upgrade if that is ever seen in practice.
 #   arm     Stop hook (asyncRewake): when the transcript shows the 1h cache bucket, sleep
@@ -65,7 +66,7 @@ parse_session() {
 # harness codex there is no cache bucket and the transcript is not opened: it prints 1h (or
 # canceled) once session_id and transcript_path are valid. Harness codex-daemon does the same,
 # but only when the rollout's first line names originator codex-tui and a source that is a
-# string (a subagent's is an object). Prints nothing when there is no bucket or on any failure.
+# string (a subagent's is an object); for any other thread it prints skip. Prints nothing when there is no bucket or on any failure.
 probe() {
   python3 -c '
 import json, os, re, sys
@@ -85,6 +86,7 @@ try:
         with open(tp, "rb") as f:
             meta = json.loads(f.readline())["payload"]
         if meta["originator"] != "codex-tui" or not isinstance(meta["source"], str):
+            print("skip")
             sys.exit(0)
     lines = []
     if not codex:
@@ -645,18 +647,15 @@ $want" ]] || fail "(g3) queued args: $(<"$tmp/queued")"
   [[ ! -s $tmp/out.k2 && ! -e $tmp/queued && ! -e $idle/k2/armed && ! -e $idle/k2/fired && ! -e $idle/k2/delivered ]] || fail "(g3) dead TUI back-out"
 
   # (g4) codex arm under the managed daemon: only a codex-tui root thread is woken
-  local meta='{"type":"session_meta","payload":{"originator":"%s","source":%s}}\n' dc
-  # shellcheck disable=SC2059
-  printf "$meta" codex-tui '"vscode"' >"$tmp/tx-k3"
-  # shellcheck disable=SC2059
-  printf "$meta" codex_exec '"exec"' >"$tmp/tx-k4"
-  # shellcheck disable=SC2059
-  printf "$meta" codex-tui '{"subagent":{"other":"guardian"}}' >"$tmp/tx-k5"
+  local dc
+  echo '{"type":"session_meta","payload":{"originator":"codex-tui","source":"vscode"}}' >"$tmp/tx-k3"
+  echo '{"type":"session_meta","payload":{"originator":"codex_exec","source":"exec"}}' >"$tmp/tx-k4"
+  echo '{"type":"session_meta","payload":{"originator":"codex-tui","source":{"subagent":{"other":"x"}}}}' >"$tmp/tx-k5"
   for dc in k3 k4 k5; do
     rm -f "$tmp/queued"
     printf '{"session_id":"%s","transcript_path":"%s"}' "$dc" "$tmp/tx-$dc" >"$tmp/in.$dc"
     PATH="$tmp/qbin:$PATH" SESSION_IDLE_TRANSCRIPT_WAIT=0 "$tmp/fakebin/codex" -c 'shift; bash "$@"; exit $?' \
-      x --managed-daemon "$self" arm --harness codex app-server <"$tmp/in.$dc" >"$tmp/out.$dc" 2>&1
+      app-server --managed-daemon "$self" arm --harness codex <"$tmp/in.$dc" >"$tmp/out.$dc" 2>&1
     rc=$?
     [[ $rc == 0 && ! -s $tmp/out.$dc ]] || fail "(g4) $dc rc=$rc"
     if [[ $dc == k3 ]]; then
