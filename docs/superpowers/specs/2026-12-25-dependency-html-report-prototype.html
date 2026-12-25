@@ -1,0 +1,655 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>[hidden]{display:none!important}body{margin:0}</style>
+<title>Dependency report prototype</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="claude:search" content="Design prototype of a single-page dependency report for a software system, filled with sample data. It opens with counts by type, a table of which part of the system needs what, and a pan-and-zoom graph that starts collapsed and opens one type or one library at a time. Clicking any item or arrow shows what it is, how your code reaches it and where it was found. Also lists conditions that can fail while the app runs, and gaps in the scan.">
+<style>
+/* Layout: summary to scale in a dark band, then a who-needs-what table, then the graph as centerpiece (starts collapsed, opens on demand) with an inspector beside it and a list picker below. System fonts only: the real report must open from disk with no network. */
+:root{
+  --bg:#f5f8f5;--surface:#ffffff;--ink:#13201c;--mute:#586863;--rule:#d8e1dc;--soft:#ebf1ed;
+  --band:#0e3a2e;--band-ink:#ecf7e8;--band-mute:#b4d3bf;--lime:#c8ec8c;--accent:#0a7350;
+  --warn:#8a5200;--warn-bg:#fdf1d8;--bad:#a8261c;--s-ok:#1a7f43;--s-part:#b97f00;--s-none:#c5372c;--s-na:#aab5b0;
+  --k-package:#4d61cf;--k-service:#0a8566;--k-config:#96650c;--k-security:#ad3d76;--k-network:#0b7791;--k-platform:#7650b6;--k-component:#13201c;
+  --kb-package:#93a3ff;--kb-service:#45d6a4;--kb-config:#e6bb5e;--kb-security:#f294c6;--kb-network:#58cbe6;--kb-platform:#bea0f5;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0b1311;--surface:#121d1a;--ink:#e6efeb;--mute:#97a8a2;--rule:#25352f;--soft:#18262200;--soft:#172420;
+  --band:#0a2a21;--accent:#4fd3a0;--warn:#f0c064;--warn-bg:#33270c;--bad:#ff8f84;--s-ok:#45c97a;--s-part:#e9b949;--s-none:#ff7a6e;--s-na:#4a5a54;
+  --k-package:#93a3ff;--k-service:#45d6a4;--k-config:#e6bb5e;--k-security:#f294c6;--k-network:#58cbe6;--k-platform:#bea0f5;--k-component:#e6efeb;color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0b1311;--surface:#121d1a;--ink:#e6efeb;--mute:#97a8a2;--rule:#25352f;--soft:#172420;
+  --band:#0a2a21;--accent:#4fd3a0;--warn:#f0c064;--warn-bg:#33270c;--bad:#ff8f84;--s-ok:#45c97a;--s-part:#e9b949;--s-none:#ff7a6e;--s-na:#4a5a54;
+  --k-package:#93a3ff;--k-service:#45d6a4;--k-config:#e6bb5e;--k-security:#f294c6;--k-network:#58cbe6;--k-platform:#bea0f5;--k-component:#e6efeb;color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 var(--sans)}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(28px,4vw,44px);line-height:1.08;letter-spacing:-.02em;text-wrap:balance;max-width:24ch}
+h1 em{font-style:normal;color:var(--lime)}
+h2{font-size:26px;line-height:1.15;letter-spacing:-.015em;text-wrap:balance}
+h3{font-size:16px}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.mono{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
+.mute{color:var(--mute)}
+.num{font-variant-numeric:tabular-nums}
+
+.band{background:var(--band);color:var(--band-ink);margin-top:calc(-1*env(safe-area-inset-top,0px));padding-top:calc(env(safe-area-inset-top,0px) + 36px);padding-bottom:36px}
+.band .wrap{display:flex;flex-direction:column;gap:18px}
+.eyebrow{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--band-mute)}
+.eyebrow b{background:var(--lime);color:#12301f;padding:2px 8px;border-radius:3px;letter-spacing:.04em;margin-left:8px}
+.about{display:flex;flex-direction:column;gap:10px;max-width:72ch;font-size:16.5px;color:var(--band-ink)}
+.lede{font-size:18px;max-width:68ch;color:var(--band-ink)}
+.lede b{color:var(--lime)}
+.scale{display:grid;gap:14px;margin-top:6px}
+.scale-row{display:grid;gap:6px}
+.scale-cap{font-size:14px;color:var(--band-mute)}
+.bar{display:flex;height:26px;border-radius:4px;overflow:hidden;gap:2px}
+.bar button{border:0;padding:0;height:100%;min-width:3px}
+.bar button:hover,.bar button:focus-visible{filter:brightness(1.2)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:14px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:10px;height:10px;border-radius:2px;flex:none;background:var(--c)}
+.prov{font-size:14px;color:var(--band-mute);max-width:90ch}
+
+.nav{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);border-bottom:1px solid var(--rule)}
+.nav .wrap{display:flex;flex-wrap:wrap;gap:2px 20px;padding-block:10px;font-size:14px}
+.nav a{color:var(--mute);text-decoration:none;padding:4px 0}
+.nav a:hover{color:var(--ink);text-decoration:underline}
+main{display:flex;flex-direction:column;gap:56px;padding-block:40px 80px}
+section{display:flex;flex-direction:column;gap:18px;scroll-margin-top:60px}
+.sec-h{display:flex;flex-direction:column;gap:6px;max-width:72ch}
+.sec-h p{color:var(--mute)}
+
+.kinds{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px}
+.kind{display:flex;flex-direction:column;gap:8px;text-align:left;background:var(--surface);border:1px solid var(--rule);border-top:4px solid var(--c);border-radius:4px;padding:14px 16px}
+.kind:hover{border-color:var(--c)}
+.kind-top{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.kind-name{font-weight:650;font-size:17px}
+.kind-n{font-size:30px;font-weight:700;line-height:1;color:var(--c)}
+.kind-q{color:var(--mute);font-size:14px}
+.kind-split{display:flex;flex-direction:column;gap:3px;font-size:14px}
+.kind-split div{display:flex;justify-content:space-between;gap:10px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font-size:12.5px;padding:2px 8px;border-radius:99px;border:1px solid var(--rule);color:var(--mute);background:var(--bg);white-space:nowrap}
+.chip.warn{color:var(--warn);background:var(--warn-bg);border-color:transparent}
+.chip.watch{color:var(--ink);border-color:var(--ink)}
+
+.tbl-scroll{overflow-x:auto;border:1px solid var(--rule);border-radius:4px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--rule);vertical-align:top}
+tr:last-child>*{border-bottom:0}
+thead th{font-size:13px;font-weight:600;color:var(--mute);white-space:nowrap}
+.who td{padding:4px}
+.who th[scope=row]{min-width:190px}
+.who th[scope=row] small{display:block;font-weight:400;color:var(--mute)}
+.cell{width:100%;min-width:76px;border:0;border-radius:3px;padding:10px 8px;text-align:right;font-weight:650;background:color-mix(in srgb,var(--c) var(--t),var(--surface))}
+.cell:hover{outline:2px solid var(--c)}
+.cell[disabled]{background:none;color:var(--mute);font-weight:400;cursor:default;outline:0}
+
+.filters{display:flex;flex-direction:column;gap:10px;background:var(--surface);border:1px solid var(--rule);border-radius:4px;padding:14px}
+.frow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.fbtn{border:1px solid var(--rule);background:var(--bg);border-radius:99px;padding:4px 12px;font-size:14px;display:inline-flex;align-items:center;gap:6px}
+.fbtn[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.filters select,.filters input[type=search]{background:var(--bg);border:1px solid var(--rule);border-radius:4px;padding:6px 8px;font-size:14px;max-width:100%}
+.filters input[type=search]{flex:1 1 220px}
+.filters label{font-size:14px;display:inline-flex;gap:6px;align-items:center}
+.count{font-size:14px;color:var(--mute);display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.link{background:none;border:0;padding:0;color:var(--accent);text-decoration:underline;font-size:inherit;text-align:left}
+.groups{display:flex;flex-direction:column;gap:8px}
+details.grp{background:var(--surface);border:1px solid var(--rule);border-radius:4px}
+details.grp>summary{display:flex;align-items:center;gap:10px;padding:10px 14px;cursor:pointer;list-style:none}
+details.grp>summary::-webkit-details-marker{display:none}
+details.grp>summary::before{content:"+";font-family:var(--mono);color:var(--mute);width:1ch}
+details.grp[open]>summary::before{content:"\2212"}
+.grp-n{margin-left:auto;font-weight:650}
+.grp-cat{color:var(--mute);font-size:14px}
+.rows{display:flex;flex-direction:column;border-top:1px solid var(--rule)}
+.row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 10px;align-items:center;text-align:left;border:0;border-bottom:1px solid var(--rule);background:none;padding:8px 14px}
+.row:last-child{border-bottom:0}
+.row:hover,.row[aria-current=true]{background:var(--soft)}
+.row[aria-current=true]{box-shadow:inset 3px 0 0 var(--c)}
+.row-name{overflow-wrap:anywhere}
+.row-sub{grid-column:2;font-size:13.5px;color:var(--mute);overflow-wrap:anywhere}
+.more{padding:8px 14px}
+
+.detail{background:var(--surface);border:1px solid var(--rule);border-radius:4px;padding:18px;display:flex;flex-direction:column;gap:16px}
+.trail{display:flex;flex-wrap:wrap;gap:4px 6px;font-size:13.5px;color:var(--mute)}
+.d-kind{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--c);font-weight:650;display:flex;gap:8px;align-items:center}
+.d-name{font-size:22px;font-weight:700;line-height:1.2;overflow-wrap:anywhere}
+.d-say{font-size:16px}
+.d-block{display:flex;flex-direction:column;gap:8px}
+.d-block h3{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);font-weight:600}
+dl{display:grid;grid-template-columns:minmax(0,11em) minmax(0,1fr);gap:4px 12px;margin:0;font-size:15px}
+dt{color:var(--mute)}dd{margin:0;overflow-wrap:anywhere}
+.none{color:var(--warn)}
+.stage{position:relative;display:flex;flex-direction:column;gap:10px}
+@media(min-width:760px){.detail{position:absolute;top:52px;right:10px;height:min(700px,calc(82vh - 62px));width:min(430px,calc(100% - 20px));overflow:auto;z-index:3;box-shadow:0 8px 28px rgba(0,0,0,.2)}}
+.pclose{align-self:flex-end}
+@media(min-width:760px){.has-panel #cy{right:450px}}
+.graph-box{position:relative;height:min(760px,82vh);min-height:380px;background:var(--surface);border:1px solid var(--rule);border-radius:4px;overflow:hidden}
+#cy{position:absolute;inset:0}
+.gtools{position:absolute;top:10px;left:10px;right:10px;display:flex;flex-wrap:wrap;gap:6px;z-index:2;pointer-events:none}
+.gtools .sp{flex:1}
+.gbtn{pointer-events:auto;border:1px solid var(--rule);background:var(--surface);border-radius:4px;padding:4px 10px;font-size:13.5px}
+.gbtn:hover{border-color:var(--ink)}
+.gfall{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:var(--mute)}
+.gfall[hidden]{display:none}
+.ghint{font-size:14px;color:var(--mute)}
+.keyrow{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13.5px;color:var(--mute)}
+.keyrow span{display:inline-flex;align-items:center;gap:6px}
+.keyrow svg{flex:none}
+.pathline{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;font-size:15px}
+.ev{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none}
+details.raw summary{cursor:pointer;font-size:14px;color:var(--mute)}
+pre{margin:8px 0 0;padding:10px;background:var(--bg);border:1px solid var(--rule);border-radius:4px;overflow-x:auto;font:12.5px/1.45 var(--mono)}
+
+.pg{width:13px;height:13px;border-radius:50%;display:inline-block;flex:none;border:2px solid var(--pc)}
+.pg.ok{--pc:var(--s-ok);background:var(--pc)}
+.pg.part{--pc:var(--s-part);background:linear-gradient(90deg,var(--pc) 50%,transparent 50%)}
+.pg.none{--pc:var(--s-none);background:transparent}
+.pg.na{--pc:var(--s-na);border:0;width:9px;height:2px;border-radius:0;background:var(--pc);margin:0 2px;align-self:center}
+.strip{display:inline-flex;gap:3px;align-items:center}
+.prot{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 10px;align-items:start;font-size:15px}
+.prot>.pg{margin-top:5px}
+.pkey{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:var(--mute)}
+.pkey span{display:inline-flex;gap:6px;align-items:center}
+.ptree{border:1px solid var(--rule);border-radius:4px;background:var(--surface);overflow-x:auto}
+.prow{display:grid;grid-template-columns:minmax(210px,1fr) repeat(5,minmax(74px,112px));align-items:center;gap:8px;width:100%;min-width:640px;text-align:left;border:0;border-bottom:1px solid var(--rule);background:none;padding:9px 14px}
+button.prow:hover{background:var(--soft)}
+.phead{font-size:12.5px;color:var(--mute);font-weight:600}
+.pcol{display:flex;justify-content:center;text-align:center}
+.pname{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
+.lvl1 .pname{padding-left:22px}.lvl2 .pname{padding-left:46px}
+.tw{font-family:var(--mono);color:var(--mute);width:1ch}.tw::before{content:"+"}[aria-expanded=true] .tw::before{content:"\2212"}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#fQ{flex:1 1 260px;max-width:520px;background:var(--surface);border:1px solid var(--rule);border-radius:4px;padding:8px 10px;font-size:15px}
+.flab{font-size:14px;color:var(--mute)}
+.gwrap{position:relative}
+.note{border-left:3px solid var(--ink);padding:8px 14px;background:var(--soft);font-size:15px;max-width:80ch}
+.watch-grp{display:flex;flex-direction:column;gap:8px}
+.gaps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:24px}
+.gap-col{display:flex;flex-direction:column;gap:10px}
+.gap-item{border-top:1px solid var(--rule);padding-top:10px;display:flex;flex-direction:column;gap:4px;font-size:15px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--c);flex:none;display:inline-block}
+@media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+</style>
+
+<header class="band"><div class="wrap">
+  <p class="eyebrow">Dependency report <b>Sample data</b></p>
+  <h1>What <em>parcel-shop</em> needs in order to run</h1>
+  <div class="about"><p>Parcel-shop is a web storefront for a small merchant that ships physical goods. Customers browse products and place orders in a Node.js web app. A Python API takes those orders and charges cards through Stripe, and a Python background worker emails receipts and writes PDF invoices to file storage.</p><p>It runs as three containers on Kubernetes. Orders are kept in PostgreSQL, sessions in Redis, and the API hands work to the worker through a RabbitMQ queue.</p></div>
+  <p class="lede" id="lede"></p>
+  <p class="prov">Read from the source code on branch <span class="mono">main</span> at commit <span class="mono">4f2a91c</span>, 25 December 2026. Nothing was started or contacted to produce this report, so it describes what the code asks for, not whether those things are available right now.</p>
+</div></header>
+<nav class="nav" aria-label="Sections"><div class="wrap">
+  <a href="#kinds">By type</a><a href="#who">Who needs what</a><a href="#explore">Explore everything</a><a href="#protect">Protection</a><a href="#watch">Can fail while running</a><a href="#gaps">Gaps and open questions</a>
+</div></nav>
+
+<main class="wrap">
+  <section id="kinds">
+    <div class="sec-h"><h2>Six types of requirement</h2><p>Every item in this report is one of these. Choose a type to list its items.</p></div>
+    <div class="kinds" id="kindCards"></div>
+  </section>
+
+  <section id="who">
+    <div class="sec-h"><h2>Who needs what</h2><p>Each row is one part of parcel-shop. Each number is how many requirements of that type the part relies on, directly or through something else it uses. Choose a number to list them.</p></div>
+    <div class="tbl-scroll"><table class="who" id="whoTable"></table></div>
+  </section>
+
+  <section id="explore">
+    <div class="sec-h"><h2>Explore everything</h2><p>Read the graph from left to right: the parts of parcel-shop, then what they need, then what those need in turn. It starts with one closed box per type. Open a box to see what is inside, and choose any item or arrow to read about it.</p></div>
+    <div class="stage" id="stage">
+      <div class="filters">
+        <div class="frow"><label for="fGroup">Group by <select id="fGroup"><option value="type">type</option><option value="life">lifecycle</option><option value="parts">how many parts rely on it</option><option value="prot">protection found</option></select></label>
+          <span class="flab">Lifecycle</span><span class="frow" id="lifeBtns" role="group" aria-label="Lifecycle"></span></div>
+        <div class="frow" id="catBtns" role="group" aria-label="Type"></div>
+        <div class="frow">
+          <label for="fComp">Used by <select id="fComp"></select></label>
+          <label for="fParts">Relied on by <select id="fParts"><option value="">any number of parts</option><option value="1">one part only</option><option value="2">two or more parts</option></select></label>
+          <label for="fProt">Protection <select id="fProt"><option value="">any</option><option value="N">something not found</option><option value="P">partly found at worst</option><option value="F">all found</option><option value="X">does not apply</option><optgroup label="Missing one kind"><option value="no:0">no time limits or retries</option><option value="no:1">no error handling</option><option value="no:2">no logging or metrics</option><option value="no:3">no health check</option><option value="no:4">no alarms</option></optgroup></select></label>
+          <label for="fWatch"><input type="checkbox" id="fWatch"> Can fail while running</label>
+        </div>
+      </div>
+      <div class="gwrap">
+        <div class="graph-box">
+          <div id="cy" role="img" aria-label="Graph of parcel-shop's parts and everything they need. The same items are in the list below the graph."></div>
+          <div class="gfall" id="cyFall" hidden>The graph library did not load. Everything in the graph is also in the list below.</div>
+          <div class="gtools"><button class="gbtn" id="gOpen">Open everything</button><button class="gbtn" id="gClose">Close everything</button><span class="sp"></span><button class="gbtn" id="gIn" aria-label="Zoom in">+</button><button class="gbtn" id="gOut" aria-label="Zoom out">&minus;</button><button class="gbtn" id="gFit">Fit</button></div>
+        </div>
+        <aside class="detail" id="detail" aria-live="polite" hidden></aside>
+      </div>
+      <div class="keyrow">
+        <span><svg width="26" height="10"><line x1="0" y1="5" x2="20" y2="5" stroke="currentColor"/><path d="M20 1l6 4-6 4z" fill="currentColor"/></svg>needs</span>
+        <span><svg width="26" height="10"><line x1="0" y1="5" x2="26" y2="5" stroke="currentColor" stroke-dasharray="4 3"/></svg>two facts about the same thing</span>
+        <span>A number on an arrow counts the items behind a closed box</span>
+        <span>&ldquo;+12&rdquo; after a library: it brings in 12 more. Double-click to show them.</span>
+        <span>&ldquo;+?&rdquo; after an external service: it has dependencies of its own that this report cannot see. Double-click to show the placeholder.</span>
+      </div>
+      <div class="keyrow">
+        <span>A wheel is an item that can fail while running. Its five slices are the five kinds of protection, clockwise from the top in the order of the Protection table:</span>
+        <span><i class="pg ok"></i>found</span><span><i class="pg part"></i>partly</span><span><i class="pg none"></i>not found</span><span><i class="pg na"></i>does not apply</span>
+        <span>The outline of a part or a closed box is the weakest result inside it.</span>
+      </div>
+      <p class="ghint">Drag to move. Click inside the graph, then scroll to zoom.</p>
+    </div>
+    <div class="sec-h"><h3>Find an item in a list</h3><p>Everything in the graph is also here. Choosing an item shows it in the graph and highlights how your code reaches it.</p></div>
+    <div class="frow"><input type="search" id="fQ" placeholder="Search by name, file or value" aria-label="Search"></div>
+    <div class="count" id="count"></div>
+    <div class="groups" id="list"></div>
+  </section>
+
+  <section id="protect">
+    <div class="sec-h"><h2>Protection found in the code</h2><p>For everything that can fail while the app runs, the scan looked for five kinds of protection. Each row shows the weakest result among everything beneath it, so a gap deep down is visible at the top. Open a row to find where it comes from.</p></div>
+    <div class="pkey"><span><i class="pg ok"></i>Found</span><span><i class="pg part"></i>Partly found</span><span><i class="pg none"></i>Not found</span><span><i class="pg na"></i>Does not apply</span></div>
+    <div class="ptree" id="protTree"></div>
+    <p class="note">Not found means the scan did not see it in this repository. Alarms and dashboards that are kept somewhere else will show as not found.</p>
+  </section>
+
+  <section id="watch">
+    <div class="sec-h"><h2>What can fail while the app is running</h2><p>A library that is built into the app cannot disappear after startup. A database, a credential or a memory limit can. These are the conditions that must keep holding for each part to stay healthy.</p></div>
+    <p class="note">This list comes from reading source code. It says what must hold, not whether it holds right now. Where it says no limit was found, the code may still have one that the scan did not recognize.</p>
+    <div id="watchList" class="groups"></div>
+  </section>
+
+  <section id="gaps">
+    <div class="sec-h"><h2>Gaps and open questions</h2><p>Where this report may be incomplete, and what it assumed without proof.</p></div>
+    <div class="gaps" id="gapCols"></div>
+  </section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.30.2/cytoscape.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dagre/0.8.5/dagre.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/cytoscape-dagre@2.5.0/cytoscape-dagre.js"></script>
+<script>
+"use strict";
+/* ---------- sample data (stands in for a projection of synthesis.json) ---------- */
+const CATS={
+  package:{label:"Libraries",one:"Library",q:"Code written by others that is built into the app."},
+  service:{label:"External services",one:"External service",q:"Databases, queues and outside APIs the app calls while it runs."},
+  config:{label:"Settings",one:"Setting",q:"Values someone must supply before the app starts."},
+  security:{label:"Secrets and permissions",one:"Secret or permission",q:"Credentials and access rights the app must be given. Names only, never values."},
+  network:{label:"Network connections",one:"Network connection",q:"Hosts and ports that must resolve and accept connections."},
+  platform:{label:"Compute and platform",one:"Platform need",q:"CPU, memory, operating system and language runtime the app expects."}
+};
+const CAT_IDS=Object.keys(CATS);
+const SCAN={package:"high",service:"high",config:"partial",security:"high",network:"low",platform:"high"};
+const SCAN_TXT={high:"Scan complete",partial:"Scan partly complete",low:"Scan incomplete",null:"Scan completeness not recorded"};
+const I=new Map();
+function add(cat,id,name,kind,when,o={}){const it={id:cat+":"+id,cat,name,kind,when,needs:[],rel:[],facts:[],ev:[],...o};I.set(it.id,it);return it}
+const comp=(id,name,role,ev)=>add("component",id,name,"Part of parcel-shop","run",{role,ev:[ev]});
+comp("web","Storefront web app","The website customers use. Node.js.","web/package.json:2");
+comp("api","Orders API","Takes orders and payments. Python.","api/pyproject.toml:1");
+comp("worker","Background worker","Sends email and builds invoices. Python.","worker/pyproject.toml:1");
+const C=id=>I.get("component:"+id);
+function ext(cat,id,name,kind,when,by,facts,ev,o){const it=add(cat,id,name,kind,when,{facts,ev,...o});by.forEach(c=>C(c).needs.push(it.id));return it}
+const S=(t,r,f,h)=>({timeout:t,retry:r,fallback:f,health:h});
+// services
+ext("service","postgres","PostgreSQL orders database","Databases","run",["api","worker"],[["Speaks","PostgreSQL protocol"],["Client library","psycopg"],["Provided by","Kubernetes (managed outside this repo)"]],["deploy/k8s/api.yaml:41","api/app/db/pool.py:18"],{safety:S(["5 s","api/app/db/pool.py:21"],null,null,["pg_isready","docker-compose.yml:19"]),rel:["network:pg","config:DATABASE_URL","security:db-password"]});
+ext("service","redis","Redis cache","Caches","run",["api","web"],[["Used for","Sessions and rate limits"],["Client library","redis (Python), ioredis (Node.js)"]],["api/app/cache.py:9","web/lib/session.ts:14"],{safety:S(["200 ms","api/app/cache.py:12"],["2 attempts","api/app/cache.py:13"],["Serves the request without the cache","api/app/cache.py:31"],null),rel:["network:redis","config:REDIS_URL"]});
+ext("service","rabbitmq","RabbitMQ job queue","Message queues","run",["api","worker"],[["Speaks","AMQP"],["Client library","pika"]],["api/app/jobs.py:7","worker/main.py:22"],{safety:S(null,null,null,null),rel:["network:mq","config:AMQP_URL"]});
+ext("service","bucket","Invoice file storage","File storage","run",["worker"],[["Speaks","S3 API over HTTPS"],["Client library","boto3"]],["worker/invoices/store.py:11","deploy/terraform/storage.tf:4"],{safety:S(["30 s","worker/invoices/store.py:14"],["3 attempts","worker/invoices/store.py:15"],null,null),rel:["network:s3","config:INVOICE_BUCKET","security:s3-put"]});
+ext("service","stripe","Stripe payments API","Outside APIs","run",["api"],[["Speaks","HTTPS"],["Client library","stripe"]],["api/app/payments/client.py:8"],{safety:S(["10 s","api/app/payments/client.py:12"],["3 attempts with back-off","api/app/payments/client.py:13"],null,null),rel:["network:stripe","config:STRIPE_API_BASE","security:stripe-key","security:stripe-webhook"]});
+ext("service","mail","Email delivery API","Outside APIs","run",["worker"],[["Speaks","HTTPS"],["Client library","httpx"]],["worker/mail/send.py:10"],{safety:S(null,null,null,null),rel:["network:mail","security:mail-key","config:MAIL_FROM"]});
+ext("service","search","OpenSearch product index","Search","run",["api"],[["Speaks","HTTPS"],["Client library","opensearch-py"]],["api/app/search.py:6"],{safety:S(["2 s","api/app/search.py:9"],null,["Falls back to a database query","api/app/search.py:40"],null),rel:["network:search","config:SEARCH_URL"]});
+// network
+const net=(id,name,kind,by,dir,ev)=>ext("network",id,name,kind,"run",by,[["Direction",dir],["Protocol","TCP"]],[ev]);
+net("pg","postgres:5432","Outgoing connections",["api","worker"],"Outgoing, from the app to the database","deploy/k8s/api.yaml:44");
+net("redis","redis:6379","Outgoing connections",["api","web"],"Outgoing","deploy/k8s/api.yaml:47");
+net("mq","rabbitmq:5672","Outgoing connections",["api","worker"],"Outgoing","deploy/k8s/worker.yaml:38");
+net("s3","s3.eu-west-1.amazonaws.com:443","Outgoing connections",["worker"],"Outgoing, to the internet","deploy/terraform/storage.tf:9");
+net("stripe","api.stripe.com:443","Outgoing connections",["api"],"Outgoing, to the internet","api/app/payments/client.py:9");
+net("mail","api.mailrelay.example:443","Outgoing connections",["worker"],"Outgoing, to the internet","worker/mail/send.py:11");
+net("search","opensearch:9200","Outgoing connections",["api"],"Outgoing","deploy/k8s/api.yaml:50");
+net("api-in","Port 8080 on the Orders API","Incoming connections",["api"],"Incoming, from the web app","deploy/k8s/api.yaml:22");
+net("web-in","Port 3000 on the web app","Incoming connections",["web"],"Incoming, from the load balancer","deploy/k8s/web.yaml:20");
+net("ingress","shop.parcel.example","Routing rules",["web"],"Incoming, public host name","deploy/k8s/ingress.yaml:8");
+net("egress","Allow outgoing HTTPS","Routing rules",["api","worker"],"Outgoing, firewall rule","deploy/k8s/netpol.yaml:15");
+// config
+const cfg=(id,kind,by,req,def,ev,note)=>ext("config",id,id,kind,"run",by,[["Supplied through",kind.replace(/s$/,"").toLowerCase()],["Required",req?"Yes, the app will not start without it":"No"],["Default",def??"None"],...(note?[["Purpose",note]]:[])],[ev]);
+cfg("DATABASE_URL","Environment variables",["api","worker"],true,null,"api/app/settings.py:12","Where the orders database is");
+cfg("REDIS_URL","Environment variables",["api","web"],true,null,"api/app/settings.py:13","Where the cache is");
+cfg("AMQP_URL","Environment variables",["api","worker"],true,null,"api/app/settings.py:14","Where the job queue is");
+cfg("SEARCH_URL","Environment variables",["api"],false,"http://opensearch:9200","api/app/settings.py:15");
+cfg("STRIPE_API_BASE","Environment variables",["api"],false,"https://api.stripe.com","api/app/settings.py:17");
+cfg("INVOICE_BUCKET","Environment variables",["worker"],true,null,"worker/settings.py:9","Name of the bucket invoices are written to");
+cfg("MAIL_FROM","Environment variables",["worker"],true,null,"worker/settings.py:11");
+cfg("PORT","Environment variables",["api"],false,"8080","api/app/settings.py:8");
+cfg("LOG_LEVEL","Environment variables",["api","worker","web"],false,"info","api/app/settings.py:9");
+cfg("ORDER_PAGE_SIZE","Environment variables",["api"],false,"50","api/app/settings.py:21");
+cfg("SESSION_TTL_SECONDS","Environment variables",["api","web"],false,"3600","api/app/settings.py:22");
+cfg("WORKER_CONCURRENCY","Environment variables",["worker"],false,"4","worker/settings.py:14");
+cfg("PUBLIC_API_URL","Environment variables",["web"],true,null,"web/lib/config.ts:5","Address the browser uses to reach the Orders API");
+cfg("NODE_ENV","Environment variables",["web"],false,"production","web/next.config.js:3");
+cfg("pricing.tax_region","Config file entries",["api"],true,null,"config/pricing.yaml:4");
+cfg("pricing.rounding","Config file entries",["api"],false,"half-even","config/pricing.yaml:7");
+cfg("--migrate","Command-line flags",["api"],false,"off","api/app/__main__.py:19","Runs database migrations at startup");
+cfg("FEATURE_FLAGS_URL","Remote configuration",["api","web"],false,"None","api/app/flags.py:6","Flags are fetched from this address while the app runs");
+// security
+const sec=(id,name,kind,by,facts,ev)=>ext("security",id,name,kind,"run",by,facts,[ev]);
+sec("db-password","Database password","Secrets",["api","worker"],[["Stored in","Kubernetes secret orders-db"],["Rotation declared","No"]],"deploy/k8s/api.yaml:58");
+sec("stripe-key","STRIPE_SECRET_KEY","Secrets",["api"],[["Stored in","Kubernetes secret payments"],["Rotation declared","No"]],"api/app/payments/client.py:10");
+sec("stripe-webhook","Stripe webhook signing secret","Secrets",["api"],[["Stored in","Kubernetes secret payments"]],"api/app/payments/webhook.py:15");
+sec("mail-key","MAIL_API_KEY","Secrets",["worker"],[["Stored in","Kubernetes secret mail"]],"worker/mail/send.py:12");
+sec("session-key","SESSION_SIGNING_KEY","Secrets",["api","web"],[["Stored in","Kubernetes secret web-session"],["Rotation declared","Yes"]],"web/lib/session.ts:9");
+sec("s3-put","Permission to write invoices to the bucket","Permissions",["worker"],[["Grants","s3:PutObject on the invoice bucket"],["Given to","The worker's cloud role"]],"deploy/terraform/iam.tf:22");
+sec("k8s-role","Role allowing the API to read its config map","Roles",["api"],[["Given to","Service account orders-api"]],"deploy/k8s/rbac.yaml:6");
+sec("tls","TLS certificate for shop.parcel.example","Certificates",["web"],[["Issued by","cert-manager"]],"deploy/k8s/ingress.yaml:14");
+// platform
+const plat=(id,name,kind,when,by,val,src,ev)=>ext("platform",id,name,kind,when,by,[["Declared value",val],["Declared in",src]],[ev]);
+plat("py","Python 3.12","Language runtimes","run",["api","worker"],"3.12","Dockerfile","api/Dockerfile:1");
+plat("node","Node.js 22","Language runtimes","run",["web"],"22","Dockerfile","web/Dockerfile:1");
+plat("api-mem","Memory for the Orders API","Resource limits","run",["api"],"512 MiB","Kubernetes manifest","deploy/k8s/api.yaml:30");
+plat("api-cpu","CPU for the Orders API","Resource limits","run",["api"],"0.5 CPU","Kubernetes manifest","deploy/k8s/api.yaml:29");
+plat("worker-mem","Memory for the worker","Resource limits","run",["worker"],"1 GiB","Kubernetes manifest","deploy/k8s/worker.yaml:27");
+plat("worker-disk","Scratch disk for the worker","Resource limits","run",["worker"],"2 GiB","Kubernetes manifest","deploy/k8s/worker.yaml:31");
+plat("os","Debian 12 base image","Operating system and CPU type","run",["api","worker","web"],"debian:bookworm-slim","Dockerfile","api/Dockerfile:1");
+plat("arch","64-bit x86 processors","Operating system and CPU type","run",["api","worker","web"],"linux/amd64","CI workflow",".github/workflows/build.yml:31");
+plat("ci","Ubuntu 24.04 build machine","Build environment","build",["api","worker","web"],"ubuntu-24.04","CI workflow",".github/workflows/build.yml:12");
+// libraries
+let seed=196;const rnd=()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+const ver=()=>`${1+Math.floor(rnd()*8)}.${Math.floor(rnd()*20)}.${Math.floor(rnd()*12)}`;
+function pkg(name,eco,direct,lock){const id="package:"+name;if(I.has(id))return I.get(id);const v=ver();
+  return add("package",name,name,direct?"Used directly by your code":"Brought in by other libraries",null,{version:v,eco,direct,ev:[lock],facts:[["Version",v],["Ecosystem",eco],["Exact version locked","Yes"]]})}
+const link=(a,b)=>{if(!a.needs.includes(b.id))a.needs.push(b.id)};
+function direct(c,eco,lock,manifest,run,build){
+  run.forEach((n,i)=>{const p=pkg(n,eco,true,lock);p.direct=true;p.kind="Used directly by your code";p.ev=[`${manifest}:${8+i}`,lock];p._run=true;link(C(c),p)});
+  build.forEach((n,i)=>{const p=pkg(n,eco,true,lock);p.ev=[`${manifest}:${30+i}`,lock];link(C(c),p)})}
+direct("web","Node.js (npm)","web/package-lock.json","web/package.json",["next","react","react-dom","zod","ioredis","swr","date-fns","pino","@stripe/stripe-js"],["typescript","eslint","vitest","prettier","@types/react"]);
+direct("api","Python (PyPI)","api/uv.lock","api/pyproject.toml",["fastapi","uvicorn","pydantic","sqlalchemy","psycopg","redis","pika","stripe","httpx","opensearch-py","structlog"],["pytest","ruff","pytest-asyncio"]);
+direct("worker","Python (PyPI)","worker/uv.lock","worker/pyproject.toml",["pika","sqlalchemy","psycopg","boto3","jinja2","httpx","structlog","tenacity"],["pytest","ruff"]);
+const PY={fastapi:"starlette pydantic typing-extensions",starlette:"anyio",anyio:"sniffio idna",httpx:"httpcore certifi idna anyio",httpcore:"h11 certifi",pydantic:"pydantic-core annotated-types typing-extensions",sqlalchemy:"greenlet typing-extensions",boto3:"botocore s3transfer jmespath",botocore:"urllib3 python-dateutil jmespath","python-dateutil":"six",jinja2:"markupsafe",uvicorn:"click h11",stripe:"requests typing-extensions",requests:"urllib3 certifi idna charset-normalizer","opensearch-py":"urllib3 requests python-dateutil",pytest:"iniconfig pluggy packaging","pytest-asyncio":"pytest"};
+for(const[a,bs]of Object.entries(PY))bs.split(" ").forEach(b=>link(pkg(a,"Python (PyPI)",false,"api/uv.lock"),pkg(b,"Python (PyPI)",false,"api/uv.lock")));
+const WA="is has get to safe fast tiny deep array object string path ansi color stream buffer json mime lru node micro strip wrap escape supports resolve source call define".split(" ");
+const WB="plain-object buffer regex styles map limit queue cache equal merge clone flatten uniq pad width parse stringify types glob from each locate try defer retry once callback support keys descriptor property symbols proto bind intrinsic".split(" ");
+const nodeRoots=["next","react","react-dom","ioredis","swr","pino","typescript","eslint","vitest","prettier","zod"].map(n=>I.get("package:"+n));
+const gen=[];while(gen.length<318){const n=WA[Math.floor(rnd()*WA.length)]+"-"+WB[Math.floor(rnd()*WB.length)];if(I.has("package:"+n))continue;
+  const p=pkg(n,"Node.js (npm)",false,"web/package-lock.json");const pool=gen.length<24||rnd()<.3?nodeRoots:gen;link(pool[Math.floor(rnd()*pool.length)],p);if(rnd()<.25&&gen.length>5)link(gen[Math.floor(rnd()*gen.length)],p);gen.push(p)}
+link(gen[40],gen[41]);link(gen[41],gen[40]);
+const CYCLES=[[gen[40].id,gen[41].id]];
+const plug=pkg("parcel-tax-plugins","Python (PyPI)",true,"api/uv.lock");plug._run=true;plug.ev=["api/pyproject.toml:21","api/uv.lock"];plug.facts.push(["Loaded","On demand, by name, when a request needs it (api/app/tax/loader.py:22)"]);link(C("api"),plug);
+// closure: which parts rely on each item, and whether it ships in the running app
+for(const c of["web","api","worker"]){const walk=(id,run,seen)=>{const key=id+run;if(seen.has(key))return;seen.add(key);const it=I.get(id);(it.by??=new Set).add(c);if(it.cat==="package"&&run)it.when="run";it.needs.forEach(n=>walk(n,run,seen))};
+  const seen=new Set;C(c).needs.forEach(id=>{const it=I.get(id);walk(id,it.cat!=="package"||!!it._run,seen)})}
+for(const it of I.values()){if(it.cat==="package"){it.when??="build";it.facts.push(["Why it is here",it.direct?"Your code asks for it by name":"Another library needs it"],["Needed",it.when==="run"?"While running. It ships inside the app.":"Only to build and test. It is not in the running app."])}it.by??=new Set}
+const BY=new Map;for(const it of I.values())it.needs.forEach(n=>(BY.get(n)??BY.set(n,[]).get(n)).push(it.id));
+for(const it of[...I.values()])it.rel.forEach(r=>{const o=I.get(r);if(!o.rel.includes(it.id))o.rel.push(it.id)});
+const COND=[
+ ["api","up","service:postgres",null,"api/app/db/pool.py:18"],["api","up","service:redis",null,"api/app/cache.py:9"],["api","up","service:rabbitmq",null,"api/app/jobs.py:7"],["api","up","service:stripe",null,"api/app/payments/client.py:8"],["api","up","service:search",null,"api/app/search.py:6"],
+ ["api","present","security:stripe-key",null,"api/app/payments/client.py:10"],["api","present","security:db-password",null,"deploy/k8s/api.yaml:58"],["api","present","package:parcel-tax-plugins",null,"api/app/tax/loader.py:22"],["api","present","config:FEATURE_FLAGS_URL",null,"api/app/flags.py:6"],
+ ["api","limit","platform:api-mem","At most 512 MiB","deploy/k8s/api.yaml:30"],["api","limit","service:postgres","At most 20 open connections","api/app/db/pool.py:23"],
+ ["worker","up","service:postgres",null,"worker/db.py:8"],["worker","up","service:rabbitmq",null,"worker/main.py:22"],["worker","up","service:bucket",null,"worker/invoices/store.py:11"],["worker","up","service:mail",null,"worker/mail/send.py:10"],
+ ["worker","present","security:mail-key",null,"worker/mail/send.py:12"],["worker","present","security:s3-put",null,"deploy/terraform/iam.tf:22"],["worker","limit","platform:worker-disk","At most 2 GiB","deploy/k8s/worker.yaml:31"],["worker","limit","service:rabbitmq",null,"worker/main.py:30"],
+ ["web","up","service:redis",null,"web/lib/session.ts:14"],["web","present","security:tls",null,"deploy/k8s/ingress.yaml:14"],["web","present","security:session-key",null,"web/lib/session.ts:9"]
+].map(([c,kind,subj,exp,ev])=>({c:"component:"+c,kind,subj,exp,ev}));
+const WATCHED=new Set(COND.map(c=>c.subj));
+const COND_TXT={up:"must be reachable and working",present:"must be present",limit:"must stay within its limit"};
+const ASSUME=[
+ ["The Orders API is the only part that calls Stripe.","Only the client library import was found; no call paths were traced."],
+ ["The worker reaches the email API directly, not through a proxy.","No proxy setting was found, but the cluster network configuration is outside this repository."],
+ ["parcel-tax-plugins is installed in production.","It is loaded by name at request time, so its presence cannot be confirmed from the lock file alone."],
+ ["The network list covers every outgoing connection.","Host names built from variables at run time cannot be read from source."]];
+const ITEMS=[...I.values()].filter(i=>i.cat!=="component");
+const CTRL=[["limits","Time limits and retries"],["errors","Error handling"],["logs","Logging and metrics"],["health","Health check"],["alarms","Alarms"]];
+const ST={F:{label:"Found",v:"ok"},P:{label:"Partly found",v:"part"},N:{label:"Not found",v:"none"},X:{label:"Does not apply",v:"na"}};
+const ST_TXT={limits:{F:"A time limit and retries are both set.",P:"A time limit or retries were found, not both.",N:"No time limit or retry was found. A slow reply can hold the caller for as long as it takes."},
+  errors:{F:"Failures are caught and the app carries on with a fallback.",P:"Failures are caught and reported to the caller. There is no fallback.",N:"Failures are not caught. An error here stops the request or job."},
+  logs:{F:"Failures are logged, and success and failure counts are reported.",P:"Failures are logged. No counts are reported.",N:"No logging or metrics were found."},
+  health:{F:"A health check covers it.",P:"It is checked at startup only.",N:"No health check was found."},
+  alarms:{F:"An alarm is defined for it.",P:"An alarm exists but covers only part of it.",N:"No alarm was found."}};
+const PROT={"service:postgres":"PPFFF","service:redis":"FFPNN","service:rabbitmq":"NNPNN","service:bucket":"FPFNP","service:stripe":"FPFNF","service:mail":"NNNNN","service:search":"PFPNN",
+  "security:db-password":"XPFXN","security:stripe-key":"XPFXN","security:mail-key":"XNNXN","security:s3-put":"XPFXN","security:tls":"XXPFF","security:session-key":"XFFXP",
+  "platform:api-mem":"XXFFF","platform:worker-disk":"XNPXN","config:FEATURE_FLAGS_URL":"FFPNN","package:parcel-tax-plugins":"XNPXN"};
+for(const[id,c]of Object.entries(PROT))I.get(id).prot=c;
+const RANK="XFPN",worst=codes=>codes.reduce((a,b)=>RANK.indexOf(b)>RANK.indexOf(a)?b:a,"X"),worstOf=it=>it.prot?worst([...it.prot]):"X";
+const roll=its=>CTRL.map((_,i)=>worst(its.map(x=>x.prot?x.prot[i]:"X"))).join("");
+const PH={build:"Needed to build",startup:"Needed to start",runtime:"Used while running"};
+for(const it of ITEMS){const ph=new Set;
+  if(it.cat==="package"){ph.add("build");if(it.when==="run")ph.add("startup");if(it.prot)ph.add("runtime")}
+  else if(it.when==="build")ph.add("build");
+  else if(it.cat==="service"||it.cat==="network"){ph.add("runtime");if(/postgres|:pg|rabbit|:mq/.test(it.id))ph.add("startup")}
+  else if(it.cat==="config")ph.add(it.kind==="Remote configuration"?"runtime":"startup");
+  else if(it.cat==="security"){ph.add("startup");if(WATCHED.has(it.id))ph.add("runtime")}
+  else{ph.add("startup");if(it.kind==="Resource limits")ph.add("runtime");if(it.kind==="Operating system and CPU type")ph.add("build")}
+  it.ph=ph;it.last=ph.has("runtime")?"runtime":ph.has("startup")?"startup":"build"}
+const PIV={
+  type:{label:"type",key:it=>it.cat,keys:CAT_IDS,name:k=>CATS[k].label,desc:k=>CATS[k].q,c:k=>"--k-"+k},
+  life:{label:"lifecycle",key:it=>it.last,keys:["build","startup","runtime"],name:k=>({build:"Needed only to build",startup:"Needed to start",runtime:"Used while running"})[k],desc:k=>({build:"Used to build and test. Not part of the running app.",startup:"Must be in place for the app to start, and is not used afterwards in a way that can fail.",runtime:"Used while the app handles work, so it can fail after a clean start."})[k],c:()=>"--k-component"},
+  parts:{label:"how many parts rely on it",key:it=>String(it.by.size),keys:["3","2","1"],name:k=>k==="1"?"One part relies on it":`${k} parts rely on it`,desc:()=>"The more parts rely on something, the more of parcel-shop is affected when it fails.",c:()=>"--k-component"},
+  prot:{label:"protection found",key:worstOf,keys:["N","P","F","X"],name:k=>({N:"Some protection not found",P:"Some protection only partly found",F:"All protection found",X:"Protection does not apply"})[k],desc:()=>"Grouped by the weakest of the five kinds of protection.",c:k=>"--s-"+ST[k].v}};
+const COMPS=[...I.values()].filter(i=>i.cat==="component");
+
+/* ---------- helpers ---------- */
+function h(tag,attrs,...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs||{})){if(v==null||v===false)continue;if(k==="on")for(const[ev,fn]of Object.entries(v))e.addEventListener(ev,fn);else if(k==="css")e.style.cssText=v;else e.setAttribute(k,v===true?"":v)}
+  for(const k of kids.flat(Infinity))if(k!=null&&k!==false)e.append(k.nodeType?k:document.createTextNode(String(k)));return e}
+const $=id=>document.getElementById(id);
+const col=cat=>`--c:var(--k-${cat})`;
+const plural=(n,s,p)=>`${n.toLocaleString("en-US")} ${n===1?s:p??s+"s"}`;
+const countBy=(arr,fn)=>{const m=new Map;arr.forEach(x=>m.set(fn(x),(m.get(fn(x))||0)+1));return[...m].sort((a,b)=>b[1]-a[1])};
+const NOF={cat:"",comp:"",life:"",parts:"",prot:"",watch:false,q:""},F={...NOF};let G="type";
+const strip=c=>{const t=CTRL.map(([,l],i)=>`${l}: ${ST[c[i]].label}`).join("; ");return h("span",{class:"strip",role:"img","aria-label":t,title:t},[...c].map(x=>h("i",{class:"pg "+ST[x].v})))};
+function rollBlock(its){const ap=its.filter(x=>x.prot),r=roll(ap),n=(i,c)=>ap.filter(x=>x.prot[i]===c).length;
+  return h("div",{class:"prot"},CTRL.flatMap(([,l],i)=>[h("i",{class:"pg "+ST[r[i]].v}),h("div",{},h("b",{},l)," ",h("span",{class:"mute"},"weakest: "+ST[r[i]].label.toLowerCase()),h("div",{class:"mute",css:"font-size:14px"},`${n(i,"N")} not found, ${n(i,"P")} partly, ${n(i,"F")} found`))]))}
+const protMatch=it=>F.prot.startsWith("no:")?(it.prot||"")[+F.prot.slice(3)]==="N":worstOf(it)===F.prot;
+function sync(){$("fComp").value=F.comp;$("fParts").value=F.parts;$("fProt").value=F.prot;$("fWatch").checked=F.watch;$("fQ").value=F.q;$("fGroup").value=G}
+let current=null,trail=[],PATH=[],cy=null;const X={types:new Set(["service"]),libs:new Set},POS=new Map;
+function setFilter(patch,jump){Object.assign(F,patch);if(jump&&patch.cat){if(G!=="type"){G="type";X.types.clear()}X.types.add(patch.cat)}sync();renderCatBtns();renderList();drawGraph();if(jump)$("explore").scrollIntoView()}
+
+/* ---------- summary ---------- */
+function renderHero(){
+  const libs=ITEMS.filter(i=>i.cat==="package").length,rest=ITEMS.length-libs;
+  $("lede").append(h("b",{},ITEMS.length.toLocaleString("en-US")+" conditions")," must be satisfied for parcel-shop to work. ",h("b",{},libs)," are libraries that are built into the app. The other ",h("b",{},rest)," must be provided from outside: services, settings, secrets, network paths and compute.");
+}
+function renderKinds(){
+  $("kindCards").append(...CAT_IDS.map(c=>{const its=ITEMS.filter(i=>i.cat===c),kinds=countBy(its,i=>i.kind),w=its.filter(i=>WATCHED.has(i.id)).length;
+    return h("button",{class:"kind",css:col(c),on:{click:()=>setFilter({cat:c,comp:"",life:"",parts:"",prot:"",watch:false,q:""},true)}},
+      h("div",{class:"kind-top"},h("span",{class:"kind-name"},CATS[c].label),h("span",{class:"kind-n num"},its.length)),
+      h("div",{class:"kind-q"},CATS[c].q),
+      h("div",{class:"kind-split"},kinds.slice(0,4).map(([k,n])=>h("div",{},h("span",{},k),h("span",{class:"num mute"},n)))),
+      h("div",{class:"chips"},w?h("span",{class:"chip watch"},`${w} can fail while running`):null,h("span",{class:"chip"+(SCAN[c]==="high"?"":" warn")},SCAN_TXT[SCAN[c]])))}));
+}
+function renderWho(){
+  $("whoTable").append(h("thead",{},h("tr",{},h("th",{scope:"col"},"Part of parcel-shop"),CAT_IDS.map(c=>h("th",{scope:"col"},h("i",{class:"sw",css:col(c)+";display:inline-block;margin-right:6px"}),CATS[c].label)))),
+    h("tbody",{},COMPS.map(p=>{const pid=p.id.split(":")[1];return h("tr",{},h("th",{scope:"row"},h("button",{class:"link",on:{click:()=>select(p.id,true)}},p.name),h("small",{},p.role)),
+      CAT_IDS.map(c=>{const n=ITEMS.filter(i=>i.cat===c&&i.by.has(pid)).length;return h("td",{},h("button",{class:"cell num",disabled:!n,css:`${col(c)};--t:14%`,"aria-label":`${p.name}: ${n} ${CATS[c].label}`,on:{click:()=>setFilter({cat:c,comp:pid,life:"",parts:"",prot:"",watch:false,q:""},true)}},n||"none"))}))})));
+}
+
+/* ---------- explorer ---------- */
+function renderCatBtns(){
+  $("catBtns").replaceChildren(h("button",{class:"fbtn","aria-pressed":String(!F.cat),on:{click:()=>setFilter({cat:""})}},"All types"),
+    ...CAT_IDS.map(c=>h("button",{class:"fbtn","aria-pressed":String(F.cat===c),on:{click:()=>setFilter({cat:c})}},h("i",{class:"sw",css:col(c)}),CATS[c].label)));
+  $("lifeBtns").replaceChildren(...[["","Any"],["build","Build"],["startup","Startup"],["runtime","Runtime"]].map(([v,l])=>h("button",{class:"fbtn","aria-pressed":String(F.life===v),on:{click:()=>setFilter({life:v})}},l)));
+}
+const sub=it=>it.cat==="package"?`${it.version} · ${it.eco}`:it.cat==="config"?(it.facts[2][1]==="None"?"No default":"Default "+it.facts[2][1]):it.facts[0]?.[1]??"";
+function match(it,noQ){if(F.cat&&it.cat!==F.cat)return false;if(F.comp&&!it.by.has(F.comp))return false;if(F.life&&!it.ph.has(F.life))return false;if(F.parts&&(F.parts==="1"?it.by.size!==1:it.by.size<2))return false;if(F.prot&&!protMatch(it))return false;if(F.watch&&!WATCHED.has(it.id))return false;
+  if(F.q&&!noQ){const q=F.q.toLowerCase();if(!(it.name+" "+it.ev.join(" ")+" "+it.facts.map(f=>f[1]).join(" ")).toLowerCase().includes(q))return false}return true}
+function rowBtn(it){return h("button",{class:"row",css:col(it.cat),"data-id":it.id,"aria-current":String(current===it.id),on:{click:()=>select(it.id)}},
+  h("i",{class:"dot"}),h("span",{class:"row-name"+(it.cat==="package"||it.cat==="config"?" mono":"")},it.name),
+  h("span",{class:"chips"},it.when==="build"?h("span",{class:"chip"},"build only"):null,WATCHED.has(it.id)?h("span",{class:"chip watch"},"can fail"):null,it.prot?strip(it.prot):null),
+  h("span",{class:"row-sub"},sub(it)))}
+function renderList(){
+  const pv=PIV[G],hit=ITEMS.filter(i=>match(i)),groups=new Map;hit.forEach(it=>{const k=G==="type"?it.cat+"|"+it.kind:pv.key(it)+"|";(groups.get(k)??groups.set(k,[]).get(k)).push(it)});
+  const filtered=Object.keys(NOF).some(k=>F[k]);
+  $("count").replaceChildren(`Showing ${hit.length.toLocaleString("en-US")} of ${ITEMS.length.toLocaleString("en-US")}, grouped by ${pv.label}`,filtered?h("button",{class:"link",on:{click:()=>setFilter({...NOF})}},"Clear filters"):"");
+  const open=hit.length<=40,order=[...groups].sort((a,b)=>pv.keys.indexOf(a[0].split("|")[0])-pv.keys.indexOf(b[0].split("|")[0]));
+  $("list").replaceChildren(...order.map(([k,its])=>{const[g,kind]=k.split("|");its.sort((a,b)=>a.name.localeCompare(b.name));
+    const rows=h("div",{class:"rows"});const fill=n=>{rows.replaceChildren(...its.slice(0,n).map(rowBtn));if(its.length>n)rows.append(h("div",{class:"more"},h("button",{class:"link",on:{click:()=>fill(its.length)}},`Show all ${its.length}`)))};fill(30);
+    return h("details",{class:"grp",open:open||groups.size===1},h("summary",{css:`--c:var(${pv.c(g)})`},h("i",{class:"dot"}),h("span",{},kind||pv.name(g)),kind?h("span",{class:"grp-cat"},pv.name(g)):null,h("span",{class:"grp-n num"},its.length)),rows)}),
+    ...(hit.length?[]:[h("p",{class:"mute"},"Nothing matches these filters. Clear a filter or shorten the search.")]));
+}
+
+/* ---------- detail ---------- */
+function say(it){
+  const parts=[...it.by].map(c=>C(c).name),who=parts.length?parts.join(parts.length===2?" and ":", "):"no part of the system";
+  if(it.cat==="component")return `${it.role} One of the ${COMPS.length} parts of parcel-shop. It relies on ${plural(ITEMS.filter(i=>i.by.has(it.id.split(":")[1])).length,"requirement")} in total.`;
+  if(it.cat==="package")return `A ${it.eco.split(" ")[0]} library, version ${it.version}. ${it.direct?"Your code uses it directly.":"Your code never mentions it. It is here because another library needs it."} ${it.when==="run"?"It ships inside the running app.":"It is used only to build and test, and is not in the running app."}`;
+  if(it.cat==="service")return `Something outside parcel-shop that ${who} ${parts.length>1?"call":"calls"} while running. If it is down or slow, that part is affected. It has dependencies of its own that this report cannot see.`;
+  if(it.cat==="config")return `A setting that ${who} ${parts.length>1?"read":"reads"}. ${it.facts[1][1].startsWith("Yes")?"It has no default, so someone must supply it.":"It is optional."}`;
+  if(it.cat==="security")return `Access that must be granted to ${who}. This report records its name and where it is read, never its value.`;
+  if(it.cat==="network")return `A network path that must work for ${who}.`;
+  return `A compute or platform expectation declared for ${who}.`;
+}
+const pid=p=>p.id.split(":")[1];
+const kids=id=>I.get(id).needs.filter(n=>I.get(n).cat==="package");
+function pathTo(id){const prev=new Map([[id,null]]),q=[id];while(q.length){const x=q.shift();if(I.get(x).cat==="component"){const out=[];let a=x;while(prev.get(a)){out.push([a,prev.get(a)]);a=prev.get(a)}return out}
+  (BY.get(x)||[]).forEach(b=>{if(!prev.has(b)){prev.set(b,x);q.push(b)}})}return[]}
+function visible(){const vis=new Set,gk=PIV[G].key,ok=it=>X.types.has(gk(it))&&match(it,true);
+  for(const it of ITEMS)if(it.cat!=="package"&&ok(it))vis.add(it.id);
+  const q=[];COMPS.forEach(p=>p.needs.forEach(n=>{const it=I.get(n);if(it.cat==="package"&&ok(it)&&!vis.has(n)){vis.add(n);q.push(n)}}));
+  while(q.length){const id=q.pop();if(!X.libs.has(id))continue;kids(id).forEach(n=>{if(!vis.has(n)&&ok(I.get(n))){vis.add(n);q.push(n)}})}
+  return vis}
+function elements(){const vis=visible(),els=[],pv=PIV[G];
+  COMPS.forEach(p=>els.push({data:{id:p.id,label:p.name,t:"part",ws:worst(ITEMS.filter(i=>i.by.has(pid(p))).map(worstOf))}}));
+  pv.keys.forEach(g=>{const its=ITEMS.filter(i=>pv.key(i)===g&&match(i,true));if(!its.length)return;const open=X.types.has(g);
+    els.push({data:{id:"grp:"+g,label:open?pv.name(g):`${pv.name(g)}\n${its.length}`,t:open?"box":"type",g,cv:pv.c(g),ws:worst(its.map(worstOf))}});
+    if(!open)COMPS.forEach(p=>{const n=its.filter(i=>i.by.has(pid(p))).length;if(n)els.push({data:{id:`${p.id}>grp:${g}`,source:p.id,target:"grp:"+g,t:"agg",n,g,label:String(n)}})})});
+  vis.forEach(id=>{const it=I.get(id),more=it.cat==="package"?kids(id).filter(k=>!vis.has(k)).length:0,svc=it.cat==="service",open=X.libs.has(id),parent="grp:"+pv.key(it);
+    const d={id,parent,label:more?`${it.name} +${more}`:svc&&!open?it.name+" +?":it.name,t:"item",cv:"--k-"+it.cat};if(it.prot)d.p=it.prot;els.push({data:d});
+    if(svc&&open)els.push({data:{id:"tdep:"+id,parent,label:"Transitive dependencies",t:"ghost"}},{data:{id:id+">tdep",source:id,target:"tdep:"+id,t:"ghostedge"}})});
+  [...COMPS.map(p=>p.id),...vis].forEach(a=>I.get(a).needs.forEach(b=>{if(vis.has(b))els.push({data:{id:a+">"+b,source:a,target:b,t:"needs"}})}));
+  vis.forEach(a=>I.get(a).rel.forEach(b=>{if(vis.has(b)&&a<b)els.push({data:{id:a+"~"+b,source:a,target:b,t:"rel"}})}));
+  return els}
+function gstyle(){const v=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim(),ink=v("--ink"),bg=v("--bg"),mute=v("--mute"),sf=v("--surface"),acc=v("--accent"),k=e=>v(e.data("cv")),sc=c=>v("--s-"+ST[c].v);
+  return[
+   {selector:"node",style:{label:"data(label)","font-family":"system-ui, sans-serif","font-size":11,color:ink,"text-wrap":"wrap","text-max-width":150}},
+   {selector:'node[t="part"]',style:{shape:"round-rectangle","background-color":ink,color:bg,"text-valign":"center","text-halign":"center",width:"label",height:"label",padding:"12px","font-size":13,"font-weight":"bold"}},
+   {selector:'node[t="type"]',style:{shape:"round-rectangle","background-color":k,color:bg,"text-valign":"center","text-halign":"center",width:"label",height:"label",padding:"14px","font-size":13,"font-weight":"bold"}},
+   {selector:'node[t="box"]',style:{shape:"round-rectangle","background-color":k,"background-opacity":.07,"border-width":1.5,"border-color":k,color:k,"text-valign":"top","text-halign":"center","font-size":13,"font-weight":"bold",padding:"18px","text-margin-y":-4}},
+   {selector:'node[t="ghost"]',style:{shape:"round-rectangle",width:"label",height:"label",padding:"6px","background-color":sf,"border-width":1,"border-style":"dashed","border-color":mute,color:mute,"font-size":10,"text-valign":"center","text-halign":"center",events:"no"}},
+   {selector:'node[t="item"]',style:{width:14,height:14,"background-color":k,"text-valign":"center","text-halign":"right","text-margin-x":4,"font-size":10,"min-zoomed-font-size":7,"text-background-color":sf,"text-background-opacity":.85,"text-background-padding":"1px"}},
+   {selector:"node[p]",style:{width:24,height:24,"border-width":2.5,"border-color":k,"pie-size":"100%",...Object.fromEntries([1,2,3,4,5].flatMap(i=>[[`pie-${i}-background-color`,e=>sc(e.data("p")[i-1])],[`pie-${i}-background-size`,20]]))}},
+   {selector:'node[t="part"],node[t="type"]',style:{"border-width":4,"border-color":e=>sc(e.data("ws"))}},
+   {selector:"edge",style:{width:1,"line-color":mute,"target-arrow-color":mute,"target-arrow-shape":"triangle","curve-style":"bezier","arrow-scale":.8,opacity:.65}},
+   {selector:'edge[t="agg"]',style:{width:"mapData(n,1,340,1.5,9)",label:"data(label)","font-size":11,color:ink,"text-background-color":sf,"text-background-opacity":1,"text-background-padding":"2px",opacity:.85}},
+   {selector:'edge[t="rel"]',style:{"line-style":"dashed","target-arrow-shape":"none"}},
+   {selector:'edge[t="ghostedge"]',style:{"line-style":"dashed",events:"no"}},
+   {selector:".dim",style:{opacity:.35}},
+   {selector:"edge.path",style:{"line-color":acc,"target-arrow-color":acc,width:3,opacity:1}},
+   {selector:"edge.esel",style:{"line-color":ink,"target-arrow-color":ink,width:3,opacity:1}},
+   {selector:"node.sel",style:{"border-width":3,"border-color":ink,"font-weight":"bold"}},
+   {selector:'node[t="item"].sel',style:{width:22,height:22}},{selector:"node[p].sel",style:{width:30,height:30}}]}
+function mark(edgeId){if(!cy)return;cy.elements().removeClass("sel path dim esel");
+  if(edgeId){cy.getElementById(edgeId).addClass("esel");return}
+  if(!current)return;const n=cy.getElementById(current);if(!n.length)return;n.addClass("sel");
+  let keep=n.closedNeighborhood();PATH.forEach(([a,b])=>{const e=cy.getElementById(a+">"+b);e.addClass("path");keep=keep.union(e).union(e.connectedNodes())});
+  cy.elements().not(keep).not(':parent,node[t="part"],node[t="type"]').addClass("dim")}
+function drawGraph(){if(!cy)return;cy.elements().remove();cy.add(elements());
+  try{cy.elements().not('edge[t="rel"]').layout({name:"dagre",rankDir:"LR",nodeSep:10,edgeSep:6,rankSep:90,nodeDimensionsIncludeLabels:true,fit:true,padding:40,animate:false}).run()}
+  catch(e){cy.layout({name:"cose",animate:false,fit:true,padding:40,nodeDimensionsIncludeLabels:true}).run()}
+  $("gOpen").textContent=`Open everything (${ITEMS.filter(i=>match(i,true)).length})`;mark()}
+function dock(on){const st=$("stage");if(st.classList.contains("has-panel")===on)return;st.classList.toggle("has-panel",on);if(cy){cy.resize();cy.fit(undefined,40)}}
+function panel(d,...k){d.hidden=false;dock(true);d.replaceChildren(h("button",{class:"gbtn pclose",on:{click:()=>{d.hidden=true;dock(false);current=null;PATH=[];mark();document.querySelectorAll(".row").forEach(r=>r.setAttribute("aria-current","false"))}}},"Close"),...k.flat().filter(Boolean))}
+function toggleLib(id){if(!kids(id).length&&I.get(id).cat!=="service")return;X.libs.has(id)?X.libs.delete(id):X.libs.add(id);drawGraph();if(current===id)renderDetail()}
+function toggleType(g){X.types.has(g)?X.types.delete(g):X.types.add(g);drawGraph();showType(g)}
+function showType(g){current=null;const pv=PIV[G],its=ITEMS.filter(i=>pv.key(i)===g),d=$("detail");d.style.cssText=`--c:var(${pv.c(g)})`;mark();
+  panel(d,h("div",{class:"d-block"},h("div",{class:"d-kind"},h("i",{class:"sw"}),G==="type"?"Type of requirement":"Grouped by "+pv.label),h("div",{class:"d-name"},pv.name(g)),h("p",{class:"d-say"},pv.desc(g)+` parcel-shop has ${its.length} here.`),
+      G==="type"?h("div",{class:"chips"},h("span",{class:"chip"+(SCAN[g]==="high"?"":" warn")},SCAN_TXT[SCAN[g]])):null),
+    h("div",{class:"d-block"},h("h3",{},"What is inside"),h("dl",{},countBy(its,G==="type"?i=>i.kind:i=>CATS[i.cat].label).flatMap(([k,n])=>[h("dt",{},k),h("dd",{class:"num"},n)]))),
+    its.some(i=>i.prot)?h("div",{class:"d-block"},h("h3",{},"Weakest protection inside"),rollBlock(its)):null,
+    h("div",{class:"frow"},h("button",{class:"gbtn",on:{click:()=>toggleType(g)}},X.types.has(g)?"Close this box in the graph":"Open this box in the graph"),G==="type"?h("button",{class:"gbtn",on:{click:()=>{setFilter({cat:g});$("list").scrollIntoView()}}},"List these below"):null))}
+function showEdge(e){const d=e.data(),a=I.get(d.source),d2=$("detail");current=null;mark(d.id);d2.style.cssText=col("component");
+  const end=o=>h("button",{class:"fbtn",css:col(o.cat),on:{click:()=>select(o.id)}},h("i",{class:"sw"}),o.name);
+  if(d.t==="agg"){const g=d.g;panel(d2,h("div",{class:"d-block"},h("div",{class:"d-kind"},"Arrow to a closed box"),h("div",{class:"d-name"},`${a.name} relies on ${d.n} of \u201c${PIV[G].name(g)}\u201d`),h("p",{class:"d-say"},"This counts everything in that box the part uses directly, plus anything those items need in turn.")),
+      h("div",{class:"frow"},h("button",{class:"gbtn",on:{click:()=>toggleType(g)}},"Open this box in the graph")));return}
+  const b=I.get(d.target),rel=d.t==="rel";
+  panel(d2,h("div",{class:"d-block"},h("div",{class:"d-kind"},rel?"Link between two facts":"Arrow"),h("div",{class:"d-name"},rel?`${a.name} and ${b.name} describe the same thing`:`${a.name} needs ${b.name}`),
+      h("p",{class:"d-say"},rel?`One is a ${CATS[a.cat].one.toLowerCase()} and the other is a ${CATS[b.cat].one.toLowerCase()}. They are recorded separately because each says something different.`:a.cat==="component"?"This part of parcel-shop uses it directly.":"The first library declares the second as something it needs, so installing one brings in the other.")),
+    h("div",{class:"d-block"},h("h3",{},"The two ends"),h("div",{class:"frow"},end(a),end(b))),
+    h("div",{class:"d-block"},h("h3",{},"Where this was found"),h("ul",{class:"ev"},h("li",{class:"mono"},b.ev[0]))))}
+function initGraph(){
+  if(typeof cytoscape==="undefined"){$("cyFall").hidden=false;return}
+  cy=cytoscape({container:$("cy"),elements:[],style:gstyle(),minZoom:.12,maxZoom:3,userZoomingEnabled:false,boxSelectionEnabled:false});
+  cy.on("tap","node",e=>{const d=e.target.data();if(d.t==="type")toggleType(d.g);else if(d.t==="box")showType(d.g);else if(d.t==="item"||d.t==="part")select(d.id)});
+  cy.on("dbltap",'node[t="item"]',e=>toggleLib(e.target.id()));
+  cy.on("tap","edge",e=>showEdge(e.target));
+  const box=$("cy");box.addEventListener("pointerdown",()=>cy.userZoomingEnabled(true));box.addEventListener("pointerleave",()=>cy.userZoomingEnabled(false));
+  const zoom=f=>cy.zoom({level:cy.zoom()*f,renderedPosition:{x:cy.width()/2,y:cy.height()/2}});
+  $("gIn").onclick=()=>zoom(1.3);$("gOut").onclick=()=>zoom(1/1.3);$("gFit").onclick=()=>cy.fit(undefined,36);
+  $("gOpen").onclick=()=>{PIV[G].keys.forEach(c=>X.types.add(c));ITEMS.forEach(i=>{if(i.cat==="service"||i.cat==="package"&&kids(i.id).length)X.libs.add(i.id)});drawGraph()};
+  $("gClose").onclick=()=>{X.types.clear();X.libs.clear();drawGraph()};
+  const restyle=()=>cy.style(gstyle());matchMedia("(prefers-color-scheme:dark)").addEventListener("change",restyle);new MutationObserver(restyle).observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
+  drawGraph()}
+function select(id,jump){
+  if(current&&current!==id){trail=trail.filter(t=>t!==id);trail.push(current);trail=trail.slice(-4)}
+  current=id;const it=I.get(id),gk=PIV[G].key;PATH=it.cat==="component"?[]:pathTo(id);renderDetail();document.querySelectorAll(".row").forEach(r=>r.setAttribute("aria-current",String(r.dataset.id===id)));
+  if(cy){if(cy.getElementById(id).length)mark();else{if(!match(it,true)){Object.assign(F,NOF);sync();renderCatBtns();renderList()}
+    X.types.add(gk(it));PATH.forEach(([a,b])=>{if(I.get(a).cat==="package")X.libs.add(a);X.types.add(gk(I.get(b)))});drawGraph()}}
+  if(jump)$("explore").scrollIntoView();else if(matchMedia("(max-width:759px)").matches)$("detail").scrollIntoView({block:"start"});
+}
+function renderDetail(){
+  const it=I.get(current),d=$("detail");d.style.cssText=col(it.cat);
+  const conds=COND.filter(c=>c.subj===it.id||c.c===it.id);
+  const block=(title,...k)=>h("div",{class:"d-block"},h("h3",{},title),...k);
+  const chipFor=id=>{const o=I.get(id);return h("button",{class:"fbtn",css:col(o.cat),on:{click:()=>select(id)}},h("i",{class:"sw"}),o.name)};
+  const nb=(title,ids)=>{if(!ids.length)return null;const box=h("div",{class:"frow"}),fill=n=>box.replaceChildren(...ids.slice(0,n).map(chipFor),...(ids.length>n?[h("button",{class:"link",on:{click:()=>fill(ids.length)}},`Show ${ids.length-n} more`)]:[]));fill(8);return block(`${title} (${ids.length})`,box)};
+  const nk=it.cat==="package"?kids(it.id).length:0;
+  const sv=(label,v,none)=>[h("dt",{},label),h("dd",{},v?[v[0]," ",h("span",{class:"mono mute"},v[1])]:h("span",{class:"none"},none))];
+  panel(d,...[
+    trail.length?h("div",{class:"trail"},"You came from",trail.map(t=>h("button",{class:"link",on:{click:()=>select(t)}},I.get(t).name))):null,
+    h("div",{class:"d-block"},h("div",{class:"d-kind"},h("i",{class:"sw"}),it.cat==="component"?"Part of your system":CATS[it.cat].one,it.cat!=="component"?h("span",{class:"mute",css:"text-transform:none;letter-spacing:0;font-weight:400"},it.kind):null),
+      h("div",{class:"d-name"+(it.cat==="package"||it.cat==="config"?" mono":"")},it.name),h("p",{class:"d-say"},say(it)),
+      h("div",{class:"chips"},it.cat!=="component"?[...it.ph].map(x=>h("span",{class:"chip"},PH[x])):null,WATCHED.has(it.id)?h("span",{class:"chip watch"},"Can fail while running"):null,
+        it.cat!=="component"&&SCAN[it.cat]!=="high"?h("span",{class:"chip warn"},SCAN_TXT[SCAN[it.cat]]+" for this type"):null)),
+    PATH.length?block("How your code reaches this",h("div",{class:"pathline"},chipFor(PATH[0][0]),PATH.map(([,b])=>[h("span",{class:"mute"},"needs"),b===it.id?h("b",{class:it.cat==="package"?"mono":""},it.name):chipFor(b)])),PATH.length>1?h("span",{class:"mute",css:"font-size:14px"},"Shortest route. It is highlighted in the graph."):null):null,
+    nk?h("div",{class:"frow"},h("button",{class:"gbtn",on:{click:()=>toggleLib(it.id)}},X.libs.has(it.id)?`Hide the ${plural(nk,"library","libraries")} it brings in`:`Show in the graph the ${plural(nk,"library","libraries")} it brings in`)):null,
+    it.cat==="service"?h("div",{class:"frow"},h("button",{class:"gbtn",on:{click:()=>toggleLib(it.id)}},X.libs.has(it.id)?"Hide its own dependencies in the graph":"Show its own dependencies in the graph")):null,
+    nb("Needed by",BY.get(it.id)||[]),nb("Needs",it.needs),
+    it.rel.length?block("Other facts about the same thing",h("div",{class:"frow"},it.rel.map(r=>{const o=I.get(r);return h("button",{class:"fbtn",css:col(o.cat),on:{click:()=>select(r)}},h("i",{class:"sw"}),`${CATS[o.cat].one}: ${o.name}`)}))):null,
+    it.facts.length?block("Details",h("dl",{},it.facts.flatMap(([k,v])=>[h("dt",{},k),h("dd",{},v)]))):null,
+    it.prot?block("Protection found in the code",h("div",{class:"prot"},CTRL.flatMap(([k,l],x)=>{const c=it.prot[x],sf=it.safety,more=!sf?[]:k==="limits"?[sf.timeout&&["Time limit "+sf.timeout[0],sf.timeout[1]],sf.retry]:k==="health"?[sf.health]:k==="errors"?[sf.fallback]:[];
+      return[h("i",{class:"pg "+ST[c].v}),h("div",{},h("b",{},l)," ",h("span",{class:"mute"},ST[c].label.toLowerCase()),c==="X"?null:h("div",{css:"font-size:14.5px"},ST_TXT[k][c]),more.filter(Boolean).map(([t,e])=>h("div",{css:"font-size:14px"},t+" ",h("span",{class:"mono mute"},e))))]}))):null,
+    it.cat==="component"?block("Weakest protection among everything this part relies on",rollBlock(ITEMS.filter(x=>x.by.has(pid(it))))):null,
+    conds.length?block(it.cat==="component"?"What must keep holding for this part":"What must keep holding",h("ul",{class:"ev"},conds.map(c=>{const o=I.get(it.cat==="component"?c.subj:c.c);return h("li",{},it.cat==="component"?[h("button",{class:"link",on:{click:()=>select(o.id)}},o.name)," "+COND_TXT[c.kind]]:[`For ${o.name}, this ${COND_TXT[c.kind]}`],c.kind==="limit"?[": ",c.exp?h("b",{},c.exp):h("span",{class:"none"},"no limit found in source")]:null)}))):null,
+    block("Where this was found",h("ul",{class:"ev"},it.ev.map(e=>h("li",{class:"mono"},e)))),
+    h("details",{class:"raw"},h("summary",{},"Show the raw record"),h("pre",{},JSON.stringify({id:it.id,name:it.name,lifecycle:it.when,evidence:it.ev,related_ids:it.rel,depends_on:it.needs.slice(0,12),details:Object.fromEntries(it.facts)},null,2)))].filter(Boolean));
+}
+
+/* ---------- protection tree ---------- */
+function renderProtect(){
+  const cells=code=>[...code].map((c,i)=>h("span",{class:"pcol",title:`${CTRL[i][1]}: ${ST[c].label}`},h("i",{class:"pg "+ST[c].v}),h("span",{class:"sr"},ST[c].label)));
+  const node=(label,code,kidsFn,lvl)=>{const sub=h("div",{hidden:true});let built=false;
+    const btn=h("button",{class:"prow lvl"+lvl,"aria-expanded":"false",on:{click:()=>{if(!built){sub.append(...kidsFn());built=true}sub.hidden=!sub.hidden;btn.setAttribute("aria-expanded",String(!sub.hidden))}}},h("span",{class:"pname"},h("span",{class:"tw"}),label),...cells(code));
+    return h("div",{},btn,sub)};
+  const leaf=it=>h("button",{class:"prow lvl2",css:col(it.cat),on:{click:()=>select(it.id,true)}},h("span",{class:"pname"},h("i",{class:"dot"}),it.name),...cells(it.prot));
+  $("protTree").append(h("div",{class:"prow phead"},h("span",{},"Weakest result beneath each row"),...CTRL.map(([,l])=>h("span",{class:"pcol"},l))),
+    ...COMPS.map(p=>{const its=ITEMS.filter(i=>i.prot&&i.by.has(pid(p)));
+      return node(h("b",{},p.name),roll(its),()=>CAT_IDS.filter(c=>its.some(i=>i.cat===c)).map(c=>{const ci=its.filter(i=>i.cat===c);return node([h("i",{class:"sw",css:col(c)}),CATS[c].label,h("span",{class:"mute num"},ci.length)],roll(ci),()=>ci.map(leaf),1)}),0)}));
+  const b=$("protTree").querySelectorAll("button.lvl0")[1];b.click();b.nextSibling.querySelectorAll("button.lvl1")[1].click();
+}
+
+/* ---------- watch list and gaps ---------- */
+function renderWatch(){
+  $("watchList").append(...COMPS.map(p=>{const cs=COND.filter(c=>c.c===p.id);
+    return h("div",{class:"watch-grp"},h("h3",{},`${p.name} · ${plural(cs.length,"condition")}`),h("div",{class:"tbl-scroll"},h("table",{},
+      h("thead",{},h("tr",{},["What","Type","Condition","Declared limit","Found at"].map(t=>h("th",{scope:"col"},t)))),
+      h("tbody",{},cs.map(c=>{const o=I.get(c.subj);return h("tr",{},h("td",{},h("button",{class:"link",on:{click:()=>select(o.id,true)}},o.name)),h("td",{css:col(o.cat)},h("i",{class:"sw",css:"display:inline-block;margin-right:6px"}),CATS[o.cat].one),h("td",{},COND_TXT[c.kind].replace(/^m/,"M")),
+        h("td",{},c.kind!=="limit"?h("span",{class:"mute"},"Not applicable"):c.exp||h("span",{class:"none"},"No limit found in source")),h("td",{class:"mono"},c.ev))})))))}));
+}
+function renderGaps(){
+  const colm=(t,intro,items)=>h("div",{class:"gap-col"},h("h3",{},t),h("p",{class:"mute",css:"font-size:15px"},intro),...items);
+  const noTimeout=ITEMS.filter(i=>i.safety&&!i.safety.timeout);
+  $("gapCols").append(
+    colm("How complete each scan was","A scan that is not complete may have missed items. An empty list from such a scan means none were found, not that none exist.",CAT_IDS.map(c=>h("div",{class:"gap-item",css:col(c)},h("div",{},h("i",{class:"sw",css:"display:inline-block;margin-right:8px"}),h("b",{},CATS[c].label)),h("div",{},h("span",{class:"chip"+(SCAN[c]==="high"?"":" warn")},SCAN_TXT[SCAN[c]]))))),
+    colm(`${ASSUME.length} things assumed but not confirmed`,"Statements the report relies on that the source code could not prove.",ASSUME.map(([a,w])=>h("div",{class:"gap-item"},h("b",{},a),h("span",{class:"mute"},"Not confirmed because: "+w)))),
+    colm("Not found in the source",`Absences the scan noticed. They may be handled somewhere the scan cannot see.`,[
+      h("div",{class:"gap-item"},h("b",{},`${plural(noTimeout.length,"external service")} with no time limit on calls`),h("div",{class:"frow"},noTimeout.map(o=>h("button",{class:"link",on:{click:()=>select(o.id,true)}},o.name)))),
+      h("div",{class:"gap-item"},h("b",{},`${plural(COND.filter(c=>c.kind==="limit"&&!c.exp).length,"limit")} that must hold but has no declared value`),h("span",{class:"mute"},"See the list of conditions above.")),
+      h("div",{class:"gap-item"},h("b",{},`${plural(CYCLES.length,"circular reference")} between libraries`),...CYCLES.map(cy=>h("div",{class:"frow"},cy.map((id,i)=>[i?"needs":null,h("button",{class:"link mono",on:{click:()=>select(id,true)}},I.get(id).name)]),"needs the first again")))]));
+}
+
+/* ---------- boot ---------- */
+$("fComp").append(h("option",{value:""},"any part"),...COMPS.map(p=>h("option",{value:p.id.split(":")[1]},p.name)));
+$("fComp").addEventListener("change",e=>setFilter({comp:e.target.value}));
+$("fParts").addEventListener("change",e=>setFilter({parts:e.target.value}));
+$("fProt").addEventListener("change",e=>setFilter({prot:e.target.value}));
+$("fGroup").addEventListener("change",e=>{G=e.target.value;X.types.clear();X.libs.clear();renderList();drawGraph()});
+$("fWatch").addEventListener("change",e=>setFilter({watch:e.target.checked}));
+$("fQ").addEventListener("input",e=>{F.q=e.target.value;renderList()});
+renderHero();renderKinds();renderWho();renderCatBtns();renderList();renderProtect();renderWatch();renderGaps();
+initGraph();
+</script>
