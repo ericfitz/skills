@@ -1,11 +1,11 @@
 ---
 name: backlog
-description: Pick the next GitHub issue to work on. Use when the user asks what to work on next, requests the next backlog item, or wants an issue prioritized for the current milestone. Fetches open issues, applies exclusion rules, prioritizes by status/security/dependencies, and recommends one.
+description: Pick the next issue to work on. Use when the user asks what to work on next, requests the next backlog item, or wants an issue prioritized for the current milestone. Fetches open issues, applies exclusion rules, prioritizes by status/security/dependencies, and recommends one.
 ---
 
 # Working on backlog: Next Issue Command
 
-Pick the next GitHub issue to work on by analyzing open issues, prioritizing them, and recommending one.
+Pick the next issue to work on by analyzing open issues, prioritizing them, and recommending one.
 
 **IMPORTANT**: This is a backlog triage command — it has nothing to do with Next.js or any JavaScript framework. Set the session topic/title to "Working on backlog" (use `/rename Working on backlog`).
 
@@ -15,17 +15,25 @@ This skill bundles `gh-issues.py` inside its plugin at `scripts/gh-issues.py`. W
 
 ## Process
 
+### Step 0: Find the Tracker
+
+Read `${CLAUDE_PLUGIN_ROOT}/references/finding-the-tracker.md` and follow it: it finds the tracker
+(`.local/issue-tracker.json`, or GitHub) and says how to reach it. `<location>` below is what it
+found.
+
 ### Step 1: Fetch Candidate Issues
 
-Use `${CLAUDE_PLUGIN_ROOT}/scripts/gh-issues.py` to fetch issues with project status and priority. The script outputs JSON with fields: number, title, milestone, assignee, status, priority, labels, body, comments.
+**On another system**, get the open issues through its skill or tools, then continue with Step 2.
+
+**On GitHub**, use `${CLAUDE_PLUGIN_ROOT}/scripts/gh-issues.py` to fetch issues with project status and priority. The script outputs JSON with fields: number, title, milestone, assignee, status, priority, labels, body, comments.
 
 **Fetch all open issues for the current milestone:**
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gh-issues.py
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/gh-issues.py" --repo "<location>"
 ```
 
-The script auto-detects the repo, branch, and extracts a semver from the branch name to filter by milestone. If the branch is `main` or has no semver, it returns all open issues.
+The script detects the branch and extracts a semver from its name to filter by milestone. If the branch is `main` or has no semver, it returns all open issues. If it warns that there is no single linked project, say so.
 
 Use the milestone-matched results as the candidate pool for Steps 2-4. **Do not fetch backlog issues yet** — only consider backlog if the current milestone has no viable candidates remaining after evaluation (see Step 4).
 
@@ -95,10 +103,10 @@ Found: [N] issues ([M] excluded)
 
 > No actionable issues remain in the current milestone. Would you like me to look at backlog issues?
 
-If the user agrees, fetch backlog issues and repeat Steps 2-4:
+If the user agrees, fetch backlog issues and repeat Steps 2-4 (on another system, take the open issues outside the current milestone):
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/gh-issues.py --status "Backlog"
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/gh-issues.py" --repo "<location>" --status "Backlog"
 ```
 
 ### Step 5: Confirm and Execute
@@ -120,14 +128,16 @@ If the user confirms (or picks a different issue), you MUST perform these steps 
 
 ### Step 6: Closing the Issue When Done
 
-When the implementation work is complete and committed, how the issue gets closed depends on the branch the commit landed on:
+When the implementation work is complete and committed, close the issue in the tracker it came from. On another system, record the commit or PR on it and mark it done through that system's skill or tools.
 
-- **Commit on `main`**: A `Closes #[N]` (or `Fixes #[N]`) trailer in the commit message is sufficient — GitHub auto-closes on push.
-- **Commit on any other branch** (feature, `dev/x.y.z`, etc.): GitHub will NOT auto-close from non-default branches. You must explicitly close the issue:
+On GitHub, how to close depends on where the commit landed:
+
+- **Commit on `main`, and `<location>` is the `origin` repository**: A `Closes #[N]` (or `Fixes #[N]`) trailer in the commit message is sufficient — GitHub auto-closes on push.
+- **Otherwise** (feature branch, `dev/x.y.z`, or issues kept in another repository): GitHub will NOT auto-close. You must explicitly close the issue:
 
   ```bash
-  gh issue comment [N] --body "Resolved in <commit-sha-or-PR-link> on branch <branch>."
-  gh issue close [N]
+  gh issue comment "<N>" --repo "<location>" --body "Resolved in <commit-sha-or-PR-link> on branch <branch>."
+  gh issue close "<N>" --repo "<location>"
   ```
 
   Do this as part of session completion, not later. Check the current branch with `git branch --show-current` to decide which path applies.

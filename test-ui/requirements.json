@@ -29,7 +29,7 @@
       "scope": "repo",
       "required": false,
       "why": "vrt's task-context lookup (Step 1) resolves the GitHub owner/repo for `gh issue view`; absent, it falls back to whatever `gh` is configured to use",
-      "remedy": "run ~/Scripts/provision-repo-config.py in the target repo"
+      "remedy": "optional: add the repo's entry to .local/repos.json by hand"
     }
   ]
 }

@@ -107,32 +107,10 @@ def find_project(owner: str, repo: str, project_arg: str | None) -> int | None:
         print(f"Warning: no project found matching '{project_arg}'", file=sys.stderr)
         return None
 
-    # Auto-detect: find a project that contains items from this repo
-    output = run_gh(["project", "list", "--owner", owner, "--format", "json"])
-    projects = json.loads(output).get("projects", [])
-
-    repo_name = repo.split("/")[-1]
-    for proj in projects:
-        items_output = run_gh(
-            [
-                "project",
-                "item-list",
-                str(proj["number"]),
-                "--owner",
-                owner,
-                "--format",
-                "json",
-                "--limit",
-                "50",
-            ]
-        )
-        items = json.loads(items_output).get("items", [])
-        for item in items:
-            item_repo = item.get("content", {}).get("repository", "")
-            if item_repo == repo or item_repo.endswith(f"/{repo_name}"):
-                return proj["number"]
-
-    return None
+    # Auto-detect: the repository's linked project, when exactly one is open
+    output = run_gh(["repo", "view", repo, "--json", "projectsV2"])
+    linked = [p["number"] for p in json.loads(output)["projectsV2"]["Nodes"] if not p["closed"]]
+    return linked[0] if len(linked) == 1 else None
 
 
 def fetch_project_items(project_number: int, owner: str) -> list[dict]:
@@ -194,7 +172,9 @@ def main():
     if project_number:
         project_items = fetch_project_items(project_number, owner)
     elif not args.project:
-        print("Warning: no GitHub Project found for this repo. Status and priority will be null.", file=sys.stderr)
+        print(
+            "Warning: no single linked GitHub Project for this repo. Status and priority will be null.", file=sys.stderr
+        )
 
     # Build lookup: issue_number -> {status, priority}
     project_lookup = {}

@@ -130,7 +130,7 @@ fi
 PHRASE = "main checkout's in a linked worktree that has none"
 SNIPPET_FILES = [
     "environment/skills/init/SKILL.md",
-    "issues/skills/create-issue/SKILL.md",
+    "issues/references/finding-the-tracker.md",
     "test-ui/skills/vrt/SKILL.md",
     "test-api-workflows/skills/init/SKILL.md",
     "test-api-workflows/skills/api-workflows/SKILL.md",
@@ -526,7 +526,9 @@ READERS_BY_FILE = {
     "environment/scripts/env_check.py": "applies the rule to a repo-scope .local path",
     "issues/scripts/refresh_gh_projects.py": "finds the project cache by the rule",
     "environment/skills/init/SKILL.md": "prose reader and writer, carries the snippet",
-    "issues/skills/create-issue/SKILL.md": "prose reader, carries the snippet",
+    "issues/references/finding-the-tracker.md": "prose reader, carries the snippet",
+    "issues/skills/backlog/SKILL.md": "prose reader, follows finding-the-tracker.md",
+    "issues/skills/create-issue/SKILL.md": "prose reader, follows finding-the-tracker.md",
     "test-ui/skills/vrt/SKILL.md": "prose reader, carries the snippet",
     "test-api-workflows/skills/init/SKILL.md": "prose reader and writer, carries the snippet",
     "test-api-workflows/skills/api-workflows/SKILL.md": "prose check, carries the snippet",

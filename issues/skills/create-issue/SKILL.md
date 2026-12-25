@@ -1,92 +1,37 @@
 ---
 name: create-issue
-description: Use when filing a GitHub issue (bug, feature, task, chore, etc.) against a repo, optionally adding it to a GitHub Project (v2), setting milestone from the current branch, and marking initial status. Reads all project/field/milestone IDs from the local cache (.local/gh-projects.json), provisioned by ~/Scripts/provision-repo-config.py; infers the issue type from context unless the user specifies one.
+description: Use when filing an issue (bug, feature, task, chore, etc.) in a repository's tracker (GitHub, agentbus or Jira). On GitHub it can also add the issue to the repository's linked Project with a status and set the milestone from the current branch. Infers the issue type from context unless the user specifies one.
 allowed-tools: Bash, Read, Grep, Glob
-argument-hint: <target-project-name> [issue-type]
+argument-hint: "[target] [issue-type]"
 ---
 
-# Create GitHub Issue
+# Create Issue
 
-Create a detailed, unambiguous GitHub issue, optionally adding it to a GitHub Project (v2) and
-setting status. All project metadata (ids, fields, options, milestones, labels, issue types) is
-read from the local cache `.local/gh-projects.json`, provisioned out-of-band by
-`~/Scripts/provision-repo-config.py`. This skill never enumerates or refreshes project metadata.
+Create a detailed, unambiguous issue where the target repository tracks its issues.
+
+First read `${CLAUDE_PLUGIN_ROOT}/references/finding-the-tracker.md` and follow it: it finds the
+tracker (`.local/issue-tracker.json`, or GitHub) and says how to reach it. `${CLAUDE_PLUGIN_ROOT}` is
+this plugin's install root (if it is not substituted, it is two directories above this SKILL.md).
+`<location>` below is the location the reference found for the target.
 
 ## Inputs
 
-- **target** (argument): the project name (a key in `.local/repos.json`) whose repo receives the
-  issue. If omitted, ask the user (or default to the sole entry).
+- **target** (optional argument): the repository that receives the issue, the current one by default.
+  A named target is a key in the current repository's `<local>/repos.json`
+  (`{ "<name>": { "path": "..." } }`, found by the reference's lookup). It is a different repository:
+  find its tracker by running the reference's lookup and `origin` check from that `path`
+  (`cd "<path>" || exit 1` first, in the same command). With no such key, list the known names and
+  stop; with no usable `path`, say so and stop.
 - **issue-type** (optional argument): `bug` | `feature` | `task` | `chore` | …. If omitted, infer
   from the conversation and confirm with the user before creating.
 - Conversation context: description, evidence, reproduction steps, expected vs. actual behavior,
   acceptance criteria, etc.
 
-## Configuration & cache
-
-- `.local/` is the directory of that name at the git top level. When a linked worktree has none, it
-  is the main checkout's, whole; with neither, the top level's is named. The lookup:
-
-  ```bash
-  (
-  if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
-    top=$(git rev-parse --show-toplevel)
-    LOCAL=$top/.local
-    if [ ! -d "$LOCAL" ]; then
-      gitdir=$(git rev-parse --path-format=absolute --git-dir)
-      common=$(git rev-parse --path-format=absolute --git-common-dir)
-      main=$(dirname "$common")/.local
-      bare=$(git --git-dir="$common" rev-parse --is-bare-repository 2>/dev/null)
-      if [ "$gitdir" != "$common" ] && [ -d "$main" ]; then
-        if [ "$(basename "$common")" = .git ] || [ "$bare" = true ]; then LOCAL=$main; fi
-      fi
-    fi
-  elif git rev-parse --git-dir >/dev/null 2>&1; then
-    echo "no work tree here ($PWD is inside .git/ or a bare repository); run from a checkout" >&2
-    exit 1
-  else
-    LOCAL=$PWD/.local
-  fi
-  printf '%s\n' "$LOCAL"
-  )
-  ```
-
-  If the lookup exits non-zero, stop and show its message.
-
-  Run it once, note the absolute path it prints, and use that path literally as `<local>` in every later
-  step: never write a bare `$LOCAL` in a later, separate command, because shell variables do not persist
-  between commands.
-
-- `<local>/repos.json` is a JSON object **keyed by name**:
-  `{ "<name>": { "path": "...", "github": { "owner", "repo", "project", "wiki_path" } } }`.
-  `github.project` is a Project **title**; `""` means "no associated project — file a plain
-  issue"; absent/null means "not yet resolved".
-- `<local>/gh-projects.json` (keyed by `<name>`) holds the resolved
-  ids/fields/milestones/labels/issue types.
-
-Both files are provisioned by `~/Scripts/provision-repo-config.py`, run once per repo. This skill
-reads them and never writes or refreshes them.
-
 ## Process
 
-### 1. Resolve the project & cache (cheap checks first)
+### 1. Determine issue type, labels, and title prefix
 
-1. Read the `<target>` entry from `"<local>/repos.json"` (`jq '.["<target>"]'`). If the file or the
-   entry is missing, tell the user to run `~/Scripts/provision-repo-config.py` in this repo, then
-   **stop**.
-2. Branch on `github.project`:
-   - **`""`** → create a plain repo issue (skip project add/status).
-   - **non-empty title** → load `"<local>/gh-projects.json"` and look up the `<target>` key. If the
-     cache file or that key is **missing**, tell the user to run
-     `~/Scripts/provision-repo-config.py` in this repo, then **stop**.
-   - **absent / null** (unresolved) → the project has not been provisioned. Tell the user to run
-     `~/Scripts/provision-repo-config.py` in this repo, then **stop**.
-
-After this step you either have a cache entry for `<target>`, or `github.project == ""` (plain
-issue).
-
-### 2. Determine issue type, labels, and title prefix
-
-- If the user passed/named a type, use it; otherwise infer it from the conversation and **confirm
+- If the user passed or named a type, use it; otherwise infer it from the conversation and **confirm
   with the user** before creating.
 - Map type → label(s) + Conventional-Commit prefix:
 
@@ -97,22 +42,7 @@ issue).
   | task | `chore:` | (none, or `chore` if it exists) |
   | chore | `chore:` | (none, or `chore` if it exists) |
 
-- Only apply labels that exist in the cache's `labels` list. If a desired label is missing, omit it
-  and note the omission (the cache refreshes only by re-running the provisioning script).
-- If the cache `issue_types` is non-empty and contains a matching type, pass `--type "<Type>"` to
-  `gh issue create`.
-
-### 3. Determine milestone from branch
-
-```bash
-BRANCH=$(git branch --show-current)
-```
-
-Look for a cache milestone whose `title` exactly equals `$BRANCH`. If found, use it. If `$BRANCH`
-is not `main` and no milestone matches, create without a milestone (the cache may be stale; re-run
-the provisioning script to refresh).
-
-### 4. Build the body (by type)
+### 2. Build the body (by type)
 
 Use a template matched to the issue type. Omit sections that don't apply.
 
@@ -155,74 +85,74 @@ Use a template matched to the issue type. Omit sections that don't apply.
 <design considerations, references, constraints>
 ```
 
-### 5. Create the issue
+### 3. Create the issue
+
+**On another system**, create it through its skill or tools with the same title prefix and body, then
+go to step 5.
+
+**On GitHub**, set the shell variables used below in the same command as the command that uses them,
+each in single quotes (write a `'` inside a value as `'\''`): `REPO` is `<location>`, `OWNER` the part
+of it before the slash.
+
+Read the labels and open milestones:
 
 ```bash
-gh issue create --repo "$OWNER/$REPO" \
-  --title "<prefix> <concise description>" \
-  --label "<labels>" \
-  ${ISSUE_TYPE:+--type "$ISSUE_TYPE"} \
-  ${MILESTONE:+--milestone "$MILESTONE"} \
+gh label list --repo "$REPO" --limit 200 --json name --jq '.[].name'
+gh api "repos/$REPO/milestones?state=open&per_page=100" --jq '.[].title'
+```
+
+- Apply only labels that exist. Omit a missing one and note it. Labels carry the type.
+- Use the milestone whose title exactly equals the current branch (`git branch --show-current` in the
+  current checkout, even for a named target), if there is one. No fuzzy matching.
+
+```bash
+gh issue create --repo "$REPO" \
+  --title '<prefix> <concise description>' \
+  --label '<label>' \
+  --milestone '<milestone>' \
   --body "$(cat <<'EOF'
 <body content>
 EOF
 )"
 ```
 
-Capture the issue URL and number.
+Repeat `--label` for each label, and drop `--label` or `--milestone` when there is none. Single
+quotes in the title follow the rule above. Capture the issue URL.
 
-### 6. Add to the project & set status (only if a cache entry exists)
+### 4. Add to the project and set status (GitHub only)
 
-Read ids from the cache entry for `<target>`:
-- `project.number`, `project.owner`, `project.id`
-- `fields.Status.id` and the option id for the chosen status from `fields.Status.options`
+Use the repository's linked project when there is exactly one open one; otherwise use none and say so.
 
 ```bash
-gh project item-add "<project.number>" --owner "<project.owner>" --url "$ISSUE_URL"
-
-ITEM_ID=$(gh project item-list "<project.number>" --owner "<project.owner>" \
-  --format json --limit 200 \
-  | jq -r --argjson n "$ISSUE_NUMBER" '.items[] | select(.content.number==$n) | .id')
-
-gh project item-edit --project-id "<project.id>" --id "$ITEM_ID" \
-  --field-id "<fields.Status.id>" --single-select-option-id "<status-option-id>"
+gh repo view "$REPO" --json projectsV2 --jq '[.projectsV2.Nodes[] | select(.closed | not)]'
 ```
 
-**Default status** (policy, not cached): choose the option named like "This milestone" if present;
-otherwise the first option in `fields.Status.options`. The caller may override by naming a status;
-match it case-insensitively against option names.
+With one project, `NUMBER` is its `number`:
 
-If a needed value (status option, etc.) is absent from the cache, proceed without it and note the
-omission — never loop. Re-run the provisioning script to refresh the cache.
+```bash
+gh project item-add "$NUMBER" --owner "$OWNER" --url "$ISSUE_URL"
+gh project field-list "$NUMBER" --owner "$OWNER" --format json --jq '.fields[] | select(.name == "Status") | .options[].name'
+gh project item-edit "$NUMBER" --owner "$OWNER" --url "$ISSUE_URL" --field Status --value "$STATUS"
+```
 
-### 7. Report
+**Default status:** the option named like "This milestone" if present; otherwise the first option.
+The caller may override by naming a status; match it case-insensitively against the option names. If
+there is no matching option, leave the status unset and note it.
+
+If any of these commands fails, report it and do not retry in a loop; the issue still exists.
+
+### 5. Report
 
 ```
-Created: <issue_url>
+Created: <issue URL or id>
+  Tracker:   <system> <location>
   Type:      <type> (<prefix>)
-  Labels:    <labels>
+  Labels:    <labels or "none">
   Milestone: <milestone or "none">
   Project:   <title or "none"> (<status or "n/a">)
+  Left out:  <what the system or repository did not offer, or "nothing">
 ```
 
-## Error Handling
+## Evidence
 
-| Situation | Behavior |
-|---|---|
-| `gh` not authenticated | Run `/environment:check issues` if the environment plugin is installed; otherwise tell the user to run `gh auth login`. |
-| Target not in `.local/repos.json` | Error with the list of known names. |
-| `github.project == ""` | Create a plain issue; skip project add/status. |
-| Cache file/entry missing | Tell the user to run `~/Scripts/provision-repo-config.py`, then stop. |
-| Individual value missing (label/status option) | Proceed without it and note the omission. |
-| Milestone not found (after one refresh) | Create without a milestone. |
-| `gh project item-add` / status edit fails | Report; the issue still exists. |
-
-## Implementation Notes
-
-1. **Cache is the source of ids.** This skill never enumerates or refreshes project metadata;
-   provisioning is done out-of-band by `~/Scripts/provision-repo-config.py`. When a required cache
-   entry is missing, the skill stops and asks the user to run it; individual missing values are
-   skipped with a note.
-2. **Evidence quality matters** for bugs: include actual payloads and field values.
-3. **Conventional-Commit prefixes** by type as in the table above.
-4. **Branch → milestone**: exact title match; no fuzzy matching.
+For bugs, include actual payloads and field values.

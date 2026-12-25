@@ -32,7 +32,7 @@
    "id": "gh-issues",
    "entry_point": "/issues:backlog",
    "evidence": [
-    "issues/scripts/gh-issues.py:167",
+    "issues/scripts/gh-issues.py:145",
     "README.md:88"
    ],
    "expect_resolved": true,
