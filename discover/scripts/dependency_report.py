@@ -107,7 +107,8 @@ def _sections(model: dict) -> list[tuple[str, str, str]]:
         "cannot see. Double-click to show the placeholder.</span></div>"
         '<div class="keyrow"><span>A wheel is an item that can fail while running. Its five slices are the five '
         "kinds of protection, clockwise from the top in the order of the Protection table:</span>"
-        f"{_glyphs(*KEY)}<span>The outline of a part or a closed box is the weakest result inside it.</span></div>"
+        f"{_glyphs(*KEY)}<span>The outline of a part or a closed box is the weakest result inside it, "
+        "and the count beside it takes each item once per kind of protection that applies to it.</span></div>"
         '<p class="ghint">Drag to move. Click inside the graph, then scroll to zoom.</p></div>'
         '<div class="find"><h3>Find an item in a list</h3><p class="sec-p">Everything in the graph is also here. '
         "Choosing an item shows it in the graph and highlights how your code reaches it.</p></div>"

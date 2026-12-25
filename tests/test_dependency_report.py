@@ -158,6 +158,7 @@ DRIVER = r"""
   const choose = (s, v) => { const e = document.querySelector(s); e.value = v; e.dispatchEvent(new Event("change")); };
   try {
     out.lede = text(".lede");
+    out.box = cy.getElementById("grp:service").data("label");
     out.failed = text('.kind[data-type="platform"] .kind-n');
     cy.getElementById("grp:service").emit("tap");
     out.opened = cy.getElementById("service:pg").length;
@@ -171,6 +172,9 @@ DRIVER = r"""
     click('.row[data-id="package:b@1.0.0"]');
     out.route = text("#detail .pathline");
     out.highlighted = cy.edges(".path").length;
+    out.zoom = cy.zoom();
+    const v = cy.extent(), at = cy.nodes(".sel").position();
+    out.inView = at.x > v.x1 && at.x < v.x2 && at.y > v.y1 && at.y < v.y2;
     click('.row[data-id="network:pg-host"]');
     out.related = text("#detail .pathline");
     out.both = cy.edges(".path").map(e => e.data("t")).sort();
@@ -207,10 +211,12 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     assert out["lede"].startswith("At least 6 conditions") and "(scan failed)" in out["lede"]
     assert out["failed"] == "Scan failed"
     assert out["opened"] == 1
+    assert out["box"] == "External services\n2\nprotection not found: 1 of 2"
     assert out["filtered"].startswith("Showing 3 of 6")  # the two libraries and the setting
     assert out["pivot"] == ["found", "na", "none"]
     assert out["rollup"] == "1 of 1"  # api: pg is its only item with a time limit column
     assert "needs" in out["route"] and out["highlighted"] == 2
+    assert out["inView"] and out["zoom"] <= 1.2
     assert "linked to" in out["related"] and out["both"] == ["needs", "rel"]
     assert HOSTILE.replace("\u2028", "") in [n.replace("\u2028", "") for n in out["hostile"]]
     assert out["width"][0] <= out["width"][1]

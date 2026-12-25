@@ -170,7 +170,10 @@ beside a glyph is the number of items with that status out of the items the colu
    - A node or arrow opens the inspector: a one-sentence description, the shortest route, what needs
      it, what it needs, other facts about the same thing, details, protection with evidence, checks,
      where it was found, and the raw record.
-   - The list is the keyboard route to every item. Choosing one reveals it in the graph.
+   - A part or a closed box shows its weakest status as an outline and a count as text, for example
+     "protection not found: 31 of 84". There each item counts once per kind of protection that applies.
+   - The list is the keyboard route to every item. Choosing one reveals it in the graph and zooms to it
+     and its route, or to the item alone when the route is too long to read at that size.
 5. **Protection found in the code**: a table opened by part, type and item, with a glyph and a count in
    each cell. The note that "Not found" means not seen in this repository stays.
 6. **What must stay true while the app runs**: the checks per part or service, with the declared limit
@@ -200,7 +203,8 @@ Changes from the prototype besides wording:
 
 Confidence that is `partial`, `low` or not recorded shows on the card, in the inspector and in the gaps
 section. For libraries it covers only the search for places that load a library by name, never the list
-itself, so their card says "List complete; search for libraries loaded by name partly complete". No
+itself, so when it is not high their card says "List complete; search for libraries loaded by name
+partly complete". No
 failed or missing scan is ever shown as zero.
 
 ### Plain-language terms

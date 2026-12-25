@@ -101,7 +101,7 @@ const glyph = status => h("i", { class: "pg " + ST[status].v, "aria-hidden": "tr
 const typeState = t => t.state === "failed" ? "Scan failed" : t.state === "missing" ? "Not scanned" : t.state === "not-applicable" ? "Does not apply to this system" : null;
 const scanText = id => {
   const t = TYPE.get(id);
-  return typeState(t) ?? (id === "package" ? "List complete; search for libraries loaded by name " + SEARCHED[t.confidence] : CONFIDENCE[t.confidence]);
+  return typeState(t) ?? (id === "package" && t.confidence !== "high" ? "List complete; search for libraries loaded by name " + SEARCHED[t.confidence] : CONFIDENCE[t.confidence]);
 };
 const scanChip = id => h("span", { class: "chip" + (TYPE.get(id).state === "not-applicable" || TYPE.get(id).state === "discovered" && TYPE.get(id).confidence === "high" ? "" : " warn") }, scanText(id));
 
@@ -267,14 +267,19 @@ function visible(shown) {
   return vis;
 }
 const SEP = "\u0001";
+// A rollup's count, for a box: each item counts once per kind of protection that applies to it.
+function weakLine(its) {
+  const worst = worstOf(its), results = its.flatMap(i => i.protection || []).map(p => p.status).filter(s => s !== "na");
+  return results.length ? `\nprotection ${ST[worst].label.toLowerCase()}: ${num(results.filter(s => s === worst).length)} of ${num(results.length)}` : "";
+}
 function elements(shown) {
   const pv = PIV[G], vis = visible(shown), inShown = new Set(shown.map(i => i.id)), els = [];
-  D.parts.forEach(p => els.push({ data: { id: p.id, label: p.name, t: "part", ws: worstOf(shown.filter(i => inPart(i, p.id))) } }));
+  D.parts.forEach(p => { const its = shown.filter(i => inPart(i, p.id)); els.push({ data: { id: p.id, label: p.name + weakLine(its), t: "part", ws: worstOf(its) } }); });
   pv.keys.forEach(g => {
     const its = shown.filter(i => pv.key(i) === g);
     if (!its.length) return;
     const isOpen = open.groups.has(g);
-    els.push({ data: { id: "grp:" + g, label: isOpen ? pv.name(g) : `${pv.name(g)}\n${num(its.length)}`, t: isOpen ? "box" : "type", g, cv: pv.c(g), ws: worstOf(its) } });
+    els.push({ data: { id: "grp:" + g, label: isOpen ? pv.name(g) : `${pv.name(g)}\n${num(its.length)}${weakLine(its)}`, t: isOpen ? "box" : "type", g, cv: pv.c(g), ws: worstOf(its) } });
     if (!isOpen) D.parts.forEach(p => {
       const n = its.filter(i => inPart(i, p.id)).length;
       if (n) els.push({ data: { id: p.id + SEP + "grp:" + g, source: p.id, target: "grp:" + g, t: "agg", n, g, label: num(n) } });
@@ -362,7 +367,7 @@ function toggleLib(id) {
 function toggleGroup(g) { open.groups.has(g) ? open.groups.delete(g) : open.groups.add(g); drawGraph(); showGroup(g); }
 function initGraph() {
   cy = cytoscape({ container: $("cy"), elements: [], style: graphStyle(), minZoom: .03, maxZoom: 3, userZoomingEnabled: false, boxSelectionEnabled: false });
-  cy.on("tap", "node", e => { const d = e.target.data(); if (d.t === "type") toggleGroup(d.g); else if (d.t === "box") showGroup(d.g); else if (d.t === "item" || d.t === "part") select(d.id); });
+  cy.on("tap", "node", e => { const d = e.target.data(); if (d.t === "type") toggleGroup(d.g); else if (d.t === "box") showGroup(d.g); else if (d.t === "item" || d.t === "part") select(d.id, false, true); });
   cy.on("dbltap", 'node[t="item"]', e => toggleLib(e.target.id()));
   cy.on("tap", "edge", e => showEdge(e.target));
   const box = $("cy");
@@ -544,12 +549,21 @@ function reveal(id) {
   chain.forEach(n => { open.groups.add(PIV[G].key(I.get(n))); if (n !== id && isLib(n)) open.libs.add(n); });
   drawGraph();
 }
-function select(id, jump) {
+// Brings the selected item and its route into view, or only the item when the route is too long to read.
+function zoomToSelection() {
+  const item = cy.nodes(".sel"), path = cy.edges(".path"), seen = item.union(path).union(path.connectedNodes());
+  if (!item.length) return;
+  cy.fit(seen, 60);
+  if (cy.zoom() > 1.2) { cy.zoom(1.2); cy.center(seen); }
+  if (cy.zoom() < .6) { cy.zoom(1); cy.center(item); }
+}
+function select(id, jump, keepView) {
   if (current && current !== id) trail = [...trail.filter(t => t !== id && t !== current), current].slice(-4);
   current = id;
   renderDetail();
   document.querySelectorAll(".row").forEach(r => r.setAttribute("aria-current", String(r.dataset.id === id)));
   if (cy.getElementById(id).length) mark(); else if (I.has(id)) reveal(id);
+  if (!keepView) zoomToSelection();
   if (jump) { $("explore").scrollIntoView(); $("detail").focus({ preventScroll: true }); }
   else if (matchMedia("(max-width:759px)").matches) $("detail").scrollIntoView({ block: "start" });
 }
