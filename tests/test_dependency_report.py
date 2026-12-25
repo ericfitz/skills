@@ -23,6 +23,7 @@ from runfiles_fixtures import install, new_run
 from test_dependency_page_model import API, WEB, dep, edge, finding, model, synthesis
 
 HOSTILE = '</script><img src=x onerror="window.pwned=1"><!--\u2028&'
+SECRET_KINDS = ("secret", "permission", "role", "policy", "certificate-ref")
 
 
 class Page(HTMLParser):
@@ -50,7 +51,8 @@ class Page(HTMLParser):
 
 
 def system():
-    """A small system with every shape the page draws: a related pair, two libraries, a failed scan."""
+    """A small system with every shape the page draws: a related pair, two libraries, untied secrets of
+    five kinds, a failed scan."""
     a, b, pg, cache, host = (
         "package:a@1.0.0",
         "package:b@1.0.0",
@@ -61,21 +63,25 @@ def system():
     document = synthesis(
         dep(a, details={"version": "1.0.0", "direct": True}),
         dep(b, details={"version": "1.0.0", "direct": False}),
-        dep(pg, on_path=["request"]),
+        dep(pg, on_path=["request"], details={"used_by": [{"component_id": API, "evidence": ["a:2"]}]}),
         dep(cache, on_path=["request"]),
         dep(host, on_path=["request"]),
         dep("config:MODE", on_path=["startup"], details={"mechanism": "env"}),
+        *(dep(f"security:{k}", details={"kind": k}) for k in SECRET_KINDS),
         parts=(API, WEB),
         edges=[edge(API, a), edge(a, b), edge(API, pg), edge(pg, host, "relates_to"), edge(WEB, cache)],
     )
     document["inventory"]["categories"]["platform"] = {"status": "failed", "dependencies": []}
     document["system_summary"] = {"paragraphs": [f"Shop {HOSTILE}"], "evidence": ["README.md:1"]}
     document["inventory"]["categories"]["service"]["dependencies"][1]["name"] = HOSTILE
-    return model(
+    data = model(
         document,
         finding("high_latency", "covered", ("timeout", "a:1"), item=pg),
         finding("high_latency", "gap", item=cache),
     )
+    # The import site is the one of the route's first library, a, not of b.
+    next(i for i in data["items"] if i["id"] == b)["imports"] = {"shown": ["server.js:1"], "total": 1}
+    return data
 
 
 def test_hostile_names_stay_inert_and_nothing_is_loaded():
@@ -180,6 +186,14 @@ DRIVER = r"""
     out.both = cy.edges(".path").map(e => e.data("t")).sort();
     out.hostile = [...document.querySelectorAll(".row-name")].map(e => e.textContent);
     out.width = [document.documentElement.scrollWidth, innerWidth];
+    out.secretKinds = document.querySelectorAll('.kind[data-type="security"] .kind-split > span').length;
+    out.undefinedIn = [...D.parts, ...D.items].map(x => x.id).filter(id => { select(id); return text("#detail").includes("undefined"); });
+    select("security:role");
+    out.untied = text("#detail .d-say").split(" This report")[0];
+    select("package:b@1.0.0");
+    out.named = text("#detail").includes("a is named in server.js:1");
+    cy.getElementById("grp:service").emit("tap");
+    out.marked = document.querySelectorAll('.row[aria-current="true"]').length;
   } catch (e) { __seen.push("threw " + e.stack); }
   out.errors = __seen.concat(window.pwned ? ["hostile text ran"] : []);
   const pre = document.createElement("pre");
@@ -208,15 +222,22 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     assert found, "the page's script did not finish"
     out = json.loads(unquote(base64.b64decode(found.group(1)).decode()))
     assert out["errors"] == []
-    assert out["lede"].startswith("At least 6 conditions") and "(scan failed)" in out["lede"]
+    assert out["lede"].startswith("At least 11 conditions") and "(scan failed)" in out["lede"]
     assert out["failed"] == "Scan failed"
     assert out["opened"] == 1
     assert out["box"] == "External services\n2\nprotection not found: 1 of 2"
-    assert out["filtered"].startswith("Showing 3 of 6")  # the two libraries and the setting
-    assert out["pivot"] == ["found", "na", "none"]
-    assert out["rollup"] == "1 of 1"  # api: pg is its only item with a time limit column
+    assert out["filtered"].startswith("Showing 3 of 11")  # the two libraries and the setting
+    assert out["pivot"] == ["found", "na", "none", "unknown"]
+    assert out["rollup"] == "1 of 2"  # api: pg found, its network path never analyzed
     assert "needs" in out["route"] and out["highlighted"] == 2
     assert out["inView"] and out["zoom"] <= 1.2
     assert "linked to" in out["related"] and out["both"] == ["needs", "rel"]
     assert HOSTILE.replace("\u2028", "") in [n.replace("\u2028", "") for n in out["hostile"]]
     assert out["width"][0] <= out["width"][1]
+    assert {k: out[k] for k in ("undefinedIn", "secretKinds", "untied", "named", "marked")} == {
+        "undefinedIn": [],
+        "secretKinds": len(SECRET_KINDS),
+        "untied": "A secret or permission. No part of the system was found to rely on it. It must be granted.",
+        "named": True,
+        "marked": 0,
+    }

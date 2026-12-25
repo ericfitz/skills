@@ -145,11 +145,13 @@ first matching rule decides:
 | Found | a kind in the column is cited by a `covered` finding | filled green circle |
 | Partly found | a kind is cited only by `partial` findings, or `synthesis.json` declares a timeout, retry, fallback or health check that no finding cites | half-filled yellow circle |
 | Does not apply | the column does not apply | gray dash |
-| Could not check | every finding that makes the column apply is `not_assessable` | gray ring with a question mark |
+| Could not check | every finding that makes the column apply is `not_assessable`, or the item has no findings | gray ring with a question mark |
 | Not found | anything else | empty red ring |
 
-A library that can fail (one loaded by name while running) has no findings, because the resilience
-analysis excludes libraries. All its columns apply and show "Could not check".
+An item that can fail and has no findings was never analyzed: a library loaded by name while running,
+because the resilience analysis excludes libraries, or an item of a type whose scan did not finish. All
+its columns apply and show "Could not check", or "Partly found" where `synthesis.json` declares the
+handling.
 
 **Rollup.** From weakest: Not found, Partly found, Could not check, Found, Does not apply. The count
 beside a glyph is the number of items with that status out of the items the column applies to.

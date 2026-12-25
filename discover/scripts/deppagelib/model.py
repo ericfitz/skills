@@ -96,7 +96,7 @@ def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
             "related": sorted(related.get(item_id, ())),
             "record": dep,
             "route": route,
-            "protection": _protection(category, handling, findings.get(item_id, []), floor) if can_fail else None,
+            "protection": _protection(handling, findings.get(item_id, []), floor) if can_fail else None,
             "other_handling": [h for h in handling if h["kind"] == "other"],
         }
         if category == "package":
@@ -274,7 +274,7 @@ def _handling(dep, findings):
     return sorted([*entries.values(), *declared], key=lambda h: (HANDLING_KINDS.index(h["kind"]), h["evidence"]))
 
 
-def _protection(category, handling, findings, floor):
+def _protection(handling, findings, floor):
     """One {status, evidence} per column; the first matching rule decides."""
     columns = []
     for kinds in COLUMNS:
@@ -286,8 +286,8 @@ def _protection(category, handling, findings, floor):
             status = "found"
         elif evidence:
             status = "partial"
-        elif category == "package":
-            status = "unknown"  # libraries are never analyzed
+        elif not findings:
+            status = "unknown"  # never analyzed: libraries, and types whose scan did not finish
         elif not asking:
             status = "na"
         elif all(f["status"] == "not_assessable" for f in asking):

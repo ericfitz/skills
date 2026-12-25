@@ -79,7 +79,8 @@ def statuses(*findings, **declared):
     ("findings", "declared", "expected"),
     [
         # Columns: time limits, error handling, logging and metrics, health check, alarms.
-        ([], {}, ["na", "na", "na", "na", "na"]),
+        # No findings: the item was never analyzed.
+        ([], {}, ["unknown", "unknown", "unknown", "unknown", "unknown"]),
         ([finding("high_latency", "covered", ("timeout", "a:1"))], {}, ["found", "na", "na", "na", "na"]),
         ([finding("high_latency", "gap")], {}, ["none", "na", "na", "na", "na"]),
         ([finding("high_latency", "not_assessable")], {}, ["unknown", "na", "na", "na", "na"]),
@@ -92,7 +93,11 @@ def statuses(*findings, **declared):
             ["na", "found", "na", "na", "na"],
         ),
         # Declared in synthesis and cited by no finding.
-        ([], {"timeout": {"value": "5s", "evidence": ["p:4"]}}, ["partial", "na", "na", "na", "na"]),
+        (
+            [],
+            {"timeout": {"value": "5s", "evidence": ["p:4"]}},
+            ["partial", "unknown", "unknown", "unknown", "unknown"],
+        ),
     ],
 )
 def test_protection_rules(findings, declared, expected):

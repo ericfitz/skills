@@ -179,7 +179,7 @@ function renderKinds() {
     return h("button", { class: "kind", "data-type": c, css: col(c), on: { click: () => setFilter({ ...NOF, cat: c }, true) } },
       h("span", { class: "kind-top" }, h("span", { class: "kind-name" }, CATS[c].label), h("span", { class: "kind-n num" + (word ? " word" : "") }, word ?? num(its.length))),
       h("span", { class: "kind-q" }, CATS[c].q),
-      h("span", { class: "kind-split" }, countBy(its, kindOf).slice(0, 4).map(([k, n]) => h("span", {}, h("span", {}, k), h("span", { class: "num mute" }, num(n))))),
+      h("span", { class: "kind-split" }, countBy(its, kindOf).map(([k, n]) => h("span", {}, h("span", {}, k), h("span", { class: "num mute" }, num(n))))),
       h("span", { class: "chips" }, w ? h("span", { class: "chip watch" }, `${num(w)} can fail while running`) : null, t.state === "discovered" ? scanChip(c) : null));
   }));
 }
@@ -335,6 +335,7 @@ function routeEdges(route) {
 }
 function mark(edgeId) {
   cy.elements().removeClass("sel path dim esel");
+  document.querySelectorAll(".row").forEach(r => r.setAttribute("aria-current", String(r.dataset.id === current)));
   if (edgeId) { cy.getElementById(edgeId).addClass("esel"); return; }
   if (!current) return;
   const n = cy.getElementById(current);
@@ -395,7 +396,6 @@ function dock(on) {
 }
 function closePanel() {
   $("detail").hidden = true; dock(false); current = null; mark();
-  document.querySelectorAll(".row").forEach(r => r.setAttribute("aria-current", "false"));
   if (opener?.isConnected) opener.focus();
 }
 function panel(...kids) {
@@ -433,7 +433,7 @@ function handlingLines(entries) {
 }
 function protectionBlock(it) {
   return h("div", { class: "prot" }, it.protection.map((p, i) => [glyph(p.status), h("div", {}, h("b", {}, COLS[i]), " ", h("span", { class: "mute" }, ST[p.status].label.toLowerCase()),
-    p.status === "unknown" ? h("div", { class: "small" }, it.type === "package" ? "The protection analysis does not cover libraries." : "The analysis could not assess this from the source.") : null,
+    p.status === "unknown" ? h("div", { class: "small" }, it.type === "package" ? "The protection analysis does not cover libraries." : "The protection analysis did not assess this.") : null,
     handlingLines(p.evidence))]));
 }
 function describe(it) {
@@ -446,12 +446,12 @@ function describe(it) {
   if (it.type === "service") return relies("An external service") + " It has dependencies of its own that this report cannot see.";
   if (it.type === "config") return [relies("A setting"),
     d.required === false ? "It is optional." : d.required !== true ? "" : d.default == null ? "It is required and no default was found, so someone must supply it." : "It is required and has a default."].filter(Boolean).join(" ");
-  if (it.type === "security") return relies("Access that must be granted, and") + " This report records its name and where it is read, never its value.";
+  if (it.type === "security") return relies("A secret or permission") + " It must be granted. This report records its name and where it is read, never its value.";
   if (it.type === "network") return relies("A network connection");
   return relies("A compute or platform expectation");
 }
 function factRows(it) {
-  const show = v => v === true ? "Yes" : v === false ? "No" : Array.isArray(v) ? v.map(x => x?.evidence ? `${x.kind} (${x.evidence.join(", ")})` : String(x)).join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v);
+  const show = v => v === true ? "Yes" : v === false ? "No" : Array.isArray(v) ? v.map(x => x?.evidence ? `${x.kind ?? nameOf(x.component_id)} (${x.evidence.join(", ")})` : String(x)).join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v);
   const rows = Object.entries(details(it)).filter(([k, v]) => !["depends_on", "direct", "kind", "mechanism"].includes(k) && v != null && v !== "" && !(Array.isArray(v) && !v.length)).map(([k, v]) => [FIELDS[k] ?? k, show(v)]);
   if (it.lockfiles?.length) rows.push(["Pinned by", it.lockfiles.join(", ")]);
   return rows;
@@ -483,7 +483,7 @@ function renderDetail() {
   d.style.cssText = col(it.type);
   let route = null;
   if (it.route) {
-    const first = it.imports && it.imports.shown.length ? h("div", { class: "small" }, "Named in ", h("span", { class: "mono" }, it.imports.shown.join(", ")),
+    const first = it.imports && it.imports.shown.length ? h("div", { class: "small" }, it.route[1] === it.id ? "Named in " : `${nameOf(it.route[1])} is named in `, h("span", { class: "mono" }, it.imports.shown.join(", ")),
       it.imports.total > it.imports.shown.length ? ` and ${num(it.imports.total - it.imports.shown.length)} more` : "") : null;
     route = block("How your code reaches this", first, h("div", { class: "pathline" }, chip(it.route[0]), it.route.slice(1).map((b, i) => [
       h("span", { class: "mute" }, PARTS.has(it.route[i]) || I.get(it.route[i]).needs.includes(b) ? "needs" : "linked to"),
@@ -561,7 +561,6 @@ function select(id, jump, keepView) {
   if (current && current !== id) trail = [...trail.filter(t => t !== id && t !== current), current].slice(-4);
   current = id;
   renderDetail();
-  document.querySelectorAll(".row").forEach(r => r.setAttribute("aria-current", String(r.dataset.id === id)));
   if (cy.getElementById(id).length) mark(); else if (I.has(id)) reveal(id);
   if (!keepView) zoomToSelection();
   if (jump) { $("explore").scrollIntoView(); $("detail").focus({ preventScroll: true }); }
