@@ -129,6 +129,7 @@ fi
 """
 PHRASE = "main checkout's in a linked worktree that has none"
 SNIPPET_FILES = [
+    "environment/skills/init/SKILL.md",
     "issues/skills/create-issue/SKILL.md",
     "test-ui/skills/vrt/SKILL.md",
     "test-api-workflows/skills/init/SKILL.md",
@@ -524,6 +525,7 @@ READERS_BY_FILE = {
     **dict.fromkeys(RESOLVER_COPIES, "generated copy of the resolver"),
     "environment/scripts/env_check.py": "applies the rule to a repo-scope .local path",
     "issues/scripts/refresh_gh_projects.py": "finds the project cache by the rule",
+    "environment/skills/init/SKILL.md": "prose reader and writer, carries the snippet",
     "issues/skills/create-issue/SKILL.md": "prose reader, carries the snippet",
     "test-ui/skills/vrt/SKILL.md": "prose reader, carries the snippet",
     "test-api-workflows/skills/init/SKILL.md": "prose reader and writer, carries the snippet",
@@ -547,6 +549,7 @@ NOT_READERS = {
     ".gitignore": "ignore entry",
     "CLAUDE.md": "description",
     "README.md": "description",
+    "environment/references/contracts/issue-tracker.schema.json": "description",
     "environment/references/requirements.schema.json": "description",
     "environment/skills/check/SKILL.md": "describes how env_check.py looks up a repo-scope path",
     "git/scripts/cleanuplib/classify.py": "inv.local is the inventory's dict of local branches",

@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "environment:issue-tracker",
+  "description": "Where a repository's issues live: the file .local/issue-tracker.json, written only by environment:init and read by the issue skills. It never holds credentials.",
+  "type": "object",
+  "required": ["version", "system", "location"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "integer", "enum": [1] },
+    "system": { "enum": ["github", "agentbus", "jira"] },
+    "location": {
+      "type": "string",
+      "description": "The place in that system. github: owner/repo. agentbus: a task list, tasks/<name>. jira: a project key."
+    }
+  }
+}

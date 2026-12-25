@@ -247,6 +247,7 @@ Prose-driven with human gates; validators are used when installed. `arazzo` read
 ### environment
 
 - **check** — Preflight the environment for this marketplace's plugins: required CLI tools, config files, and auth sessions. Reports hard failures, degraded (optional) capability loss, and undeclared plugins; supports checking a single plugin and an explicit `--fix` mode.
+- **init** — Record where a repository's issues live (GitHub, agentbus or Jira) in `.local/issue-tracker.json`. A repository whose issues are on its GitHub `origin` needs no setup.
 
 Existing users, note one change: repo-scope config files are looked up at the git top level, not the working
 directory, so outside a repository they are reported not found. A path under `.local/` follows the

@@ -50,7 +50,7 @@ declare -a PLUGINS=(
   "test-integration:development:chaos-plan,conventions,critique,integration-test-plan,state"
   "test-api-workflows:development:api-workflows,arazzo,init"
   "report:development:profile,project"
-  "environment:development:check"
+  "environment:development:check,init"
   "session:productivity:go,handoff"
 )
 
