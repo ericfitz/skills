@@ -1,6 +1,6 @@
 # Issue tracker setting (#66)
 
-Status: draft, awaiting Eric's approval.
+Status: approved by Eric, 2026-12-24.
 
 ## Intent
 
