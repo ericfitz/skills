@@ -292,7 +292,6 @@ def test_contract_examples_give_the_same_bytes_in_any_order():
     resilience = json.loads((EXAMPLES / "resilience.example.json").read_text())
     first = build_model(document, resilience, MODES)
     assert first["system"]["name"] == "repo"
-    assert first["system"]["date"] == "2026-12-06"
     assert len(first["system"]["summary"]) == 2
     assert items(first)["package:puddle-v2-2.2.1"]["route"] == [
         API,

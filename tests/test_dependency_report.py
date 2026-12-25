@@ -6,7 +6,6 @@ import re
 import shutil
 import subprocess
 import sys
-from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -19,35 +18,12 @@ sys.path.insert(0, str(TESTS.parent / "discover" / "scripts"))
 import dependency_report
 import resilience_fixtures
 import runfiles
+from run_report_fixtures import Document
 from runfiles_fixtures import install, new_run
 from test_dependency_page_model import API, WEB, dep, edge, finding, model, synthesis
 
 HOSTILE = '</script><img src=x onerror="window.pwned=1"><!--\u2028&'
 SECRET_KINDS = ("secret", "permission", "role", "policy", "certificate-ref")
-
-
-class Page(HTMLParser):
-    """Every start tag with its attributes, and the text of each script element."""
-
-    def __init__(self, text):
-        super().__init__(convert_charrefs=True)
-        self.tags, self.scripts, self._script = [], [], False
-        self.feed(text)
-        self.close()
-
-    def handle_starttag(self, tag, attrs):
-        self.tags.append((tag, dict(attrs)))
-        if tag == "script":
-            self._script = True
-            self.scripts.append("")
-
-    def handle_endtag(self, tag):
-        if tag == "script":
-            self._script = False
-
-    def handle_data(self, data):
-        if self._script:
-            self.scripts[-1] += data
 
 
 def system():
@@ -86,16 +62,17 @@ def system():
 
 def test_hostile_names_stay_inert_and_nothing_is_loaded():
     html = dependency_report.page_html(system())
-    page = Page(html)
-    assert len(page.scripts) == 2  # the data block and the page's own script
-    data = json.loads(page.scripts[0])
+    tags = Document(html).root.all()
+    scripts = [t.text for t in tags if t.tag == "script"]
+    assert len(scripts) == 2  # the data block and the page's own script
+    data = json.loads(scripts[0])
     assert HOSTILE in [i["name"] for i in data["items"]]
-    assert not set("<>&\u2028\u2029") & set(page.scripts[0])
-    assert "<img" not in html.replace(page.scripts[1], "")
-    assert not {"link", "img", "iframe", "object", "embed", "base"} & {tag for tag, _ in page.tags}
-    assert not [a for _, a in page.tags if "src" in a or (a.get("href") or "#")[0] != "#"]
-    assert "default-src 'none'" in next(a["content"] for _, a in page.tags if a.get("http-equiv"))
-    assert "sourceMappingURL" not in page.scripts[1]
+    assert not set("<>&\u2028\u2029") & set(scripts[0])
+    assert "<img" not in html.replace(scripts[1], "")
+    assert not {"link", "img", "iframe", "object", "embed", "base"} & {t.tag for t in tags}
+    assert not [t for t in tags if "src" in t.attrs or (t.attrs.get("href") or "#")[0] != "#"]
+    assert "default-src 'none'" in next(t.attrs["content"] for t in tags if t.attrs.get("http-equiv"))
+    assert "sourceMappingURL" not in scripts[1]
 
 
 @pytest.fixture
@@ -113,20 +90,20 @@ def report(run):
     return run.directory / f"dependencies.{run.run_id}.html"
 
 
-def invalid(run, key):
+def rewrite(run, key, change):
     path = runfiles.sealed_path(run, key)
     data = json.loads(path.read_text(encoding="utf-8"))
-    del data["contract_version"]
+    change(data)
     path.chmod(0o600)
     path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def invalid(run, key):
+    rewrite(run, key, lambda data: data.pop("contract_version"))
 
 
 def other_run(run, key):
-    path = runfiles.sealed_path(run, key)
-    data = json.loads(path.read_text(encoding="utf-8"))
-    data["run_id"] = "20261206T141503Z-3fa9c1"
-    path.chmod(0o600)
-    path.write_text(json.dumps(data), encoding="utf-8")
+    rewrite(run, key, lambda data: data.update(run_id="20261206T141503Z-3fa9c1"))
 
 
 def missing(run, key):

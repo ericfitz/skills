@@ -4,10 +4,9 @@ Every join and every fact about a single item is decided here; the page's script
 filters, rolls up and navigates. Lists are sorted, so two runs give the same bytes.
 """
 
-import heapq
 from pathlib import PurePosixPath
 
-from depgraphlib.health import adjacency, reach, stands_alone
+from depgraphlib.health import adjacency, onward, stands_alone
 from resiliencelib.modes import HANDLING_KINDS
 
 TYPES = ("package", "service", "config", "security", "network", "platform")
@@ -67,11 +66,20 @@ def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
         if item not in routes or candidate < routes[item]:
             routes[item] = candidate
 
+    def others(part, node):
+        """What a part, a service or a network path leads to, libraries aside."""
+        return [
+            n
+            for n in onward(node, adjacent, category_of, node == part or category_of[node] == "service")
+            if category_of[n] != "package"
+        ]
+
     for part in part_ids:
-        for item, route in _walk(part, adjacent, category_of).items():
+        for item, route in _walk(part, lambda n, p=part: others(p, n)).items():
             offer(part, item, route)
         for profile in sorted(arrows):
-            for item, route in _library_walk(part, roots.get((profile, part), {}), arrows[profile]).items():
+            leads_to = {**arrows[profile], part: roots.get((profile, part), {})}
+            for item, route in _walk(part, lambda n, to=leads_to: to.get(n, ())).items():
                 offer(part, item, route, profile)
 
     findings = {}
@@ -120,7 +128,6 @@ def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
         "system": {
             "name": PurePosixPath(synthesis["target"]).name,
             "run_id": run_id,
-            "date": f"{run_id[:4]}-{run_id[4:6]}-{run_id[6:8]}",
             "ref": {"name": ref["name"], "commit": ref["commit"]} if ref else None,
             "summary": (synthesis.get("system_summary") or {}).get("paragraphs", []),
         },
@@ -135,26 +142,16 @@ def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
     }
 
 
-def _walk(part, adjacent, category_of):
-    """{item: shortest route} over everything but libraries: the part's neighbors, and those of
-    each service it needs."""
-    routes = {}
-    heap = [(1, [part])]
-    while heap:
-        _, route = heapq.heappop(heap)
-        anchor = route[-1]
-        reached = reach(anchor, adjacent, category_of)
-        for item in reached:
-            if category_of[item] == "package":
-                continue
-            chain = [item]
-            while reached[chain[-1]] != anchor:
-                chain.append(reached[chain[-1]])
-            candidate = route + chain[::-1]
-            if item not in routes or (len(candidate), candidate) < (len(routes[item]), routes[item]):
-                routes[item] = candidate
-                if category_of[item] == "service":
-                    heapq.heappush(heap, (len(candidate), candidate))
+def _walk(part, step):
+    """{item: shortest route} from one part; step(node) is what a node leads to."""
+    routes = {part: [part]}
+    queue = [part]
+    for node in queue:  # grows while it is walked
+        for item in sorted(step(node)):
+            if item not in routes:
+                routes[item] = [*routes[node], item]
+                queue.append(item)
+    del routes[part]
     return routes
 
 
@@ -229,18 +226,6 @@ def _libraries(synthesis, part_ids, deps, category_of, adjacent):
                 sites = roots.setdefault((e["profile"], part), {}).setdefault(item_id, {})
                 sites.setdefault(e["kind"], {}).setdefault(path, line)
     return roots, arrows, lockfiles
-
-
-def _library_walk(part, start, arrows):
-    """{item: shortest route} from one part through one profile's library graph."""
-    routes = {item: [part, item] for item in sorted(start)}
-    queue = list(routes)
-    for item in queue:  # grows while it is walked
-        for target in sorted(arrows.get(item, ())):
-            if target not in routes:
-                routes[target] = [*routes[item], target]
-                queue.append(target)
-    return routes
 
 
 def _stages(dep, category):

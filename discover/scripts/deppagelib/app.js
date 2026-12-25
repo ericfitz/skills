@@ -571,9 +571,8 @@ function select(id, jump, keepView) {
 function renderProtect() {
   const failing = ITEMS.filter(i => i.can_fail);
   const cell = (status, i, count) => {
-    const text = count ?? ST[status].label;
     return h("span", { class: "pcol", title: `${COLS[i]}: ${ST[status].label}${count ? ", " + count : ""}` }, glyph(status),
-      h("span", { class: "sr" }, `${COLS[i]}: ${ST[status].label}. `), count ? h("span", { class: "num", "data-roll": i }, text) : null);
+      h("span", { class: "sr" }, `${COLS[i]}: ${ST[status].label}. `), count ? h("span", { class: "num", "data-roll": i }, count) : null);
   };
   const cells = its => roll(its).map((r, i) => cell(r.status, i, r.of ? `${num(r.n)} of ${num(r.of)}` : null));
   const node = (label, its, children, level) => {

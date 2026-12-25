@@ -167,22 +167,16 @@ def adjacency(edges, deps):
     return adjacent
 
 
-def reach(anchor, adjacent, category_of):
-    """{dependency: the node it was reached from} for an anchor's neighbors:
-    the nodes its edges reach directly, plus the network paths reached from
-    those through other network paths only. Breadth first, so following the
-    values back to the anchor gives a shortest chain."""
+def onward(node, adjacent, category_of, is_anchor):
+    """What a walk from an anchor goes to next: everything linked to an anchor, and from a
+    network path the network paths linked to it."""
     # ponytail: walks through every network node; a shared hub (one egress rule
     # many hosts relate to) would attach them all. Stop at details.direction
     # != "inbound", or at high-degree nodes, if that shows up in a real run.
-    reached = dict.fromkeys(sorted(adjacent.get(anchor, ())), anchor)
-    queue = [n for n in reached if category_of[n] == "network"]
-    for node in queue:  # grows while it is walked
-        for n in sorted(adjacent.get(node, ())):
-            if n != anchor and n not in reached and category_of[n] == "network":
-                reached[n] = node
-                queue.append(n)
-    return reached
+    linked = adjacent.get(node, set())
+    if is_anchor:
+        return linked
+    return {n for n in linked if category_of[node] == category_of[n] == "network"}
 
 
 def derive_health(document):
@@ -206,7 +200,15 @@ def derive_health(document):
     anchors = {i for i, n in nodes.items() if is_anchor(n)}
 
     adjacent = adjacency(document["graph"]["edges"], deps)
-    neighbors = {anchor: reach(anchor, adjacent, category_of) for anchor in anchors}
+    neighbors = {}
+    for anchor in anchors:
+        reached = neighbors[anchor] = set()
+        frontier = [anchor]
+        while frontier:
+            node = frontier.pop()
+            new = onward(node, adjacent, category_of, node == anchor) - reached - {anchor}
+            reached |= new
+            frontier += new
 
     required_for = {}
     for anchor in anchors:

@@ -40,12 +40,16 @@ APP = ASSETS / "app.js"
 FOOTER = "This report is only as free of secrets as the contracts it was made from."
 
 
-def _glyphs(*statuses: tuple[str, str]) -> str:
-    return "".join(f'<span><i class="pg {css}"></i>{label}</span>' for css, label in statuses)
-
-
-KEY = (("ok", "Found"), ("part", "Partly found"), ("none", "Not found"), ("unk", "Could not check"))
-KEY += (("na", "Does not apply"),)
+KEY_HTML = "".join(
+    f'<span><i class="pg {css}"></i>{label}</span>'
+    for css, label in (
+        ("ok", "Found"),
+        ("part", "Partly found"),
+        ("none", "Not found"),
+        ("unk", "Could not check"),
+        ("na", "Does not apply"),
+    )
+)
 
 
 def _sections(model: dict) -> list[tuple[str, str, str]]:
@@ -107,7 +111,7 @@ def _sections(model: dict) -> list[tuple[str, str, str]]:
         "cannot see. Double-click to show the placeholder.</span></div>"
         '<div class="keyrow"><span>A wheel is an item that can fail while running. Its five slices are the five '
         "kinds of protection, clockwise from the top in the order of the Protection table:</span>"
-        f"{_glyphs(*KEY)}<span>The outline of a part or a closed box is the weakest result inside it, "
+        f"{KEY_HTML}<span>The outline of a part or a closed box is the weakest result inside it, "
         "and the count beside it takes each item once per kind of protection that applies to it.</span></div>"
         '<p class="ghint">Drag to move. Click inside the graph, then scroll to zoom.</p></div>'
         '<div class="find"><h3>Find an item in a list</h3><p class="sec-p">Everything in the graph is also here. '
@@ -119,7 +123,7 @@ def _sections(model: dict) -> list[tuple[str, str, str]]:
         '<p class="sec-p">For everything that can fail while the app runs, the scan looked for five kinds of '
         "protection. Each row shows the weakest result beneath it, and how many of the items that kind applies to "
         "have that result. Open a row to find where it comes from.</p>"
-        f'<div class="pkey">{_glyphs(*KEY)}</div><div class="ptree" id="protTree"></div>'
+        f'<div class="pkey">{KEY_HTML}</div><div class="ptree" id="protTree"></div>'
         '<p class="note">Not found means the scan did not see it in this repository. Alarms and dashboards that are '
         "kept somewhere else will show as not found.</p>"
     )
@@ -150,15 +154,11 @@ def _sections(model: dict) -> list[tuple[str, str, str]]:
 def _provenance(system: dict) -> str:
     ref = system["ref"]
     where = f"branch {ref['name']} at commit {ref['commit'][:7]}" if ref else "the working tree"
-    try:
-        date = datetime.date.fromisoformat(system["date"])
-        when = f", {date:%B} {date.day}, {date.year}"
-    except ValueError:
-        when = ""
+    date = datetime.datetime.strptime(system["run_id"][:8], "%Y%m%d")
     return (
-        f"Run {system['run_id']}. Read from the source code of {where}{when}. Nothing was started or contacted to "
-        "produce this report, so it describes what the code asks for, not whether those things are available right "
-        "now."
+        f"Run {system['run_id']}. Read from the source code of {where}, {date:%B} {date.day}, {date.year}. "
+        "Nothing was started or contacted to produce this report, so it describes what the code asks for, not "
+        "whether those things are available right now."
     )
 
 
