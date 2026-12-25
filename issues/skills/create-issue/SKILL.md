@@ -21,10 +21,10 @@ directories above this SKILL.md). `<location>` below is the location found for t
   A named target is a key in the current repository's `<local>/repos.json`
   (`{ "<name>": { "path": "..." } }`, found by the reference's lookup). It is a different repository:
   apply the reference's whole "Finding the tracker" section to it, with its own `.local/`: read and
-  validate its setting file first, and look at its `origin` only when it has none. For its lookup, put
-  `cd "<path>" || exit 1` inside the subshell, as the first line; for `origin`, use
-  `git -C "<path>" remote get-url origin`. With no such key, list the known names and stop; with no
-  usable `path`, say so and stop.
+  validate its setting file first, and look at its `origin` only when it has none. Run each shell block
+  for it in a subshell whose first line is `cd "<path>" || exit 1` (the lookup already is one); for
+  `origin`, use `git -C "<path>" remote get-url origin`. With no such key, list the known names and
+  stop; with no usable `path`, say so and stop.
 - **issue-type** (optional argument): `bug` | `feature` | `task` | `chore` | …. If omitted, infer
   from the conversation and confirm with the user before creating.
 - Conversation context: description, evidence, reproduction steps, expected vs. actual behavior,

@@ -57,8 +57,23 @@ every command here in the repository whose issues are meant.
 
    If the file is unreadable or not valid, stop, say what is wrong and name `/environment:init`.
    Never fall through to GitHub.
-2. No file, and `origin` (`git remote get-url origin`) is on github.com: the system is GitHub and the
-   location is that `owner/repo`.
+2. No file: first make sure a linked worktree's own `.local/` is not hiding the main checkout's
+   setting:
+
+   ```bash
+   gitdir=$(git rev-parse --path-format=absolute --git-dir)
+   common=$(git rev-parse --path-format=absolute --git-common-dir)
+   main=$(dirname "$common")/.local
+   if [ "$gitdir" != "$common" ] && [ "$main" != '<local>' ] && [ -e "$main/issue-tracker.json" ]; then
+     if [ "$(basename "$common")" = .git ] || [ "$(git --git-dir="$common" rev-parse --is-bare-repository)" = true ]; then
+       printf '%s\n' "$main/issue-tracker.json"
+     fi
+   fi
+   ```
+
+   If it prints a path, stop: say that this worktree's own `.local/` hides that setting, and name both
+   `<local>` and the printed path. Otherwise, when `origin` (`git remote get-url origin`) is on
+   github.com, the system is GitHub and the location is that `owner/repo`.
 3. Otherwise stop and name `/environment:init`.
 
 ## Reaching the system

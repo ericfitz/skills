@@ -71,8 +71,11 @@ is not in the table: ask instead.
    without task activity (14 days by default), and that the user should raise it in the agentbus
    configuration first if the list will hold a backlog.
 4. Show the exact file and write it after the user confirms. A request that already named the system
-   and location is the confirmation, so an agent can run this without questions. Write to a temporary
-   name and move it into place:
+   and location is the confirmation, so an agent can run this without questions. In a linked worktree
+   (`git rev-parse --path-format=absolute --git-dir` and `--git-common-dir` differ) whose `<local>` is
+   its own (under `git rev-parse --show-toplevel`), first say that only this worktree will see the
+   setting, that it is lost with the worktree, and suggest running init in the main checkout. Write to
+   a temporary name and move it into place:
 
    ```bash
    mkdir -p "<local>"
