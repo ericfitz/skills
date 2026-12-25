@@ -59,6 +59,7 @@ EXPECTED = [
     row("exposure.html", "run", "rendering", "discover:exposure"),
     row("resilience.html", "run", "rendering", "discover:resilience"),
     row("run-report.html", "run", "rendering", "report:project"),
+    row("dependencies.html", "run", "rendering", "discover:dependency-report"),
     row(
         "dependencies.md",
         "run,published:docs/dependencies.md",

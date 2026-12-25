@@ -176,6 +176,7 @@ def _build_table() -> dict[str, Row]:
             "discover:dependency-report",
             sealed="cli",
         ),
+        _row("dependencies.html", "run", "rendering", "discover:dependency-report"),
         _row(
             "journeys.md",
             "run,published:docs/journeys.md",

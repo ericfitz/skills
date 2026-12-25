@@ -66,6 +66,7 @@ _RULES = _lines(
 _WORKER = _lines(5, {3: "    let conn = connect_queue();"})
 
 FIXTURE_FILES: dict[str, str] = {
+    "README.md": "Parcel-shop is a web storefront for ordering parcels.\n",
     "docker-compose.yml": _COMPOSE,
     "internal/db/pool.go": _POOL,
     "cmd/api/main.go": _MAIN,

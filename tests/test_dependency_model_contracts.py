@@ -390,6 +390,15 @@ class TestSynthesisContract(unittest.TestCase):
         instance = load(EXAMPLES / "synthesis.example.json")
         self.assertEqual(validate(instance, schema, base_dir=CONTRACTS), [])
 
+    def test_system_summary_is_optional_and_needs_evidence(self):
+        schema = load(CONTRACTS / "synthesis.schema.json")
+        instance = load(EXAMPLES / "synthesis.example.json")
+        summary = instance.pop("system_summary")
+        self.assertEqual(validate(instance, schema, base_dir=CONTRACTS), [])
+        for bad in ({"paragraphs": summary["paragraphs"]}, {**summary, "evidence": []}):
+            instance["system_summary"] = bad
+            self.assertTrue(validate(instance, schema, base_dir=CONTRACTS))
+
     def test_requires_the_four_parts(self):
         schema = load(CONTRACTS / "synthesis.schema.json")
         for field in ("contract_version", "target", "inventory", "graph", "health", "assumptions"):

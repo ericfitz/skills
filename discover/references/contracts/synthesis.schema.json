@@ -20,6 +20,21 @@
         "commit": { "type": "string", "description": "The commit SHA it resolved to." }
       }
     },
+    "system_summary": {
+      "type": "object",
+      "description": "What the system is, in plain words, taken from the README and topology.json and stating only what they say. Absent when they do not say what the system is.",
+      "additionalProperties": false,
+      "required": ["paragraphs", "evidence"],
+      "properties": {
+        "paragraphs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "evidence": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+      }
+    },
     "components": {
       "type": "array",
       "description": "The system's own first-party components, copied from the discover:topology contract's components[] with an id added. They are what the inventory's dependencies are depended on by, so they are graph nodes (category `component`) and health anchors, but never inventory entries. Absent or empty when no topology was supplied.",

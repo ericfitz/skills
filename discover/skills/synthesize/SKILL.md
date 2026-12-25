@@ -211,6 +211,12 @@ repo. A new run is a new file; a sealed `synthesis.json` is never replaced.
    as exact JSON with `run_id` set to the run's id, and seal it after the package graph step.
    A large one may be written there by a script in the scratch directory instead.
 
+   **Write `system_summary`** from the README under the run's `scan_root` and the run's
+   `topology.json`: `paragraphs`, one or two of them (what the system is for and who uses
+   it, then its parts and where they run), and `evidence`, at least one `file:line` they
+   rest on. State only what those two sources say. When they do not say what the system
+   is, omit the whole field.
+
    **Add the package graph** to the saved draft:
 
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/pkggraph.py --run <run_id>
