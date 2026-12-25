@@ -103,10 +103,10 @@ Found: [N] issues ([M] excluded)
 
 > No actionable issues remain in the current milestone. Would you like me to look at backlog issues?
 
-If the user agrees, fetch backlog issues and repeat Steps 2-4 (on another system, take the open issues outside the current milestone):
+If the user agrees, fetch the open issues without the milestone filter, skip those of the current milestone (already evaluated) and repeat Steps 2-4. On GitHub:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/gh-issues.py" --repo "<location>" --status "Backlog"
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/gh-issues.py" --repo "<location>" --branch main
 ```
 
 ### Step 5: Confirm and Execute

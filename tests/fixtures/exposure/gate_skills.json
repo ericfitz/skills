@@ -32,7 +32,7 @@
    "id": "gh-issues",
    "entry_point": "/issues:backlog",
    "evidence": [
-    "issues/scripts/gh-issues.py:145",
+    "issues/scripts/gh-issues.py:100",
     "README.md:88"
    ],
    "expect_resolved": true,
@@ -197,7 +197,7 @@
    "id": "service:github-issues",
    "sites": [
     {
-     "site": "issues/scripts/gh-issues.py:22",
+     "site": "issues/scripts/gh-issues.py:23",
      "expect_node": {
       "file": "issues/scripts/gh-issues.py",
       "name": "run_gh"

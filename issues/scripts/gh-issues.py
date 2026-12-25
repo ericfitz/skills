@@ -5,8 +5,9 @@
 """Fetch GitHub issues with Projects v2 fields (status, priority) as JSON.
 
 Usage:
-    gh-issues.py [--repo OWNER/REPO] [--branch BRANCH] [--milestone M]
-                 [--assignee A] [--status S] [--project P]
+    gh-issues.py --repo OWNER/REPO [--branch BRANCH]
+
+The milestone filter is the version in the branch name (the current branch by default).
 """
 
 import argparse
@@ -34,42 +35,16 @@ def run_gh(args: list[str]) -> str:
         sys.exit(1)
 
 
-def get_git_context() -> dict:
-    """Extract repo and branch from git context. Returns None values on failure."""
-    context = {"repo": None, "branch": None}
+def current_branch() -> str | None:
+    """The checked-out branch, or None outside a repository or on a detached HEAD."""
     try:
-        subprocess.run(
-            ["git", "rev-parse", "--is-inside-work-tree"],
-            capture_output=True,
-            check=True,
-        )
+        result = subprocess.run(["git", "branch", "--show-current"], capture_output=True, text=True, check=True)
     except (FileNotFoundError, subprocess.CalledProcessError):
-        return context
-
-    # Get branch
-    try:
-        result = subprocess.run(
-            ["git", "branch", "--show-current"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        context["branch"] = result.stdout.strip() or None
-    except subprocess.CalledProcessError:
-        pass
-
-    # Get repo via gh
-    try:
-        output = run_gh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])
-        context["repo"] = output.strip() or None
-    except SystemExit:
-        # run_gh calls sys.exit on failure -- catch it here since repo detection is best-effort
-        pass
-
-    return context
+        return None
+    return result.stdout.strip() or None
 
 
-def fetch_issues(repo: str, milestone: str | None, assignee: str | None) -> list[dict]:
+def fetch_issues(repo: str, milestone: str | None) -> list[dict]:
     """Fetch open issues from the repo using gh issue list."""
     gh_args = [
         "issue",
@@ -85,29 +60,13 @@ def fetch_issues(repo: str, milestone: str | None, assignee: str | None) -> list
     ]
     if milestone:
         gh_args.extend(["--milestone", milestone])
-    if assignee:
-        gh_args.extend(["--assignee", assignee])
 
     output = run_gh(gh_args)
     return json.loads(output)
 
 
-def find_project(owner: str, repo: str, project_arg: str | None) -> int | None:
-    """Find the GitHub Project number. Returns None if no project found."""
-    if project_arg:
-        # If numeric, use directly as project number
-        if project_arg.isdigit():
-            return int(project_arg)
-        # Otherwise, search by title
-        output = run_gh(["project", "list", "--owner", owner, "--format", "json"])
-        projects = json.loads(output).get("projects", [])
-        for proj in projects:
-            if proj["title"].lower() == project_arg.lower():
-                return proj["number"]
-        print(f"Warning: no project found matching '{project_arg}'", file=sys.stderr)
-        return None
-
-    # Auto-detect: the repository's linked project, when exactly one is open
+def find_project(repo: str) -> int | None:
+    """The number of the repository's linked GitHub Project, or None unless exactly one is open."""
     output = run_gh(["repo", "view", repo, "--json", "projectsV2"])
     linked = [p["number"] for p in json.loads(output)["projectsV2"]["Nodes"] if not p["closed"]]
     return linked[0] if len(linked) == 1 else None
@@ -133,45 +92,28 @@ def fetch_project_items(project_number: int, owner: str) -> list[dict]:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Fetch GitHub issues with Projects v2 fields as JSON.")
-    parser.add_argument("--repo", help="GitHub repo in owner/repo format")
-    parser.add_argument("--branch", help="Git branch name (for semver extraction)")
-    parser.add_argument("--milestone", help="Filter by milestone title")
-    parser.add_argument("--assignee", help="Filter by assignee login")
-    parser.add_argument("--status", help="Filter by GitHub Projects status (case-insensitive)")
-    parser.add_argument("--project", help="GitHub Project number or title (skips auto-detection)")
+    parser.add_argument("--repo", required=True, help="GitHub repo in owner/repo format")
+    parser.add_argument("--branch", help="Git branch name for semver extraction (default: the current branch)")
     return parser.parse_args()
 
 
 def main():
     args = parse_args()
-    git_ctx = get_git_context()
-
-    # Resolve repo
-    repo = args.repo or git_ctx["repo"]
-    if not repo:
-        print("Error: --repo is required when not in a git repo with a GitHub remote.", file=sys.stderr)
-        sys.exit(1)
-
-    # Resolve milestone: explicit --milestone wins, otherwise extract semver from branch
-    milestone = args.milestone
-    if not milestone:
-        branch = args.branch or git_ctx["branch"]
-        if branch:
-            match = re.search(r"(\d+\.\d+(?:\.\d+)?)", branch)
-            if match:
-                milestone = match.group(1)
+    repo = args.repo
+    match = re.search(r"(\d+\.\d+(?:\.\d+)?)", args.branch or current_branch() or "")
+    milestone = match.group(1) if match else None
 
     owner = repo.split("/")[0]
 
     # Fetch issues
-    issues = fetch_issues(repo, milestone, args.assignee)
+    issues = fetch_issues(repo, milestone)
 
     # Find project and fetch project items
-    project_number = find_project(owner, repo, args.project)
+    project_number = find_project(repo)
     project_items = []
     if project_number:
         project_items = fetch_project_items(project_number, owner)
-    elif not args.project:
+    else:
         print(
             "Warning: no single linked GitHub Project for this repo. Status and priority will be null.", file=sys.stderr
         )
@@ -224,11 +166,6 @@ def main():
                 "comments": comments,
             }
         )
-
-    # Apply client-side status filter
-    if args.status:
-        want = args.status.lower()
-        results = [r for r in results if isinstance(r["status"], str) and r["status"].lower() == want]
 
     print(json.dumps(results, indent=2))
 
