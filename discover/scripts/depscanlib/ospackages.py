@@ -19,7 +19,25 @@ from pkggraphlib.packages import MAX_BYTES, read_capped
 
 _APT = ("install", "deb", {"-t", "--target-release", "-o", "-c"})
 _APK = ("add", "apk", {"-t", "--virtual", "-X", "--repository", "-p", "--root"})
-_RPM = ("install", "rpm", {"--enablerepo", "--disablerepo", "--installroot", "--releasever", "--setopt", "-c"})
+_RPM = (
+    "install",
+    "rpm",
+    {
+        "-c",
+        "-x",
+        "--exclude",
+        "--repo",
+        "--repoid",
+        "--enablerepo",
+        "--disablerepo",
+        "--enableplugin",
+        "--disableplugin",
+        "--forcearch",
+        "--installroot",
+        "--releasever",
+        "--setopt",
+    },
+)
 INSTALLERS = {"apt-get": _APT, "apt": _APT, "apk": _APK} | dict.fromkeys(("dnf", "microdnf", "yum", "tdnf"), _RPM)
 
 # An operator, or one shell word: quotes and substitutions keep their spaces.
@@ -29,7 +47,19 @@ _TOKEN = re.compile(
 )
 _PLAIN_WORD = re.compile(r"""[^\s"'`\[\],;|&()<>$]+""")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._-]*")
-_USERINFO = re.compile(r"""(?<=://)[^/\s"']*@""")
+_USERINFO = re.compile(r"(?<=://)[^/\s]*@")
+_ARCH = re.compile(r":[a-z0-9-]+$")
+_PRINTERS = {"echo", "printf"}
+_KEYWORDS = {"then", "else", "do", "{", "!"}  # shell words that come before a command's first word
+# shortcut: gaps past this many in one Dockerfile are dropped, upgrade when a real one reaches it.
+MAX_GAPS = 1_000
+
+
+def _without_userinfo(text):
+    """text without URL userinfo; where one may remain, without anything after the first ://."""
+    clean = _USERINFO.sub("", text)
+    head, scheme, rest = clean.partition("://")
+    return head + scheme if "@" in rest else clean
 
 
 def _mentions(text):
@@ -95,7 +125,10 @@ def _after_options(words, i, values):
 
 
 def _installed(words):
-    """(ecosystem, the words from the first package on) for a command that installs, else None."""
+    """(ecosystem, value options, the words after the verb) for a command that installs, else None.
+
+    The ecosystem is None for an rpm group or module install, whose packages the command does not name.
+    """
     i = 0
     while i < len(words):
         installer = INSTALLERS.get(words[i][1].rsplit("/", 1)[-1])
@@ -103,8 +136,17 @@ def _installed(words):
         if installer:
             verb, ecosystem, values = installer
             i = _after_options(words, i, values)  # never rescanned: the work stays linear
-            if i < len(words) and words[i][1] == verb:
+            if i >= len(words):  # an option may end the command without its value
+                break
+            if words[i][1] == verb:
                 return ecosystem, values, words[i + 1 :]
+            if ecosystem == "rpm":
+                if words[i][1] in ("group", "module"):
+                    i = _after_options(words, i + 1, values)
+                    if i < len(words) and words[i][1] == verb:
+                        return None, values, []
+                elif words[i][1] == "groupinstall":
+                    return None, values, []
     return None
 
 
@@ -113,13 +155,16 @@ def _split_version(word, ecosystem):
         return word, None
     name, *version = re.split("=~|~=|=|~" if ecosystem == "apk" else "=", word, maxsplit=1)
     if ecosystem == "deb":
-        name = name.split(":")[0]
+        name = _ARCH.sub("", name)  # a URL or a path keeps its "/", so it is still no package name
     version = version[0] if version else ""
     return name, None if not version or set(version) & set("$*`") else version
 
 
 def _scan_command(words, found, gap):
     """Add one command's packages to found as (name, version, ecosystem, offset); gap(text, offset) the rest."""
+    first = next((word for _op, word, _raw, _start in words if word not in _KEYWORDS), "")
+    if first.rsplit("/", 1)[-1] in _PRINTERS:
+        return
     for _op, word, raw, start in words:
         inner = _PLAIN_WORD.findall(word)
         if len(inner) > 1 and {"install", "add"} & set(inner) and _mentions(word):
@@ -128,16 +173,20 @@ def _scan_command(words, found, gap):
     if not installed:
         return
     ecosystem, values, rest = installed
+    if ecosystem is None:
+        gap(" ".join(raw for _op, _word, raw, _start in words), words[0][3])
     i = _after_options(rest, 0, values)
     while i < len(rest):
         op, word, raw, start = rest[i]
         if op:  # a redirection ends the list
             break
         name, version = _split_version(word, ecosystem)
-        if _NAME.fullmatch(name):
-            found.append((name, version, ecosystem, start))
-        else:
+        # apt's "name-" removes the package.
+        removal = ecosystem == "deb" and word.endswith("-") and _NAME.fullmatch(_split_version(word[:-1], "deb")[0])
+        if word.endswith((".apk", ".rpm", ".deb")) or not _NAME.fullmatch(name):
             gap(raw, start)
+        elif not removal:
+            found.append((name, version, ecosystem, start))
         i = _after_options(rest, i + 1, values)
 
 
@@ -159,12 +208,12 @@ def _scan_dockerfile(text):
             return starts[bisect_right(offsets, offset) - 1][1]
 
         def gap(raw, offset=0, line=line):
-            gaps.append({"line": line(offset), "text": _USERINFO.sub("", raw)[:200]})
+            if len(gaps) < MAX_GAPS:
+                gaps.append({"line": line(offset), "text": _without_userinfo(raw)[:200]})
 
         keyword = tokens[0][1].upper() if tokens else ""
-        args = tokens[1:]
-        while args and args[0][1].startswith("--"):
-            args = args[1:]
+        first = next((i for i in range(1, len(tokens)) if not tokens[i][1].startswith("--")), len(tokens))
+        args = tokens[first:]
         if keyword == "FROM" and args:
             words = [_unquoted(raw) for _op, raw, _start in args]
             name = words[2] if len(words) > 2 and words[1].upper() == "AS" else None

@@ -30,8 +30,8 @@ and use its output as `seeded_by`. Never run the inventory script by path.
 
 `syft` is required. If it is not on PATH, save the envelope with
 `status: "failed"` and an assumption saying so, as Output location says (run the shared
-scan first if you have no run dir), holding only the OS packages of step 5a, reply with its
-path, and stop — do not substitute a hand-rolled lockfile parse.
+scan first if you have no run dir), holding only the OS packages of step 5a, each with `resilience`
+as step 6 says, reply with its path, and stop — do not substitute a hand-rolled lockfile parse.
 
 Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
 and `scan_root` it prints; otherwise run
@@ -227,9 +227,13 @@ write into the target repo.
      `declared`, `pinned` true only with a version, `direct` true. `depends_on` is unknown:
      leave it out.
    - `lifecycle` as given, `evidence` the record's `file:line`, and in `related_ids` the
-     `component:` id (from `ids.json`) whose evidence cites that Dockerfile, when one does.
+     topology component whose evidence cites that Dockerfile, when one does, written with
+     its `component:` id from `ids.json`.
 
-   Equal ids merge by the rule in step 4 ("Merge duplicates"). When
+   Equal ids merge by the rule in step 4 ("Merge duplicates"), with one difference for the
+   version: when the merged entries give different versions, `version` is null, `pinned`
+   false, and one assumption names each version with its `file:line`; when only one gives a
+   version, keep it, with `pinned` false. When
    `findings.os_package_gaps` has `first-party` records, record one assumption
    for all of them together, naming each `file:line` and saying that what those lines
    install is not listed. Cite only the `file:line`, **never the `text`**: it may hold a

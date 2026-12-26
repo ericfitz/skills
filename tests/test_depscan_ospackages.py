@@ -1,4 +1,5 @@
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -135,6 +136,7 @@ def test_what_is_not_a_plain_name_is_a_gap(tmp_path):
     "line",
     [
         "apt-get update",
+        "apt-get -c",
         "rm -rf /var/lib/apt/lists/*",
         "pip install x",
         "apt-get remove -y curl",
@@ -173,3 +175,54 @@ def test_the_scan_holds_the_packages_of_every_dockerfile(tmp_path):
     findings = build_scan(root)["findings"]
     assert [(p["name"], p["path_class"]) for p in findings["os_packages"]] == [("curl", "first-party"), ("jq", "test")]
     assert [(g["file"], g["line"]) for g in findings["os_package_gaps"]] == [("Dockerfile", 1), ("tests/Dockerfile", 2)]
+
+
+@pytest.mark.parametrize(
+    "line, names, gap_texts",
+    [
+        # A colon is an architecture only at the end of a name; a URL is never cut into one.
+        (
+            "apt-get install -y https://example.test/x.deb git+https://example.test/r ftp://example.test/y",
+            [],
+            ["https://example.test/x.deb", "git+https://example.test/r", "ftp://example.test/y"],
+        ),
+        (
+            "apt-get install -y 'https://example.test/x.deb?sha=1' curl:arm64=1:8.5",
+            ["curl"],
+            ["'https://example.test/x.deb?sha=1'"],
+        ),
+        ("dnf install -y -x a --exclude b jq", ["jq"], []),
+        ("dnf install --repo a --repoid b --disableplugin c --enableplugin d --forcearch e jq", ["jq"], []),
+        ("apt-get install -y curl- wget:amd64- jq", ["jq"], []),
+        ("echo apt-get install -y a && printf '%s' 'apt-get install b'; if x; then echo apk add c; fi", [], []),
+        ("apk add ./a.apk b.apk && dnf install c.rpm && apt install d.deb", [], ["./a.apk", "b.apk", "c.rpm", "d.deb"]),
+        ('dnf -y groupinstall "Development Tools"', [], ['dnf -y groupinstall "Development Tools"']),
+        (
+            "yum group -y install core && microdnf module install nodejs:20",
+            [],
+            [
+                "yum group -y install core",
+                "microdnf module install nodejs:20",
+            ],
+        ),
+        ('dnf install https://u:"s3cr3t"@h.test/x.rpm', [], ["https://h.test/x.rpm"]),
+        ('dnf install https://u:"s3/cr3t"@h.test/x.rpm', [], ["https://"]),
+        ('dnf install https://u:"s3 cr3t"@h.test/x.rpm', [], ["https://"]),
+        ("dnf install https://u:s3@cr/3t@h.test/x.rpm", [], ["https://"]),
+    ],
+)
+def test_nothing_is_guessed_and_no_password_is_kept(tmp_path, line, names, gap_texts):
+    found = scan(tmp_path, f"FROM debian\nRUN {line}\n")
+    assert [p["name"] for p in found["os_packages"]] == names
+    assert [g["text"] for g in found["os_package_gaps"]] == gap_texts
+
+
+def test_many_flags_are_read_in_linear_time(tmp_path):
+    start = time.monotonic()
+    scan(tmp_path, "FROM debian\nRUN " + "--a " * 100_000 + "true\n")
+    assert time.monotonic() - start < 3
+
+
+def test_the_gaps_of_one_file_are_capped(tmp_path):
+    found = scan(tmp_path, "FROM debian\nRUN apt-get install " + "$X " * 1_001 + "\n")
+    assert len(found["os_package_gaps"]) == 1_000
