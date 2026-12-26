@@ -14,7 +14,8 @@ Usage:
 
 Only `package_graph` and `scanned_image` of the draft and one entry of `assumptions`, which starts `package_graph: `
 and says what the section does not cover, are set; a second run sets them again. `scanned_image` is the reference and
-digest in the run's `syft-image.json`, also when the run has no `syft.json`, and is removed when it has none.
+digest in the run's `syft-image.json`, set whether or not `package_graph` can be (a run with no `syft.json` gets it
+too), and removed when the run has no such file. Sealing without `package_graph` must keep it.
 The draft is replaced atomically and a JSON summary of counts is printed. The section is one profile per lockfile or
 requirements file. Saving the draft again from a copy without the section loses it, so run this again after such a
 save, then seal it with validate.py.

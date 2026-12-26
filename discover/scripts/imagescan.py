@@ -13,7 +13,8 @@ Usage:
     python3 imagescan.py --run RUN_ID --image REF   # fallback; no deps
 
 The file holds the reference, the image's digest and its apk, deb and rpm packages with the links between them. A
-run holds one; a second image needs a new run. The summary printed is {"path", "ref", "digest", "packages"}.
+run holds one; a second image needs a new run. syft is killed after 15 minutes.
+The summary printed is {"path", "ref", "digest", "packages"}.
 
 Exit codes:
     0  file written and summary printed
@@ -21,8 +22,11 @@ Exit codes:
        used; nothing is written
 """
 
+import contextlib
 import json
+import os
 import re
+import secrets
 import subprocess
 import sys
 
@@ -42,6 +46,8 @@ ECOSYSTEMS = ("apk", "deb", "rpm")
 # image is refused.
 MAX_BYTES = 100_000_000
 MAX_TEXT = 1000
+TIMEOUT = 15 * 60  # seconds for one syft scan, the pull included
+STDERR_TAIL = 4096  # bytes of syft's stderr read for the error line
 
 
 class ScanError(Exception):
@@ -54,21 +60,32 @@ def _fail(message):
     return 2
 
 
+@contextlib.contextmanager
+def _unnamed(directory):
+    """A new file in `directory` that loses its name once open: each scan has its own, and a killed one leaves none."""
+    path = directory / f"syft-{secrets.token_hex(8)}.raw"
+    with path.open("x+b") as handle:
+        path.unlink()
+        yield handle
+
+
 def _syft(run, ref):
-    """syft's JSON for `ref`. It goes to a file in the run's scratch, so that no more than the limit is read."""
-    raw = runfiles.scratch(run, "package") / "syft-image.raw"
+    """syft's JSON for `ref`. Its output goes to files in the run's scratch, so no more than the limits is read."""
+    scratch = runfiles.scratch(run, "package")
     # --from keeps syft from reading a reference such as `dir:x` as a folder.
     command = ["syft", "scan", "--from", "docker,podman,registry", "--quiet", "--output", "syft-json", ref]
     try:
-        with raw.open("w+b") as out:
-            done = subprocess.run(command, stdout=out, stderr=subprocess.PIPE, check=False)
+        with _unnamed(scratch) as out, _unnamed(scratch) as err:
+            done = subprocess.run(command, stdout=out, stderr=err, check=False, timeout=TIMEOUT)
             out.seek(0)
             data = out.read(MAX_BYTES + 1)
+            err.seek(max(0, err.seek(0, os.SEEK_END) - STDERR_TAIL))
+            tail = err.read()
     except FileNotFoundError:
         raise ScanError("syft is not on PATH") from None
-    finally:
-        raw.unlink(missing_ok=True)
-    lines = done.stderr.decode(errors="replace").strip().splitlines()
+    except subprocess.TimeoutExpired:
+        raise ScanError(f"syft did not finish in {TIMEOUT} seconds and was stopped") from None
+    lines = tail.decode(errors="replace").strip().splitlines()
     said = lines[-1][:500] if lines else "it printed no error"
     if done.returncode:
         raise ScanError(f"syft exited {done.returncode}: {said}")
@@ -81,8 +98,11 @@ def _syft(run, ref):
 
 
 def _text(value, what, empty=False):
+    """`value`, refused unless it is short text with no whitespace and no control character."""
     if not isinstance(value, str) or len(value) > MAX_TEXT or not (value or empty):
         raise ScanError(f"syft output: a {what} is not text of at most {MAX_TEXT} characters")
+    if " " in value or not value.isprintable():
+        raise ScanError(f"syft output: a {what} holds whitespace or a control character")
     return value
 
 
@@ -118,6 +138,19 @@ def reduce(document):
     return digest, [{**p, "depends_on": sorted(p["depends_on"])} for _, p in sorted(found.items())]
 
 
+def _held(run):
+    return f"run {run.run_id} already has its {KEY}; a run holds one image, so start a new run"
+
+
+def _write(run, document):
+    try:
+        return runfiles.write_json(run, KEY, document)
+    except runfiles.RunFilesError:
+        if runfiles.sealed_path(run, KEY).exists():  # another scan of this run finished first
+            raise ScanError(_held(run)) from None
+        raise
+
+
 def main(argv=None):
     parser = JsonErrorParser(prog="imagescan.py", description="List the OS packages of a named container image.")
     parser.add_argument("--run", required=True, help="run id from `runfiles.py open`")
@@ -128,8 +161,10 @@ def main(argv=None):
         return _fail(f"{args.image[:200]!r} is not an image reference")
     try:
         run = runfiles.load_run(args.run, script=__file__)
+        if runfiles.sealed_path(run, KEY).exists():  # before a pull that could not be saved
+            return _fail(_held(run))
         digest, packages = reduce(_syft(run, args.image))
-        path = runfiles.write_json(run, KEY, {"ref": args.image, "digest": digest, "packages": packages})
+        path = _write(run, {"ref": args.image, "digest": digest, "packages": packages})
     except (runfiles.RunFilesError, ScanError) as exc:
         return _fail(str(exc))
     except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:

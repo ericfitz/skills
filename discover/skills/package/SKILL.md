@@ -33,7 +33,8 @@ Standalone invocation: if you were not handed a `discover:topology` contract, in
 its contract from the path `runfiles.py path [path] --run <run_id> topology.json` prints,
 and use its output as `seeded_by`. Never run the inventory script by path.
 
-`syft` is required. If it is not on PATH, save the envelope with
+`syft` is required. With `--image <ref>`, a missing `syft` saves no envelope: stop and report
+it. Without `--image`, if it is not on PATH, save the envelope with
 `status: "failed"` and an assumption saying so, as Output location says (run the shared
 scan first if you have no run dir), holding only the OS packages of step 5a, each with `resilience`
 as step 6 says, reply with its path, and stop — do not substitute a hand-rolled lockfile parse.
@@ -238,7 +239,8 @@ write into the target repo.
    Equal ids merge by the rule in step 4 ("Merge duplicates"), with one difference for the
    version: when the merged entries give different versions, `version` is null, `pinned`
    false, and one assumption names each version with its `file:line`; when only one gives a
-   version, keep it, with `pinned` false. When
+   version, keep it, with `pinned` false. A package that is also in the image of step 5a2
+   is the exception: the image's version applies, with `pinned` true. When
    `findings.os_package_gaps` has `first-party` records, record one assumption
    for all of them together, naming each `file:line` and saying that what those lines
    install is not listed. A gap gives only the file and the line: you may open the file
@@ -246,15 +248,18 @@ write into the target repo.
    missing `findings.os_packages` key means the index predates this finding: record one
    assumption that Dockerfiles were not scanned for OS packages. A failed syft does not stop
    these entries, but the envelope stays `failed`.
-5a2. Only with `--image <ref>`: add the OS packages of that image. Pass the reference as
-   one quoted argument, exactly as given:
+5a2. Only with `--image <ref>`: add the OS packages of that image. It still runs after a
+   failed directory scan (step 2), which the image scan does not depend on. Pass the
+   reference as one quoted argument, exactly as given:
 
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/imagescan.py --run <run_id> --image='<ref>'
 
    (`python3` in place of `uv run --script` if `uv` is unavailable.) It pulls the image if
    no local docker or podman holds it, writes `syft-image.json` in the run and prints its
-   path. On exit 2, stop and report its error: never go on with the Dockerfiles alone. A
-   run holds one image; another one needs a new run.
+   path. The scan can take up to 15 minutes: if your harness limits how long a command may
+   run, run it in the background or give it a timeout of at least that. On exit 2, stop and
+   report its error: never go on with the Dockerfiles alone. A run holds one image; another
+   one needs a new run.
 
    For each entry of `packages[]` in that file, emit one dependency:
    - `id` `package:<ecosystem>-<name>`, by the slug rule in `categories.md`; `name` as
@@ -266,7 +271,8 @@ write into the target repo.
 
    These merge by id with the entries of step 5a ("Merge duplicates", step 4): the
    Dockerfile entry keeps `direct` true and its `related_ids`, `evidence` holds both, and
-   `version` and `purl` come from the image, with `pinned` true.
+   `version` and `purl` come from the image, with `pinned` true, whatever step 5a's version
+   rule says.
 5b. Record loading sites. Keep the `findings.dynamic_loads` records whose
    `path_class: first-party`. Open each `file:line` under `scan_root`. When
    exactly one inventory package is plainly the one loaded, add

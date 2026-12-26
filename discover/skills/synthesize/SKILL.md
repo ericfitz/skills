@@ -80,7 +80,9 @@ repo. A new run is a new file; a sealed `synthesis.json` is never replaced.
    sealed path. A skill that reports `status: "failed"` for its category
    still saves its file: use it as saved, do not skip it or retry the scan. If a
    skill has replied and its file is absent, name the missing file and invoke
-   that skill again: never write an envelope from a reply. A joined run
+   that skill again: never write an envelope from a reply. The exception is a failed image
+   scan (`--image`): `discover:package` then saves nothing on purpose, so stop synthesis and
+   report its error. A joined run
    can already hold a `<category>.json` from an earlier invocation: use only
    the path each skill reports in this run, and treat a
    skill whose reply names no path, or a path that is absent, as missing.
@@ -229,13 +231,17 @@ repo. A new run is a new file; a sealed `synthesis.json` is never replaced.
    It reads the run's sealed `syft.json`, `topology.json`, `ids.json` and the sources,
    sets `package_graph` (component to file to pinned package to pinned package) in the
    draft, adds one assumption starting `package_graph: ` that says what the section does not
-   cover, and prints the counts. When the run has no sealed `syft.json` (the package scan
-   failed) it writes only that assumption and exits 0. Never write either by hand, and do
+   cover, and prints the counts. It also sets `scanned_image` from the run's
+   `syft-image.json`, when there is one. When the run has no sealed `syft.json` (the package
+   scan failed) it writes no `package_graph`, only that assumption and `scanned_image`, and
+   exits 0. Never write any of them by hand, and do
    not read the section into context. Without `uv`, `python3` must be 3.11 or later.
    If you save the draft again from your own copy, run the script again: the copy has
-   neither. On exit 2 the draft is unchanged: fix what it names and run it again. If that
+   none of them. On exit 2 the draft is unchanged: fix what it names and run it again. If that
    cannot be fixed, record the error as an assumption yourself and seal without the
-   section, which is optional.
+   section, which is optional. `scanned_image` is not: when the run has a `syft-image.json`,
+   never seal without it. If the draft lacks it, add that file's `ref` and `digest` as
+   `scanned_image`, the one case of writing it by hand.
 
    Then seal it
    (`validate.py synthesis --run <run_id>`, exit 0 = valid and sealed, printing the
