@@ -13,7 +13,8 @@ Usage:
     python3 imagescan.py --run RUN_ID --image REF   # fallback; no deps
 
 The file holds the reference, the image's digest and its apk, deb and rpm packages with the links between them. A
-run holds one; a second image needs a new run. syft is killed after 15 minutes.
+run holds one; a second image needs a new run. syft runs in the run's scratch directory, so it reads no `.syft.yaml`
+of the repository, and is killed after 15 minutes.
 The summary printed is {"path", "ref", "digest", "packages"}.
 
 Exit codes:
@@ -31,6 +32,7 @@ import subprocess
 import sys
 
 import runfiles
+from depscanlib.ospackages import NAME, VERSION_CHARS
 from jsonargs import JsonErrorParser
 
 KEY = "syft-image.json"
@@ -41,10 +43,13 @@ REF = re.compile(
 )
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 ECOSYSTEMS = ("apk", "deb", "rpm")
+# What a Dockerfile's version may hold, and the "^" of an rpm snapshot; _text caps the length.
+VERSION = re.compile(f"[{VERSION_CHARS}^-]*")
 # shortcut: one image per run; upgrade when a repository needs several in one report.
-# shortcut: more syft output, or a longer name, version or purl, than this refuses the image; raise it when a real
-# image is refused.
+# shortcut: more syft output, more packages, or a longer name, version or purl, than this refuses the image; raise it
+# when a real image is refused.
 MAX_BYTES = 100_000_000
+MAX_PACKAGES = 20_000
 MAX_TEXT = 1000
 TIMEOUT = 15 * 60  # seconds for one syft scan, the pull included
 STDERR_TAIL = 4096  # bytes of syft's stderr read for the error line
@@ -58,6 +63,14 @@ def _fail(message):
     json.dump({"error": message}, sys.stderr)
     sys.stderr.write("\n")
     return 2
+
+
+def _redacted(line):
+    """`line` without the user and password of its URLs."""
+    line = re.sub(r"(?<=://)[^/\s@]*@", "", line)
+    start = line.find("://")
+    # An "@" still there may end a password that holds "/", a space or another "@".
+    return line[: start + 3] if start >= 0 and "@" in line[start:] else line
 
 
 @contextlib.contextmanager
@@ -76,7 +89,8 @@ def _syft(run, ref):
     command = ["syft", "scan", "--from", "docker,podman,registry", "--quiet", "--output", "syft-json", ref]
     try:
         with _unnamed(scratch) as out, _unnamed(scratch) as err:
-            done = subprocess.run(command, stdout=out, stderr=err, check=False, timeout=TIMEOUT)
+            # syft loads .syft.yaml and .syft/config.yaml from where it starts, which may be the scanned repository.
+            done = subprocess.run(command, stdout=out, stderr=err, check=False, timeout=TIMEOUT, cwd=scratch)
             out.seek(0)
             data = out.read(MAX_BYTES + 1)
             err.seek(max(0, err.seek(0, os.SEEK_END) - STDERR_TAIL))
@@ -86,7 +100,7 @@ def _syft(run, ref):
     except subprocess.TimeoutExpired:
         raise ScanError(f"syft did not finish in {TIMEOUT} seconds and was stopped") from None
     lines = tail.decode(errors="replace").strip().splitlines()
-    said = lines[-1][:500] if lines else "it printed no error"
+    said = _redacted(lines[-1])[:500] if lines else "it printed no error"
     if done.returncode:
         raise ScanError(f"syft exited {done.returncode}: {said}")
     if len(data) > MAX_BYTES:
@@ -106,6 +120,22 @@ def _text(value, what, empty=False):
     return value
 
 
+def _package(artifact):
+    """One artifact's package, refused unless it reads as an OS package of its ecosystem."""
+    kind = artifact["type"]
+    name = _text(artifact.get("name"), "package name")
+    version = _text(artifact.get("version"), "package version", empty=True)
+    purl = _text(artifact.get("purl"), "package URL", empty=True)
+    # apk keeps a `--virtual` group as a package whose name starts with a dot.
+    if not NAME.fullmatch(name.removeprefix(".") if kind == "apk" else name):
+        raise ScanError("syft output: a package name is not an OS package name")
+    if not VERSION.fullmatch(version):
+        raise ScanError("syft output: a package version is not a version")
+    if not purl.startswith(f"pkg:{kind}/"):
+        raise ScanError(f"syft output: the package URL of a {kind} package is not pkg:{kind}/")
+    return {"name": name, "version": version, "ecosystem": kind, "purl": purl, "depends_on": set()}
+
+
 def reduce(document):
     """(digest, packages) of syft's JSON: one package per ecosystem and name, linked by name within an ecosystem."""
     metadata = document["source"]["metadata"]
@@ -119,16 +149,12 @@ def reduce(document):
     for artifact in document["artifacts"]:
         if artifact.get("type") not in ECOSYSTEMS:
             continue
-        key = artifact["type"], _text(artifact.get("name"), "package name")
-        package = {
-            "name": key[1],
-            "version": _text(artifact.get("version"), "package version", empty=True),
-            "ecosystem": key[0],
-            "purl": _text(artifact.get("purl"), "package URL", empty=True),
-            "depends_on": set(),
-        }
+        package = _package(artifact)
+        key = package["ecosystem"], package["name"]
         found.setdefault(key, package)
         placed[artifact.get("id")] = key
+    if len(found) > MAX_PACKAGES:
+        raise ScanError(f"syft found more than {MAX_PACKAGES} packages")
     for relation in document.get("artifactRelationships") or []:
         if relation.get("type") != "dependency-of":
             continue

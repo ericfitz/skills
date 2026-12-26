@@ -37,6 +37,7 @@ Stdlib only. The functions are also imported by tests/schema_check.py.
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -134,6 +135,9 @@ def validate(instance, schema, path="$", base_dir=None):
 
     if isinstance(instance, str) and len(instance) < schema.get("minLength", 0):
         errors.append(f"{path}: shorter than minLength {schema['minLength']}")
+
+    if isinstance(instance, str) and "pattern" in schema and not re.search(schema["pattern"], instance):
+        errors.append(f"{path}: does not match pattern {schema['pattern']!r}")
 
     if isinstance(instance, dict):
         for name in schema.get("required", []):

@@ -22,7 +22,8 @@ save, then seal it with validate.py.
 
 Exit codes:
     0  section written and summary printed; or the run has no sealed `syft.json` (the package scan failed), so
-       only the assumption saying so is written, nothing is printed on stdout and the reason is on stderr
+       only the assumption and `scanned_image` are written, nothing is printed on stdout and the reason is on
+       stderr
     2  the run, its draft, its scan root or one of its inputs is unusable (no draft includes a synthesis.json that
        is already sealed); the draft is left as it was
 """
