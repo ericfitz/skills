@@ -73,8 +73,7 @@ version, and what each manifest's direct dependencies resolved to, `{manifest: {
 
 These are the only Node lockfiles in Eric's repositories.
 
-- For those lockfiles, these links replace syft's. Every other ecosystem keeps syft's. For `uv.lock` syft
-  is right: its links match in all 12 of Eric's Python lockfiles (checked 2026-12-26 with syft 1.58).
+- For those lockfiles and `poetry.lock` (below), these links replace syft's. Everything else keeps syft's.
 - An unsupported version or a file that does not parse keeps syft's links, and the assumption that
   `pkggraph.py` already writes says so.
 - `package_graph.profiles[].relationships` gains the value `lockfile`.
@@ -85,6 +84,23 @@ These are the only Node lockfiles in Eric's repositories.
   `imports` links alike. It replaces the "exactly one pinned version" lookup, which drops `tslib` in tmi-ux.
 - A library not reached from any declared dependency keeps the default `run`; `pkglifecycle.py` prints how many there
   are, and the skill records that as an assumption.
+
+**Python, with or without uv (Eric: not every project uses uv).** Checked 2026-12-26 with syft 1.58:
+
+| Project has | What syft gives | What we do |
+|---|---|---|
+| `uv.lock` | Right in all 12 of Eric's | Keep syft's links |
+| `pdm.lock` | Right in one small test | Keep syft's links |
+| `poetry.lock` | Counts optional extras as links (`idna` needs `pytest`) | Read its `dependencies` tables in `lockfiles.py` |
+| `requirements*.txt` | Packages, no links | Use the `# via` comments, as `package_graph` does today, now for labels too |
+| `Pipfile.lock` | No links, and no development packages; the file records no links | Links unknown |
+| No lockfile (5 of Eric's projects) | Nothing | List what the manifest declares |
+
+- **No lockfile**: `pkglifecycle.py` also prints each library a manifest declares and no lockfile pins, for
+  any ecosystem. The skill lists it with `resolution` `declared`, no version, id `package:<name>`, and its
+  declared label. A repository without a lockfile then shows its direct libraries, not an empty box.
+- **Links unknown** is not the same as "needs nothing". When a library's links cannot be known (no
+  lockfile, `Pipfile.lock`, requirements without `# via`), its T is dashed, like a service's.
 
 **Build or runtime (Eric).** On the page a library has exactly one stage: Build when its lifecycle is
 `build`, Runtime when it is `run`. No library is Startup. "Can fail while running" does not change:
@@ -154,7 +170,8 @@ When `scanned_image` is absent, the OS packages card says "Dockerfile installs o
   earlier design.
   - Solid T: this library, or OS package from an image, needs others. Clicking shows them as a tree, each
     with its own T if it needs more; clicking again hides them. A shared dependency is drawn once.
-  - Dashed T: an external service, or an OS package known only from a Dockerfile. Clicking or hovering says that
+  - Dashed T: an external service, an OS package known only from a Dockerfile, or a library whose links
+    are unknown (Part 1). Clicking or hovering says that
     this report cannot see what it depends on.
   - No T: nothing further is needed.
 - A library's arrows to other libraries are drawn only while its T is open.
@@ -171,6 +188,8 @@ empty bounds, and the arrows are then not painted.
 
 - **Links**: small pnpm 9 and npm 3 lockfiles with an optional dependency, two versions of one name, a
   peer suffix and a workspace link. An unsupported version keeps syft's links and says so.
+  A `poetry.lock` with an extra gives no link for it. A manifest with no lockfile lists its libraries, with
+  links unknown.
 - **Labels**: a build tool's optional binary is `build`; the second version of a name is not `run`
   because the first is.
 - **OS packages**: comments inside a continuation, options before the verb, several stages, a variable name,
