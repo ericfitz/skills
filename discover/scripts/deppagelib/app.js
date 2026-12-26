@@ -25,7 +25,7 @@ const KINDS = {
   hostname: "Host names", ip: "IP addresses", port: "Ports", dns: "DNS records", egress: "Outgoing rules", proxy: "Proxies",
   ingress: "Incoming routes",
   cpu: "CPU", memory: "Memory", disk: "Disk", gpu: "Graphics processors", arch: "Processor type", os: "Operating system",
-  "runtime-version": "Language runtimes", "cloud-service": "Cloud services",
+  "runtime-version": "Language runtimes", "cloud-service": "Cloud services", "github-actions": "GitHub Actions", terraform: "Terraform",
 };
 const FIELDS = {
   version: "Version", ecosystem: "Ecosystem", pinned: "Exact version locked", version_constraint: "Version asked for",
@@ -67,8 +67,11 @@ const DIRECT = new Set(Object.values(D.part_needs).flat());
 const details = it => it.record.details || {};
 const kindOf = it => {
   const d = details(it);
-  if (isLib(it.id)) return d.direct === true ? "Used directly by your code" : d.direct === false ? "Brought in by other libraries" : "How it was asked for is not recorded";
-  const k = it.type === "config" ? d.mechanism : d.kind;
+  if (it.type === "package" || it.type === "ospkg") {
+    const [named, pulled] = it.type === "ospkg" ? ["Installed by a Dockerfile", "Found in the image"] : ["Used directly by your code", "Brought in by other libraries"];
+    return d.direct === true ? named : d.direct === false ? pulled : "How it was asked for is not recorded";
+  }
+  const k = it.type === "config" ? d.mechanism : it.type === "buildtool" ? d.ecosystem : d.kind;
   return k ? KINDS[k] ?? String(k) : "Kind not recorded";
 };
 const inPart = (it, p) => p === "-" ? !it.parts.length : it.parts.includes(p);
@@ -176,12 +179,15 @@ function renderTitle() {
   const header = document.querySelector("header"), h1 = header.querySelector("h1");
   h1.replaceChildren("What ", h("em", {}, NAME), " needs in order to run");
   header.after(header.querySelector("nav"));
-  const libs = ITEMS.filter(i => isLib(i.id)).length, rest = ITEMS.length - libs;
+  const count = type => ITEMS.filter(i => i.type === type).length;
+  const libs = count("package"), tools = count("buildtool"), rest = ITEMS.length - libs - tools;
   const gaps = notScanned();
   const b = x => h("b", {}, x);
   const lede = h("p", { class: "lede" }, gaps ? "At least " : "", b(plural(ITEMS.length, "condition")), ` must be satisfied for ${NAME} to work.`,
-    libs ? [" ", b(num(libs)), libs === 1 ? " is a library, code written by others." : " are libraries, code written by others."] : "",
-    rest ? [libs ? " The other " : " ", b(num(rest)), " must be provided from outside: services, settings, secrets, network connections and compute."] : "",
+    libs ? [" ", b(num(libs)), libs === 1 ? " is an app library, code written by others." : " are app libraries, code written by others."] : "",
+    tools ? [" ", b(num(tools)), tools === 1 ? " is a tool that builds and deploys it." : " are tools that build and deploy it."] : "",
+    rest ? [libs || tools ? " The other " : " ", b(num(rest)), " must be provided from outside: services, settings, secrets, network connections",
+      count("ospkg") ? ", compute and operating system packages." : " and compute."] : "",
     gaps);
   [...header.querySelectorAll("p")].at(-1).before(lede);
 }
@@ -446,7 +452,7 @@ function handlingLines(entries) {
 function protectionBlock(it) {
   const grid = h("div", { class: "prot" }, it.protection.map((p, i) => [glyph(p.status), h("div", {}, h("b", {}, COLS[i]), " ",
     h("span", { class: "mute" }, ST[p.status].label.toLowerCase() + (p.low_confidence ? ", low confidence" : "")),
-    p.status === "unknown" ? h("div", { class: "small" }, isLib(it.id) ? "The protection analysis does not cover libraries." : "The protection analysis did not assess this.") : null,
+    p.status === "unknown" ? h("div", { class: "small" }, isLib(it.id) ? "The protection analysis does not cover libraries, OS packages or build tools." : "The protection analysis did not assess this.") : null,
     handlingLines(p.evidence))]));
   return [grid, it.protection.some(p => p.low_confidence)
     ? h("p", { class: "mute small" }, "Low confidence means the result rests on the model reading the code or on a doubtful match, not on a pattern the scan recognizes.") : null];
@@ -454,11 +460,12 @@ function protectionBlock(it) {
 function describe(it) {
   const who = it.parts.length ? list(it.parts.map(nameOf)) : null, d = details(it);
   const relies = what => who ? `${what} that ${who} ${it.parts.length > 1 ? "rely" : "relies"} on.` : `${what}. No part of the system was found to rely on it.`;
-  // A build tool is never part of the running app, whatever the service does with it.
-  const life = it.type === "buildtool" ? "build" : it.record.lifecycle;
+  const [named, pulled] = { package: ["Your code asks for it by name.", "It is here because another library needs it."], ospkg: ["A Dockerfile installs it by name.", "It was found in the scanned image."] }[it.type] ?? [];
   if (isLib(it.id)) return [`${LIB_TYPES[it.type]}${d.ecosystem ? " from " + d.ecosystem : ""}${d.version ? ", version " + d.version : ""}.`,
-    d.direct === true ? "Your code asks for it by name." : d.direct === false ? "It is here because another library needs it." : "",
-    life === "run" ? "It is part of the running app." : life === "build" ? "It is used to build and test, and is not part of the running app." : "",
+    d.direct === true ? named : d.direct === false ? pulled : "",
+    // A build tool is never part of the running app, whatever the service does with it.
+    it.type === "buildtool" ? "It is used to build, test or deploy, and is not part of the running app."
+      : it.record.lifecycle === "run" ? "It is part of the running app." : it.record.lifecycle === "build" ? "It is used to build and test, and is not part of the running app." : "",
     it.can_fail ? "Code loads it by name." : "", who ? "" : "No part of the system was found to rely on it."].filter(Boolean).join(" ");
   if (it.type === "service") return relies("An external service") + " It has dependencies of its own that this report cannot see.";
   if (it.type === "config") return [relies("A setting"),
@@ -514,7 +521,7 @@ function renderDetail() {
         it.can_fail ? h("span", { class: "chip watch" }, "Can fail while running") : null,
         TYPE.get(it.type).state !== "discovered" || TYPE.get(it.type).confidence !== "high" ? scanChip(it.type) : null)),
     route,
-    kids ? h("div", { class: "frow" }, h("button", { class: "gbtn", on: { click: () => toggleLib(it.id) } }, `${open.libs.has(it.id) ? "Hide" : "Show in the graph"} the ${plural(kids, "library", "libraries")} it brings in`)) : null,
+    kids ? h("div", { class: "frow" }, h("button", { class: "gbtn", on: { click: () => toggleLib(it.id) } }, `${open.libs.has(it.id) ? "Hide" : "Show in the graph"} the ${it.type === "ospkg" ? plural(kids, "package") : plural(kids, "library", "libraries")} it brings in`)) : null,
     it.type === "service" ? h("div", { class: "frow" }, h("button", { class: "gbtn", on: { click: () => toggleLib(it.id) } }, `${open.libs.has(it.id) ? "Hide" : "Show"} its own dependencies in the graph`)) : null,
     chips("Needed by", NEEDED_BY.get(it.id) || []), chips("Needs", it.needs),
     it.related.length ? block("Other facts about the same thing", h("div", { class: "frow" }, it.related.map(r => chip(r, true)))) : null,

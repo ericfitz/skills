@@ -41,7 +41,7 @@ def system():
     document = synthesis(
         dep(a, details={"version": "1.0.0", "direct": True}),
         dep(b, details={"version": "1.0.0", "direct": False}),
-        dep(OSPKG, details={"ecosystem": "apk"}),
+        dep(OSPKG, details={"ecosystem": "apk", "direct": True}),
         dep("package:checkout@4", lifecycle="build", details={"ecosystem": "github-actions"}),
         dep(pg, on_path=["request"], details={"used_by": [{"component_id": API, "evidence": ["a:2"]}]}),
         dep(cache, on_path=["request"]),
@@ -181,6 +181,7 @@ DRIVER = r"""
     out.box = cy.getElementById("grp:service").data("label");
     out.failed = text('.kind[data-type="platform"] .kind-n');
     out.cards = ["ospkg", "buildtool"].map(t => text(`.kind[data-type="${t}"] .kind-n`));
+    out.splits = ["ospkg", "buildtool"].map(t => text(`.kind[data-type="${t}"] .kind-split`));
     select("package:apk-x");
     out.tag = [text("#detail .d-name"), text('.row[data-id="package:apk-x"] .row-name'), [...document.querySelectorAll("b")].filter(b => b.textContent === "x").length];
     closePanel();
@@ -259,12 +260,18 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     page.write_text(dependency_report.page_html(system()), encoding="utf-8")
     out = run_chrome(page, tmp_path)
     assert out["errors"] == []
-    assert out["lede"].startswith("At least 13 conditions") and "(scan failed)" in out["lede"]
+    assert out["lede"].startswith(
+        "At least 13 conditions must be satisfied for shop to work. 2 are app libraries, code written by others. "
+        "1 is a tool that builds and deploys it. The other 10 must be provided from outside: services, settings, "
+        "secrets, network connections, compute and operating system packages."
+    )
+    assert "(scan failed)" in out["lede"]
     assert out["failed"] == "Scan failed"
     assert out["opened"] == 1
     assert out["box"] == "External services\n2\nprotection not found: 1 of 2"
     assert out["filtered"].startswith("Showing 1 of 13")  # the setting: no library is needed to start
     assert out["cards"] == ["1", "1"]
+    assert out["splits"] == ["Installed by a Dockerfile1", "GitHub Actions1"]
     assert out["tag"] == [TAG, TAG, 0]
     assert out["pivot"] == ["found", "na", "none", "unknown"]
     assert out["rollup"] == "1 of 2"  # api: pg found, its network path never analyzed
