@@ -103,6 +103,15 @@ def test_hostile_names_stay_inert_and_nothing_is_loaded():
     assert "sourceMappingURL" not in scripts[1]
 
 
+def test_the_provenance_names_a_scanned_image():
+    data = system()
+    assert "Nothing was started or contacted" in dependency_report.page_html(data)
+    data["system"]["image"] = {"ref": "demo:1", "digest": "sha256:" + "a" * 64}
+    page = dependency_report.page_html(data)
+    assert f"the working tree and from the image demo:1 (sha256:{'a' * 64})" in page
+    assert "Nothing was started; the image was read" in page
+
+
 @pytest.fixture
 def run(tmp_path):
     """A run holding the example synthesis and resilience contracts, sealed."""

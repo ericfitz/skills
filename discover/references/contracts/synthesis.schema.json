@@ -191,6 +191,16 @@
         }
       }
     },
+    "scanned_image": {
+      "type": "object",
+      "description": "The container image whose OS packages are in the inventory, set by scripts/pkggraph.py from the run's syft-image.json. Absent when no image was named.",
+      "additionalProperties": false,
+      "required": ["ref", "digest"],
+      "properties": {
+        "ref": { "type": "string" },
+        "digest": { "type": "string" }
+      }
+    },
     "package_graph": {
       "type": "object",
       "additionalProperties": false,

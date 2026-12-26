@@ -6,6 +6,8 @@ import shutil
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -169,6 +171,21 @@ def test_no_syft_json_writes_only_the_assumption_and_exits_0(tmp_path):
     written = json.loads(draft.read_text(encoding="utf-8"))
     assert "package scan failed" in written["assumptions"].pop()["claim"]
     assert written == document
+
+
+@pytest.mark.parametrize("syft", [True, False])
+def test_the_scanned_image_follows_syft_image_json(tmp_path, syft):
+    run, draft, _ = example_run(tmp_path, syft=syft)
+    image = {"ref": "demo:1", "digest": "sha256:" + "a" * 64}
+    install(run, "syft-image.json", {**image, "packages": []})
+    assert call(pkggraph, run.run_id)[0] == 0
+    assert json.loads(draft.read_text(encoding="utf-8"))["scanned_image"] == image
+    runfiles.sealed_path(run, "syft-image.json").unlink()  # a rerun without it removes the field
+    assert call(pkggraph, run.run_id)[0] == 0
+    assert "scanned_image" not in json.loads(draft.read_text(encoding="utf-8"))
+    install(run, "syft-image.json", {**image, "packages": []})
+    assert call(pkggraph, run.run_id)[0] == 0
+    assert validate.main(["validate.py", "synthesis", "--run", run.run_id]) == 0
 
 
 def test_a_sealed_synthesis_exits_2_and_is_unchanged(tmp_path):

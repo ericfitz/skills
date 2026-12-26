@@ -127,6 +127,7 @@ declare -a SCRIPTS=(
   "discover/scripts/health.py"
   "discover/scripts/pkglifecycle.py"
   "discover/scripts/pkggraph.py"
+  "discover/scripts/imagescan.py"
   "discover/scripts/resilience_evidence.py"
   "discover/scripts/resilience_check.py"
   "discover/scripts/resilience_report.py"

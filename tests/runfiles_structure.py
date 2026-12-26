@@ -311,6 +311,7 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
     "discover/scripts/exposure_report.py": [("--run", "run"), ("--title", "value"), ("--open", "value")],
     "discover/scripts/health.py": [("--run", "run"), ("--indent", "value")],
     "discover/scripts/idmap.py": [("--run", "run"), ("--force", "value")],
+    "discover/scripts/imagescan.py": [("--run", "run"), ("--image", "value")],
     "discover/scripts/pkggraph.py": [("--run", "run")],
     "discover/scripts/pkglifecycle.py": [("--run", "run"), ("--indent", "value")],
     "discover/scripts/profile_inventory.py": [("path", "target"), ("--json", "value"), ("--indent", "value")],

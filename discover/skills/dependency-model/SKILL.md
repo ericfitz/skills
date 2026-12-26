@@ -1,7 +1,7 @@
 ---
 name: dependency-model
 description: Shortcut that builds a system's whole dependency model in one command — runs synthesize (topology, the six dependency discovery skills, and the merge), then dependency-report to render docs/dependencies.md (and, with --html, an HTML page in the run). Chains existing skills only.
-argument-hint: "[path] [--ref <branch>] [--run <id>] [--html]"
+argument-hint: "[path] [--ref <branch>] [--run <id>] [--html] [--image <ref>]"
 disable-model-invocation: true
 ---
 
@@ -21,7 +21,8 @@ Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `direc
 `runfiles.py open [path] [--ref <branch>] --skill discover:dependency-model` and use the
 same.
 
-1. Invoke `discover:synthesize` with `[path] --run <run_id>`. It runs
+1. Invoke `discover:synthesize` with `[path] --run <run_id>`, adding `--image <ref>`,
+   quoted as one argument, when it was given. It runs
    topology and the six dependency discovery skills itself, merges
    them, seals the `synthesis` contract as `synthesis.json` in the run and replies
    with the run id and that path.
@@ -33,7 +34,10 @@ same.
 
 ## Usage
 
-    /discover:dependency-model [path] [--ref <branch>] [--run <id>] [--html]
+    /discover:dependency-model [path] [--ref <branch>] [--run <id>] [--html] [--image <ref>]
+
+`--image <ref>` adds the OS packages of that container image; naming it is the permission to
+pull it. Without it no image is pulled.
 
 The bare form `/dependency-model` also works in Claude Code when no other command has
 that name; Codex uses the namespaced form only.

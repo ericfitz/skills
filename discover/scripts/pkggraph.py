@@ -12,10 +12,12 @@ Usage:
     uv run --script pkggraph.py --run RUN_ID
     python3 pkggraph.py --run RUN_ID   # fallback; no deps
 
-Only `package_graph` of the draft and one entry of `assumptions`, which starts `package_graph: ` and says what the
-section does not cover, are set; a second run sets both again. The draft is replaced atomically and a JSON summary of
-counts is printed. The section is one profile per lockfile or requirements file. Saving the draft again from a copy
-without the section loses it, so run this again after such a save, then seal it with validate.py.
+Only `package_graph` and `scanned_image` of the draft and one entry of `assumptions`, which starts `package_graph: `
+and says what the section does not cover, are set; a second run sets them again. `scanned_image` is the reference and
+digest in the run's `syft-image.json`, also when the run has no `syft.json`, and is removed when it has none.
+The draft is replaced atomically and a JSON summary of counts is printed. The section is one profile per lockfile or
+requirements file. Saving the draft again from a copy without the section loses it, so run this again after such a
+save, then seal it with validate.py.
 
 Exit codes:
     0  section written and summary printed; or the run has no sealed `syft.json` (the package scan failed), so
@@ -164,12 +166,18 @@ def main(argv=None):
         run = runfiles.load_run(args.run, script=__file__)
         scanned = runfiles.sealed_path(run, "syft.json").exists()
         section, summary = build(run) if scanned else (None, None)
+        image = None
+        if runfiles.sealed_path(run, "syft-image.json").exists():
+            image = runfiles.read_json(run, "syft-image.json")
         draft = runfiles.draft_path(run, DRAFT_KEY)
         text = runfiles.read_draft(run, DRAFT_KEY)
         runfiles.check_document(run, runfiles.TABLE[DRAFT_KEY], draft, text)  # a JSON object of this run
         document = runfiles.parse_json(text)
         if scanned:
             document["package_graph"] = section
+        document.pop("scanned_image", None)
+        if image:
+            document["scanned_image"] = {"ref": image["ref"], "digest": image["digest"]}
         _assume(document, _gaps(summary) if scanned else ["not built, the package scan failed"])
         stagedwrite.write_text(draft, json.dumps(document, indent=2) + "\n")
     except runfiles.RunFilesError as exc:

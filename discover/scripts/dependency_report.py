@@ -168,9 +168,13 @@ def _provenance(system: dict) -> str:
     ref = system["ref"]
     where = f"branch {ref['name']} at commit {ref['commit'][:7]}" if ref else "the working tree"
     date = datetime.datetime.strptime(system["run_id"][:8], "%Y%m%d")
+    image = system.get("image")
+    if image:
+        where += f" and from the image {image['ref']} ({image['digest']})"
+    untouched = "Nothing was started; the image was read" if image else "Nothing was started or contacted"
     return (
         f"Run {system['run_id']}. Read from the source code of {where}, {date:%B} {date.day}, {date.year}. "
-        "Nothing was started or contacted to produce this report, so it describes what the code asks for, not "
+        f"{untouched} to produce this report, so it describes what the code asks for, not "
         "whether those things are available right now."
     )
 

@@ -1,7 +1,7 @@
 ---
 name: synthesize
 description: Gather the six dependency-model discovery contracts for a repository, merge them into one graph, and derive which dependencies carry a failure-relevant health condition. Read-only. Use when a system's dependency inventory and health picture need to be assembled from the six discovery skills' output. Emits the discover:synthesis contract.
-argument-hint: "[path] [--ref <branch>] [--run <id>]"
+argument-hint: "[path] [--ref <branch>] [--run <id>] [--image <ref>]"
 ---
 
 # synthesize
@@ -26,7 +26,11 @@ When the invoking skill asks for this contract's schema, also reply with the abs
 
 ## Usage
 
-    /discover:synthesize [path] [--ref <branch>] [--run <id>]
+    /discover:synthesize [path] [--ref <branch>] [--run <id>] [--image <ref>]
+
+`--image <ref>` is passed on to `discover:package`, quoted as one argument. Naming the image
+is the permission to pull it; without it no image is pulled. If `discover:package` reports
+that the image scan failed, stop and report that.
 
 In this file `runfiles.py` is short for `${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py`, where
 `${CLAUDE_PLUGIN_ROOT}` is this plugin's install root (if it is not substituted, resolve it
@@ -52,7 +56,8 @@ Never write either file yourself. Then write the shared id list the six skills r
 Then invoke the six discovery skills **by name** — `/discover:service`,
 `/discover:package`, `/discover:config`,
 `/discover:security`, `/discover:platform`,
-`/discover:network` — each with `--run <run_id>` and the target, in any order. Each seals its
+`/discover:network` — each with `--run <run_id>` and the target (and `/discover:package`
+with `--image <ref>` when it was given), in any order. Each seals its
 envelope as `<category>.json` in the run and replies with the run id, the sealed path and a
 summary: use the saved file as it is, and never rewrite an envelope from a
 reply. Never run the inventory script by path, and never reach into a discovery
@@ -71,7 +76,7 @@ repo. A new run is a new file; a sealed `synthesis.json` is never replaced.
 
 1. Gather the six envelopes. For each discovery skill whose output you were
    not already handed, invoke it by name with `--run <run_id>` and the
-   target; it seals `<category>.json` in the run and replies with the run id and the
+   target (`discover:package` also with `--image <ref>`, when given); it seals `<category>.json` in the run and replies with the run id and the
    sealed path. A skill that reports `status: "failed"` for its category
    still saves its file: use it as saved, do not skip it or retry the scan. If a
    skill has replied and its file is absent, name the missing file and invoke

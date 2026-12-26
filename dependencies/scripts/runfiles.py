@@ -86,6 +86,7 @@ def _build_table() -> dict[str, Row]:
     rows = [
         _row("depscan.json", "run", "index", "discover"),
         _row("syft.json", "run", "tool", "discover:package", sealed="cli"),
+        _row("syft-image.json", "run", "index", "discover:package"),
         _row("stack.json", "run", "contract", "discover:stack", schema="stack", sealed="cli"),
         _row("topology.json", "run", "contract", "discover:topology", schema="topology", sealed="cli"),
         _row("ids.json", "run", "index", "discover", derived=["topology.json"]),

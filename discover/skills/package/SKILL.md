@@ -1,7 +1,7 @@
 ---
 name: package
 description: Inventory the libraries a project ships with and at what versions — every ecosystem syft catalogues, with declared/locked/installed resolution and the dependency edges between them. Read-only. Use when auditing dependencies, planning an upgrade, or building a dependency graph. Emits the discover:discovery contract.
-argument-hint: "[path] [--ref <branch>] [--run <id>]"
+argument-hint: "[path] [--ref <branch>] [--run <id>] [--image <ref>]"
 ---
 
 # package
@@ -10,7 +10,9 @@ Inventory what a project ships with. Emits the `discovery` contract with the
 `package` category populated.
 
 **This skill never executes the project.** `syft` reads files; nothing is built,
-installed, resolved over the network, or run.
+installed, resolved over the network, or run. The one exception is `--image <ref>`:
+naming an image is the permission to pull it, so that `syft` can read it. Nothing in
+the image is run.
 
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/package.schema.json`
 Envelope: `${CLAUDE_PLUGIN_ROOT}/references/contracts/discovery.schema.json`
@@ -21,7 +23,10 @@ Sequence: `${CLAUDE_PLUGIN_ROOT}/references/running-discovery.md`
 
 ## Usage
 
-    /discover:package [path] [--ref <branch>] [--run <id>]
+    /discover:package [path] [--ref <branch>] [--run <id>] [--image <ref>]
+
+`--image <ref>` adds the OS packages of that container image (step 5a2). Without it no
+image is ever pulled, not even one a Dockerfile's `FROM` line names.
 
 Standalone invocation: if you were not handed a `discover:topology` contract, invoke
 `discover:topology` first, handing it `--run <run_id>` (the run below) and the target, read
@@ -241,6 +246,27 @@ write into the target repo.
    missing `findings.os_packages` key means the index predates this finding: record one
    assumption that Dockerfiles were not scanned for OS packages. A failed syft does not stop
    these entries, but the envelope stays `failed`.
+5a2. Only with `--image <ref>`: add the OS packages of that image. Pass the reference as
+   one quoted argument, exactly as given:
+
+       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/imagescan.py --run <run_id> --image='<ref>'
+
+   (`python3` in place of `uv run --script` if `uv` is unavailable.) It pulls the image if
+   no local docker or podman holds it, writes `syft-image.json` in the run and prints its
+   path. On exit 2, stop and report its error: never go on with the Dockerfiles alone. A
+   run holds one image; another one needs a new run.
+
+   For each entry of `packages[]` in that file, emit one dependency:
+   - `id` `package:<ecosystem>-<name>`, by the slug rule in `categories.md`; `name` as
+     given.
+   - `details`: `ecosystem` as given, `version` as given or null when empty, `purl` as
+     given or null when empty, `resolution` `installed`, `pinned` true, `direct` false,
+     and `depends_on` its `depends_on` names as `package:<ecosystem>-<name>` ids.
+   - `lifecycle` `run`, `evidence` `image:<ref>`.
+
+   These merge by id with the entries of step 5a ("Merge duplicates", step 4): the
+   Dockerfile entry keeps `direct` true and its `related_ids`, `evidence` holds both, and
+   `version` and `purl` come from the image, with `pinned` true.
 5b. Record loading sites. Keep the `findings.dynamic_loads` records whose
    `path_class: first-party`. Open each `file:line` under `scan_root`. When
    exactly one inventory package is plainly the one loaded, add
@@ -314,11 +340,13 @@ File patterns: https://oss.anchore.com/docs/capabilities/python/
 
 ## Rules
 
-- Read-only. Nothing is installed, built, or resolved over the network.
+- Read-only. Nothing is installed, built, or resolved over the network; only `--image`
+  pulls an image.
 - Evidence for this category is a **file path**, not `file:line`. Every other
   category carries `file:line`. The three exceptions are
   `details.loading_sites[].evidence`, the entries from `declared` (step 4) and the OS
-  packages of step 5a, which are `file:line`. An empty
+  packages of step 5a, which are `file:line`. An OS package found in a named image (step
+  5a2) is evidenced by `image:<ref>`. An empty
   `loading_sites` means no site was found, never that the package is
   confirmed bundled.
 - `null` in `resilience` means no declaration was found — never that the

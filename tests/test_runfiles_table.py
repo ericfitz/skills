@@ -15,6 +15,7 @@ def row(key, home, kind, owner, schema=None, derived=(), sealed="script", pairin
 EXPECTED = [
     row("depscan.json", "run", "index", "discover"),
     row("syft.json", "run", "tool", "discover:package", sealed="cli"),
+    row("syft-image.json", "run", "index", "discover:package"),
     row("stack.json", "run", "contract", "discover:stack", "stack", sealed="cli"),
     row("topology.json", "run", "contract", "discover:topology", "topology", sealed="cli"),
     row("ids.json", "run", "index", "discover", derived=["topology.json"]),

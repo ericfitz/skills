@@ -403,6 +403,12 @@ def test_no_parts():
     assert [(i["parts"], i["route"]) for i in result["items"]] == [([], None)] * 2
 
 
+def test_the_scanned_image_is_passed_through():
+    image = {"ref": "demo:1", "digest": "sha256:" + "a" * 64}
+    assert model(synthesis(dep(PG), scanned_image=image))["system"]["image"] == image
+    assert model(synthesis(dep(PG)))["system"]["image"] is None
+
+
 def test_scan_states():
     document = synthesis(dep(PG))
     categories = document["inventory"]["categories"]

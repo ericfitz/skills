@@ -10,6 +10,8 @@ from pathlib import Path
 
 from pipeline_fixtures import REPO, elsewhere, open_run, script, target
 
+import runfiles
+
 
 def listing(path):
     return sorted(str(p.relative_to(path)) for p in path.rglob("*"))
@@ -171,6 +173,8 @@ def _inventory(repo, cwd, run_id):
         seal(repo, cwd, run_id, key)
     draft_as(repo, cwd, run_id, "syft.json", SYFT)
     seal(repo, cwd, run_id, "syft.json")
+    image = {"ref": "demo:1", "digest": "sha256:" + "a" * 64, "packages": []}
+    runfiles.write_json(runfiles.load_run(run_id), "syft-image.json", image)  # imagescan.py needs syft
     assert script("discover", "idmap.py", "--run", run_id, cwd=cwd).returncode == 0
     for stem in ENVELOPES:
         draft_as(repo, cwd, run_id, f"{stem}.json", example(stem))
@@ -712,7 +716,7 @@ CONSUMERS = [
     *(("discover", ["validate.py", "discovery", "--run", "RUN", key], (key,)) for key in ENVELOPE_KEYS),
     ("discover", ["depgraph.py", "--run", "RUN"], (*ENVELOPE_KEYS, "topology.json", "ids.json")),
     ("discover", ["idmap.py", "--run", "RUN", "--force"], ("topology.json",)),
-    ("discover", ["pkggraph.py", "--run", "RUN"], ("topology.json", "ids.json")),
+    ("discover", ["pkggraph.py", "--run", "RUN"], ("topology.json", "ids.json", "syft-image.json")),
     (
         "discover",
         ["exposure.py", "resolve", "--run", "RUN", "--force"],
@@ -863,6 +867,7 @@ NO_RUN_FILE_READS = {
     "localization/scripts/check-i18n.py": "copies the original files into the run's scratch directory; reads no run file",
     "localization/scripts/find_duplicate_localizations.py": "writes the run's dedupe plan; reads no run file",
     "localization/scripts/i18n_files.py": "library module: opens or joins a run and copies into scratch; reads no run file",
+    "discover/scripts/imagescan.py": "writes the run's syft-image.json from syft's output; reads no run file",
     "discover/scripts/health.py": "reads depgraph.py's scratch file (depgraph.json), which is no run_id-bearing run file",
     "discover/scripts/docs_fanout.py": "reads and writes its own scratch directory and writes docs.json; reads no run file",
     "discover/scripts/pkglifecycle.py": "reads syft.json, a tool-format file with no run_id (the pinned syft gap below)",

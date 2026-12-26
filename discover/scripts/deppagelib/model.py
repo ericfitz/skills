@@ -148,6 +148,7 @@ def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
             "run_id": run_id,
             "ref": {"name": ref["name"], "commit": ref["commit"]} if ref else None,
             "summary": (synthesis.get("system_summary") or {}).get("paragraphs", []),
+            "image": synthesis.get("scanned_image"),
         },
         "types": _types(synthesis),
         "parts": [{k: p[k] for k in ("id", "name", "role", "evidence")} for p in parts],

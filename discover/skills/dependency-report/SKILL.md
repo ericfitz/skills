@@ -65,7 +65,8 @@ path.
    itself is written after step 4's verification, not here:
    - **Provenance**, one line opening with `Run <run_id>`, then the contract's `target`, and its `ref` name
      and commit when present, or "working tree" when absent — so a reader
-     can tell which branch the document describes. Add the scan confidence of
+     can tell which branch the document describes. When the contract has
+     `scanned_image`, the line also gives its `ref` and `digest`, as code spans. Add the scan confidence of
      every category whose `inventory.provenance.<cat>.confidence` is not
      `high` — `partial`, `low`, or not recorded.
    - **Components**: the system's own parts from `components[]` — id, name,
