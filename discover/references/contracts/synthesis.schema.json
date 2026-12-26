@@ -207,8 +207,8 @@
               "id": { "type": "string", "description": "Repo-relative path of one lockfile or requirements file." },
               "ecosystem": { "enum": ["python", "go", "node"] },
               "relationships": {
-                "enum": ["cataloger", "pip-via", "unavailable"],
-                "description": "Where this profile's package edges came from: syft, or a requirements file's `# via` annotations. unavailable means none were found, never that there are none."
+                "enum": ["lockfile", "cataloger", "pip-via", "unavailable"],
+                "description": "Where this profile's package edges came from. lockfile: read from the lockfile itself. Otherwise syft, or a requirements file's `# via` annotations. unavailable means none were found, never that there are none."
               }
             }
           }

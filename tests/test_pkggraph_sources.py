@@ -277,3 +277,28 @@ def test_contain_picks_the_nearest_components_and_a_shared_directory_counts_for_
     assert outside == 1  # evidence at the root does not hold cmd/y.go
     assert contain(["cmd/y.go"], components[1:2])[1] == 0  # unless it is the only component
     assert contain(["x.go"], []) == ([], 1, 0)
+
+
+def test_a_direct_library_pinned_twice_resolves_to_the_manifests_version(tmp_path):
+    lock = profile("pnpm-lock.yaml", "node", "tslib@1", "tslib@2")
+    lock.direct = {"package.json": {"tslib": "1"}, "web/package.json": {"tslib": "2"}}
+    files = {
+        "package.json": '{"dependencies": {"tslib": "^1"}}',
+        "web/package.json": "{}",
+        "web/src/m.ts": "import x from 'tslib'\n",
+        "lib/m.ts": "import x from 'tslib'\n",
+    }
+    edges, counts = run(tmp_path, files, lock)
+    assert {(e["from"], e["to"], e["kind"]) for e in edges} == {
+        ("file:package.json", "pkg:node/tslib@1", "declares"),
+        ("file:web/src/m.ts", "pkg:node/tslib@2", "imports"),
+        ("file:lib/m.ts", "pkg:node/tslib@1", "imports"),
+    }
+    assert counts == {}
+
+
+def test_an_import_of_a_workspace_package_is_first_party(tmp_path):
+    lock = profile("package-lock.json", "node")
+    lock.own = frozenset({"@shop/core"})
+    edges, counts = run(tmp_path, {"web/m.ts": "import x from '@shop/core/util'\n"}, lock)
+    assert (edges, counts) == ([], {})

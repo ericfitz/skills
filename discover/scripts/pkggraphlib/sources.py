@@ -259,7 +259,7 @@ def trace(root: Path, paths: list[str], profiles: dict[str, Profile]) -> tuple[l
             candidates = governing(path, profiles, manifest)
             for name, line in _declarations(root, path, text) if candidates else ():
                 for profile in candidates:
-                    package = profile.only(name)
+                    package = profile.resolve(path, name)
                     if package:
                         link(path, package, "declares", profile, line)
 
@@ -288,9 +288,11 @@ def trace(root: Path, paths: list[str], profiles: dict[str, Profile]) -> tuple[l
                 if _aliased(path, specifier, aliases):
                     continue  # first-party
                 name = "/".join(specifier.split("/")[: 2 if specifier.startswith("@") else 1])
+                if any(name in p.own for p in candidates):
+                    continue  # a workspace package of the repository
             matched = False
             for profile in [] if shadowed else candidates:
-                package = profile.only(_pinned_name(name, profile))
+                package = profile.resolve(path, _pinned_name(name, profile))
                 if package:
                     link(path, package, "imports", profile, line)
                     matched = True

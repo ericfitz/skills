@@ -1,6 +1,9 @@
 # tests/test_pkggraph_packages.py
+import json
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
@@ -183,3 +186,48 @@ def test_two_versions_of_a_package_are_two_nodes_and_only_returns_none(tmp_path)
     assert profiles[lock].only("tslib") is None
     assert profiles[lock].only("one").id == "pkg:npm/one@1"
     assert profiles[lock].only("absent") is None
+
+
+def test_lockfile_links_replace_syfts(tmp_path):
+    lock = "package-lock.json"
+    text = json.dumps(
+        {
+            "lockfileVersion": 3,
+            "packages": {
+                "": {"dependencies": {"client": "1"}},
+                "node_modules/client": {"version": "1", "dependencies": {"codec": "1"}},
+                "node_modules/codec": {"version": "1"},
+                "node_modules/other": {"version": "1"},
+                "node_modules/@shop/web": {"resolved": "web", "link": True},
+                "web": {"name": "@shop/web", "version": "1"},
+            },
+        }
+    )
+    artifacts = [art(n, "npm", n, "1", lock) for n in ("client", "codec", "other", "@shop/web")]
+    profiles, edges = read(tmp_path, artifacts, [rel("other", "client")], {lock: text})
+    assert pairs(edges) == {("client", "codec"): [lock]}
+    profile = profiles[lock]
+    assert (profile.relationships, profile.unread, profile.unlisted) == ("lockfile", False, 0)
+    assert profile.direct == {"package.json": {"client": "1"}}
+    assert profile.own == {"@shop/web"}
+    assert sorted(profile.packages) == ["client", "codec", "other"]
+
+
+@pytest.mark.parametrize("text", ["{", " " * (MAX_BYTES + 1)])
+def test_an_unreadable_lockfile_keeps_syfts_links_and_is_flagged(tmp_path, text):
+    lock = "package-lock.json"
+    artifacts = [art(n, "npm", n, "1", lock) for n in ("client", "codec")]
+    profiles, edges = read(tmp_path, artifacts, [rel("codec", "client")], {lock: text})
+    assert list(pairs(edges)) == [("client", "codec")]
+    assert (profiles[lock].relationships, profiles[lock].unread) == ("cataloger", True)
+
+
+def test_a_link_to_a_package_syft_lacks_is_counted(tmp_path):
+    lock = "poetry.lock"
+    text = (
+        '[[package]]\nname = "client"\nversion = "1.0"\n[package.dependencies]\ncodec = "*"\n'
+        '[[package]]\nname = "codec"\nversion = "1.0"\n[metadata]\n'
+    )
+    profiles, edges = read(tmp_path, [py("client", path=lock)], files={lock: text})
+    assert edges == []
+    assert (profiles[lock].relationships, profiles[lock].unlisted) == ("lockfile", 1)

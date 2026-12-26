@@ -54,6 +54,8 @@ def test_the_frozen_example_reproduces_each_profiles_path(tmp_path):
         "files_in_several_components": 0,
         "unreadable_manifests": [],
         "pip_files_without_profile": [],
+        "links_unlisted": {},
+        "lockfiles_not_read": [],
     }
     for profile, client, codec in (
         ("requirements-dev.txt", "1.3.0", "4.6.0"),
@@ -115,6 +117,30 @@ def test_what_the_section_misses_is_one_assumption_however_often_it_runs(tmp_pat
     assert [kept] == document["assumptions"]
     assert mine["claim"].startswith("package_graph: ")
     assert "(1 python)" in mine["claim"] and "service4.txt and 2 more" in mine["claim"]
+
+
+def test_an_unread_lockfile_and_an_unlisted_link_are_in_the_assumption(tmp_path):
+    run, draft, _ = example_run(tmp_path)
+    lock = {"lockfileVersion": 3, "packages": {"node_modules/a": {"version": "1", "dependencies": {"b": "1"}}}}
+    lock["packages"]["node_modules/b"] = {"version": "1"}
+    for directory, text in (("web", json.dumps(lock)), ("old", "{")):
+        (run.scan_root / directory).mkdir()
+        (run.scan_root / directory / "package-lock.json").write_text(text, encoding="utf-8")
+    syft = runfiles.read_json(run, "syft.json")
+    locations = [{"path": f"/{d}/package-lock.json"} for d in ("web", "old")]
+    syft["artifacts"].append(
+        {"id": "a", "type": "npm", "name": "a", "version": "1", "purl": "pkg:npm/a@1", "locations": locations}
+    )
+    install(run, "syft.json", syft)
+
+    code, out, err = call(pkggraph, run.run_id)
+    assert code == 0, err
+    summary = json.loads(out)
+    assert summary["links_unlisted"] == {"web/package-lock.json": 1}
+    assert summary["lockfiles_not_read"] == ["old/package-lock.json"]
+    claim = json.loads(draft.read_text(encoding="utf-8"))["assumptions"][-1]["claim"]
+    assert "links to packages that syft does not list: 1" in claim
+    assert "could not be read: old/package-lock.json" in claim
 
 
 def test_an_edge_to_an_unknown_node_or_profile_does_not_seal(tmp_path, capsys):

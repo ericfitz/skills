@@ -1,13 +1,15 @@
 """Pinned packages and package-to-package edges, one profile per lockfile or requirements file.
 
-Packages come from syft's JSON. Edges are syft's `dependency-of`, or a
-requirements file's `# via` annotations when syft gives none for it.
+Packages come from syft's JSON. Edges are read from the lockfile where
+`lockfiles.py` can; otherwise they are syft's `dependency-of`, or a requirements
+file's `# via` annotations when syft gives none for it.
 """
 
 import json
+import posixpath
 import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
@@ -15,6 +17,7 @@ from pkglifecycle import _as_dict
 from repowalk import read_text
 
 from inventorylib.manifests import LOCKFILE_PM
+from pkggraphlib.lockfiles import READS, Lock, match_key, parse_lock
 
 # syft artifact type -> profile ecosystem
 ECOSYSTEMS = {"python": "python", "go-module": "go", "npm": "node"}
@@ -40,11 +43,6 @@ def read_capped(root: Path, path: str) -> str | None:
     return read_text(root, path)
 
 
-def match_key(ecosystem: str, name: str) -> str:
-    """The form names are compared in: PEP 503 for Python, the name itself elsewhere."""
-    return re.sub(r"[-_.]+", "-", name).lower() if ecosystem == "python" else name
-
-
 @dataclass(frozen=True)
 class Package:
     id: str
@@ -60,11 +58,27 @@ class Profile:
     packages: dict[str, list[Package]]
     relationships: str
     unreadable: str | None = None  # the manifest beside it, when it does not parse and the own name is unknown
+    direct: dict[str, dict[str, str]] = field(default_factory=dict)  # manifest -> {name: resolved version}
+    unlisted: int = 0  # the lockfile's links with an end that syft does not list
+    unread: bool = False  # a lockfile that should give the links itself and could not be read
+    own: frozenset[str] = frozenset()  # the names left out as the project's own, as match_key gives them
 
     def only(self, name: str) -> Package | None:
         """The package of this name, when exactly one version of it is pinned."""
         found = self.packages.get(match_key(self.ecosystem, name), [])
         return found[0] if len(found) == 1 else None
+
+    def resolve(self, path: str, name: str) -> Package | None:
+        """The package `name` means to the file at `path`: what the nearest manifest at or above it resolved,
+        else only()."""
+        key = match_key(self.ecosystem, name)
+        directory = path
+        while directory:
+            directory = posixpath.dirname(directory)
+            for declared, version in self.direct.get(posixpath.join(directory, "package.json"), {}).items():
+                if match_key(self.ecosystem, declared) == key:
+                    return next((p for p in self.packages.get(key, []) if p.version == version), None)
+        return self.only(name)
 
 
 def _is_profile(path: str) -> bool:
@@ -130,10 +144,27 @@ def _via_edges(profile: Profile, text: str):
                 yield dependent, pinned, number
 
 
+def _lock_edges(profile: Profile, lock: Lock, evidence: dict):
+    """Add the lockfile's links to `evidence`, counting those with an end that syft does not list."""
+    pinned = {}  # (name, version) -> purls
+    for key, packages in profile.packages.items():
+        for package in packages:
+            pinned.setdefault((key, package.version), []).append(package.id)
+    for link in lock.links:
+        ends = [(match_key(profile.ecosystem, name), version) for name, version in link]
+        if any(name in profile.own for name, _ in ends):
+            continue
+        dependents, dependencies = (pinned.get(end, []) for end in ends)
+        profile.unlisted += not (dependents and dependencies)
+        for dependent in dependents:
+            for dependency in dependencies:
+                evidence[dependent, dependency, profile.id] = {profile.id}
+
+
 def read_profiles(syft: dict, root: Path, paths: list[str]) -> tuple[dict[str, Profile], list[dict]]:
     """Profiles by id and their `depends_on` edges; `paths` is the repo walk, and nothing outside it is read."""
     listed = set(paths)
-    found = {}  # profile -> (ecosystem, (own name, unreadable manifest), {purl: Package})
+    found = {}  # profile -> (ecosystem, unreadable manifest, own names, Lock or None, {purl: Package})
     placed = {}  # artifact id -> {profile: purl}
     for artifact in syft.get("artifacts") or []:
         ecosystem = ECOSYSTEMS.get(artifact.get("type"))
@@ -145,9 +176,16 @@ def read_profiles(syft: dict, root: Path, paths: list[str]) -> tuple[dict[str, P
             if path not in listed or not _is_profile(path):
                 continue
             if path not in found:
-                found[path] = (ecosystem, _own_name(ecosystem, path, root, listed), {})
-            _, (own, _), packages = found[path]
-            if own and match_key(ecosystem, name) == match_key(ecosystem, own):
+                own_name, unreadable = _own_name(ecosystem, path, root, listed)
+                lock = None
+                if PurePosixPath(path).name in READS:
+                    text = read_capped(root, path)
+                    lock = None if text is None else parse_lock(path, text)
+                names = [*([own_name] if own_name else []), *(lock.own if lock else ())]
+                own = frozenset(match_key(ecosystem, n) for n in names)
+                found[path] = (ecosystem, own_name, unreadable, own, lock, {})
+            *_, own, _, packages = found[path]
+            if match_key(ecosystem, name) in own:
                 continue
             packages[purl] = Package(purl, name, str(artifact.get("version", "")))
             placed.setdefault(artifact.get("id"), {})[path] = purl
@@ -158,18 +196,22 @@ def read_profiles(syft: dict, root: Path, paths: list[str]) -> tuple[dict[str, P
             continue
         dependencies = placed.get(relation.get("parent"), {})
         for path, dependent in placed.get(relation.get("child"), {}).items():
-            if path in dependencies:
+            if path in dependencies and not found[path][4]:  # a read lockfile's links replace syft's
                 evidence[dependent, dependencies[path], path] = {path}
     cataloged = {path for _, _, path in evidence}
 
     profiles = {}
-    for path, (ecosystem, (own, unreadable), packages) in sorted(found.items()):
+    for path, (ecosystem, own_name, unreadable, own, lock, packages) in sorted(found.items()):
         by_name = {}
         for package in sorted(packages.values(), key=lambda p: p.id):
             by_name.setdefault(match_key(ecosystem, package.name), []).append(package)
         relationships = "cataloger" if path in cataloged else "unavailable"
-        profile = profiles[path] = Profile(path, ecosystem, own, by_name, relationships, unreadable)
-        if path not in cataloged and fnmatchcase(PurePosixPath(path).name, _REQUIREMENTS):
+        profile = profiles[path] = Profile(path, ecosystem, own_name, by_name, relationships, unreadable, own=own)
+        profile.unread = PurePosixPath(path).name in READS and not lock
+        if lock:
+            profile.relationships, profile.direct = "lockfile", lock.direct
+            _lock_edges(profile, lock, evidence)
+        elif path not in cataloged and fnmatchcase(PurePosixPath(path).name, _REQUIREMENTS):
             for dependent, dependency, line in _via_edges(profile, read_text(root, path)):
                 evidence.setdefault((dependent.id, dependency.id, path), set()).add(f"{path}:{line}")
                 profile.relationships = "pip-via"

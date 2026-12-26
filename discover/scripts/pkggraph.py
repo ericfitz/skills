@@ -103,6 +103,8 @@ def build(run):
         "files_in_several_components": shared,
         "unreadable_manifests": sorted({p.unreadable for p in profiles.values() if p.unreadable}),
         "pip_files_without_profile": pip_files_without_profile(root, paths),
+        "links_unlisted": {i: p.unlisted for i, p in sorted(profiles.items()) if p.unlisted},
+        "lockfiles_not_read": [i for i, p in sorted(profiles.items()) if p.unread],
     }
     return section, summary
 
@@ -134,6 +136,11 @@ def _gaps(summary):
         (
             named(summary["pip_files_without_profile"]),
             "packages pinned only in these files are missing, because syft skips their names: {}",
+        ),
+        (sum(summary["links_unlisted"].values()), "links to packages that syft does not list: {}"),
+        (
+            named(summary["lockfiles_not_read"]),
+            "links come from syft, which misses some, because these lockfiles could not be read: {}",
         ),
     )
     return [phrase.format(value) for value, phrase in phrases if value]
