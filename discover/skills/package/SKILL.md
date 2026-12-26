@@ -99,7 +99,11 @@ write into the target repo.
    `syft_excludes[]` passed as its own quoted `--exclude`, exactly as written, then seal the
    result with `runfiles.py seal [path] --run <run_id> syft.json`:
 
-       syft scan dir:<scan_root> -o syft-json --quiet --exclude '**/node_modules' --exclude './.claude/worktrees' ... > <syft_draft>
+       SYFT_JAVASCRIPT_INCLUDE_DEV_DEPENDENCIES=true syft scan dir:<scan_root> -o syft-json --quiet --exclude '**/node_modules' --exclude './.claude/worktrees' ... > <syft_draft>
+
+   The environment variable is required: without it syft drops every development
+   library of an npm lockfile (one real repository: 37 packages without it, 237
+   with it).
 
    If syft fails, the claimed draft stays (a draft is never claimed twice): the retry is a
    new run, `runfiles.py open`, never a second claim in this one.
@@ -120,7 +124,8 @@ write into the target repo.
    file lost.
 
 3. Run `pkglifecycle.py` on the run, which reads its sealed `syft.json` and the same
-   `scan_root`, to derive `lifecycle`:
+   `scan_root`, to derive `lifecycle`, the links between libraries and the libraries
+   no lockfile pins:
 
        uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/pkglifecycle.py --run <run_id>
 
@@ -128,14 +133,25 @@ write into the target repo.
    (`.gitignore` honored, same fixed exclusions), so it never classifies an
    installed or vendored tree.
 
-   Use `python3` in place of `uv run --script` if `uv` is unavailable. Set
-   each dependency's `lifecycle` from the returned map, keyed by syft
-   artifact id.
+   Use `python3` in place of `uv run --script` if `uv` is unavailable. It returns,
+   with libraries keyed by syft artifact id:
+
+   - `lifecycle`: `build` or `run` for each artifact. Set each dependency's
+     `lifecycle` from it.
+   - `depends_on`: the artifacts each artifact needs, from the lockfile's own
+     links, or syft's where no lockfile is read (step 5).
+   - `declared`: the libraries a manifest declares and no lockfile pins, each with
+     `name`, `lifecycle`, `ecosystem` and `evidence` (step 4).
+   - `first_party`: the artifacts that are the repository's own packages (step 4).
+   - `unreached`: how many libraries no declared dependency leads to. They are
+     labeled `run`; above zero, record one assumption: "N libraries are not reached
+     from any declared dependency and are labeled run".
+   - `unresolved`: see below.
 
    **syft cannot answer this itself** — it reports Python dev and runtime
-   dependencies from one lockfile with identical metadata, and drops npm
-   `devDependencies` from the catalogue entirely. Do not try to infer it from
-   the artifact's `type` or `locations`.
+   dependencies from one lockfile with identical metadata, and its links are wrong
+   for some lockfiles. Do not try to infer it from the artifact's `type` or
+   `locations`.
 
    GitHub Actions and Terraform artifacts come back `build`: CI or provisioning uses them,
    and the deployed artifact does not hold them. When the service itself runs Terraform,
@@ -144,7 +160,7 @@ write into the target repo.
    For every entry in the returned `unresolved` list, record one assumption
    naming the ecosystem and that its packages defaulted to `run`.
 
-4. For each syft artifact, emit one dependency:
+4. For each syft artifact not listed in `first_party`, emit one dependency:
    - `id` is `package:<name>-<full-version-slug>`, e.g. `package:pgx-v5-5.5.0` —
      the full resolved version, not just the major, so the same package
      pinned at two versions in two lockfiles gets two distinct ids instead
@@ -190,9 +206,16 @@ write into the target repo.
      any occurrence is true, `depends_on` and `loading_sites` the union, and
      `resolution` the strongest seen (`installed` over `locked` over `declared`). Merge only
      identical ids: the same package at two versions stays two entries.
-5. Read syft's `artifactRelationships` and fill `details.depends_on[]` from the
-   `dependency-of` edges, mapping syft artifact ids to your `package:` ids.
-   Ignore `contains` and `evident-by`.
+   - **Declared, not pinned.** For each `declared` entry also emit one dependency:
+     `id` `package:<name>`, `version` null, `resolution` `declared`, `pinned`
+     false, `direct` true, `lifecycle` and `evidence` as given, `purl` null, and
+     in `related_ids` the `component:` id (from `ids.json`) whose code the manifest
+     belongs to, when one is plain. When there are any, record one assumption:
+     "N libraries are declared but pinned by no lockfile, from <manifests>; what
+     they need is unknown".
+5. Fill `details.depends_on[]` from the script's `depends_on` map, with each syft
+   artifact id replaced by its `package:` id. Never read `artifactRelationships` by
+   hand.
 5a. Record loading sites. Keep the `findings.dynamic_loads` records whose
    `path_class: first-party`. Open each `file:line` under `scan_root`. When
    exactly one inventory package is plainly the one loaded, add
@@ -239,8 +262,8 @@ read, syft catalogs only exact pins (`==`): a `requests>=2.0` line yields no pac
 
 - **A custom name is a gap to report.** For each pip-format file syft skipped, record one
   assumption naming the file and that its packages are missing from the inventory. When it
-  leaves a repo that has manifests with zero artifacts, the `failed` rule below applies,
-  and the assumption names the skipped files as the cause.
+  leaves a repo that has manifests with zero artifacts and an empty `declared` list, the
+  `failed` rule below applies, and the assumption names the skipped files as the cause.
 - **Workaround, only when the user asks for it.** The durable fix is renaming the file to
   `requirements-<env>.txt`. To scan without changing the repo: under the directory that
   `runfiles.py scratch` prints, make one new directory per file (`mkdir`, never
@@ -254,9 +277,10 @@ read, syft catalogs only exact pins (`==`): a `requests>=2.0` line yields no pac
   `evidence` lists all of them (step 4, "Merge duplicates").
 - **A file name is not a lifecycle.** `requirements-dev.txt` may be what the shipped image
   installs. Decide from what uses the profile, such as a Dockerfile `pip install -r`, a CI
-  job or a deploy script. `pkglifecycle.py` does not read requirements files, so their
-  packages default to `run` unless another manifest classifies them; when the evidence
-  shows a profile is used only to build or test, record an assumption saying so.
+  job or a deploy script. `pkglifecycle.py` takes no label from a requirements file's
+  name: its packages get one through the `# via` comments when a manifest declares their
+  root, and are `run` otherwise; when the evidence shows a profile is used only to build
+  or test, record an assumption saying so.
 
 File patterns: https://oss.anchore.com/docs/capabilities/python/
 
@@ -272,8 +296,9 @@ File patterns: https://oss.anchore.com/docs/capabilities/python/
   behaviour is confirmed absent.
 - `lifecycle` has two values and never a third. It records which environment
   must contain the dependency, and it does **not** determine health.
-- If syft returns zero artifacts for a repository that plainly has manifests,
-  that is a `failed` status with an assumption, not a `discovered` empty list.
+- If syft returns zero artifacts for a repository that plainly has manifests, and
+  `declared` is empty too, that is a `failed` status with an assumption, not a
+  `discovered` empty list.
 - An empty list with `status: "discovered"` is a legitimate finding for a
   project with no third-party dependencies.
 - Do not report vulnerabilities, licences as findings, or upgrade advice. This

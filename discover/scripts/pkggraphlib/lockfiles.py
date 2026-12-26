@@ -39,7 +39,7 @@ def match_key(ecosystem: str, name: str) -> str:
 
 class Lock(NamedTuple):
     links: frozenset[tuple[Pin, Pin]]  # (dependent, dependency)
-    direct: dict[str, dict[str, str]]  # manifest path in the repo -> {name: resolved version}
+    direct: dict[str, dict[str, Pin]]  # manifest path in the repo -> {declared name: what it resolved}
     own: frozenset[str]  # names of the repository's own workspace packages
 
 
@@ -47,14 +47,14 @@ def _manifest(lockfile: str, directory: str) -> str:
     return posixpath.normpath(posixpath.join(posixpath.dirname(lockfile), directory, "package.json"))
 
 
-def _pnpm_pin(name: str, value: str) -> tuple[Pin, bool]:
-    """(the package a pnpm dependency line means, whether it is under an alias): `alias: real@version`."""
+def _pnpm_pin(name: str, value: str) -> Pin:
+    """The package a pnpm dependency line means; under an alias it reads `alias: real@version`."""
     version = value.partition("(")[0]
     at = version.find("@", 1)
     alias = at > 0 and ":" not in version[:at]  # not the `@` inside a URL
     pin = (version[:at], version[at + 1 :]) if alias else (name, version)
     _bounded(*pin)
-    return pin, alias
+    return pin
 
 
 def _pnpm(path: str, text: str) -> Lock | None:
@@ -92,19 +92,14 @@ def _pnpm(path: str, text: str) -> Lock | None:
                 if value.startswith("link:"):
                     own.add(name)
                     continue
-                pin, alias = _pnpm_pin(name, value)
                 _tally(collected)
-                # shortcut: `direct` maps a declared name to a version of that name, so an alias is left out of
-                # it; carry the real name there when a listed repo imports an aliased package.
-                if not alias:
-                    direct.setdefault(_manifest(path, importer), {})[name] = pin[1]
+                direct.setdefault(_manifest(path, importer), {})[name] = _pnpm_pin(name, value)
             case ["snapshots", snapshot, group, name] if group in _LINKED:
                 if value.startswith("link:"):
                     own.add(name)
                     continue
-                pin, _ = _pnpm_pin(name, value)
                 _tally(collected)
-                links.add((snapshot, pin))
+                links.add((snapshot, _pnpm_pin(name, value)))
     if version != "9.0" or not importers:
         return None
     return Lock(frozenset(links), direct, frozenset(own))
@@ -151,7 +146,7 @@ def _npm(path: str, text: str) -> Lock | None:
                 if installed:
                     links.add((dependent, pin_of(at)))
                 else:
-                    direct.setdefault(_manifest(path, key), {})[name] = pin_of(at)[1]
+                    direct.setdefault(_manifest(path, key), {})[name] = pin_of(at)
     return Lock(frozenset(links), direct, frozenset(own))
 
 

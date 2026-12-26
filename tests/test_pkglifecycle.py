@@ -131,7 +131,7 @@ class TestClassifyRoots(unittest.TestCase):
     def test_pyproject_splits_project_from_dev(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = build_repo(tmp, {"pyproject.toml": PYPROJECT})
-            roots = pkglifecycle.classify_roots(Path(root))
+            roots = pkglifecycle.classify_roots(Path(root))["pyproject.toml"]
             self.assertEqual(roots["pyyaml"], "run")
             self.assertEqual(roots["requests"], "run")
             self.assertEqual(roots["pytest"], "build")
@@ -141,32 +141,32 @@ class TestClassifyRoots(unittest.TestCase):
         """An extra ships when selected; it is not a dev tool."""
         with tempfile.TemporaryDirectory() as tmp:
             root = build_repo(tmp, {"pyproject.toml": PYPROJECT})
-            self.assertEqual(pkglifecycle.classify_roots(Path(root))["rich"], "run")
+            self.assertEqual(pkglifecycle.classify_roots(Path(root))["pyproject.toml"]["rich"], "run")
 
     def test_package_json_splits_dependencies_from_dev(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = build_repo(tmp, {"package.json": PACKAGE_JSON})
-            roots = pkglifecycle.classify_roots(Path(root))
+            roots = pkglifecycle.classify_roots(Path(root))["package.json"]
             self.assertEqual(roots["left-pad"], "run")
             self.assertEqual(roots["is-odd"], "build")
 
     def test_cargo_splits_dependencies_from_dev(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = build_repo(tmp, {"Cargo.toml": CARGO})
-            roots = pkglifecycle.classify_roots(Path(root))
+            roots = pkglifecycle.classify_roots(Path(root))["Cargo.toml"]
             self.assertEqual(roots["serde"], "run")
             self.assertEqual(roots["criterion"], "build")
 
     def test_go_mod_has_no_dev_concept_so_all_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = build_repo(tmp, {"go.mod": GO_MOD})
-            roots = pkglifecycle.classify_roots(Path(root))
+            roots = pkglifecycle.classify_roots(Path(root))["go.mod"]
             self.assertEqual(roots["github.com/jackc/pgx/v5"], "run")
 
     def test_version_specifiers_are_stripped_from_names(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = build_repo(tmp, {"pyproject.toml": PYPROJECT})
-            roots = pkglifecycle.classify_roots(Path(root))
+            roots = pkglifecycle.classify_roots(Path(root))["pyproject.toml"]
             self.assertIn("pyyaml", roots)
             self.assertNotIn("pyyaml>=6.0", roots)
 
@@ -182,7 +182,7 @@ class TestClassifyRoots(unittest.TestCase):
         this -- classify_roots must parse it directly or the gap is silent."""
         with tempfile.TemporaryDirectory() as tmp:
             root = build_repo(tmp, {"pyproject.toml": POETRY_PYPROJECT})
-            roots = pkglifecycle.classify_roots(Path(root))
+            roots = pkglifecycle.classify_roots(Path(root))["pyproject.toml"]
             self.assertEqual(roots["pyyaml"], "run")
             self.assertEqual(roots["pytest"], "build")
             self.assertNotIn("python", roots)  # a version constraint, not a package
@@ -194,7 +194,7 @@ class TestClassifyRoots(unittest.TestCase):
         to run end to end via propagate's unreachable-artifact fallback."""
         with tempfile.TemporaryDirectory() as tmp:
             root = build_repo(tmp, {"pyproject.toml": LEGACY_POETRY_PYPROJECT})
-            roots = pkglifecycle.classify_roots(Path(root))
+            roots = pkglifecycle.classify_roots(Path(root))["pyproject.toml"]
             self.assertEqual(roots["requests"], "run")
             self.assertEqual(roots["black"], "build")
 
@@ -295,7 +295,7 @@ class TestClassifyRoots(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             nested = Path(tmp) / "build" / "myrepo"
             root = build_repo(nested, {"pyproject.toml": PYPROJECT})
-            roots = pkglifecycle.classify_roots(Path(root))
+            roots = pkglifecycle.classify_roots(Path(root))["pyproject.toml"]
             self.assertEqual(roots["pyyaml"], "run")
             self.assertEqual(roots["pytest"], "build")
 
@@ -316,22 +316,29 @@ class TestPropagate(unittest.TestCase):
         {"parent": "a4", "child": "a3", "type": "dependency-of"},
     ]
 
+    @staticmethod
+    def propagate(roots, artifacts, relationships):
+        """Labels by artifact id, with no lockfile: every node is an artifact id."""
+        nodes, links, _ = pkglifecycle.graph(artifacts, relationships, {}, [])
+        seeds = {life: {a["id"] for a in artifacts if roots.get(a["name"]) == life} for life in ("build", "run")}
+        return pkglifecycle.propagate(seeds, artifacts, nodes, links)[0]
+
     def test_transitive_of_a_build_root_is_build(self):
-        out = pkglifecycle.propagate({"pytest": "build", "pyyaml": "run"}, self.ARTIFACTS, self.RELS)
+        out = self.propagate({"pytest": "build", "pyyaml": "run"}, self.ARTIFACTS, self.RELS)
         self.assertEqual(out["a2"], "build")
 
     def test_transitive_of_a_run_root_is_run(self):
-        out = pkglifecycle.propagate({"pytest": "build", "pyyaml": "run"}, self.ARTIFACTS, self.RELS)
+        out = self.propagate({"pytest": "build", "pyyaml": "run"}, self.ARTIFACTS, self.RELS)
         self.assertEqual(out["a4"], "run")
 
     def test_run_wins_when_reachable_from_both(self):
         """A package pulled in by both a dev tool and the app ships."""
         rels = [*self.RELS, {"parent": "a2", "child": "a3", "type": "dependency-of"}]
-        out = pkglifecycle.propagate({"pytest": "build", "pyyaml": "run"}, self.ARTIFACTS, rels)
+        out = self.propagate({"pytest": "build", "pyyaml": "run"}, self.ARTIFACTS, rels)
         self.assertEqual(out["a2"], "run")
 
     def test_roots_keep_their_own_classification(self):
-        out = pkglifecycle.propagate({"pytest": "build", "pyyaml": "run"}, self.ARTIFACTS, self.RELS)
+        out = self.propagate({"pytest": "build", "pyyaml": "run"}, self.ARTIFACTS, self.RELS)
         self.assertEqual(out["a1"], "build")
         self.assertEqual(out["a3"], "run")
 
@@ -339,7 +346,7 @@ class TestPropagate(unittest.TestCase):
         """A package syft found that no manifest declares is, absent evidence,
         installed. Guessing build would understate the runtime surface."""
         arts = [*self.ARTIFACTS, {"id": "a9", "name": "mystery"}]
-        out = pkglifecycle.propagate({"pytest": "build"}, arts, self.RELS)
+        out = self.propagate({"pytest": "build"}, arts, self.RELS)
         self.assertEqual(out["a9"], "run")
 
     def test_actions_and_terraform_are_build_whatever_a_manifest_names(self):
@@ -349,12 +356,12 @@ class TestPropagate(unittest.TestCase):
             {"id": "t1", "name": "aws", "type": "terraform"},
             {"id": "n1", "name": "aws", "type": "npm"},
         ]
-        out = pkglifecycle.propagate({"aws": "run"}, arts, [])
+        out = self.propagate({"aws": "run"}, arts, [])
         self.assertEqual(out, {"g1": "build", "g2": "build", "t1": "build", "n1": "run"})
 
     def test_non_dependency_of_relationships_are_ignored(self):
         rels = [{"parent": "a2", "child": "a1", "type": "contains"}]
-        out = pkglifecycle.propagate({"pytest": "build"}, self.ARTIFACTS, rels)
+        out = self.propagate({"pytest": "build"}, self.ARTIFACTS, rels)
         self.assertEqual(out["a2"], "run")
 
     def test_a_cycle_terminates(self):
@@ -362,7 +369,7 @@ class TestPropagate(unittest.TestCase):
             {"parent": "a1", "child": "a2", "type": "dependency-of"},
             {"parent": "a2", "child": "a1", "type": "dependency-of"},
         ]
-        out = pkglifecycle.propagate({"pytest": "build"}, self.ARTIFACTS, rels)
+        out = self.propagate({"pytest": "build"}, self.ARTIFACTS, rels)
         self.assertEqual(out["a1"], "build")
 
 
@@ -381,7 +388,7 @@ class TestWalkUsesRepowalk(unittest.TestCase):
         return files
 
     def _assert_only_real(self, root):
-        self.assertEqual(pkglifecycle.classify_roots(root), {"real": "run"})
+        self.assertEqual(pkglifecycle.classify_roots(root), {"package.json": {"real": "run"}})
 
     def test_excluded_and_ignored_dirs_not_classified_in_git_repo(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -480,6 +487,261 @@ class TestCli(unittest.TestCase):
         done = lifecycle_cli(run.run_id)
         self.assertEqual(done.returncode, 2)
         self.assertIn("depscan.py", json.loads(done.stderr)["error"])
+
+
+def art(id_, name, path, version="1.0.0", type_="npm"):
+    purl = f"pkg:{type_}/{name}@{version}"
+    return {
+        "id": id_,
+        "name": name,
+        "version": version,
+        "type": type_,
+        "purl": purl,
+        "locations": [{"path": f"/{path}"}],
+    }
+
+
+def py(id_, name, path, version="1.0.0"):
+    return art(id_, name, path, version, "python")
+
+
+def needs(dependent, dependency):
+    return {"parent": dependency, "child": dependent, "type": "dependency-of"}
+
+
+def manifest(**groups):
+    return json.dumps({"name": "example-app", **groups})
+
+
+def pnpm(importer, snapshots):
+    """`importer` is {group: {name: version}}; `snapshots` is {pin: {group: {name: version}}}."""
+    lines = ["lockfileVersion: '9.0'", "", "importers:", "", "  .:"]
+    for group, names in importer.items():
+        lines.append(f"    {group}:")
+        for name, version in names.items():
+            lines += [f"      '{name}':", "        specifier: '*'", f"        version: {version}"]
+    lines += ["", "snapshots:", ""]
+    for pin, groups in snapshots.items():
+        lines.append(f"  '{pin}':")
+        for group, names in groups.items():
+            lines.append(f"    {group}:")
+            lines += [f"      '{name}': {version}" for name, version in names.items()]
+    return "\n".join(lines) + "\n"
+
+
+def npm(packages):
+    return json.dumps({"lockfileVersion": 3, "packages": packages})
+
+
+def lifecycle_of(files, artifacts, relationships=()):
+    run = TestCli().a_run(files, {"artifacts": artifacts, "artifactRelationships": list(relationships)})
+    done = lifecycle_cli(run.run_id)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def test_a_build_tools_optional_binary_is_build():
+    lock = "pnpm-lock.yaml"
+    binary = "@esbuild/linux-x64"
+    out = lifecycle_of(
+        {
+            "package.json": manifest(devDependencies={"esbuild": "1"}),
+            lock: pnpm(
+                {"devDependencies": {"esbuild": "1.0.0"}},
+                {"esbuild@1.0.0": {"optionalDependencies": {binary: "1.0.0"}}, f"{binary}@1.0.0": {}},
+            ),
+        },
+        [art("tool", "esbuild", lock), art("bin", binary, lock)],
+    )
+    assert out["lifecycle"] == {"tool": "build", "bin": "build"}
+    assert out["depends_on"] == {"tool": ["bin"]}
+    assert (out["declared"], out["first_party"], out["unreached"]) == ([], [], 0)
+
+
+def test_only_the_resolved_version_is_run():
+    lock = "package-lock.json"
+    out = lifecycle_of(
+        {
+            "package.json": manifest(dependencies={"site": "1"}, devDependencies={"JSONStream": "1"}),
+            lock: npm(
+                {
+                    "": {"dependencies": {"site": "1"}, "devDependencies": {"JSONStream": "1"}},
+                    "node_modules/site": {"version": "1.0.0", "dependencies": {"css": "6"}},
+                    "node_modules/site/node_modules/css": {"version": "6.0.0"},
+                    "node_modules/JSONStream": {"version": "1.0.0", "dependencies": {"css": "7"}},
+                    "node_modules/css": {"version": "7.0.0"},
+                }
+            ),
+        },
+        [
+            art("site", "site", lock),
+            art("json", "JSONStream", lock),
+            art("css6", "css", lock, "6.0.0"),
+            art("css7", "css", lock, "7.0.0"),
+        ],
+    )
+    assert out["lifecycle"] == {"site": "run", "json": "build", "css6": "run", "css7": "build"}
+    assert out["unreached"] == 0
+
+
+def test_two_lockfiles_do_not_share_links():
+    web, api = "web/package-lock.json", "api/package-lock.json"
+
+    def lock(group, lib_needs):
+        return npm(
+            {
+                "": {group: {"lib": "1"}},
+                "node_modules/lib": {"version": "1.0.0", "dependencies": dict.fromkeys(lib_needs, "1")},
+                "node_modules/child": {"version": "1.0.0"},
+                "node_modules/helper": {"version": "1.0.0"},
+            }
+        )
+
+    child = art("child", "child", web)
+    child["locations"].append({"path": f"/{api}"})
+    out = lifecycle_of(
+        {
+            "web/package.json": manifest(devDependencies={"lib": "1"}),
+            web: lock("devDependencies", ["child", "helper"]),
+            "api/package.json": manifest(dependencies={"lib": "1"}),
+            api: lock("dependencies", ["child"]),
+        },
+        [
+            art("web-lib", "lib", web),
+            art("api-lib", "lib", api),
+            art("web-helper", "helper", web),
+            art("api-helper", "helper", api),
+            child,
+        ],
+    )
+    # api's lib does not need helper, so web's link does not reach api's helper and api's does not reach web's
+    assert out["lifecycle"] == {
+        "web-lib": "build",
+        "api-lib": "run",
+        "web-helper": "build",
+        "api-helper": "run",
+        "child": "run",
+    }
+    assert out["depends_on"] == {"api-lib": ["child"], "web-lib": ["child", "web-helper"]}
+    assert out["unreached"] == 1  # api-helper
+
+
+def test_a_manifest_never_labels_another_projects_lockfile():
+    out = lifecycle_of(
+        {
+            "api/pyproject.toml": '[project]\nname = "api"\ndependencies = ["requests"]\n',
+            "tools/pyproject.toml": '[project]\nname = "tools"\n[dependency-groups]\ndev = ["requests"]\n',
+            "tools/uv.lock": "",
+        },
+        [py("r", "requests", "tools/uv.lock")],
+    )
+    assert out["lifecycle"] == {"r": "build"}
+    assert out["declared"] == [
+        {"name": "requests", "lifecycle": "run", "ecosystem": "python", "evidence": "api/pyproject.toml:3"}
+    ]
+
+
+def test_requirements_via_links_carry_labels():
+    reqs = "requirements.txt"
+    out = lifecycle_of(
+        {
+            "pyproject.toml": '[project]\nname = "x"\n[dependency-groups]\ndev = ["Test_Runner"]\n',
+            reqs: "plugin-base==1.0.0\n    # via test-runner\ntest-runner==1.0.0\n",
+        },
+        [py("t", "test-runner", reqs), py("p", "plugin-base", reqs)],
+    )
+    assert out["lifecycle"] == {"t": "build", "p": "build"}
+    assert out["depends_on"] == {"t": ["p"]}
+    assert out["declared"] == []
+
+
+def test_a_manifest_without_a_lockfile_lists_its_libraries():
+    out = lifecycle_of({"pyproject.toml": '[project]\nname = "x"\nversion = "1"\ndependencies = ["requests>=2"]\n'}, [])
+    assert out["declared"] == [
+        {"name": "requests", "lifecycle": "run", "ecosystem": "python", "evidence": "pyproject.toml:4"}
+    ]
+
+
+def test_optional_peers_and_sibling_packages_are_not_declared_libraries():
+    out = lifecycle_of(
+        {
+            "a/package.json": json.dumps(
+                {
+                    "name": "@shop/a",
+                    "dependencies": {"@shop/b": "workspace:*"},
+                    "devDependencies": {"Linter": "1"},
+                    "peerDependencies": {"wanted": "1", "extra": "1"},
+                    "peerDependenciesMeta": {"extra": {"optional": True}},
+                }
+            ),
+            "b/package.json": json.dumps({"name": "@shop/b"}),
+            "go.mod": GO_MOD,
+            "Cargo.toml": CARGO,
+        },
+        [],
+    )
+    # go.mod and Cargo.toml are syft's to list
+    assert [(d["name"], d["lifecycle"], d["ecosystem"], d["evidence"]) for d in out["declared"]] == [
+        ("Linter", "build", "node", "a/package.json:1"),
+        ("wanted", "run", "node", "a/package.json:1"),
+    ]
+
+
+def test_an_aliased_dependency_labels_the_package_it_names():
+    lock = "pnpm-lock.yaml"
+    out = lifecycle_of(
+        {
+            "package.json": manifest(
+                dependencies={"site": "1", "gone": "npm:unlisted@1"}, devDependencies={"codec": "npm:fastcodec@^2"}
+            ),
+            lock: pnpm(
+                {
+                    "dependencies": {"site": "1.0.0", "gone": "unlisted@1.0.0"},
+                    "devDependencies": {"codec": "fastcodec@2.0.0"},
+                },
+                {"site@1.0.0": {"dependencies": {"codec": "1.0.0"}}, "codec@1.0.0": {}, "fastcodec@2.0.0": {}},
+            ),
+        },
+        [art("site", "site", lock), art("codec", "codec", lock), art("fast", "fastcodec", lock, "2.0.0")],
+    )
+    assert out["lifecycle"] == {"site": "run", "codec": "run", "fast": "build"}
+    assert (out["declared"], out["unreached"]) == ([], 0)
+
+
+def test_unreached_counts_what_no_manifest_leads_to():
+    lock = "package-lock.json"
+    out = lifecycle_of(
+        {
+            "package.json": manifest(),
+            lock: npm({"": {}, "node_modules/stray": {"version": "1.0.0"}}),
+        },
+        [art("s", "stray", lock), {"id": "g", "name": "actions/checkout", "type": "github-action"}],
+    )
+    assert out["lifecycle"] == {"s": "run", "g": "build"}
+    assert out["unreached"] == 1
+
+
+def test_the_projects_own_packages_are_first_party():
+    uv, lock = "api/uv.lock", "web/package-lock.json"
+    out = lifecycle_of(
+        {
+            "api/pyproject.toml": '[project]\nname = "My_Api"\ndependencies = ["requests"]\n',
+            uv: "",
+            "web/package.json": manifest(),
+            lock: npm(
+                {
+                    "": {"name": "example-app", "workspaces": ["core"]},
+                    "node_modules/@shop/core": {"resolved": "core", "link": True},
+                    "core": {"name": "@shop/core", "version": "1.0.0"},
+                }
+            ),
+        },
+        [py("api", "my-api", uv), py("r", "requests", uv), art("core", "@shop/core", lock)],
+        [needs("api", "r")],
+    )
+    assert out["first_party"] == ["api", "core"]
+    assert out["depends_on"] == {}
+    assert out["unreached"] == 0
 
 
 if __name__ == "__main__":

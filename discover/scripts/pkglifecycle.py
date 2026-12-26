@@ -9,8 +9,9 @@ syft does not distinguish dev from runtime dependencies, and it fails
 differently per ecosystem: Python/uv reports both from one lockfile with
 identical metadata, while npm silently drops devDependencies entirely.
 
-So classify declared roots from the manifest, then propagate to transitives
-over syft's dependency-of edges.
+So classify declared roots from each manifest, then propagate to transitives
+over the lockfile's own links (syft's where no lockfile is read). A declared
+library that no lockfile pins is listed by itself.
 
 Usage:
     uv run --script pkglifecycle.py --run RUN_ID [--indent N]
@@ -25,9 +26,7 @@ Exit codes:
 """
 
 import json
-import re
 import sys
-import tomllib
 from collections import deque
 from pathlib import Path
 
@@ -35,127 +34,12 @@ from repowalk import walk_repo
 
 import runfiles
 from jsonargs import JsonErrorParser
-
-BUILD, RUN = "build", "run"
+from pkggraphlib.manifests import BUILD, MANIFESTS, RUN, _as_dict
+from pkggraphlib.packages import match_key, own_name, read_capped, read_profiles
+from pkggraphlib.sources import _MANIFESTS, _declarations, governing
 
 # syft artifact types that only CI or provisioning uses: never in the deployed artifact, and in no manifest read here.
 _BUILD_TYPES = {"github-action", "github-action-workflow", "terraform"}
-
-# Strip everything from the first specifier character on: "pyyaml>=6.0" -> "pyyaml",
-# "requests[socks]" -> "requests". Names themselves never contain these.
-_SPECIFIER = re.compile(r"[<>=!~\[\s;].*$")
-
-
-def _name(raw):
-    return _SPECIFIER.sub("", str(raw)).strip().lower()
-
-
-def _as_dict(value):
-    # A TOML table always has string keys, so once a value is confirmed to be
-    # a dict, iterating its keys is safe. Spec-invalid shapes (a table
-    # redefined as a string, or as an array of tables) fall back to {}
-    # instead of raising further down.
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value):
-    # A dependency array is spec-valid only as a list. A spec-invalid shape
-    # (an int, or a bare string -- which iterates as individual characters
-    # rather than raising) must not silently produce garbage roots; fall
-    # back to [] the same way _as_dict falls back to {}.
-    return value if isinstance(value, list) else []
-
-
-def _load_toml(path):
-    try:
-        with open(path, "rb") as handle:
-            return tomllib.load(handle)
-    except (OSError, ValueError, RecursionError):
-        return None
-
-
-def _pyproject(path, out):
-    data = _load_toml(path)
-    if not data:
-        return
-    project = _as_dict(data.get("project"))
-    for dep in _as_list(project.get("dependencies")):
-        out[_name(dep)] = RUN
-    # An extra ships when selected; it is not a dev tool.
-    for deps in _as_dict(project.get("optional-dependencies")).values():
-        for dep in _as_list(deps):
-            out.setdefault(_name(dep), RUN)
-    for deps in _as_dict(data.get("dependency-groups")).values():
-        for dep in _as_list(deps):
-            out.setdefault(_name(dep), BUILD)
-
-    # Poetry predates PEP 621 [project] and uses its own [tool.poetry] tables
-    # instead; a pyproject.toml can carry only these, so they need their own
-    # pass rather than falling through to unresolved_ecosystems (pyproject.toml
-    # is already claimed by MANIFESTS, so that path never fires for it).
-    # Guarded with _as_dict throughout: a spec-invalid shape (e.g. "tool" as a
-    # string, or [[tool.poetry.dependencies]] as an array of tables) must
-    # yield an empty result here, not an AttributeError out of classify_roots.
-    poetry = _as_dict(_as_dict(data.get("tool")).get("poetry"))
-    for dep in _as_dict(poetry.get("dependencies")):
-        if dep.lower() != "python":  # a version constraint, not a package
-            out[_name(dep)] = RUN
-    for group in _as_dict(poetry.get("group")).values():
-        for dep in _as_dict(_as_dict(group).get("dependencies")):
-            out.setdefault(_name(dep), BUILD)
-    # Legacy pre-1.2 spelling; Poetry 1.2 renamed this to [tool.poetry.group.dev].
-    for dep in _as_dict(poetry.get("dev-dependencies")):
-        out.setdefault(_name(dep), BUILD)
-
-
-def _package_json(path, out):
-    try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError):
-        return
-    if not isinstance(data, dict):
-        return
-    for key in ("dependencies", "optionalDependencies"):
-        for dep in _as_dict(data.get(key)):
-            out[_name(dep)] = RUN
-    for dep in _as_dict(data.get("devDependencies")):
-        out.setdefault(_name(dep), BUILD)
-    # A library's own dev install of a peer stays a dev tool.
-    for dep in _as_dict(data.get("peerDependencies")):
-        out.setdefault(_name(dep), RUN)
-
-
-def _cargo(path, out):
-    data = _load_toml(path)
-    if not data:
-        return
-    for dep in _as_dict(data.get("dependencies")):
-        out[_name(dep)] = RUN
-    for dep in _as_dict(data.get("dev-dependencies")):
-        out.setdefault(_name(dep), BUILD)
-
-
-_GO_REQUIRE = re.compile(r"^\s*(?:require\s+)?([a-z0-9][\w\-/]*\.[\w.\-/]+)\s+v\S+", re.IGNORECASE)
-
-
-def _go_mod(path, out):
-    # Go has no dev-dependency concept: everything required is a run dependency.
-    try:
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return
-    for line in text.splitlines():
-        match = _GO_REQUIRE.match(line)
-        if match:
-            out[_name(match.group(1))] = RUN
-
-
-MANIFESTS = {
-    "pyproject.toml": _pyproject,
-    "package.json": _package_json,
-    "Cargo.toml": _cargo,
-    "go.mod": _go_mod,
-}
 
 # Ecosystems we can detect but not classify. Their presence becomes an
 # assumption rather than a silent gap.
@@ -179,12 +63,16 @@ def _walk(root):
 
 
 def classify_roots(root):
-    """Return {lowercased package name: build|run} from every manifest found."""
+    """Return {manifest path: {lowercased package name: build|run}} from every manifest found."""
     out = {}
-    for path in sorted(_walk(root)):
+    for path in _walk(root):
         handler = MANIFESTS.get(path.name)
-        if handler:
-            handler(path, out)
+        if not handler:
+            continue
+        rel, names = path.relative_to(root).as_posix(), {}
+        handler(read_capped(root, rel) or "", names)
+        if names:
+            out[rel] = names
     return out
 
 
@@ -194,37 +82,167 @@ def unresolved_ecosystems(root):
     return sorted(found)
 
 
-def propagate(roots, artifacts, relationships):
-    """Map syft artifact id to build|run.
+def _key(ecosystem, name):
+    """The form a declared name is compared in: the parsers lowercase what they read."""
+    return match_key(ecosystem, name).lower()
 
-    A dependency-of edge {parent: A, child: B} means A is a dependency of B, so
-    walking outward from a root follows edges where child is the current node.
-    run wins over build: a package pulled in by both a dev tool and the app ships.
-    An artifact whose type is in _BUILD_TYPES is build, whatever its name matches.
+
+def graph(artifacts, relationships, profiles, edges):
+    """(nodes by artifact id, links {node: needed nodes}, first-party ids).
+
+    An artifact at a profile's path is the node (profile id, purl), one per profile that holds it; any other is the
+    node artifact id. Links are `edges` between the first kind, and syft's dependency-of where either end is of the
+    second. A first-party artifact is not a library and is in no link.
     """
-    by_id = {a["id"]: str(a.get("name", "")).lower() for a in artifacts}
-    children_of = {}
-    for rel in relationships:
-        if rel.get("type") != "dependency-of":
-            continue
-        children_of.setdefault(rel["child"], []).append(rel["parent"])
+    pinned = {(i, package.id) for i, p in profiles.items() for found in p.packages.values() for package in found}
+    nodes, first_party = {}, set()
+    for artifact in artifacts:
+        name, purl = str(artifact.get("name", "")), artifact.get("purl")
+        paths = [str(at.get("path", "")).lstrip("/") for at in artifact.get("locations") or [] if _as_dict(at)]
+        if any(path in profiles and match_key(profiles[path].ecosystem, name) in profiles[path].own for path in paths):
+            first_party.add(artifact["id"])
+        nodes[artifact["id"]] = [(path, purl) for path in paths if (path, purl) in pinned] or [artifact["id"]]
 
-    out = {}
+    links = {}
+    for edge in edges:
+        links.setdefault((edge["profile"], edge["from"]), set()).add((edge["profile"], edge["to"]))
+    for relation in relationships:
+        if relation.get("type") != "dependency-of":
+            continue
+        ends = relation.get("child"), relation.get("parent")
+        if not all(end in nodes and end not in first_party for end in ends):
+            continue
+        for dependent in nodes[ends[0]]:
+            for dependency in nodes[ends[1]]:
+                if not (isinstance(dependent, tuple) and isinstance(dependency, tuple)):
+                    links.setdefault(dependent, set()).add(dependency)
+    return nodes, links, first_party
+
+
+def propagate(seeds, artifacts, nodes, links):
+    """(build|run by artifact id, ids nothing reached), walking `links` out from `seeds[build|run]`.
+
+    run wins over build: a package pulled in by both a dev tool and the app ships. A node nothing reached is run.
+    An artifact whose type is in _BUILD_TYPES is build, whatever leads to it.
+    """
+    reached = {}
     for lifecycle in (BUILD, RUN):  # run second so it overwrites build
-        seeds = [i for i, name in by_id.items() if roots.get(name) == lifecycle]
-        seen, queue = set(seeds), deque(seeds)
+        seen, queue = set(seeds[lifecycle]), deque(seeds[lifecycle])
         while queue:
             node = queue.popleft()
-            out[node] = lifecycle
-            for nxt in children_of.get(node, []):
+            reached[node] = lifecycle
+            for nxt in links.get(node, ()):
                 if nxt not in seen:
                     seen.add(nxt)
                     queue.append(nxt)
 
-    for artifact_id in by_id:
-        out.setdefault(artifact_id, RUN)
-    out.update({a["id"]: BUILD for a in artifacts if a.get("type") in _BUILD_TYPES})
-    return out
+    out, unreached = {}, []
+    for artifact in artifacts:
+        held = nodes[artifact["id"]]
+        build = artifact.get("type") in _BUILD_TYPES
+        out[artifact["id"]] = BUILD if build or all(reached.get(n) == BUILD for n in held) else RUN
+        if not build and not any(n in reached for n in held):
+            unreached.append(artifact["id"])
+    return out, unreached
+
+
+def _optional_peers(text):
+    """The lowercased names package.json asks for only as optional peers."""
+    try:
+        data = _as_dict(json.loads(text))
+    except (ValueError, RecursionError):
+        return set()
+    optional = {
+        name for name, meta in _as_dict(data.get("peerDependenciesMeta")).items() if _as_dict(meta).get("optional")
+    }
+    for group in ("dependencies", "devDependencies", "optionalDependencies"):
+        optional -= set(_as_dict(data.get(group)))
+    return {name.lower() for name in optional}
+
+
+def seed(root, paths, artifacts, nodes, first_party, profiles):
+    """(seed nodes by build|run, the libraries a manifest declares that nothing pins)."""
+    spelled = {}  # profile id -> {compared name: the name as written}
+    for i, profile in profiles.items():
+        written = [package.name for found in profile.packages.values() for package in found]
+        written += [name for direct in profile.direct.values() for name in direct]  # a declared spelling wins
+        spelled[i] = {_key(profile.ecosystem, name): name for name in written}
+    outside = {}  # lowercased name -> nodes of the artifacts that are in no profile
+    for artifact in artifacts:
+        if artifact["id"] not in first_party and nodes[artifact["id"]] == [artifact["id"]]:
+            outside.setdefault(str(artifact.get("name", "")).lower(), []).append(artifact["id"])
+
+    roots = classify_roots(root)
+    listed = set(paths)
+    # The repository's own packages: what the lockfiles say, and each manifest's own name.
+    own = {(p.ecosystem, _key(p.ecosystem, name)) for p in profiles.values() for name in p.own}
+    for path in paths:  # every manifest, one that declares nothing included
+        ecosystem = _MANIFESTS.get(Path(path).name)
+        name = own_name(ecosystem, path, root, listed)[0] if ecosystem in ("python", "node") else None
+        if name:
+            own.add((ecosystem, _key(ecosystem, name)))
+
+    seeds, declared = {BUILD: set(), RUN: set()}, []
+    for path, names in roots.items():
+        ecosystem = _MANIFESTS.get(Path(path).name)  # None for Cargo.toml, which has no profile
+        candidates = governing(path, profiles, ecosystem)
+        missing = {}
+        for name, lifecycle in names.items():
+            key = _key(ecosystem, name)
+            found, versions, named = set(), set(), False  # named: a lockfile says what the name means here
+            for profile in candidates:
+                written = spelled[profile.id].get(key, name)
+                named = named or profile.pin(path, written) is not None
+                package = profile.resolve(path, written)
+                if package:
+                    found.add((profile.id, package.id))
+                pinned = profile.packages.get(match_key(profile.ecosystem, written), ())
+                versions.update((profile.id, version.id) for version in pinned)
+            if not (found or named):
+                found = versions | set(outside.get(name, ()))
+            seeds[lifecycle] |= found
+            if not (found or named) and ecosystem in ("python", "node") and (ecosystem, key) not in own:
+                missing[name] = lifecycle
+        if not missing:
+            continue
+        text = read_capped(root, path) or ""
+        if ecosystem == "node":
+            for name in _optional_peers(text):
+                missing.pop(name, None)
+        for written, line in _declarations(path, text):
+            name = written.lower()
+            if name in missing:
+                entry = {"name": written, "lifecycle": missing[name], "ecosystem": ecosystem}
+                declared.append((path, line or 0, {**entry, "evidence": f"{path}:{line}" if line else path}))
+    return seeds, [entry for *_, entry in sorted(declared, key=lambda d: (d[0], d[1], d[2]["name"]))]
+
+
+def analyze(root, syft):
+    """What the CLI prints."""
+    artifacts = syft.get("artifacts") or []
+    paths = walk_repo(root)[0]
+    profiles, edges = read_profiles(syft, root, paths)
+    nodes, links, first_party = graph(artifacts, syft.get("artifactRelationships") or [], profiles, edges)
+    seeds, declared = seed(root, paths, artifacts, nodes, first_party, profiles)
+    lifecycle, unreached = propagate(seeds, artifacts, nodes, links)
+
+    holders = {}  # node -> artifact ids
+    for artifact_id, held in nodes.items():
+        for node in held:
+            holders.setdefault(node, []).append(artifact_id)
+    depends_on = {}
+    for dependent, dependencies in links.items():
+        ids = {i for node in dependencies for i in holders.get(node, ())}
+        for artifact_id in holders.get(dependent, ()):
+            depends_on.setdefault(artifact_id, set()).update(ids)
+    return {
+        "lifecycle": lifecycle,
+        "unresolved": unresolved_ecosystems(root),
+        "depends_on": {i: sorted(ids) for i, ids in depends_on.items() if ids},
+        "declared": declared,
+        "first_party": sorted(first_party),
+        "unreached": len(set(unreached) - first_party),
+    }
 
 
 def _fail(message):
@@ -251,11 +269,8 @@ def main(argv=None):
         return _fail(
             f"run {run.run_id}: scan root {root} does not exist; run depscan.py --run {run.run_id} to extract it"
         )
-    lifecycle = propagate(classify_roots(root), syft.get("artifacts") or [], syft.get("artifactRelationships") or [])
     indent = args.indent if args.indent > 0 else None
-    print(
-        json.dumps({"lifecycle": lifecycle, "unresolved": unresolved_ecosystems(root)}, indent=indent, sort_keys=True)
-    )
+    print(json.dumps(analyze(root, syft), indent=indent, sort_keys=True))
     return 0
 
 

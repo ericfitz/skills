@@ -68,7 +68,10 @@ def test_pnpm_links_use_exact_versions_and_keep_optional_ones():
 
 def test_pnpm_direct_versions_per_manifest():
     lock = parse_lock("front/pnpm-lock.yaml", PNPM)
-    assert lock.direct == {"front/package.json": {"app": "1.0.0"}, "front/packages/web/package.json": {"css": "7.0.0"}}
+    assert lock.direct == {
+        "front/package.json": {"app": ("app", "1.0.0"), "string-width-cjs": ("string-width", "4.2.3")},
+        "front/packages/web/package.json": {"css": ("css", "7.0.0")},
+    }
     assert lock.own == {"@shop/core"}
 
 
@@ -92,7 +95,7 @@ def test_npm_finds_the_nested_version_first():
         (("b", "1.0.0"), ("c", "1.0.0")),
         (("b", "1.0.0"), ("real", "3.0.0")),
     }
-    assert lock.direct == {"package.json": {"a": "1.0.0", "b": "2.0.0"}}
+    assert lock.direct == {"package.json": {"a": ("a", "1.0.0"), "b": ("b", "2.0.0")}}
 
 
 def test_npm_workspaces_are_the_projects_own():
@@ -108,7 +111,7 @@ def test_npm_workspaces_are_the_projects_own():
     )
     assert lock.own == {"@shop/web"}
     assert lock.links == set()
-    assert lock.direct["packages/web/package.json"] == {"b": "1.0.0"}
+    assert lock.direct["packages/web/package.json"] == {"b": ("b", "1.0.0")}
 
 
 POETRY = """\

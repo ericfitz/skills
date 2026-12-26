@@ -32,7 +32,7 @@
               "direct": { "type": ["boolean", "null"] },
               "depends_on": {
                 "type": "array",
-                "description": "Ids of other package dependencies this one requires, from syft's dependency-of relationships.",
+                "description": "Ids of other package dependencies this one requires, from pkglifecycle.py.",
                 "items": { "type": "string" }
               },
               "loading_sites": {

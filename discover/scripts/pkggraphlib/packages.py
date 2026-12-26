@@ -13,11 +13,11 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
-from pkglifecycle import _as_dict
 from repowalk import read_text
 
 from inventorylib.manifests import LOCKFILE_PM
-from pkggraphlib.lockfiles import READS, Lock, match_key, parse_lock
+from pkggraphlib.lockfiles import READS, Lock, Pin, match_key, parse_lock
+from pkggraphlib.manifests import _as_dict
 
 # syft artifact type -> profile ecosystem
 ECOSYSTEMS = {"python": "python", "go-module": "go", "npm": "node"}
@@ -58,7 +58,7 @@ class Profile:
     packages: dict[str, list[Package]]
     relationships: str
     unreadable: str | None = None  # the manifest beside it, when it does not parse and the own name is unknown
-    direct: dict[str, dict[str, str]] = field(default_factory=dict)  # manifest -> {name: resolved version}
+    direct: dict[str, dict[str, Pin]] = field(default_factory=dict)  # manifest -> {declared name: what it resolved}
     unlisted: int = 0  # the lockfile's links with an end that syft does not list
     unread: bool = False  # a lockfile that should give the links itself and could not be read
     own: frozenset[str] = frozenset()  # the names left out as the project's own, as match_key gives them
@@ -68,17 +68,23 @@ class Profile:
         found = self.packages.get(match_key(self.ecosystem, name), [])
         return found[0] if len(found) == 1 else None
 
-    def resolve(self, path: str, name: str) -> Package | None:
-        """The package `name` means to the file at `path`: what the nearest manifest at or above it resolved,
-        else only()."""
-        key = match_key(self.ecosystem, name)
+    def pin(self, path: str, name: str) -> Pin | None:
+        """What the nearest manifest at or above `path` resolved the declared `name` to."""
         directory = path
         while directory:
             directory = posixpath.dirname(directory)
-            for declared, version in self.direct.get(posixpath.join(directory, "package.json"), {}).items():
-                if match_key(self.ecosystem, declared) == key:
-                    return next((p for p in self.packages.get(key, []) if p.version == version), None)
-        return self.only(name)
+            # Only Node lockfiles record this, and a Node name is compared as written.
+            found = self.direct.get(posixpath.join(directory, "package.json"), {}).get(name)
+            if found:
+                return found
+        return None
+
+    def resolve(self, path: str, name: str) -> Package | None:
+        """The package `name` means to the file at `path`: what pin() says, even under another name, else only()."""
+        pin = self.pin(path, name)
+        if not pin:
+            return self.only(name)
+        return next((p for p in self.packages.get(match_key(self.ecosystem, pin[0]), []) if p.version == pin[1]), None)
 
 
 def _is_profile(path: str) -> bool:
@@ -97,8 +103,8 @@ def pip_files_without_profile(root: Path, paths: list[str]) -> list[str]:
     ]
 
 
-def _own_name(ecosystem: str, profile: str, root: Path, listed: set[str]) -> tuple[str | None, str | None]:
-    """(the project's own name from the manifest beside the profile, that manifest's path when it does not parse)."""
+def own_name(ecosystem: str, profile: str, root: Path, listed: set[str]) -> tuple[str | None, str | None]:
+    """(the project's own name from the manifest beside `profile`, that manifest's path when it does not parse)."""
     manifest = {"python": "pyproject.toml", "go": "go.mod", "node": "package.json"}[ecosystem]
     path = str(PurePosixPath(profile).parent / manifest)
     if path not in listed:
@@ -176,14 +182,14 @@ def read_profiles(syft: dict, root: Path, paths: list[str]) -> tuple[dict[str, P
             if path not in listed or not _is_profile(path):
                 continue
             if path not in found:
-                own_name, unreadable = _own_name(ecosystem, path, root, listed)
+                named, unreadable = own_name(ecosystem, path, root, listed)
                 lock = None
                 if PurePosixPath(path).name in READS:
                     text = read_capped(root, path)
                     lock = None if text is None else parse_lock(path, text)
-                names = [*([own_name] if own_name else []), *(lock.own if lock else ())]
+                names = [*([named] if named else []), *(lock.own if lock else ())]
                 own = frozenset(match_key(ecosystem, n) for n in names)
-                found[path] = (ecosystem, own_name, unreadable, own, lock, {})
+                found[path] = (ecosystem, named, unreadable, own, lock, {})
             *_, own, _, packages = found[path]
             if match_key(ecosystem, name) in own:
                 continue
@@ -201,12 +207,12 @@ def read_profiles(syft: dict, root: Path, paths: list[str]) -> tuple[dict[str, P
     cataloged = {path for _, _, path in evidence}
 
     profiles = {}
-    for path, (ecosystem, own_name, unreadable, own, lock, packages) in sorted(found.items()):
+    for path, (ecosystem, named, unreadable, own, lock, packages) in sorted(found.items()):
         by_name = {}
         for package in sorted(packages.values(), key=lambda p: p.id):
             by_name.setdefault(match_key(ecosystem, package.name), []).append(package)
         relationships = "cataloger" if path in cataloged else "unavailable"
-        profile = profiles[path] = Profile(path, ecosystem, own_name, by_name, relationships, unreadable, own=own)
+        profile = profiles[path] = Profile(path, ecosystem, named, by_name, relationships, unreadable, own=own)
         profile.unread = PurePosixPath(path).name in READS and not lock
         if lock:
             profile.relationships, profile.direct = "lockfile", lock.direct

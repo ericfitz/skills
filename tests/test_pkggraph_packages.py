@@ -208,7 +208,7 @@ def test_lockfile_links_replace_syfts(tmp_path):
     assert pairs(edges) == {("client", "codec"): [lock]}
     profile = profiles[lock]
     assert (profile.relationships, profile.unread, profile.unlisted) == ("lockfile", False, 0)
-    assert profile.direct == {"package.json": {"client": "1"}}
+    assert profile.direct == {"package.json": {"client": ("client", "1")}}
     assert profile.own == {"@shop/web"}
     assert sorted(profile.packages) == ["client", "codec", "other"]
 

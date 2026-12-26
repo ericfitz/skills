@@ -281,7 +281,7 @@ def test_contain_picks_the_nearest_components_and_a_shared_directory_counts_for_
 
 def test_a_direct_library_pinned_twice_resolves_to_the_manifests_version(tmp_path):
     lock = profile("pnpm-lock.yaml", "node", "tslib@1", "tslib@2")
-    lock.direct = {"package.json": {"tslib": "1"}, "web/package.json": {"tslib": "2"}}
+    lock.direct = {"package.json": {"tslib": ("tslib", "1")}, "web/package.json": {"tslib": ("tslib", "2")}}
     files = {
         "package.json": '{"dependencies": {"tslib": "^1"}}',
         "web/package.json": "{}",
@@ -295,6 +295,14 @@ def test_a_direct_library_pinned_twice_resolves_to_the_manifests_version(tmp_pat
         ("file:lib/m.ts", "pkg:node/tslib@1", "imports"),
     }
     assert counts == {}
+
+
+def test_an_aliased_name_resolves_to_the_package_it_names_and_never_to_a_namesake(tmp_path):
+    lock = profile("pnpm-lock.yaml", "node", "codec@1", "fastcodec@2")
+    lock.direct = {"package.json": {"codec": ("fastcodec", "2")}}
+    assert lock.resolve("src/m.ts", "codec").name == "fastcodec"
+    lock.direct = {"package.json": {"codec": ("unlisted", "2")}}
+    assert lock.resolve("src/m.ts", "codec") is None
 
 
 def test_an_import_of_a_workspace_package_is_first_party(tmp_path):

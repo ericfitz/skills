@@ -14,10 +14,9 @@ import warnings
 from collections import Counter
 from pathlib import Path
 
-from pkglifecycle import _GO_REQUIRE, _as_dict, _package_json, _pyproject
-
 from depscanlib.pathclass import classify_path
 from depscanlib.source import SOURCE_LANGUAGES
+from pkggraphlib.manifests import _GO_REQUIRE, _as_dict, _package_json, _pyproject
 from pkggraphlib.packages import Package, Profile, match_key, read_capped
 
 # source language (SOURCE_LANGUAGES) -> profile ecosystem
@@ -169,7 +168,7 @@ def _python_names(text: str):
             yield from ((a or b, number) for a, b in _TOML_NAME.findall(line) if a or b)
 
 
-def _declarations(root: Path, path: str, text: str):
+def _declarations(path: str, text: str):
     """Yield (name, line or None) for every direct dependency the manifest declares."""
     manifest = posixpath.basename(path)
     if manifest == "go.mod":
@@ -185,7 +184,7 @@ def _declarations(root: Path, path: str, text: str):
                 yield found.group(1), number
         return
     names = {}
-    (_pyproject if manifest == "pyproject.toml" else _package_json)(root / path, names)
+    (_pyproject if manifest == "pyproject.toml" else _package_json)(text, names)
     # The parsers lowercase names; the cited text has the name as written.
     cited = {}
     for name, line in (_node_names if manifest == "package.json" else _python_names)(text):
@@ -257,7 +256,7 @@ def trace(root: Path, paths: list[str], profiles: dict[str, Profile]) -> tuple[l
 
         if manifest:
             candidates = governing(path, profiles, manifest)
-            for name, line in _declarations(root, path, text) if candidates else ():
+            for name, line in _declarations(path, text) if candidates else ():
                 for profile in candidates:
                     package = profile.resolve(path, name)
                     if package:
