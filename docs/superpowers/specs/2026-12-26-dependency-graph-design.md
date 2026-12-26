@@ -1,6 +1,6 @@
 # Dependency graph: true library links, two new categories, and a readable page (issue #206)
 
-Status: draft for Eric's approval, 2026-12-26. Decisions labeled **(Eric)** are his; the rest are the
+Status: approved by Eric, 2026-12-26. Decisions labeled **(Eric)** are his; the rest are the
 author's calls.
 
 Prototype: `2026-12-26-dependency-graph-prototype.html` in this directory. Its system is made up; only
