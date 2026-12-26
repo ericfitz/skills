@@ -105,21 +105,23 @@ def _sections(model: dict) -> list[tuple[str, str, str]]:
         '<option value="no:4">no alarms</option></optgroup></select></label>'
         '<label><input type="checkbox" id="fWatch"> Can fail while running</label></div></div>'
         '<div class="gwrap"><div class="graph-box"><div id="cy" role="img"></div>'
-        '<div class="gtools"><button class="gbtn" id="gOpen">Open everything</button>'
+        '<div class="gtools"><button class="gbtn" id="gOpen">Open every box</button>'
         '<button class="gbtn" id="gClose">Close everything</button><span class="sp"></span>'
         '<button class="gbtn" id="gIn" aria-label="Zoom in">+</button>'
         '<button class="gbtn" id="gOut" aria-label="Zoom out">&minus;</button>'
         '<button class="gbtn" id="gFit">Fit</button></div></div>'
         '<aside class="detail" id="detail" aria-label="About the selection" aria-live="polite" tabindex="-1" hidden>'
-        '</aside></div><p class="ghint" id="openNote" hidden></p>'
+        '</aside></div><p class="ghint" id="openNote" hidden>An arrow to a box counts what is inside it. Choose a part '
+        "or an item to see its own arrows. Libraries you open through a T are drawn as a tree.</p>"
         '<div class="keyrow"><span><svg width="26" height="10" aria-hidden="true"><line x1="0" y1="5" x2="20" y2="5" '
         'stroke="currentColor"/><path d="M20 1l6 4-6 4z" fill="currentColor"/></svg>needs</span>'
         '<span><svg width="26" height="10" aria-hidden="true"><line x1="0" y1="5" x2="26" y2="5" '
         'stroke="currentColor" stroke-dasharray="4 3"/></svg>two facts about the same thing</span>'
-        "<span>A number on an arrow counts the items behind a closed box</span>"
-        "<span>&ldquo;+12&rdquo; after a library: it brings in 12 more. Double-click to show them.</span>"
-        "<span>&ldquo;+?&rdquo; after an external service: it has dependencies of its own that this report "
-        "cannot see. Double-click to show the placeholder.</span></div>"
+        "<span>A number on an arrow counts what the part relies on in that box</span>"
+        "<span>T after a library: it needs other libraries. Click it to show them, click again to hide them.</span>"
+        "<span>Dashed T: this report cannot see what the item depends on.</span>"
+        "<span>Filled circle: a library used while running. Hollow circle: a library used only to build and test."
+        "</span></div>"
         '<div class="keyrow"><span>A wheel is an item that can fail while running. Its five slices are the five '
         "kinds of protection, clockwise from the top in the order of the Protection table:</span>"
         f"{KEY_HTML}<span>The outline of a part or a closed box is the weakest result inside it, "

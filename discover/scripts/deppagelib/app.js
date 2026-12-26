@@ -265,6 +265,8 @@ function renderList() {
 }
 
 /* ---------- graph ---------- */
+const CW = 176, RH = 18, PAD = 18;  // a column, a row and a box's padding
+const ARROW_GAP = 17, MIN_ZOOM = .7;
 const libKids = id => I.get(id).needs.filter(isLib);
 /* The libraries shown without opening anything: those a part is linked to, those no other library in
    the set needs, and one of each circle nothing else leads to. `from` records how the rest are reached. */
@@ -278,11 +280,23 @@ function libraryEntries(set) {
   return { entries, from };
 }
 const matching = () => ITEMS.filter(i => match(i, true));
+const groupOf = id => PIV[G].key(I.get(id));
+// The libraries an item's T shows: those it needs that pass the filters.
+const teeKids = id => libKids(id).filter(k => match(I.get(k), true));
+// Open while all of them are shown: not grouped by type, they can sit in another box, which may be closed again.
+const isOpen = id => open.libs.has(id) && teeKids(id).every(k => open.groups.has(groupOf(k)));
+// A `needs` arrow of an opened T.
+const inTree = e => open.libs.has(e.data("source")) && isLib(e.data("target"));
+const blindSay = id => I.get(id).type === "service" ? `${nameOf(id)} has dependencies of its own, but this report cannot see what they are.` : `This report cannot see what ${nameOf(id)} depends on.`;
+function teeSay(id) {
+  const n = teeKids(id).length;
+  return n ? `${isOpen(id) ? "Hide" : "Show"} the ${plural(n, "library", "libraries")} ${nameOf(id)} needs` : blindSay(id);
+}
 function visible(shown) {
-  const pv = PIV[G], set = new Set(shown.map(i => i.id)), ok = id => open.groups.has(pv.key(I.get(id)));
+  const set = new Set(shown.map(i => i.id)), ok = id => open.groups.has(groupOf(id));
   const vis = new Set(shown.filter(i => !isLib(i.id) && ok(i.id)).map(i => i.id));
-  const queue = libraryEntries(set).entries.filter(ok);
-  queue.forEach(i => vis.add(i));
+  libraryEntries(set).entries.filter(ok).forEach(i => vis.add(i));
+  const queue = [...vis];
   while (queue.length) {
     const id = queue.pop();
     if (open.libs.has(id)) libKids(id).forEach(n => { if (set.has(n) && !vis.has(n) && ok(n)) { vis.add(n); queue.push(n); } });
@@ -296,25 +310,24 @@ function weakLine(its) {
   return results.length ? `\nprotection ${ST[worst].label.toLowerCase()}: ${num(results.filter(s => s === worst).length)} of ${num(results.length)}` : "";
 }
 function elements(shown) {
-  const pv = PIV[G], vis = visible(shown), inShown = new Set(shown.map(i => i.id)), els = [];
+  const pv = PIV[G], vis = visible(shown), els = [];
   D.parts.forEach(p => { const its = shown.filter(i => inPart(i, p.id)); els.push({ data: { id: p.id, label: p.name + weakLine(its), t: "part", ws: worstOf(its) } }); });
   pv.keys.forEach(g => {
     const its = shown.filter(i => pv.key(i) === g);
     if (!its.length) return;
-    const isOpen = open.groups.has(g);
-    els.push({ data: { id: "grp:" + g, label: isOpen ? pv.name(g) : `${pv.name(g)}\n${num(its.length)}${weakLine(its)}`, t: isOpen ? "box" : "type", g, cv: pv.c(g), ws: worstOf(its) } });
-    if (!isOpen) D.parts.forEach(p => {
-      const n = its.filter(i => inPart(i, p.id)).length;
-      if (n) els.push({ data: { id: p.id + SEP + "grp:" + g, source: p.id, target: "grp:" + g, t: "agg", n, g, label: num(n) } });
-    });
+    const boxOpen = open.groups.has(g), label = boxOpen ? pv.name(g) : `${pv.name(g)}\n${num(its.length)}${weakLine(its)}`;
+    const d = { id: "grp:" + g, label, t: boxOpen ? "box" : "type", g, cv: pv.c(g), ws: worstOf(its) };
+    // Tall enough for one number per counted arrow: a closed box only when its label is not already that tall.
+    const h = (D.parts.filter(p => its.some(i => inPart(i, p.id))).length + 1) * ARROW_GAP;
+    if (boxOpen) d.h = h;
+    else if (h > label.split("\n").length * 16 + 22) d.mh = h;
+    els.push({ data: d });
   });
   vis.forEach(id => {
-    const it = I.get(id), parent = "grp:" + pv.key(it), svc = it.type === "service", isOpen = open.libs.has(id);
-    const more = isLib(id) ? libKids(id).filter(k => inShown.has(k) && !vis.has(k)).length : 0;
-    const d = { id, parent, label: more ? `${it.name} +${more}` : svc && !isOpen ? it.name + " +?" : it.name, t: "item", cv: "--k-" + it.type };
+    const it = I.get(id), d = { id, parent: "grp:" + pv.key(it), label: it.name, t: "item", cv: "--k-" + it.type };
     if (it.protection) d.p = it.protection.map(p => p.status);
-    els.push({ data: d });
-    if (svc && isOpen) els.push({ data: { id: "tdep:" + id, parent, label: "Transitive dependencies", t: "ghost" } }, { data: { id: id + SEP + "tdep", source: id, target: "tdep:" + id, t: "ghostedge" } });
+    // A library used only to build and test is a hollow circle.
+    els.push({ data: d, classes: it.type === "package" && it.stages.join() === "build" ? "buildonly" : "" });
   });
   const needs = (a, targets) => targets.forEach(b => { if (vis.has(b)) els.push({ data: { id: a + SEP + b, source: a, target: b, t: "needs" } }); });
   D.parts.forEach(p => needs(p.id, D.part_needs[p.id] || []));
@@ -325,27 +338,32 @@ function elements(shown) {
 function graphStyle() {
   const css = getComputedStyle(document.documentElement), v = n => css.getPropertyValue(n).trim();
   const ink = v("--ink"), bg = v("--bg"), mute = v("--mute"), surface = v("--surface"), accent = v("--accent");
-  const kind = e => v(e.data("cv")), status = s => v("--s-" + ST[s].v);
+  const kind = e => v(e.data("cv")), status = s => v("--s-" + ST[s].v), tee = v("--k-package");
   const box = { shape: "round-rectangle", color: bg, "text-valign": "center", "text-halign": "center", width: "label", height: "label", "font-size": 13, "font-weight": "bold" };
   return [
     { selector: "node", style: { label: "data(label)", "font-family": "system-ui, sans-serif", "font-size": 11, color: ink, "text-wrap": "wrap", "text-max-width": 150 } },
     { selector: 'node[t="part"]', style: { ...box, "background-color": ink, padding: "12px" } },
     { selector: 'node[t="type"]', style: { ...box, "background-color": kind, padding: "14px" } },
-    { selector: 'node[t="box"]', style: { shape: "round-rectangle", "background-color": kind, "background-opacity": .07, "border-width": 1.5, "border-color": kind, color: kind, "text-valign": "top", "text-halign": "center", "font-size": 13, "font-weight": "bold", padding: "18px", "text-margin-y": -4 } },
-    { selector: 'node[t="ghost"]', style: { shape: "round-rectangle", width: "label", height: "label", padding: "6px", "background-color": surface, "border-width": 1, "border-style": "dashed", "border-color": mute, color: mute, "font-size": 10, "text-valign": "center", "text-halign": "center", events: "no" } },
-    { selector: 'node[t="item"]', style: { width: 14, height: 14, "background-color": kind, "text-valign": "center", "text-halign": "right", "text-margin-x": 4, "font-size": 10, "min-zoomed-font-size": 7, "text-background-color": surface, "text-background-opacity": .85, "text-background-padding": "1px" } },
-    { selector: "node[p]", style: { width: 24, height: 24, "border-width": 2.5, "border-color": kind, "pie-size": "100%", ...Object.fromEntries([1, 2, 3, 4, 5].flatMap(i => [[`pie-${i}-background-color`, e => status(e.data("p")[i - 1])], [`pie-${i}-background-size`, 20]])) } },
+    { selector: 'node[t="box"]', style: { shape: "round-rectangle", "background-color": kind, "background-opacity": .07, "border-width": 1.5, "border-color": kind, color: kind, "text-valign": "top", "text-halign": "center", "font-size": 13, "font-weight": "bold", padding: "18px", "text-margin-y": -4, height: "data(h)", "min-height": "data(h)", "min-height-bias-top": "0%", "min-height-bias-bottom": "100%" } },
+    { selector: "node[mh]", style: { height: "data(mh)" } },
+    { selector: 'node[t="item"]', style: { width: 14, height: 14, "background-color": kind, "text-valign": "center", "text-halign": "right", "text-margin-x": 4, "font-size": 10, "text-wrap": "ellipsis", "text-max-width": CW - 52, "min-zoomed-font-size": 7, "text-background-color": surface, "text-background-opacity": .85, "text-background-padding": "1px" } },
+    { selector: "node[p]", style: { width: 15, height: 15, "border-width": 1, "border-color": kind, "pie-size": "100%", ...Object.fromEntries([1, 2, 3, 4, 5].flatMap(i => [[`pie-${i}-background-color`, e => status(e.data("p")[i - 1])], [`pie-${i}-background-size`, 20]])) } },
     { selector: 'node[t="part"],node[t="type"]', style: { "border-width": 4, "border-color": e => status(e.data("ws")) } },
     { selector: "edge", style: { width: 1, "line-color": mute, "target-arrow-color": mute, "target-arrow-shape": "triangle", "curve-style": "bezier", "arrow-scale": .8, opacity: .65 } },
-    { selector: 'edge[t="agg"]', style: { width: "mapData(n,1,340,1.5,9)", label: "data(label)", "font-size": 11, color: ink, "text-background-color": surface, "text-background-opacity": 1, "text-background-padding": "2px", opacity: .85 } },
+    { selector: 'edge[t="agg"]', style: { "curve-style": "straight", "source-endpoint": "data(sp)", "target-endpoint": "data(tp)", "target-label": "data(label)", "target-text-offset": 26, width: "mapData(n,1,340,1.2,6)", "font-size": 11, color: ink, "text-background-color": surface, "text-background-opacity": 1, "text-background-padding": "1px", opacity: .85, "z-index-compare": "manual", "z-index": e => 2000 - e.data("n") } },
     { selector: 'edge[t="rel"]', style: { "line-style": "dashed", "target-arrow-shape": "none" } },
-    { selector: 'edge[t="ghostedge"]', style: { "line-style": "dashed", events: "no" } },
+    { selector: "edge.fromtee", style: { "source-endpoint": "data(sp)" } },
+    { selector: "node.buildonly", style: { "background-opacity": 0, "border-width": 2.5, "border-color": kind } },
+    { selector: 'node[t="tee"]', style: { width: 13, height: 13, "font-size": 9, "font-weight": "bold", "text-valign": "center", "text-halign": "center", "min-zoomed-font-size": 5, "background-color": surface, "border-width": 1.5, "border-color": tee, color: tee } },
+    { selector: 'node[t="tee"].on', style: { "background-color": tee, color: surface } },
+    { selector: 'node[t="tee"].blind', style: { "border-style": "dashed", "border-color": mute, color: mute } },
     { selector: ".dim", style: { opacity: .35 } },
     { selector: "edge.path", style: { "line-color": accent, "target-arrow-color": accent, width: 3, opacity: 1 } },
     { selector: "edge.esel", style: { "line-color": ink, "target-arrow-color": ink, width: 3, opacity: 1 } },
     { selector: "node.sel", style: { "border-width": 3, "border-color": ink, "font-weight": "bold" } },
     { selector: 'node[t="part"].sel', style: { "border-width": 6, "border-color": accent } },
-    { selector: 'node[t="item"].sel', style: { width: 22, height: 22 } }, { selector: "node[p].sel", style: { width: 30, height: 30 } },
+    { selector: 'node[t="item"].sel', style: { width: 22, height: 22 } },
+    { selector: "edge.off", style: { display: "none" } },
   ];
 }
 /* The route's steps as graph edge ids; a related step has its own, undirected, arrow. */
@@ -357,55 +375,145 @@ function routeEdges(route) {
   });
 }
 function mark(edgeId) {
-  cy.elements().removeClass("sel path dim esel");
+  cy.elements().removeClass("sel path dim esel off");
   document.querySelectorAll(".row").forEach(r => r.setAttribute("aria-current", String(r.dataset.id === current)));
-  if (edgeId) { cy.getElementById(edgeId).addClass("esel"); return; }
-  if (!current) return;
-  const n = cy.getElementById(current);
+  const n = current && !edgeId ? cy.getElementById(current) : cy.collection();
+  if (edgeId) cy.getElementById(edgeId).addClass("esel");
+  else if (n.length) {
+    n.addClass("sel");
+    routeEdges(I.get(current)?.route || []).forEach(id => cy.getElementById(id).addClass("path"));
+  }
+  cy.nodes('[t="tee"]').forEach(placeTee);
+  // An arrow to a single item is drawn for the chosen item or part, its route and an open T. Between two
+  // libraries it takes the open T, or the route.
+  const near = n.connectedEdges();
+  const libLink = e => e.data("t") === "needs" && isLib(e.data("source")) && isLib(e.data("target"));
+  cy.edges('[t="needs"],[t="rel"]').filter(e => !(e.hasClass("path") || e.hasClass("esel") || inTree(e) || near.contains(e) && !libLink(e))).addClass("off");
   if (!n.length) return;
-  n.addClass("sel");
-  let keep = n.closedNeighborhood();
-  routeEdges(I.get(current)?.route || []).forEach(id => { const e = cy.getElementById(id); e.addClass("path"); keep = keep.union(e).union(e.connectedNodes()); });
-  cy.elements().not(keep).not(':parent,node[t="part"],node[t="type"]').addClass("dim");
+  const lit = near.not(".off").union(cy.edges(".path")), keep = n.union(lit).union(lit.connectedNodes());
+  cy.elements().not(keep).not('node[t="box"],node[t="part"],node[t="type"]').addClass("dim");
+  cy.nodes('[t="tee"]').forEach(t => { t.toggleClass("dim", cy.getElementById(t.data("of")).hasClass("dim")); });
 }
-const OPEN_LIMIT = 1000;  // shortcut: "Open everything" is off above this, raise it when a repository needs the whole graph
+/* One layout at every size: parts at the left, boxes in one stack in the grouping's order, so none passes another
+   when one opens. In a box, the libraries opened through a T are a tree and the rest are in columns by name. */
+function place() {
+  const links = cy.edges('[t="needs"]').filter(e => inTree(e) && e.source().data("parent") === e.target().data("parent"));
+  const trees = links.connectedNodes(), rest = cy.nodes('[t="item"]').difference(trees).length;
+  const wide = Math.max(5, Math.min(12, Math.round(Math.sqrt(rest * RH * 1.5 / CW))));
+  const pos = new Map();
+  let y = 0;
+  PIV[G].keys.forEach(g => {
+    const box = cy.getElementById("grp:" + g);
+    if (!box.length) return;
+    if (!box.isParent()) { pos.set(box.id(), { x: box.outerWidth() / 2, y: y + box.outerHeight() / 2 }); y += box.outerHeight() + 22; return; }
+    y += 20;  // the box's title
+    const tree = box.children().intersection(trees), cols = box.children().difference(tree).sort((a, b) => nameOf(a.id()).localeCompare(nameOf(b.id())));
+    let high = 0;
+    if (tree.length) {
+      tree.union(links.filter(e => tree.contains(e.source()))).layout({ name: "dagre", rankDir: "LR", nodeSep: 6, edgeSep: 3, rankSep: 70, nodeDimensionsIncludeLabels: true, fit: false, animate: false }).run();
+      const b = tree.boundingBox({ includeLabels: true });
+      tree.forEach(n => { pos.set(n.id(), { x: PAD + n.position("x") - b.x1, y: y + PAD + n.position("y") - b.y1 }); });
+      high = b.h + 24;
+    }
+    const rows = Math.ceil(cols.length / Math.min(wide, cols.length || 1));
+    cols.forEach((n, i) => { pos.set(n.id(), { x: PAD + 8 + Math.floor(i / rows) * CW, y: y + PAD + 8 + high + (i % rows) * RH }); });
+    y += Math.max(high + rows * RH, box.data("h")) + PAD * 2 + 22;
+  });
+  const gap = Math.max(110, Math.min(260, y / (D.parts.length + 1)));
+  D.parts.forEach((p, i) => pos.set(p.id, { x: -300, y: y / 2 + (i - (D.parts.length - 1) / 2) * gap }));
+  cy.nodes().filter(n => !n.isParent()).positions(n => pos.get(n.id()));
+}
+/* One counted arrow from each part to every box that holds something it relies on, open or closed. Each ends at its
+   own point on the box's edge with its number beside the head. Parts and boxes are both listed from the top down,
+   so the points are in the same order and the arrows do not cross where they end. */
+function countArrows(shown) {
+  const pv = PIV[G], all = pv.keys.flatMap(g => {
+    const its = shown.filter(i => pv.key(i) === g);
+    return D.parts.map(p => ({ source: p.id, g, n: its.filter(i => inPart(i, p.id)).length })).filter(a => a.n);
+  });
+  const nth = (a, key) => { const peers = all.filter(b => b[key] === a[key]); return [peers.indexOf(a), peers.length]; };
+  cy.add(all.map(a => {
+    const [i, ins] = nth(a, "g"), [j, outs] = nth(a, "source");
+    const sp = `50% ${((j + 1) / (outs + 1) * 100 - 50).toFixed(1)}%`, tp = `-50% ${Math.round((i - (ins - 1) / 2) * ARROW_GAP)}px`;
+    return { data: { ...a, id: a.source + SEP + "grp:" + a.g, target: "grp:" + a.g, t: "agg", label: num(a.n), sp, tp } };
+  }));
+}
+/* A T sits just past its item's label, which is wider while the item is chosen. A tree's arrows start at it. */
+function placeTee(t) {
+  const n = cy.getElementById(t.data("of")), dx = n.boundingBox({ includeLabels: true, includeOverlays: false }).x2 - n.position("x") + 8;
+  t.data("dx", dx).position({ x: n.position("x") + dx, y: n.position("y") });
+  n.outgoers('edge[t="needs"]').filter(inTree).forEach(e => { e.data("sp", `${dx + 7}px 0px`).addClass("fromtee"); });
+}
+/* A T after an item's label: solid when it has libraries to show, dashed when what it needs cannot be seen. It is
+   a node of its own, so a tap on it does not reach the item. */
+function addTees() {
+  cy.nodes('[t="item"]').forEach(n => {
+    const id = n.id(), solid = teeKids(id).length > 0;
+    if (solid || I.get(id).needs_unknown) placeTee(cy.add({ data: { id: "T:" + id, label: "T", t: "tee", of: id, parent: n.data("parent") }, classes: !solid ? "blind" : isOpen(id) ? "on" : "", grabbable: false, selectable: false }));
+  });
+}
+// Nodes only, here and wherever the view is fitted: measuring an arrow before it is routed caches an empty box,
+// and the arrow is then not painted.
+function fitAll() {
+  cy.fit(cy.nodes(), 36);
+  if (cy.zoom() >= MIN_ZOOM) return;
+  cy.zoom(MIN_ZOOM);
+  const b = cy.nodes().boundingBox();
+  cy.pan({ x: 30 - b.x1 * MIN_ZOOM, y: 60 - b.y1 * MIN_ZOOM });
+}
 function drawGraph() {
-  const shown = matching(), tooMany = shown.length > OPEN_LIMIT;
+  const shown = matching();
   cy.elements().remove();
   cy.add(elements(shown));
-  // dagre does not see a box's padding and title, so a small graph gets wider gaps to keep boxes apart.
-  const nodeSep = cy.nodes('[t="item"]').length > 100 ? 10 : 36;
-  cy.elements().not('edge[t="rel"]').layout({ name: "dagre", rankDir: "LR", nodeSep, edgeSep: 6, rankSep: 90, nodeDimensionsIncludeLabels: true, fit: true, padding: 40, animate: false }).run();
-  $("gOpen").textContent = `Open everything (${num(shown.length)})`;
-  $("gOpen").disabled = tooMany;
-  $("openNote").hidden = !tooMany;
-  $("openNote").textContent = tooMany ? `Open everything is off because ${num(shown.length)} conditions match. Filter to ${num(OPEN_LIMIT)} or fewer first.` : "";
+  place();
+  countArrows(shown);
+  addTees();
+  fitAll();
+  $("cy").title = "";
+  $("openNote").hidden = !cy.nodes('[t="box"]').length;
   mark();
 }
+/* Opens or closes an item's T, opening any closed box that holds what it needs. An opened tree is brought into
+   view; on closing, the item stays where the reader had it. */
 function toggleLib(id) {
-  if (I.get(id).type !== "service" && !libKids(id).length) return;
-  open.libs.has(id) ? open.libs.delete(id) : open.libs.add(id);
+  const kids = teeKids(id);
+  if (!kids.length) return;
+  const was = cy.getElementById(id), at = was.length ? { ...was.renderedPosition() } : null, zoom = cy.zoom(), opening = !isOpen(id);
+  if (opening) { open.libs.add(id); kids.forEach(k => open.groups.add(groupOf(k))); } else open.libs.delete(id);
   drawGraph();
+  const n = cy.getElementById(id);
+  if (n.length && opening) {
+    const seen = n.union(n.outgoers("node"));
+    cy.fit(seen, 50);
+    if (cy.zoom() > 1.1) { cy.zoom(1.1); cy.center(seen); }
+    if (cy.zoom() < MIN_ZOOM) { cy.zoom(.8); const p = n.renderedPosition(); cy.panBy({ x: 80 - p.x, y: cy.height() / 2 - p.y }); }
+  } else if (n.length && at) {
+    cy.zoom(zoom);
+    const p = n.renderedPosition();
+    cy.panBy({ x: at.x - p.x, y: at.y - p.y });
+  }
   if (current === id) renderDetail();
 }
 function toggleGroup(g) { open.groups.has(g) ? open.groups.delete(g) : open.groups.add(g); drawGraph(); showGroup(g); }
 function initGraph() {
   cy = cytoscape({ container: $("cy"), elements: [], style: graphStyle(), minZoom: .03, maxZoom: 3, userZoomingEnabled: false, boxSelectionEnabled: false });
-  cy.on("tap", "node", e => { const d = e.target.data(); if (d.t === "type") toggleGroup(d.g); else if (d.t === "box") showGroup(d.g); else if (d.t === "item" || d.t === "part") select(d.id, false, true); });
+  cy.on("tap", "node", e => { const d = e.target.data(); if (d.t === "type") toggleGroup(d.g); else if (d.t === "box") showGroup(d.g); else if (d.t === "item" || d.t === "part") select(d.id, false, true); else if (d.t === "tee") teeKids(d.of).length ? toggleLib(d.of) : select(d.of, false, true); });
   cy.on("dbltap", 'node[t="item"]', e => toggleLib(e.target.id()));
   cy.on("tap", "edge", e => showEdge(e.target));
+  cy.on("mouseover", 'node[t="tee"]', e => { $("cy").title = teeSay(e.target.data("of")); });
+  cy.on("mouseout", 'node[t="tee"]', () => { $("cy").title = ""; });
+  cy.on("position", 'node[t="item"]', e => {
+    const n = e.target, t = cy.getElementById("T:" + n.id());
+    if (t.length) t.position({ x: n.position("x") + t.data("dx"), y: n.position("y") });
+  });
   const box = $("cy");
   box.addEventListener("pointerdown", () => cy.userZoomingEnabled(true));
   box.addEventListener("pointerleave", () => cy.userZoomingEnabled(false));
   const zoom = f => cy.zoom({ level: cy.zoom() * f, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
   $("gIn").onclick = () => zoom(1.3);
   $("gOut").onclick = () => zoom(1 / 1.3);
-  $("gFit").onclick = () => cy.fit(undefined, 36);
-  $("gOpen").onclick = () => {
-    PIV[G].keys.forEach(k => open.groups.add(k));
-    ITEMS.forEach(i => { if (i.type === "service" || isLib(i.id) && libKids(i.id).length) open.libs.add(i.id); });
-    drawGraph();
-  };
+  $("gFit").onclick = () => cy.fit(cy.nodes(), 36);
+  $("gOpen").onclick = () => { PIV[G].keys.forEach(k => open.groups.add(k)); drawGraph(); };
   $("gClose").onclick = () => { open.groups.clear(); open.libs.clear(); drawGraph(); };
   matchMedia("(prefers-color-scheme:dark)").addEventListener("change", () => cy.style(graphStyle()));
   drawGraph();
@@ -415,7 +523,11 @@ function initGraph() {
 function dock(on) {
   if ($("stage").classList.contains("has-panel") === on) return;
   $("stage").classList.toggle("has-panel", on);
-  cy.resize(); cy.fit(undefined, 40);
+  cy.resize();
+  // A graph that fits is fitted again; a bigger one stays where the reader left it.
+  const zoom = cy.zoom(), pan = { ...cy.pan() };
+  cy.fit(cy.nodes(), 40);
+  if (cy.zoom() < MIN_ZOOM) cy.viewport({ zoom, pan });
 }
 function closePanel() {
   $("detail").hidden = true; dock(false); current = null; mark();
@@ -471,7 +583,7 @@ function describe(it) {
     // A build tool is never part of the running app, whatever the service does with it.
     it.type === "buildtool" ? "It is used to build, test or deploy, and is not part of the running app."
       : it.record.lifecycle === "run" ? "It is part of the running app." : it.record.lifecycle === "build" ? "It is used to build and test, and is not part of the running app." : "",
-    it.can_fail ? "Code loads it by name." : "", who ? "" : "No part of the system was found to rely on it."].filter(Boolean).join(" ");
+    it.can_fail ? "Code loads it by name." : "", it.needs_unknown ? blindSay(it.id) : "", who ? "" : "No part of the system was found to rely on it."].filter(Boolean).join(" ");
   if (it.type === "service") return relies("An external service") + " It has dependencies of its own that this report cannot see.";
   if (it.type === "config") return [relies("A setting"),
     d.required === false ? "It is optional." : d.required !== true ? "" : d.default == null ? "It is required and no default was found, so someone must supply it." : "It is required and has a default."].filter(Boolean).join(" ");
@@ -508,7 +620,7 @@ function renderDetail() {
       checksBlock(p.id), block("Where this was found", evidenceList(p.evidence)), rawRecord(p));
     return;
   }
-  const it = I.get(current), kids = isLib(it.id) ? libKids(it.id).length : 0, facts = factRows(it);
+  const it = I.get(current), kids = teeKids(it.id).length, facts = factRows(it);
   d.style.cssText = col(it.type);
   let route = null;
   if (it.route) {
@@ -526,8 +638,7 @@ function renderDetail() {
         it.can_fail ? h("span", { class: "chip watch" }, "Can fail while running") : null,
         complete(TYPE.get(it.type)) ? null : scanChip(it.type))),
     route,
-    kids ? h("div", { class: "frow" }, h("button", { class: "gbtn", on: { click: () => toggleLib(it.id) } }, `${open.libs.has(it.id) ? "Hide" : "Show in the graph"} the ${it.type === "ospkg" ? plural(kids, "package") : plural(kids, "library", "libraries")} it brings in`)) : null,
-    it.type === "service" ? h("div", { class: "frow" }, h("button", { class: "gbtn", on: { click: () => toggleLib(it.id) } }, `${open.libs.has(it.id) ? "Hide" : "Show"} its own dependencies in the graph`)) : null,
+    kids ? h("div", { class: "frow" }, h("button", { class: "gbtn", on: { click: () => toggleLib(it.id) } }, `${isOpen(it.id) ? "Hide" : "Show in the graph"} the ${it.type === "ospkg" ? plural(kids, "package") : plural(kids, "library", "libraries")} it brings in`)) : null,
     chips("Needed by", NEEDED_BY.get(it.id) || []), chips("Needs", it.needs),
     it.related.length ? block("Other facts about the same thing", h("div", { class: "frow" }, it.related.map(r => chip(r, true)))) : null,
     facts.length ? block("Details", h("dl", {}, facts.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]))) : null,
@@ -554,9 +665,9 @@ function showEdge(edge) {
   current = null; mark(d.id);
   $("detail").style.cssText = col("component");
   if (d.t === "agg") {
-    panel(h("div", { class: "d-block" }, h("div", { class: "d-kind" }, "Arrow to a closed box"), h("div", { class: "d-name" }, `${nameOf(d.source)} relies on ${num(d.n)} of “${PIV[G].name(d.g)}”`),
+    panel(h("div", { class: "d-block" }, h("div", { class: "d-kind" }, "Arrow to a box"), h("div", { class: "d-name" }, `${nameOf(d.source)} relies on ${num(d.n)} of “${PIV[G].name(d.g)}”`),
       h("p", { class: "d-say" }, "This counts everything in that box the part is linked to, plus anything those need in turn.")),
-      h("div", { class: "frow" }, h("button", { class: "gbtn", on: { click: () => toggleGroup(d.g) } }, "Open this box in the graph")));
+      h("div", { class: "frow" }, h("button", { class: "gbtn", on: { click: () => toggleGroup(d.g) } }, open.groups.has(d.g) ? "Close this box in the graph" : "Open this box in the graph")));
     return;
   }
   const rel = d.t === "rel", from = PARTS.has(d.source), target = I.get(d.target), via = through(d.source, d.target);
@@ -572,7 +683,7 @@ function showEdge(edge) {
 function reveal(id) {
   if (!match(I.get(id), true)) { Object.assign(F, NOF); sync(); renderList(); }
   const it = I.get(id), chain = it.route ? it.route.slice(1) : [id];
-  if (!it.route && isLib(id)) {
+  if (isLib(id)) {  // the way the graph itself leads there, which a route need not be: a cycle, a filtered step
     const { from } = libraryEntries(new Set(matching().map(i => i.id)));
     for (let a = from.get(id); a; a = from.get(a)) chain.unshift(a);
   }
@@ -581,11 +692,11 @@ function reveal(id) {
 }
 // Brings the selected item and its route into view, or only the item when the route is too long to read.
 function zoomToSelection() {
-  const item = cy.nodes(".sel"), path = cy.edges(".path"), seen = item.union(path).union(path.connectedNodes());
+  const item = cy.nodes(".sel"), seen = item.union(cy.edges(".path").connectedNodes());
   if (!item.length) return;
   cy.fit(seen, 60);
   if (cy.zoom() > 1.2) { cy.zoom(1.2); cy.center(seen); }
-  if (cy.zoom() < .6) { cy.zoom(1); cy.center(item); }
+  if (cy.zoom() < MIN_ZOOM) { cy.zoom(1); cy.center(item); }
 }
 function select(id, jump, keepView) {
   if (current && current !== id) trail = [...trail.filter(t => t !== id && t !== current), current].slice(-4);
@@ -593,6 +704,10 @@ function select(id, jump, keepView) {
   renderDetail();
   if (cy.getElementById(id).length) mark(); else if (I.has(id)) reveal(id);
   if (!keepView) zoomToSelection();
+  else {  // the panel narrows the graph, which must not hide what was just chosen
+    const n = cy.getElementById(id), v = cy.extent(), at = n.length && n.position();
+    if (at && (at.x < v.x1 || at.x > v.x2 || at.y < v.y1 || at.y > v.y2)) cy.center(n);
+  }
   if (jump) { $("explore").scrollIntoView(); $("detail").focus({ preventScroll: true }); }
   else if (matchMedia("(max-width:759px)").matches) $("detail").scrollIntoView({ block: "start" });
 }

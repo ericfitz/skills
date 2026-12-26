@@ -29,11 +29,12 @@ SECRET_KINDS = ("secret", "permission", "role", "policy", "certificate-ref")
 
 
 def system():
-    """A small system with every shape the page draws: a related pair, two libraries, an OS package, a build tool,
-    untied secrets of five kinds, a failed scan."""
-    a, b, pg, cache, host = (
+    """A small system with every shape the page draws: a related pair, three libraries (two that need each other, one
+    shared with a part), an OS package, a build tool, untied secrets of five kinds, a failed scan."""
+    a, b, c, pg, cache, host = (
         "package:a@1.0.0",
         "package:b@1.0.0",
+        "package:c@1.0.0",
         "service:pg",
         "service:cache",
         "network:pg-host",
@@ -41,6 +42,7 @@ def system():
     document = synthesis(
         dep(a, details={"version": "1.0.0", "direct": True}),
         dep(b, details={"version": "1.0.0", "direct": False}),
+        dep(c, details={"version": "1.0.0", "direct": True}),
         dep(OSPKG, details={"ecosystem": "apk", "direct": True}),
         dep("package:checkout@4", lifecycle="build", details={"ecosystem": "github-actions"}),
         dep(pg, on_path=["request"], details={"used_by": [{"component_id": API, "evidence": ["a:2"]}]}),
@@ -52,6 +54,9 @@ def system():
         edges=[
             edge(API, a),
             edge(a, b),
+            edge(b, a),
+            edge(a, c),
+            edge(WEB, c),
             edge(API, pg),
             edge(pg, host, "relates_to"),
             edge(WEB, cache),
@@ -221,6 +226,32 @@ DRIVER = r"""
     out.named = text("#detail").includes("a is named in server.js:1");
     cy.getElementById("grp:service").emit("tap");
     out.marked = document.querySelectorAll('.row[aria-current="true"]').length;
+    closePanel(); click("#gClose"); click("#gOpen");
+    out.button = text("#gOpen");
+    out.order = cy.nodes('[t="box"],[t="type"]').sort((a, b) => a.position("y") - b.position("y")).map(n => n.data("g"));
+    out.counted = cy.edges('[t="agg"]').map(e => e.target().data("t")).includes("box");
+    out.ends = cy.edges('[t="agg"]').map(e => e.data("target") + e.data("tp"));
+    out.quiet = cy.edges('[t="needs"]').filter(e => e.style("display") !== "none").length;
+    const tee = id => cy.getElementById("T:" + id), has = id => cy.getElementById(id).length;
+    const shownArrows = () => cy.edges('[t="needs"]').filter(e => e.style("display") !== "none").map(e => e.id()).sort();
+    out.before = has("package:b@1.0.0"); tee("package:a@1.0.0").emit("tap");
+    out.shown = has("package:b@1.0.0"); out.treeArrows = shownArrows();
+    out.once = cy.nodes('[t="item"]').filter(n => n.id() === "package:c@1.0.0").length;
+    tee("package:a@1.0.0").emit("mouseover"); out.hover = [$("cy").title];
+    tee("service:pg").emit("mouseover"); out.hover.push($("cy").title);
+    const item = cy.getElementById("package:a@1.0.0"), gap = () => tee(item.id()).position("x") - item.position("x");
+    const dx = gap(); item.position({ x: item.position("x") + 40, y: item.position("y") + 7 });
+    out.dragged = [gap() - dx, tee(item.id()).position("y") - item.position("y")];
+    tee("package:a@1.0.0").emit("tap"); out.hidden = has("package:b@1.0.0");
+    out.blind = [tee("service:pg").hasClass("blind"), (tee("service:pg").emit("tap"), text("#detail").includes("cannot see"))];
+    out.floor = cy.zoom() >= 0.7;
+    closePanel(); select("package:c@1.0.0"); out.near = shownArrows();
+    const chosen = cy.nodes(".sel");
+    out.clear = tee(chosen.id()).position("x") - 6.5 >= chosen.boundingBox({ includeLabels: true, includeOverlays: false }).x2;
+    closePanel();
+    choose("#fGroup", "parts");
+    toggleGroup("1"); closePanel();
+    out.apart = [has("package:c@1.0.0"), (tee("package:a@1.0.0").emit("tap"), has("package:c@1.0.0"))];
   } catch (e) { __seen.push("threw " + e.stack); }
   out.errors = __seen.concat(window.pwned ? ["hostile text ran"] : []);
   const pre = document.createElement("pre");
@@ -262,7 +293,7 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     out = run_chrome(page, tmp_path)
     assert out["errors"] == []
     assert out["lede"].startswith(
-        "At least 13 conditions must be satisfied for shop to work. 2 are app libraries, code written by others. "
+        "At least 14 conditions must be satisfied for shop to work. 3 are app libraries, code written by others. "
         "1 is a tool that builds and deploys it. The other 10 must be provided from outside: services, settings, "
         "secrets, network connections, compute and operating system packages."
     )
@@ -270,7 +301,7 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     assert out["failed"] == "Scan failed"
     assert out["opened"] == 1
     assert out["box"] == "External services\n2\nprotection not found: 1 of 2"
-    assert out["filtered"].startswith("Showing 1 of 13")  # the setting: no library is needed to start
+    assert out["filtered"].startswith("Showing 1 of 14")  # the setting: no library is needed to start
     assert out["cards"] == ["1", "1"]
     assert out["chips"] == [
         "List complete; search for libraries loaded by name completeness not recorded",
@@ -298,3 +329,20 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
         "named": True,
         "marked": 0,
     }
+    assert out["button"] == "Open every box"
+    assert out["order"] == ["package", "ospkg", "buildtool", "service", "config", "security", "network"]
+    assert out["counted"] and len(set(out["ends"])) == len(out["ends"])
+    assert out["quiet"] == 0
+    assert (out["before"], out["shown"], out["hidden"]) == (0, 1, 0)
+    assert out["treeArrows"] == ["package:a@1.0.0\u0001package:b@1.0.0", "package:a@1.0.0\u0001package:c@1.0.0"]
+    assert out["once"] == 1
+    assert out["hover"] == [
+        "Hide the 2 libraries a needs",
+        "pg has dependencies of its own, but this report cannot see what they are.",
+    ]
+    assert out["dragged"] == [0, 0]
+    assert out["blind"] == [True, True]
+    assert out["floor"]
+    assert out["clear"]  # the T moves past a chosen item's wider label
+    assert out["near"] == [f"{WEB}\u0001package:c@1.0.0"]
+    assert out["apart"] == [0, 1]  # grouped by parts, the shared library's box opens with the T
