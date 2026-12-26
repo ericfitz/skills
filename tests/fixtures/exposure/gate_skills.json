@@ -60,7 +60,7 @@
    "id": "depscan",
    "entry_point": "/discover:service",
    "evidence": [
-    "discover/scripts/depscan.py:44",
+    "discover/scripts/depscan.py:46",
     "README.md:88"
    ],
    "expect_resolved": true,

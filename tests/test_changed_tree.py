@@ -74,6 +74,48 @@ def test_files_the_skills_write_and_ignored_files_do_not_count(repo):
     refuse_changed_tree(run)
 
 
+@pytest.mark.parametrize("tracked", [True, False], ids=["submodule", "nested repository"])
+def test_a_change_inside_a_nested_repository_is_refused(repo, tracked):
+    write(repo / "nested" / "in.py")
+    git_commit_all(git_init(repo / "nested"))
+    if tracked:
+        git_commit_all(repo, "a gitlink")
+    run = scanned(repo)
+    refuse_changed_tree(run)
+    write(repo / "nested" / "in.py", "z = 2\n")
+    with pytest.raises(runfiles.RunFilesError, match="changed since"):
+        refuse_changed_tree(run)
+
+
+def test_a_listing_git_could_not_make_is_not_called_a_change(repo, monkeypatch):
+    write(repo / "ignored" / "x.py")
+    run = scanned(repo)
+    monkeypatch.setattr("repowalk._git_files", lambda root: None)
+    with pytest.raises(runfiles.RunFilesError, match=r"git could not list.*run this again"):
+        refuse_changed_tree(run)
+
+
+def test_a_scan_without_a_digest_is_refused_as_an_old_one(repo):
+    run = new_run(repo)
+    install(run, "depscan.json", {"listing_method": "git"})
+    with pytest.raises(runfiles.RunFilesError, match=r"older version.*start a new run"):
+        refuse_changed_tree(run)
+
+
+def test_a_forced_scan_of_changed_files_is_refused_once_a_draft_exists(repo):
+    run = new_run(repo)
+    force = ("depscan.py", "--run", run.run_id, "--force")
+    assert script("discover", *force, cwd=repo).returncode == 0
+    write(repo / "a.py", "x = 2\n")
+    assert script("discover", *force, cwd=repo).returncode == 0
+    runfiles.claim_draft(run, "service.json")
+    assert script("discover", *force, cwd=repo).returncode == 0  # the same files
+    write(repo / "a.py", "x = 3\n")
+    done = script("discover", *force, cwd=repo)
+    assert done.returncode == 2
+    assert "service.json" in json.loads(done.stderr)["error"]
+
+
 def test_a_ref_run_does_not_follow_the_working_tree(repo):
     run = scanned(repo, ref="HEAD")
     write(repo / "a.py", "x = 2\n")

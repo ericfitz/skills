@@ -24,8 +24,12 @@ def tree_digest(root, paths):
             continue
         file, content = Path(root) / path, "unreadable"
         with contextlib.suppress(OSError):
-            if file.is_file():  # not one deleted but still in git's index, a submodule's directory or a FIFO
+            if file.is_file():  # not one deleted but still in git's index or a FIFO
                 content = hashlib.sha256(file.read_bytes()).hexdigest()
+            elif (
+                not file.is_symlink() and (file / ".git").exists()
+            ):  # git lists a submodule or nested repo, not its files
+                content = tree_digest(file, walk_repo(file)[0])
         total.update(path.encode("utf-8", "surrogateescape") + b"\0" + content.encode() + b"\n")
     return total.hexdigest()
 
@@ -37,9 +41,33 @@ def refuse_changed_tree(run):
     """
     if run.ref is not None or not runfiles.sealed_path(run, "depscan.json").exists():
         return
-    scanned = runfiles.read_json(run, "depscan.json").get("tree_digest")
-    if scanned != tree_digest(run.scan_root, walk_repo(run.scan_root)[0]):
+    scan = runfiles.read_json(run, "depscan.json")
+    paths, method = walk_repo(run.scan_root)
+    if scan.get("tree_digest") == tree_digest(run.scan_root, paths):
+        return
+    if "tree_digest" not in scan:
+        why = "its scan was made by an older version that did not record the files' state; start a new run"
+    elif scan.get("listing_method") == "git" and method == "walk":
+        why = f"git could not list the files of {run.target} this time, so they cannot be compared; run this again"
+    else:
+        why = (
+            f"{run.target} has changed since this run scanned it, so the scan no longer matches the files; "
+            "start a new run (with --ref to read one commit whatever changes in the working tree)"
+        )
+    raise runfiles.RunFilesError(f"run {run.run_id}: {why}")
+
+
+def refuse_rescan_under_drafts(run, scan):
+    """Raise RunFilesError when ``scan`` would replace one of different files that drafts were written from."""
+    drafts = [
+        key
+        for key, row in runfiles.TABLE.items()
+        if "depscan.json" in row.derived_from and runfiles.draft_path(run, key).exists()
+    ]
+    if not drafts or not runfiles.sealed_path(run, "depscan.json").exists():
+        return
+    if runfiles.read_json(run, "depscan.json").get("tree_digest") != scan["tree_digest"]:
         raise runfiles.RunFilesError(
-            f"run {run.run_id}: {run.target} has changed since this run scanned it, so the scan no longer matches "
-            "the files; start a new run (with --ref to read one commit whatever changes in the working tree)"
+            f"run {run.run_id}: {run.target} has changed since the scan that the drafts of {', '.join(sorted(drafts))} "
+            "were written from; start a new run"
         )
