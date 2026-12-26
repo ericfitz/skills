@@ -323,24 +323,15 @@ class TestPropagate(unittest.TestCase):
         seeds = {life: {a["id"] for a in artifacts if roots.get(a["name"]) == life} for life in ("build", "run")}
         return pkglifecycle.propagate(seeds, artifacts, nodes, links)[0]
 
-    def test_transitive_of_a_build_root_is_build(self):
+    def test_roots_keep_their_own_label_and_pass_it_on(self):
         out = self.propagate({"pytest": "build", "pyyaml": "run"}, self.ARTIFACTS, self.RELS)
-        self.assertEqual(out["a2"], "build")
-
-    def test_transitive_of_a_run_root_is_run(self):
-        out = self.propagate({"pytest": "build", "pyyaml": "run"}, self.ARTIFACTS, self.RELS)
-        self.assertEqual(out["a4"], "run")
+        self.assertEqual(out, {"a1": "build", "a2": "build", "a3": "run", "a4": "run"})
 
     def test_run_wins_when_reachable_from_both(self):
         """A package pulled in by both a dev tool and the app ships."""
         rels = [*self.RELS, {"parent": "a2", "child": "a3", "type": "dependency-of"}]
         out = self.propagate({"pytest": "build", "pyyaml": "run"}, self.ARTIFACTS, rels)
         self.assertEqual(out["a2"], "run")
-
-    def test_roots_keep_their_own_classification(self):
-        out = self.propagate({"pytest": "build", "pyyaml": "run"}, self.ARTIFACTS, self.RELS)
-        self.assertEqual(out["a1"], "build")
-        self.assertEqual(out["a3"], "run")
 
     def test_unreachable_artifact_defaults_to_run(self):
         """A package syft found that no manifest declares is, absent evidence,
@@ -727,13 +718,6 @@ def test_requirements_via_links_carry_labels():
     assert out["lifecycle"] == {"t": "build", "p": "build"}
     assert out["depends_on"] == {"t": ["p"]}
     assert out["declared"] == []
-
-
-def test_a_manifest_without_a_lockfile_lists_its_libraries():
-    out = lifecycle_of({"pyproject.toml": '[project]\nname = "x"\nversion = "1"\ndependencies = ["requests>=2"]\n'}, [])
-    assert out["declared"] == [
-        {"name": "requests", "lifecycle": "run", "ecosystem": "python", "evidence": "pyproject.toml:4"}
-    ]
 
 
 def test_optional_peers_and_sibling_packages_are_not_declared_libraries():

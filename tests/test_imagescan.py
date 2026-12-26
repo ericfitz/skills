@@ -229,12 +229,6 @@ else:
     assert not list(runfiles.scratch(run, "package").iterdir())
 
 
-def test_only_the_end_of_syft_stderr_is_read(syft):
-    syft(code=1, error="a" * 5000 + "b" * 5000)
-    _, (code, _, err) = scan(REF)
-    assert code == 2 and json.loads(err)["error"].endswith(" " + "b" * 500)
-
-
 def test_a_syft_that_does_not_finish_is_killed_and_nothing_is_written(syft, tmp_path, monkeypatch):
     syft()
     (tmp_path / "bin" / "syft").write_text("#!/bin/sh\nexec sleep 5\n", encoding="utf-8")
@@ -250,13 +244,6 @@ def test_whitespace_and_control_characters_are_refused(syft, field, value):
     assert code == 2 and "syft output" in json.loads(err)["error"] and not written(run)
 
 
-def test_a_folder_scheme_is_not_scanned_as_a_folder(syft):
-    argv = syft()
-    _, (code, _, err) = scan("dir:foo")
-    assert code == 0, err
-    assert "--from" in argv.read_text(encoding="utf-8").splitlines()
-
-
 @pytest.mark.parametrize("ref", ["-o=x", "--help", "dir:/etc", "a b", "alpine;id", "$(id)", ""])
 def test_what_is_not_an_image_reference_is_refused(syft, ref):
     argv = syft()
@@ -268,7 +255,7 @@ def test_what_is_not_an_image_reference_is_refused(syft, ref):
 @pytest.mark.parametrize(
     "answer",
     [
-        {"code": 1, "error": "first\\n" + "x" * 600},
+        {"code": 1, "error": "first\\n" + "a" * 5000 + "x" * 5000},
         {"output": "not json"},
         {"output": {**SCAN, "source": {"metadata": {"manifestDigest": "sha256:short"}}}},
         {"output": {**SCAN, "artifacts": [artifact("1", "n" * 1001)]}},

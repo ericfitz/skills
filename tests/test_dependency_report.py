@@ -44,7 +44,7 @@ def system():
         dep(a, details={"version": "1.0.0", "direct": True}),
         dep(b, details={"version": "1.0.0", "direct": False}),
         dep(c, details={"version": "1.0.0", "direct": True}),
-        dep(d, details={"version": "1.0.0", "direct": True}),
+        dep(d, lifecycle="build", details={"version": "1.0.0", "direct": True}),
         dep(OSPKG, details={"ecosystem": "apk", "direct": True}),
         dep("package:checkout@4", lifecycle="build", details={"ecosystem": "github-actions"}),
         dep(pg, on_path=["request"], details={"used_by": [{"component_id": API, "evidence": ["a:2"]}]}),
@@ -111,6 +111,7 @@ def test_the_provenance_names_a_scanned_image():
     assert "Nothing was started or contacted" in dependency_report.page_html(data)
     data["system"]["image"] = {"ref": "demo:1", "digest": "sha256:" + "a" * 64}
     page = dependency_report.page_html(data)
+    assert ">Eight types of condition<" in page
     assert f"the working tree and from the image demo:1 (sha256:{'a' * 64})" in page
     assert "Nothing was started; the image was read" in page
 
@@ -253,6 +254,8 @@ DRIVER = r"""
     tee("service:pg").emit("mouseover"); out.hover.push($("cy").title);
     const under = () => shownArrows().includes("package:b@1.0.0" + SEP + "package:d@1.0.0");
     out.named2 = [has("package:d@1.0.0"), under()]; tee("package:b@1.0.0").emit("tap");
+    out.hollow = cy.nodes(".buildonly").map(n => n.id());
+    tee("package:c@1.0.0").emit("mouseover"); out.blindLib = $("cy").title;
     out.named2.push(cy.nodes('[t="item"]').filter(n => n.id() === "package:d@1.0.0").length, under()); tee("package:b@1.0.0").emit("tap");
     const item = cy.getElementById("package:a@1.0.0"), gap = () => tee(item.id()).position("x") - item.position("x");
     const dx = gap(); item.position({ x: item.position("x") + 40, y: item.position("y") + 7 });
@@ -284,6 +287,8 @@ DRIVER = r"""
     select("package:a@1.0.0"); click('#lifeBtns [data-v="build"]');
     out.stale = [...document.querySelectorAll("#detail .gbtn")].filter(b => b.textContent.includes("it brings in")).length;
     click('#lifeBtns [data-v=""]');
+    D.system.image = { ref: "demo:1", digest: "sha256:0" }; $("kindCards").replaceChildren(); renderKinds();
+    out.imaged = document.querySelectorAll('.kind[data-type="ospkg"] .chip').length;
   } catch (e) { __seen.push("threw " + e.stack); }
   out.errors = __seen.concat(window.pwned ? ["hostile text ran"] : []);
   const pre = document.createElement("pre");
@@ -370,6 +375,9 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     assert out["once"] == 1
     assert out["named2"] == [1, False, 1, True]  # a library the project names is at the top until a T draws it
     assert out["stale"] == 0  # the inspector's button follows the filters
+    assert out["hollow"] == ["package:d@1.0.0"]  # used only to build and test
+    assert out["blindLib"] == "This report cannot see what c depends on."
+    assert out["imaged"] == 0  # a scanned image: OS packages carry no "Dockerfile installs only" chip
     assert out["hover"] == [
         "Hide the 2 libraries a needs",
         "pg has dependencies of its own, but this report cannot see what they are.",

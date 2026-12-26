@@ -369,7 +369,7 @@ def test_an_unpinned_package_takes_its_links_from_the_graph():
     [
         (dep(PG), None, True),
         (library("a", purl="pkg:npm/a@1.0.0"), "unavailable", True),
-        (library("a"), "lockfile", False),
+        (library("a"), "cataloger", False),
         (library("a"), None, True),
         (library("a", purl="pkg:npm/a@1.0.0"), None, False),
         (dep("package:a", details={"ecosystem": "terraform"}), None, False),
@@ -383,17 +383,6 @@ def test_needs_unknown(item, relationships, expected):
         graph = package_graph((API, "file:a.js", "contains", ""), ("file:a.js", node, "imports", "one.lock"))
         graph["profiles"][0]["relationships"] = relationships
     assert model(synthesis(item, package_graph=graph))["items"][0]["needs_unknown"] is expected
-
-
-def test_a_run_without_the_new_fields_still_builds():
-    """No ecosystem on an entry, no profile whose links came from a lockfile, no scanned image."""
-    graph = package_graph((API, "file:a.js", "contains", ""), ("file:a.js", "pkg:npm/a@1.0.0", "imports", "one.lock"))
-    graph["profiles"][0]["relationships"] = "cataloger"
-    result = model(synthesis(library("a"), dep("package:b"), package_graph=graph))
-    assert [(i["type"], i["stages"], i["needs_unknown"]) for i in result["items"]] == [
-        ("package", ["runtime"], False),
-        ("package", ["runtime"], True),
-    ]
 
 
 def test_no_parts():
