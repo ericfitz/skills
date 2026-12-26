@@ -109,7 +109,8 @@ There is no path flag: every file the skill reads or writes is a file of the run
    `run_id`):
    - A journey with a null `node_id` lists its `candidates` (node id, label,
      location) and a `reason`. Read each candidate with
-     `graphify explain "<node id>" --graph <run_dir>/graphify-out/graph.json`
+     `GRAPHIFY_NO_AUTO_REFRESH=1 graphify explain "<node id>" --graph <run_dir>/graphify-out/graph.json`
+     (without the variable, graphify may rewrite its skill in the user's home)
      and the cited code. To resolve it, set `node_id` to an id that exists in
      the graph and `resolved_by` to `"llm"`; keep `reason` as is. To leave it
      unresolved, keep `node_id` null and `resolved_by` null; a null `node_id`
@@ -123,7 +124,7 @@ There is no path flag: every file the skill reads or writes is a file of the run
      null unless a node plainly matches (for example, only the path form
      differs). Do not read all of `graph.json`; search it with `rg` or `jq`
      (each node has `nodes[].id`, `label` and `source_file`) for the site's
-     file name, run `graphify explain "<node id>" --graph
+     file name, run `GRAPHIFY_NO_AUTO_REFRESH=1 graphify explain "<node id>" --graph
      <run_dir>/graphify-out/graph.json` on any match, and read the cited code
      around the site's line before choosing one.
    - Never guess, and never point an entry at a function that registers many

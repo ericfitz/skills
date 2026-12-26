@@ -54,7 +54,7 @@ between them.
 `<stem>.<run_id>.<ext>` once sealed) goes in the same run dir. It sits under the system
 temp dir in a directory of its own per run, so two sessions analysing two branches of one
 repo on the same machine never overwrite each other's output. A run's scan is written
-once; `--force` replaces it. The scan holds no path of its own (no `run_dir`, no `scan_root`): the scan root is the manifest's, which
+once; `--force` replaces it until a draft written from it exists, then a new run is needed. The scan holds no path of its own (no `run_dir`, no `scan_root`): the scan root is the manifest's, which
 `open` and `join` print. Without `--run`, `depscan.py
 [path]` prints a working-tree scan on stdout and writes nothing.
 

@@ -497,7 +497,7 @@ function renderDetail() {
     const first = it.imports && it.imports.shown.length ? h("div", { class: "small" }, it.route[1] === it.id ? "Named in " : `${nameOf(it.route[1])} is named in `, h("span", { class: "mono" }, it.imports.shown.join(", ")),
       it.imports.total > it.imports.shown.length ? ` and ${num(it.imports.total - it.imports.shown.length)} more` : "") : null;
     route = block("How your code reaches this", first, h("div", { class: "pathline" }, chip(it.route[0]), it.route.slice(1).map((b, i) => [
-      h("span", { class: "mute" }, PARTS.has(it.route[i]) || I.get(it.route[i]).needs.includes(b) ? "needs" + through(it.route[i], b) : "linked to"),
+      h("span", { class: "mute" }, PARTS.has(it.route[i]) || I.get(it.route[i]).needs.includes(b) ? "needs" + (through(it.route[i], b) && `,${through(it.route[i], b)},`) : "linked to"),
       b === it.id ? h("b", { class: it.type === "package" ? "mono" : "" }, it.name) : chip(b)])),
       it.route.length > 2 ? h("span", { class: "mute small" }, "Shortest route. It is highlighted in the graph.") : null);
   }

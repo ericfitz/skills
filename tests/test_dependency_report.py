@@ -250,7 +250,7 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     assert out["filtered"].startswith("Showing 3 of 11")  # the two libraries and the setting
     assert out["pivot"] == ["found", "na", "none", "unknown"]
     assert out["rollup"] == "1 of 2"  # api: pg found, its network path never analyzed
-    assert "needs through hidden" in out["route"] and "goes through hidden," in out["through"]
+    assert "needs, through hidden," in out["route"] and "goes through hidden," in out["through"]
     assert API not in out["checks"] and "Part of the system" in out["checks"]
     assert "1 check on settings read at startup is left out." in out["checks"]
     assert "1 circular reference was recorded" in out["gaps"]

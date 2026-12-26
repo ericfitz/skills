@@ -97,7 +97,8 @@ A part (a `components[]` entry) relies on an item when a walk from the part reac
 - **Libraries**: through `package_graph`, from the part to its files to the libraries they import or
   declare, then along `depends_on`. The walk stays inside one profile (lockfile), so it never joins
   two lockfiles into a route that does not exist. Package nodes match inventory entries by purl, or by
-  name and version ignoring a leading `v`. The graph draws library arrows from `package_graph` when
+  name and version ignoring a leading `v`, unless their purls are of two types. A package with no entry is
+  passed through, and the page names it on the link. The graph draws library arrows from `package_graph` when
   the run has it, otherwise from `graph.edges`.
 
 The walk also gives the shortest route shown in the inspector. For a library the route starts with the
