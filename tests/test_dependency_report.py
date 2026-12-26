@@ -29,12 +29,13 @@ SECRET_KINDS = ("secret", "permission", "role", "policy", "certificate-ref")
 
 
 def system():
-    """A small system with every shape the page draws: a related pair, three libraries (two that need each other, one
-    shared with a part), an OS package, a build tool, untied secrets of five kinds, a failed scan."""
-    a, b, c, pg, cache, host = (
+    """A small system with every shape the page draws: a related pair, four libraries (two that need each other, one
+    shared with a part, one the project names that another library needs), an OS package, a build tool, untied secrets of five kinds, a failed scan."""
+    a, b, c, d, pg, cache, host = (
         "package:a@1.0.0",
         "package:b@1.0.0",
         "package:c@1.0.0",
+        "package:d@1.0.0",
         "service:pg",
         "service:cache",
         "network:pg-host",
@@ -43,6 +44,7 @@ def system():
         dep(a, details={"version": "1.0.0", "direct": True}),
         dep(b, details={"version": "1.0.0", "direct": False}),
         dep(c, details={"version": "1.0.0", "direct": True}),
+        dep(d, details={"version": "1.0.0", "direct": True}),
         dep(OSPKG, details={"ecosystem": "apk", "direct": True}),
         dep("package:checkout@4", lifecycle="build", details={"ecosystem": "github-actions"}),
         dep(pg, on_path=["request"], details={"used_by": [{"component_id": API, "evidence": ["a:2"]}]}),
@@ -55,6 +57,7 @@ def system():
             edge(API, a),
             edge(a, b),
             edge(b, a),
+            edge(b, d),
             edge(a, c),
             edge(WEB, c),
             edge(API, pg),
@@ -248,6 +251,9 @@ DRIVER = r"""
     out.once = cy.nodes('[t="item"]').filter(n => n.id() === "package:c@1.0.0").length;
     tee("package:a@1.0.0").emit("mouseover"); out.hover = [$("cy").title];
     tee("service:pg").emit("mouseover"); out.hover.push($("cy").title);
+    const under = () => shownArrows().includes("package:b@1.0.0" + SEP + "package:d@1.0.0");
+    out.named2 = [has("package:d@1.0.0"), under()]; tee("package:b@1.0.0").emit("tap");
+    out.named2.push(cy.nodes('[t="item"]').filter(n => n.id() === "package:d@1.0.0").length, under()); tee("package:b@1.0.0").emit("tap");
     const item = cy.getElementById("package:a@1.0.0"), gap = () => tee(item.id()).position("x") - item.position("x");
     const dx = gap(); item.position({ x: item.position("x") + 40, y: item.position("y") + 7 });
     out.dragged = [gap() - dx, tee(item.id()).position("y") - item.position("y")];
@@ -275,6 +281,9 @@ DRIVER = r"""
     const was = corner(); cy.getElementById("grp:network").emit("tap");
     out.opened2 = cy.getElementById("network:pg-host").length;
     out.stayed = [corner().x1 - was.x1, corner().y1 - was.y1].map(Math.round);
+    select("package:a@1.0.0"); click('#lifeBtns [data-v="build"]');
+    out.stale = [...document.querySelectorAll("#detail .gbtn")].filter(b => b.textContent.includes("it brings in")).length;
+    click('#lifeBtns [data-v=""]');
   } catch (e) { __seen.push("threw " + e.stack); }
   out.errors = __seen.concat(window.pwned ? ["hostile text ran"] : []);
   const pre = document.createElement("pre");
@@ -316,7 +325,7 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     out = run_chrome(page, tmp_path)
     assert out["errors"] == []
     assert out["lede"].startswith(
-        "At least 14 conditions must be satisfied for shop to work. 3 are app libraries, code written by others. "
+        "At least 15 conditions must be satisfied for shop to work. 4 are app libraries, code written by others. "
         "1 is a tool that builds and deploys it. The other 10 must be provided from outside: services, settings, "
         "secrets, network connections, compute and operating system packages."
     )
@@ -324,7 +333,7 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     assert out["failed"] == "Scan failed"
     assert out["opened"] == 1
     assert out["box"] == "External services\n2\nprotection not found: 1 of 2"
-    assert out["filtered"].startswith("Showing 1 of 14")  # the setting: no library is needed to start
+    assert out["filtered"].startswith("Showing 1 of 15")  # the setting: no library is needed to start
     assert out["cards"] == ["1", "1"]
     assert out["chips"] == [
         "List complete; search for libraries loaded by name completeness not recorded",
@@ -359,6 +368,8 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     assert (out["before"], out["shown"], out["hidden"]) == (0, 1, 0)
     assert out["treeArrows"] == ["package:a@1.0.0\u0001package:b@1.0.0", "package:a@1.0.0\u0001package:c@1.0.0"]
     assert out["once"] == 1
+    assert out["named2"] == [1, False, 1, True]  # a library the project names is at the top until a T draws it
+    assert out["stale"] == 0  # the inspector's button follows the filters
     assert out["hover"] == [
         "Hide the 2 libraries a needs",
         "pg has dependencies of its own, but this report cannot see what they are.",

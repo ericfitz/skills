@@ -63,8 +63,9 @@ const NEEDED_BY = new Map();
 const addBy = (b, a) => (NEEDED_BY.get(b) ?? NEEDED_BY.set(b, []).get(b)).push(a);
 for (const [p, ids] of Object.entries(D.part_needs)) ids.forEach(b => addBy(b, p));
 for (const it of ITEMS) it.needs.forEach(b => addBy(b, it.id));
-const DIRECT = new Set(Object.values(D.part_needs).flat());
 const details = it => it.record.details || {};
+// Never only behind another library's T: those a part is linked to and those the project names itself.
+const TOP = new Set([...Object.values(D.part_needs).flat(), ...ITEMS.filter(i => details(i).direct === true).map(i => i.id)]);
 const kindOf = it => {
   const d = details(it);
   if (it.type === "package" || it.type === "ospkg") {
@@ -177,6 +178,8 @@ function setFilter(patch, jump) {
   Object.assign(F, patch);
   if (jump && patch.cat) { if (G !== "type") { G = "type"; open.groups.clear(); } open.groups.add(patch.cat); }
   sync(); renderList(); drawGraph();
+  // The open inspector's T button follows the filters; the reader's place in the panel stays.
+  if (current) { const at = $("detail").scrollTop; renderDetail(); $("detail").scrollTop = at; }
   if (jump) { $("explore").scrollIntoView(); $("fGroup").focus({ preventScroll: true }); }
 }
 
@@ -269,11 +272,11 @@ function renderList() {
 const CW = 176, RH = 18, PAD = 18;  // a column, a row and a box's padding
 const ARROW_GAP = 17, MIN_ZOOM = .7;
 const libKids = id => I.get(id).needs.filter(isLib);
-/* The libraries shown without opening anything: those a part is linked to, those no other library in
+/* The libraries shown without opening anything: those in TOP, those no other library in
    the set needs, and one of each circle nothing else leads to. `from` records how the rest are reached. */
 function libraryEntries(set) {
   const below = new Set([...set].filter(isLib).flatMap(libKids));
-  const entries = [...set].filter(i => isLib(i) && (DIRECT.has(i) || !below.has(i)));
+  const entries = [...set].filter(i => isLib(i) && (TOP.has(i) || !below.has(i)));
   const from = new Map(entries.map(i => [i, null])), queue = [...entries];
   const walk = () => { while (queue.length) { const a = queue.shift(); libKids(a).forEach(b => { if (set.has(b) && !from.has(b)) { from.set(b, a); queue.push(b); } }); } };
   walk();
