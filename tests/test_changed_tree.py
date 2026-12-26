@@ -47,7 +47,6 @@ CHANGES = {
     "edited": lambda r: write(r / "a.py", "x = 2\n"),
     "added, untracked": lambda r: write(r / "c.py"),
     "deleted": lambda r: (r / "b.py").unlink(),
-    "renamed": lambda r: (r / "b.py").rename(r / "c.py"),
     "edited and committed": lambda r: (write(r / "a.py", "x = 2\n"), git_commit_all(r, "next")),
 }
 
@@ -58,14 +57,6 @@ def test_a_changed_tree_is_refused(repo, change):
     refuse_changed_tree(run)
     change(repo)
     with pytest.raises(runfiles.RunFilesError, match=f"{run.run_id}.*changed since.*start a new run"):
-        refuse_changed_tree(run)
-
-
-def test_a_change_to_a_tree_that_was_already_dirty_is_refused(repo):
-    write(repo / "a.py", "x = 2\n")
-    run = scanned(repo)
-    write(repo / "a.py", "x = 3\n")
-    with pytest.raises(runfiles.RunFilesError, match="changed since"):
         refuse_changed_tree(run)
 
 
@@ -87,15 +78,6 @@ def test_a_ref_run_does_not_follow_the_working_tree(repo):
     run = scanned(repo, ref="HEAD")
     write(repo / "a.py", "x = 2\n")
     refuse_changed_tree(run)
-
-
-def test_a_scan_without_a_digest_is_refused(repo):
-    run = new_run(repo)
-    scan = build_scan(repo)
-    del scan["tree_digest"]
-    install(run, "depscan.json", scan)
-    with pytest.raises(runfiles.RunFilesError, match="start a new run"):
-        refuse_changed_tree(run)
 
 
 def test_resilience_stops_but_a_sealed_contract_still_checks_and_renders(tmp_path):

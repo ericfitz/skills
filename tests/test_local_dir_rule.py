@@ -509,6 +509,7 @@ NOT_READERS = {
     "session/scripts/handoff-hint.sh": "XDG state home, ~/.local/state",
     "session/scripts/idle-handoff.sh": "XDG state home, ~/.local/state",
     "discover/references/running-discovery.md": "describes a path a script resolves",
+    "discover/scripts/depscanlib/tree.py": "leaves the target's own .local/ out of a digest; locates nothing",
     "test-integration/skills/integration-test-plan/SKILL.md": "describes a path a script resolves",
     "test-api-fuzzing/skills/report/SKILL.md": "describes a path a script resolves",
     "report/scripts/project_report.py": "docstring and help text; resolves through local_dir",
