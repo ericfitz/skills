@@ -110,8 +110,8 @@ also names manifests that do not parse and pip files that syft skips for their n
 6. **One version only**: an import or declaration of a name that the profile pins at several
    versions (`tslib` in tmi-ux) gives no edge.
 7. **Contains**: a file belongs to the component whose evidence file sits in the nearest ancestor
-   directory, cited by that evidence entry. Two components at that distance: no edge. Evidence at
-   the repo root holds only the file it cites, unless the topology has a single component (#200).
+   directory, cited by that evidence entry. Several components at that distance: an edge from
+   each (decided by Eric on 2026-12-25, #207; it was no edge). Evidence at the repo root holds only the file it cites, unless the topology has a single component (#200).
 8. A `file` node exists only for a file with an `imports` or `declares` edge, and a `component` node
    only when it contains one.
 
@@ -144,3 +144,5 @@ edges winning over `# via`, one for `unavailable`, and the contract example.
   repo keeps lockfiles elsewhere`.
 - `shortcut: a file outside every component's evidence directory has no component (tmi's api/ and
   internal/), upgrade when topology records component source roots`.
+- `shortcut: a directory several components share counts whole for each, so one may be given a
+  library only another uses, upgrade to following first-party imports when that misleads a reader`.
