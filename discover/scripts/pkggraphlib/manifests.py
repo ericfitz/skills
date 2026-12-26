@@ -1,10 +1,14 @@
-"""The declared dependencies of each manifest, {lowercased name: build|run}, read from its text."""
+"""The declared dependencies of each manifest, {lowercased name: build|run}, read from its text.
+
+A development extra of pyproject.toml is build, like a dependency group; a name that is also run stays run."""
 
 import json
 import re
 import tomllib
 
 BUILD, RUN = "build", "run"
+# Extras that hold development tools, compared in lowercase. No name has a separator, so "_" and "." need no folding.
+_DEVELOPMENT_EXTRAS = {"dev", "develop", "development", "test", "tests", "testing", "lint", "docs", "typing"}
 
 # Strip from the first specifier on: "pyyaml>=6.0" -> "pyyaml", "requests[socks]" -> "requests", "a @ https://..." ->
 # "a". Free text and a bare URL or address are left whole, so they are no package name.
@@ -50,10 +54,13 @@ def _pyproject(text, out):
     project = _as_dict(data.get("project"))
     for dep in _requirements(project.get("dependencies")):
         out[_name(dep)] = RUN
-    # An extra ships when selected; it is not a dev tool.
-    for deps in _as_dict(project.get("optional-dependencies")).values():
+    # Any other extra ships when selected.
+    for group, deps in _as_dict(project.get("optional-dependencies")).items():
         for dep in _requirements(deps):
-            out.setdefault(_name(dep), RUN)
+            if group.lower() in _DEVELOPMENT_EXTRAS:
+                out.setdefault(_name(dep), BUILD)
+            else:
+                out[_name(dep)] = RUN
     for deps in _as_dict(data.get("dependency-groups")).values():
         for dep in _requirements(deps):
             out.setdefault(_name(dep), BUILD)

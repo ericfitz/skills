@@ -143,7 +143,9 @@ write into the target repo.
 
    It finds manifests through the same `repowalk.py` walk as `depscan.py`
    (`.gitignore` honored, same fixed exclusions), so it never classifies an
-   installed or vendored tree.
+   installed or vendored tree. A `pyproject.toml` extra named `dev`, `develop`,
+   `development`, `test`, `tests`, `testing`, `lint`, `docs` or `typing` is `build`, any
+   other extra `run`; a library also asked for as `run` in that manifest stays `run`.
 
    Use `python3` in place of `uv run --script` if `uv` is unavailable. It returns,
    with libraries keyed by syft artifact id:

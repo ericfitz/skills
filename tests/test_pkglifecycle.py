@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 from typing import ClassVar
 
+import pytest
+
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -704,6 +706,24 @@ def test_python_manifests_that_are_not_read_are_named():
     }
     assert lifecycle_of(described, [])["unresolved"] == []
     assert lifecycle_of({**described, **lone}, [])["unresolved"] == ["Pipfile", "setup.cfg", "setup.py"]
+
+
+@pytest.mark.parametrize("lock", ["uv.lock", "requirements.txt"])
+def test_a_development_extra_is_build_only(lock):
+    pyproject = """[project]
+name = "x"
+dependencies = ["core"]
+[project.optional-dependencies]
+dev = ["linter", "core", "both"]
+Tests = ["runner"]
+postgres = ["driver", "both"]
+"""
+    names = ["core", "linter", "runner", "driver", "both"]
+    pins = "".join(f"{name}==1.0\n" for name in names) if lock == "requirements.txt" else ""
+    out = lifecycle_of({"pyproject.toml": pyproject, lock: pins}, [py(name, name, lock) for name in names])
+    assert out["lifecycle"] == {"core": "run", "linter": "build", "runner": "build", "driver": "run", "both": "run"}
+    unpinned = lifecycle_of({"pyproject.toml": pyproject}, [])["declared"]
+    assert {d["name"]: d["lifecycle"] for d in unpinned} == out["lifecycle"]
 
 
 def test_requirements_via_links_carry_labels():

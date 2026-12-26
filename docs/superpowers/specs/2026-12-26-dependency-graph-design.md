@@ -107,6 +107,8 @@ These are the only Node lockfiles in Eric's repositories.
 it still means only libraries loaded by name, and the sentence "Code loads it by name" follows it, not the
 stage.
 
+Decided by Eric, 2026-12-26: development extras are recognized by name.
+
 ## Part 2: categories
 
 | On the page and in `dependencies.md` | `package` entries with `ecosystem` |
