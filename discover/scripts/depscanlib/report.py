@@ -9,6 +9,7 @@ from depscanlib.alarms import ALARM_FORMATS, HEALTH_CHECK_FORMATS, scan_alarms
 from depscanlib.files import classify_files
 from depscanlib.k8s import scan_k8s
 from depscanlib.literals import scan_literals
+from depscanlib.ospackages import scan_os_packages
 from depscanlib.pathclass import classify_path, tag_paths
 from depscanlib.resources import scan_resources
 from depscanlib.source import scan_source
@@ -28,6 +29,8 @@ EMPTY_FINDINGS = (
     "health_checks",
     "k8s_network",
     "secret_refs",
+    "os_packages",
+    "os_package_gaps",
 )
 
 
@@ -61,6 +64,7 @@ def build_scan(root, target=None, ref=None, refused=(), run_id=None):
     findings.update(source_findings)
     findings.update(scan_literals(root, paths))
     findings["resource_limits"] = scan_resources(root, paths, files)
+    findings.update(scan_os_packages(root, paths))
     findings.update(scan_k8s(root, files["k8s"]))
     findings.update(scan_alarms(root, files))
     for records in findings.values():

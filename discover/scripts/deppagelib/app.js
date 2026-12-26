@@ -113,7 +113,8 @@ const typeState = t => t.state === "failed" ? "Scan failed" : t.state === "missi
 const complete = t => t.state === "discovered" && (t.confidence === "high" || t.id === "ospkg" || t.id === "buildtool");
 const scanText = id => {
   const t = TYPE.get(id);
-  return typeState(t) ?? (complete(t) ? CONFIDENCE.high : id === "package" ? "List complete; search for libraries loaded by name " + SEARCHED[t.confidence] : CONFIDENCE[t.confidence]);
+  // OS packages come from Dockerfiles alone, so their list is never called a complete scan.
+  return typeState(t) ?? (id === "ospkg" ? "Dockerfile installs only" : complete(t) ? CONFIDENCE.high : id === "package" ? "List complete; search for libraries loaded by name " + SEARCHED[t.confidence] : CONFIDENCE[t.confidence]);
 };
 const scanChip = id => h("span", { class: "chip" + (TYPE.get(id).state === "not-applicable" || complete(TYPE.get(id)) ? "" : " warn") }, scanText(id));
 

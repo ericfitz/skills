@@ -274,7 +274,7 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     assert out["cards"] == ["1", "1"]
     assert out["chips"] == [
         "List complete; search for libraries loaded by name completeness not recorded",
-        "Scan complete",
+        "Dockerfile installs only",
         "Scan complete",
     ]
     assert out["splits"] == ["Installed by a Dockerfile1", "GitHub Actions1"]

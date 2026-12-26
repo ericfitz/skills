@@ -30,8 +30,8 @@ and use its output as `seeded_by`. Never run the inventory script by path.
 
 `syft` is required. If it is not on PATH, save the envelope with
 `status: "failed"` and an assumption saying so, as Output location says (run the shared
-scan first if you have no run dir), reply with its path, and stop — do not substitute a
-hand-rolled lockfile parse.
+scan first if you have no run dir), holding only the OS packages of step 5a, reply with its
+path, and stop — do not substitute a hand-rolled lockfile parse.
 
 Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
 and `scan_root` it prints; otherwise run
@@ -90,8 +90,9 @@ write into the target repo.
 ## Procedure
 
 1. Read `syft_excludes[]` from the run's scan, `depscan.<run_id>.json`, and
-   also `findings.dynamic_loads` and `coverage.skipped`; `package`'s inventory
-   evidence comes from syft, and these two feed only the loading sites in
+   also `findings.dynamic_loads`, `coverage.skipped`, `findings.os_packages` and
+   `findings.os_package_gaps`. The library inventory's evidence comes from syft; the
+   first two feed only the loading sites in step 5b, the last two the OS packages of
    step 5a.
 
 2. Claim the draft of syft's output with `runfiles.py draft [path] --run <run_id> syft.json`
@@ -218,7 +219,24 @@ write into the target repo.
 5. Fill `details.depends_on[]` from the script's `depends_on` map, with each syft
    artifact id replaced by its `package:` id. Never read `artifactRelationships` by
    hand.
-5a. Record loading sites. Keep the `findings.dynamic_loads` records whose
+5a. Add the OS packages the Dockerfiles install. For each `findings.os_packages` record
+   of the run's scan whose `path_class` is `first-party`, emit one dependency:
+   - `id` `package:<ecosystem>-<name>`, built by the slug rule in `categories.md`, with no
+     version; `name` as given.
+   - `details`: `ecosystem` as given, `version` as given or null, `purl` null, `resolution`
+     `declared`, `pinned` true only with a version, `direct` true. `depends_on` is unknown:
+     leave it out.
+   - `lifecycle` as given, `evidence` the record's `file:line`, and in `related_ids` the
+     `component:` id (from `ids.json`) whose evidence cites that Dockerfile, when one does.
+
+   Equal ids merge by the rule in step 4 ("Merge duplicates"). When
+   `findings.os_package_gaps` has `first-party` records, record one assumption
+   for all of them together, naming each `file:line` and saying that what those lines
+   install is not listed. Cite only the `file:line`, **never the `text`**: it may hold a
+   credential. A missing `findings.os_packages` key means the index predates this finding:
+   record one assumption that Dockerfiles were not scanned for OS packages. A failed syft
+   does not stop these entries, but the envelope stays `failed`.
+5b. Record loading sites. Keep the `findings.dynamic_loads` records whose
    `path_class: first-party`. Open each `file:line` under `scan_root`. When
    exactly one inventory package is plainly the one loaded, add
    `{kind, evidence}` to its `details.loading_sites`, with `evidence` the
@@ -293,9 +311,9 @@ File patterns: https://oss.anchore.com/docs/capabilities/python/
 
 - Read-only. Nothing is installed, built, or resolved over the network.
 - Evidence for this category is a **file path**, not `file:line`. Every other
-  category carries `file:line`. The two exceptions are
-  `details.loading_sites[].evidence` and the entries from `declared` (step 4), which
-  are `file:line`. An empty
+  category carries `file:line`. The three exceptions are
+  `details.loading_sites[].evidence`, the entries from `declared` (step 4) and the OS
+  packages of step 5a, which are `file:line`. An empty
   `loading_sites` means no site was found, never that the package is
   confirmed bundled.
 - `null` in `resilience` means no declaration was found — never that the

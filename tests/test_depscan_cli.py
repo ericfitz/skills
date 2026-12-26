@@ -26,6 +26,8 @@ FINDING_KEYS = [
     "host_port_literals",
     "instrumentation_calls",
     "k8s_network",
+    "os_package_gaps",
+    "os_packages",
     "resilience_calls",
     "resource_limits",
     "secret_refs",
