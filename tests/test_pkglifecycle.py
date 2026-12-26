@@ -685,8 +685,8 @@ def test_optional_peers_and_sibling_packages_are_not_declared_libraries():
     )
     # go.mod and Cargo.toml are syft's to list
     assert [(d["name"], d["lifecycle"], d["ecosystem"], d["evidence"]) for d in out["declared"]] == [
-        ("Linter", "build", "node", "a/package.json:1"),
-        ("wanted", "run", "node", "a/package.json:1"),
+        ("Linter", "build", "npm", "a/package.json:1"),
+        ("wanted", "run", "npm", "a/package.json:1"),
     ]
 
 

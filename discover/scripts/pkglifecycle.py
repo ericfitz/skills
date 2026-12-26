@@ -242,7 +242,8 @@ def seed(root, paths, artifacts, nodes, first_party, profiles):
         for written, line in _declarations(path, text):
             name = written.lower()
             if name in missing:
-                entry = {"name": aliases.get(name, written), "lifecycle": missing[name], "ecosystem": ecosystem}
+                entry = {"name": aliases.get(name, written), "lifecycle": missing[name]}
+                entry["ecosystem"] = "npm" if ecosystem == "node" else ecosystem  # as inventories name it
                 declared.append((path, line or 0, {**entry, "evidence": f"{path}:{line}" if line else path}))
     declared.extend(_unpinned(root, paths, profiles, roots, own))
     return seeds, [entry for *_, entry in sorted(declared, key=lambda d: (d[0], d[1], d[2]["name"]))]
