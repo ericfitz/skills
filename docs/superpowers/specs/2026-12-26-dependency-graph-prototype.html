@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src &#x27;none&#x27;; style-src &#x27;sha256-bSgD38Up519ah3p2PyzwZxUIXY+eAJNDuE7oV+swpfE=&#x27;; script-src &#x27;sha256-4nZrs1b51ohighoqxbHr5lOh0QEpaXVsYoKnQVdD0FA=&#x27;; connect-src &#x27;none&#x27;; img-src &#x27;none&#x27;; object-src &#x27;none&#x27;; frame-src &#x27;none&#x27;; base-uri &#x27;none&#x27;; form-action &#x27;none&#x27;"><title>What shop (made up) needs in order to run</title><style>:root{
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src &#x27;none&#x27;; style-src &#x27;sha256-bSgD38Up519ah3p2PyzwZxUIXY+eAJNDuE7oV+swpfE=&#x27;; script-src &#x27;sha256-Ep5+LG6vM8lEn4y85rXYWixRKmkeE/vYYuUvwZn8Tlo=&#x27;; connect-src &#x27;none&#x27;; img-src &#x27;none&#x27;; object-src &#x27;none&#x27;; frame-src &#x27;none&#x27;; base-uri &#x27;none&#x27;; form-action &#x27;none&#x27;"><title>What shop (made up) needs in order to run</title><style>:root{
   color-scheme:light;
   --bg:#f5f8f5;--surface:#ffffff;--ink:#13201c;--mute:#586863;--rule:#d8e1dc;--soft:#ebf1ed;
   --band:#0e3a2e;--band-ink:#ecf7e8;--band-mute:#b4d3bf;--lime:#c8ec8c;--accent:#0a7350;
@@ -991,7 +991,7 @@ initGraph();
 const P = { many: "columns" };
 const COLUMNS_ABOVE = 40;      // more visible items than this: columns, no arrows until something is chosen
 const CW = 176, RH = 18, SMALL = 12, PAD = 18, HEAD = 26;
-let columns = false;
+let columns = false, crowded = false;
 const baseMark = mark, baseStyle = graphStyle;
 graphStyle = () => [...baseStyle(),
   { selector: "edge.port", style: { "curve-style": "straight", "source-endpoint": "data(sp)", "target-endpoint": "data(tp)", label: "", "target-label": "data(label)", "target-text-offset": 26, width: "mapData(n,1,340,1.2,6)", "text-background-padding": "1px", "z-index-compare": "manual", "z-index": e => 2000 - e.data("n") } },
@@ -1056,7 +1056,7 @@ function placeColumns() {
 mark = edgeId => {
   baseMark(edgeId);
   cy.edges().removeClass("off");
-  if (!columns) return;
+  if (!crowded) return;
   const near = current ? cy.getElementById(current).connectedEdges() : cy.collection();
   cy.edges().not(near).not(treeEdges()).not(".path,.esel,[t='agg']").addClass("off");
 };
@@ -1081,7 +1081,7 @@ const zoomFloor = () => { if (cy.zoom() >= .7) return; cy.zoom(.7); const b = cy
 const M = baseMark;
 drawGraph = () => {
   const shown = matching(), items = visible(shown).size, t = performance.now();
-  columns = P.many === "columns" && (!items || items > COLUMNS_ABOVE);
+  columns = true; crowded = items > 0;
   cy.elements().remove(); cy.add(elements(shown));
   if (columns) {
     PIV[G].keys.filter(g => open.groups.has(g) && cy.getElementById("grp:" + g).length).forEach(g => D.parts.forEach(p => {
@@ -1096,8 +1096,8 @@ drawGraph = () => {
   }
   ports(); tees();
   cy.fit(cy.nodes(), 36); zoomFloor();  // nodes only: measuring an arrow before it is routed caches an empty box
-  $("openNote").hidden = !columns || !items;
-  $("openNote").textContent = columns && items ? "Items are in columns by name, because there are too many to draw every arrow. An arrow to a box counts what is inside it. Choose a part or an item to see its own arrows. Libraries you open through a T are drawn as a tree." : "";
+  $("openNote").hidden = !crowded;
+  $("openNote").textContent = crowded ? "An arrow to a box counts what is inside it. Choose a part or an item to see its own arrows. Libraries you open through a T are drawn as a tree." : "";
   mark();
   $("gOpen").textContent = `Open every box`; $("gOpen").disabled = false;
   $("pms").textContent = `${num(items)} items shown, drawn in ${Math.round(performance.now() - t)} ms`;
@@ -1124,8 +1124,7 @@ renderDetail = () => { baseDetail(); [...$("detail").querySelectorAll("button")]
 const BLIND = id => `${nameOf(id)} has dependencies of its own, but this report cannot see what they are.`;
 {
   const pick = (key, label, opts) => h("label", {}, label + " ", h("select", { id: "p_" + key, on: { change: e => { P[key] = e.target.value; drawGraph(); } } }, opts.map(([v, l]) => h("option", { value: v }, l))));
-  const bar = h("div", { class: "frow", css: "border:2px dashed var(--accent);padding:8px 12px;margin-bottom:10px" }, h("b", {}, "PROTOTYPE 2"),
-    pick("many", "Above 40 items:", [["columns", "columns, arrows on demand"], ["graph", "always a graph"]]), h("span", { class: "mute small", id: "pms" }));
+  const bar = h("div", { class: "frow", css: "border:2px dashed var(--accent);padding:8px 12px;margin-bottom:10px" }, h("b", {}, "PROTOTYPE"), h("span", { class: "mute small", id: "pms" }));
   document.querySelector(".gwrap").before(bar);
   $("gOpen").onclick = () => { PIV[G].keys.forEach(k => open.groups.add(k)); drawGraph(); };
   cy.on("tap", 'node[t="tee"]', e => {

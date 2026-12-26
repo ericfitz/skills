@@ -38,10 +38,12 @@ formats other than those below.
 
 **Library links**
 
-1. **Read the links from the lockfile; keep syft for the list of packages. Chosen.** Exact, offline, and
-   it fixes the labels too.
+1. **Keep syft, and take the links from the lockfile where syft gets them wrong. Chosen (Eric).** Exact,
+   offline, and it fixes the labels too.
 2. Add only the missing optional links to syft's. Smaller, but keeps the 294 false ones.
 3. Wait for a syft fix. Not in our hands, and older syft versions would stay wrong.
+4. Remove syft. It is still the only source for Go links and image scans, and covers ecosystems we have no
+   reader for.
 
 **Where the new categories live**
 
@@ -57,28 +59,37 @@ stopping at the first level (438 items, just as unreadable).
 
 ## Part 1: library links and labels
 
-A new `pkggraphlib/lockfiles.py` returns the links of one lockfile as pairs of name and version. It
-reads `pnpm-lock.yaml` version 9 (`snapshots`, both `dependencies` and `optionalDependencies`,
-with peer suffixes removed and aliases resolved) and `package-lock.json` versions 2 and 3 (nested
-`node_modules` lookup). These are the only Node lockfiles in Eric's repositories. The scripts stay standard library only, so pnpm's regular
-layout is read line by line.
+A new `pkggraphlib/lockfiles.py` reads one lockfile and returns two things: its links, as pairs of name and
+version, and what each manifest's direct dependencies resolved to, `{manifest: {name: version}}`.
 
-- For those lockfiles, these links replace syft's. Every other ecosystem keeps syft's.
+- `pnpm-lock.yaml` version 9: links from `snapshots` (`dependencies` and `optionalDependencies`, peer
+  suffixes removed), direct dependencies from `importers`. The scripts stay standard library only, so
+  pnpm's regular layout is read line by line.
+- `package-lock.json` versions 2 and 3: nested `node_modules` lookup, starting from the manifest's directory.
+- A workspace link to the repository's own package is not a library link and is skipped; that package's
+  own manifest supplies its direct dependencies.
+- A link that resolves to no listed package, an npm alias for example, is counted in the assumption that
+  `pkggraph.py` already writes.
+
+These are the only Node lockfiles in Eric's repositories.
+
+- For those lockfiles, these links replace syft's. Every other ecosystem keeps syft's. For `uv.lock` syft
+  is right: its links match in all 12 of Eric's Python lockfiles (checked 2026-12-26 with syft 1.58).
 - An unsupported version or a file that does not parse keeps syft's links, and the assumption that
   `pkggraph.py` already writes says so.
 - `package_graph.profiles[].relationships` gains the value `lockfile`.
 - One function supplies links to all three users, so they cannot disagree: `pkggraph.py`; the label
   propagation in `pkglifecycle.py`; and `details.depends_on`, which the `package` skill fills by hand
   from syft today and will copy from `pkglifecycle.py`'s output.
-- Propagation starts from the version the lockfile resolved for each direct dependency, not from every
-  version with that name. A `package.json` declaration resolves the same way, so a direct library pinned
-  at several versions (`tslib` in tmi-ux) gets its link.
-- A library still without a parent keeps the default `run`; `pkglifecycle.py` prints how many there are, and the
-  skill records that as an assumption.
+- Direct dependencies use the resolved version, in label propagation and in the graph's `declares` and
+  `imports` links alike. It replaces the "exactly one pinned version" lookup, which drops `tslib` in tmi-ux.
+- A library not reached from any declared dependency keeps the default `run`; `pkglifecycle.py` prints how many there
+  are, and the skill records that as an assumption.
 
 **Build or runtime (Eric).** On the page a library has exactly one stage: Build when its lifecycle is
 `build`, Runtime when it is `run`. No library is Startup. "Can fail while running" does not change:
-it still means only libraries loaded by name.
+it still means only libraries loaded by name, and the sentence "Code loads it by name" follows it, not the
+stage.
 
 ## Part 2: categories
 
@@ -90,9 +101,16 @@ it still means only libraries loaded by name.
 
 Build and deploy tools are always Build. OS packages follow the same Build or Runtime rule.
 
+- **Ids**: an OS package is `package:<ecosystem>-<name>`, without a version, so the `package` skill's existing step
+  that merges equal ids joins a Dockerfile entry and an image entry.
+- **Links on the page**: a package that no profile of `package_graph` pins takes its links from
+  `graph.edges`, as every package does today when there is no `package_graph`. The skill puts the part in
+  `related_ids`.
+
 **From Dockerfiles (default).** The shared scan gains `os_packages[]`: name, version if given,
 ecosystem, build stage, and `file:line`. It reads `RUN` lines that call `apt-get`, `apt`, `apk`, `dnf`,
-`microdnf`, `yum` or `tdnf` to install, across line continuations and `&&`.
+`microdnf`, `yum` or `tdnf` to install, across line continuations and `&&`. Comment lines inside a continued
+`RUN` are skipped, and options may come before or after the verb (`dnf -y install`).
 
 - A package is `run` when it is installed in the final stage or a stage that one is built `FROM`,
   otherwise `build`.
@@ -109,28 +127,29 @@ misleads because of it.
 - Only `apk`, `deb` and `rpm` artifacts are used, with syft's links between them.
 - Naming an image is the permission to pull it. Without the option nothing is pulled, and no
   Dockerfile's `FROM` image is ever fetched automatically.
-- The reference goes to syft as one argument, never through a shell string, and one that starts
-  with `-` is refused.
+- A script, `imagescan.py`, runs syft: the reference is one argument, never part of a shell string, and one
+  that starts with `-` is refused.
 - If the scan fails, the skill stops and says so; it does not fall back quietly to the Dockerfile.
-- A package found in both places is one entry with both pieces of evidence. One found only in the
-  image has `direct` false.
-- The page's provenance line names the image and its digest. "Nothing was started or contacted"
-  becomes "Nothing was started; the image was read".
+- A package found in both places is one entry with both pieces of evidence. One found only in the image
+  has `direct` false and is `run`. It belongs to a part only through a Dockerfile package that needs it;
+  otherwise it shows as not tied to a part.
+- `synthesis.json` gains one optional field, `scanned_image: {ref, digest}`. When present, the page's
+  provenance line names both, and "Nothing was started or contacted" becomes "Nothing was started; the
+  image was read".
 
 `shortcut:` one image per run; upgrade when a repository needs several in one report.
 
-When no image was scanned, the OS packages card says "Dockerfile installs only".
+When `scanned_image` is absent, the OS packages card says "Dockerfile installs only".
 
 ## Part 3: the graph
 
-- **Layout.** Parts on the left. Boxes in one stack on the right, in a fixed order, so nothing moves
-  sideways or changes places when a box opens. Dagre lays out opened library trees, and the view when 40 or
-  fewer items show.
+- **Layout.** One layout for every size. Parts on the left; boxes in one stack on the right, in a fixed
+  order, so nothing changes places when a box opens. Items in a box are in columns by name. Dagre is used
+  only inside a box, for the libraries opened through a T.
 - **Arrows from parts to boxes** are always drawn, open or closed **(Eric)**. Each has its own point on
   the box's edge with its number beside it, so numbers do not overlap. A box grows to fit its arrows. A
   box no part needs has no arrow.
-- **Above 40 visible items**, a box lists its items in columns by name, and an arrow to a single item
-  appears only when that item or its part is chosen.
+- **Arrows to single items** show only for the chosen item or part, at any size.
 - **T circles (Eric)** replace "+N", "+?" and the "Transitive dependencies" box, and decision 6 of the
   earlier design.
   - Solid T: this library, or OS package from an image, needs others. Clicking shows them as a tree, each
@@ -151,25 +170,27 @@ empty bounds, and the arrows are then not painted.
 ## Tests
 
 - **Links**: small pnpm 9 and npm 3 lockfiles with an optional dependency, two versions of one name, a
-  peer suffix and an alias. An unsupported version keeps syft's links and says so.
+  peer suffix and a workspace link. An unsupported version keeps syft's links and says so.
 - **Labels**: a build tool's optional binary is `build`; the second version of a name is not `run`
   because the first is.
-- **OS packages**: continuations, several stages, a variable name, each package manager. An image
+- **OS packages**: comments inside a continuation, options before the verb, several stages, a variable name,
+  each package manager. An image
   reference starting with `-` is refused.
 - **Page model**: the three categories and one stage per library.
 - **Browser**: extend the existing test: opening and closing a T, the dashed T's message, arrows from
   parts to an open box, and no overlapping numbers.
 - **By hand**, once: tmi-ux. Expect 1,300 links, 59 top-level libraries, and 201 runtime and 645
-  build-only npm libraries for the lockfile of the 2026-12-24 run.
+  build-only npm libraries at tmi-ux commit 884943d5. For OS
+  packages, tmi's `Dockerfile.server-oracle`.
 
 ## Order
 
 Part 1, then Part 2 from Dockerfiles, then Part 3, then the image option. Each lands on its own and
-leaves `main` working. No contract or plugin version changes.
+leaves `main` working. No contract or plugin version changes. `docs/ARCHITECTURE.md` gains `syft-image.json` and
+the new contract field, and the page's heading "Six types of condition" becomes eight.
 
 ## Defaults chosen in this spec
 
-- 40 items as the point where columns start, and 70% as the lowest starting zoom.
+- 70% as the lowest starting zoom.
 - yarn and pnpm versions before 9 keep syft's links.
 - `dependencies.md` gets the same three categories as the page.
-- `discover:exposure` ignores OS packages.
