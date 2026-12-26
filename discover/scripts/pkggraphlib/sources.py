@@ -319,10 +319,12 @@ def trace(root: Path, paths: list[str], profiles: dict[str, Profile]) -> tuple[l
 
 
 def contain(files: list[str], components: list[dict]) -> tuple[list[dict], int]:
-    """`contains` edges from the component with evidence nearest above each file, and how many files have none.
+    """`contains` edges from each component with evidence nearest above a file, and how many files have none.
 
     Evidence at the repo root (a Dockerfile, a server.js) says nothing about the directories below it, so with
     several components it holds only the files it cites; an only component holds the whole tree.
+    shortcut: a directory several components share counts whole for each, so one may be given a library only
+    another uses; follow first-party imports from the cited files when that misleads a reader.
     """
     at = {}  # directory -> {component id: evidence entries}
     for component in components:
@@ -335,9 +337,7 @@ def contain(files: list[str], components: list[dict]) -> tuple[list[dict], int]:
         while place and place not in at:
             place = posixpath.dirname(place)
         holders = at.get(place, {})
-        if len(holders) != 1:
-            outside += 1
-            continue
-        [(component, entries)] = holders.items()
-        edges.append({"from": component, "to": f"file:{path}", "kind": "contains", "evidence": sorted(entries)})
+        outside += not holders
+        for component, entries in holders.items():
+            edges.append({"from": component, "to": f"file:{path}", "kind": "contains", "evidence": sorted(entries)})
     return sorted(edges, key=lambda e: (e["from"], e["to"])), outside

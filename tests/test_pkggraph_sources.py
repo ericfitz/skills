@@ -254,7 +254,7 @@ def test_unparsable_python_is_counted_not_fatal(tmp_path):
     assert counts == {"unparsed": 4}
 
 
-def test_contain_picks_the_nearest_component_and_refuses_a_tie():
+def test_contain_picks_the_nearest_components_and_a_shared_directory_counts_for_each():
     components = [
         {"id": "component:api", "evidence": ["cmd/api/main.go:10", "cmd/api/main.go:9"]},
         {"id": "component:app", "evidence": ["README.md"]},
@@ -270,7 +270,9 @@ def test_contain_picks_the_nearest_component_and_refuses_a_tie():
             "evidence": ["cmd/api/main.go:10", "cmd/api/main.go:9"],
         },
         {"from": "component:app", "to": "file:README.md", "kind": "contains", "evidence": ["README.md"]},
+        {"from": "component:one", "to": "file:web/deep/z.ts", "kind": "contains", "evidence": ["web/a.ts:1"]},
+        {"from": "component:two", "to": "file:web/deep/z.ts", "kind": "contains", "evidence": ["web/b.ts:1"]},
     ]
-    assert outside == 2  # evidence at the root does not hold cmd/y.go
+    assert outside == 1  # evidence at the root does not hold cmd/y.go
     assert contain(["cmd/y.go"], components[1:2])[1] == 0  # unless it is the only component
     assert contain(["x.go"], []) == ([], 1)
