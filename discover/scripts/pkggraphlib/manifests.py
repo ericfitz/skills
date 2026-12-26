@@ -7,8 +7,8 @@ import tomllib
 BUILD, RUN = "build", "run"
 
 # Strip everything from the first specifier character on: "pyyaml>=6.0" -> "pyyaml",
-# "requests[socks]" -> "requests". Names themselves never contain these.
-_SPECIFIER = re.compile(r"[<>=!~\[\s;].*$", re.DOTALL)
+# "requests[socks]" -> "requests". Names themselves never contain these; an "@" only opens an npm scope.
+_SPECIFIER = re.compile(r"(?:[<>=!~\[\s;(]|(?<=.)@).*$", re.DOTALL)
 
 
 def _name(raw):
@@ -116,3 +116,22 @@ MANIFESTS = {
     "Cargo.toml": _cargo,
     "go.mod": _go_mod,
 }
+
+
+# A requirements line that pins its package exactly, and one that names a package at all. A URL, a path or an option
+# matches neither.
+_PIN = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\]\s*)?==")
+_REQUIREMENT = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?=$|[\[<>=!~;@(,\\]|--)")
+_ARCHIVES = (".whl", ".tar.gz", ".zip")
+
+
+def unpinned_requirements(text):
+    """Yield (name as written, line) for each requirement of a pip requirements file that has no `==` pin."""
+    continued = False
+    for number, line in enumerate(text.removeprefix("\ufeff").splitlines(), 1):
+        requirement = re.split(r"(?:^|\s)#", line, maxsplit=1)[0].strip()
+        if not continued and not _PIN.match(requirement):
+            found = _REQUIREMENT.match(requirement)
+            if found and not found.group(1).endswith(_ARCHIVES):
+                yield found.group(1), number
+        continued = requirement.endswith("\\")

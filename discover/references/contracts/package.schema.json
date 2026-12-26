@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "discover:package category",
-  "description": "Libraries the system ships with, catalogued by syft. Evidence is a file path, not file:line: syft reports file-level locations only. details.loading_sites[].evidence is the one place this category carries file:line, because it comes from the shared source scan rather than from syft.",
+  "description": "Libraries the system ships with, catalogued by syft. Evidence is a file path, not file:line: syft reports file-level locations only. This category carries file:line in two places, neither from syft: details.loading_sites[].evidence, from the shared source scan, and the evidence of an entry declared but pinned by no lockfile (resolution declared), from pkglifecycle.py.",
   "type": "object",
   "required": ["status", "dependencies", "assumptions"],
   "properties": {

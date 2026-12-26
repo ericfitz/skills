@@ -409,7 +409,10 @@ class TestWalkUsesRepowalk(unittest.TestCase):
 
 
 SYFT = {
-    "artifacts": [{"id": "a1", "name": "pytest"}, {"id": "a3", "name": "pyyaml"}],
+    "artifacts": [
+        {"id": "a1", "name": "pytest", "type": "python"},
+        {"id": "a3", "name": "pyyaml", "type": "python"},
+    ],
     "artifactRelationships": [],
 }
 
@@ -742,6 +745,65 @@ def test_the_projects_own_packages_are_first_party():
     assert out["first_party"] == ["api", "core"]
     assert out["depends_on"] == {}
     assert out["unreached"] == 0
+
+
+def test_a_manifest_labels_only_artifacts_of_its_own_ecosystem():
+    crate = art("crate", "uuid", "Cargo.lock", type_="rust-crate")
+    out = lifecycle_of({"web/package.json": manifest(devDependencies={"uuid": "1"})}, [crate])
+    assert out["lifecycle"] == {"crate": "run"}
+    assert [d["name"] for d in out["declared"]] == ["uuid"]
+
+
+def test_declared_names_are_the_packages_they_name():
+    out = lifecycle_of(
+        {
+            "package.json": json.dumps({"dependencies": {"codec": "npm:fastcodec@^2", "@shop/x": "npm:@shop/y@1"}}),
+            "py/pyproject.toml": '[project]\nname = "x"\ndependencies = ["aa@ https://example.com/a", "bb(>=1)"]\n',
+        },
+        [],
+    )
+    assert [d["name"] for d in out["declared"]] == ["@shop/y", "fastcodec", "aa", "bb"]
+
+
+def test_unpinned_requirements_are_declared():
+    text = """\
+# a comment
+-r base.txt
+--index-url https://example.com/simple
+
+Flask>=2.0  # trailing comment
+requests
+pinned==1.0 \\
+    --hash=sha256:00
+codec[fast] @ https://example.com/codec.tar.gz
+https://example.com/other.tar.gz
+git+https://example.com/repo.git
+./local/dir
+vendor/thing
+thing-1.0-py3-none-any.whl
+"""
+    out = lifecycle_of({"requirements.txt": text}, [])
+    assert [(d["name"], d["lifecycle"], d["ecosystem"], d["evidence"]) for d in out["declared"]] == [
+        ("Flask", "run", "python", "requirements.txt:5"),
+        ("requests", "run", "python", "requirements.txt:6"),
+        ("codec", "run", "python", "requirements.txt:9"),
+    ]
+
+
+def test_a_requirement_already_listed_elsewhere_is_not_declared_again():
+    lock = "requirements-lock-requirements.txt"
+    out = lifecycle_of(
+        {
+            "pyproject.toml": '[project]\nname = "My_App"\ndependencies = ["requests"]\n',
+            "requirements.txt": "Requests\nmy-app\nlocked_one\nextra\n",
+            lock: "locked-one==1.0\n",
+        },
+        [py("l", "locked-one", lock)],
+    )
+    assert [(d["name"], d["evidence"]) for d in out["declared"]] == [
+        ("requests", "pyproject.toml:3"),
+        ("extra", "requirements.txt:4"),
+    ]
 
 
 if __name__ == "__main__":

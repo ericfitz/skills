@@ -17,13 +17,12 @@ from repowalk import read_text
 
 from inventorylib.manifests import LOCKFILE_PM
 from pkggraphlib.lockfiles import READS, Lock, Pin, match_key, parse_lock
-from pkggraphlib.manifests import _as_dict
+from pkggraphlib.manifests import _PIN, _as_dict
 
 # syft artifact type -> profile ecosystem
 ECOSYSTEMS = {"python": "python", "go-module": "go", "npm": "node"}
 
 _REQUIREMENTS = "*requirements*.txt"
-_PIN = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\]\s*)?==")
 _PINNED_LINE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*[ \t]*(?:\[[^\]\n]*\][ \t]*)?==[ \t]*\d", re.MULTILINE)
 _VIA = re.compile(r"(?:^|\s)#\s*via(?:\s+(.*))?$")
 _VIA_ENTRY = re.compile(r"\s*#\s{2,}(\S.*)$")

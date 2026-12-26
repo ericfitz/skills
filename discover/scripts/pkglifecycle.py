@@ -26,20 +26,25 @@ Exit codes:
 """
 
 import json
+import posixpath
 import sys
 from collections import deque
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from repowalk import walk_repo
 
 import runfiles
 from jsonargs import JsonErrorParser
-from pkggraphlib.manifests import BUILD, MANIFESTS, RUN, _as_dict
-from pkggraphlib.packages import match_key, own_name, read_capped, read_profiles
+from pkggraphlib.manifests import BUILD, MANIFESTS, RUN, _as_dict, unpinned_requirements
+from pkggraphlib.packages import _REQUIREMENTS, match_key, own_name, read_capped, read_profiles
 from pkggraphlib.sources import _MANIFESTS, _declarations, governing
 
 # syft artifact types that only CI or provisioning uses: never in the deployed artifact, and in no manifest read here.
 _BUILD_TYPES = {"github-action", "github-action-workflow", "terraform"}
+
+# A manifest's ecosystem (None for Cargo.toml) -> the syft artifact type its names mean.
+_ARTIFACT_TYPES = {"python": "python", "node": "npm", "go": "go-module", None: "rust-crate"}
 
 # Ecosystems we can detect but not classify. Their presence becomes an
 # assumption rather than a silent gap.
@@ -146,31 +151,56 @@ def propagate(seeds, artifacts, nodes, links):
     return out, unreached
 
 
-def _optional_peers(text):
-    """The lowercased names package.json asks for only as optional peers."""
+def _package_json_names(text):
+    """(the lowercased names package.json asks for only as optional peers, {lowercased alias: the package it names})."""
     try:
         data = _as_dict(json.loads(text))
     except (ValueError, RecursionError):
-        return set()
+        return set(), {}
     optional = {
         name for name, meta in _as_dict(data.get("peerDependenciesMeta")).items() if _as_dict(meta).get("optional")
     }
-    for group in ("dependencies", "devDependencies", "optionalDependencies"):
-        optional -= set(_as_dict(data.get(group)))
-    return {name.lower() for name in optional}
+    aliases = {}
+    for group in ("peerDependencies", "devDependencies", "optionalDependencies", "dependencies"):
+        entries = _as_dict(data.get(group))
+        if group != "peerDependencies":
+            optional -= set(entries)
+        for name, spec in entries.items():
+            if isinstance(spec, str) and spec.startswith("npm:"):
+                target = spec.removeprefix("npm:")
+                at = target.find("@", 1)  # a scoped name starts with one
+                aliases[name.lower()] = target[:at] if at > 0 else target
+    return {name.lower() for name in optional}, aliases
+
+
+def _unpinned(root, paths, profiles, roots, own):
+    """`declared` entries, with their sort keys, for the requirements that have no exact pin and are listed nowhere
+    else: not pinned by a governing profile, not the repository's own, not in the pyproject.toml beside the file."""
+    for path in paths:
+        if not fnmatchcase(posixpath.basename(path), _REQUIREMENTS):
+            continue
+        listed = {name for ecosystem, name in own if ecosystem == "python"}
+        beside = posixpath.join(posixpath.dirname(path), "pyproject.toml")
+        listed.update(_key("python", name) for name in roots.get(beside, {}))
+        listed.update(key for profile in governing(path, profiles, "python") for key in profile.packages)
+        for name, line in unpinned_requirements(read_capped(root, path) or ""):
+            if _key("python", name) not in listed:
+                entry = {"name": name, "lifecycle": RUN, "ecosystem": "python", "evidence": f"{path}:{line}"}
+                yield path, line, entry
 
 
 def seed(root, paths, artifacts, nodes, first_party, profiles):
-    """(seed nodes by build|run, the libraries a manifest declares that nothing pins)."""
+    """(seed nodes by build|run, the libraries a manifest or requirements file declares that nothing pins)."""
     spelled = {}  # profile id -> {compared name: the name as written}
     for i, profile in profiles.items():
         written = [package.name for found in profile.packages.values() for package in found]
         written += [name for direct in profile.direct.values() for name in direct]  # a declared spelling wins
         spelled[i] = {_key(profile.ecosystem, name): name for name in written}
-    outside = {}  # lowercased name -> nodes of the artifacts that are in no profile
+    outside = {}  # (artifact type, lowercased name) -> nodes of the artifacts that are in no profile
     for artifact in artifacts:
         if artifact["id"] not in first_party and nodes[artifact["id"]] == [artifact["id"]]:
-            outside.setdefault(str(artifact.get("name", "")).lower(), []).append(artifact["id"])
+            of = artifact.get("type"), str(artifact.get("name", "")).lower()
+            outside.setdefault(of, []).append(artifact["id"])
 
     roots = classify_roots(root)
     listed = set(paths)
@@ -199,21 +229,22 @@ def seed(root, paths, artifacts, nodes, first_party, profiles):
                 pinned = profile.packages.get(match_key(profile.ecosystem, written), ())
                 versions.update((profile.id, version.id) for version in pinned)
             if not (found or named):
-                found = versions | set(outside.get(name, ()))
+                found = versions | set(outside.get((_ARTIFACT_TYPES[ecosystem], name), ()))
             seeds[lifecycle] |= found
             if not (found or named) and ecosystem in ("python", "node") and (ecosystem, key) not in own:
                 missing[name] = lifecycle
         if not missing:
             continue
         text = read_capped(root, path) or ""
-        if ecosystem == "node":
-            for name in _optional_peers(text):
-                missing.pop(name, None)
+        optional, aliases = _package_json_names(text) if ecosystem == "node" else (set(), {})
+        for name in optional:
+            missing.pop(name, None)
         for written, line in _declarations(path, text):
             name = written.lower()
             if name in missing:
-                entry = {"name": written, "lifecycle": missing[name], "ecosystem": ecosystem}
+                entry = {"name": aliases.get(name, written), "lifecycle": missing[name], "ecosystem": ecosystem}
                 declared.append((path, line or 0, {**entry, "evidence": f"{path}:{line}" if line else path}))
+    declared.extend(_unpinned(root, paths, profiles, roots, own))
     return seeds, [entry for *_, entry in sorted(declared, key=lambda d: (d[0], d[1], d[2]["name"]))]
 
 

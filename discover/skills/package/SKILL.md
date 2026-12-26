@@ -140,8 +140,9 @@ write into the target repo.
      `lifecycle` from it.
    - `depends_on`: the artifacts each artifact needs, from the lockfile's own
      links, or syft's where no lockfile is read (step 5).
-   - `declared`: the libraries a manifest declares and no lockfile pins, each with
-     `name`, `lifecycle`, `ecosystem` and `evidence` (step 4).
+   - `declared`: the libraries a manifest or a requirements file declares and no
+     lockfile pins, each with `name`, `lifecycle`, `ecosystem` and `evidence`
+     (step 4).
    - `first_party`: the artifacts that are the repository's own packages (step 4).
    - `unreached`: how many libraries no declared dependency leads to. They are
      labeled `run`; above zero, record one assumption: "N libraries are not reached
@@ -208,8 +209,9 @@ write into the target repo.
      identical ids: the same package at two versions stays two entries.
    - **Declared, not pinned.** For each `declared` entry also emit one dependency:
      `id` `package:<name>`, `version` null, `resolution` `declared`, `pinned`
-     false, `direct` true, `lifecycle` and `evidence` as given, `purl` null, and
-     in `related_ids` the `component:` id (from `ids.json`) whose code the manifest
+     false, `direct` true, `name`, `details.ecosystem`, `lifecycle` and `evidence`
+     (a `file:line` where the script found one) as the entry gives them, `purl`
+     null, and in `related_ids` the `component:` id (from `ids.json`) whose code the manifest
      belongs to, when one is plain. When there are any, record one assumption:
      "N libraries are declared but pinned by no lockfile, from <manifests>; what
      they need is unknown".
@@ -258,7 +260,8 @@ It skips any other name without an error, exit 0: `requirements-service.lock` (w
 `uv pip compile -o requirements-service.lock` writes), `requirements.in`, `service.txt`,
 `requirements/dev.txt`. `uv.lock` is a different format (TOML, written by `uv lock`) with
 its own parser; renaming a pip-format file to `uv.lock` does not help. In a file it does
-read, syft catalogs only exact pins (`==`): a `requests>=2.0` line yields no package.
+read, syft catalogs only exact pins (`==`). A `requests>=2.0` or bare `requests` line is
+no syft package; `pkglifecycle.py` lists it in `declared` (step 4).
 
 - **A custom name is a gap to report.** For each pip-format file syft skipped, record one
   assumption naming the file and that its packages are missing from the inventory. When it
@@ -280,7 +283,9 @@ read, syft catalogs only exact pins (`==`): a `requests>=2.0` line yields no pac
   job or a deploy script. `pkglifecycle.py` takes no label from a requirements file's
   name: its packages get one through the `# via` comments when a manifest declares their
   root, and are `run` otherwise; when the evidence shows a profile is used only to build
-  or test, record an assumption saying so.
+  or test, record an assumption saying so. The same holds for the unpinned lines in
+  `declared`: they are labeled `run` unless that evidence shows their file is only for
+  building or testing.
 
 File patterns: https://oss.anchore.com/docs/capabilities/python/
 
@@ -288,8 +293,9 @@ File patterns: https://oss.anchore.com/docs/capabilities/python/
 
 - Read-only. Nothing is installed, built, or resolved over the network.
 - Evidence for this category is a **file path**, not `file:line`. Every other
-  category carries `file:line`. The one exception is
-  `details.loading_sites[].evidence`, which is `file:line`. An empty
+  category carries `file:line`. The two exceptions are
+  `details.loading_sites[].evidence` and the entries from `declared` (step 4), which
+  are `file:line`. An empty
   `loading_sites` means no site was found, never that the package is
   confirmed bundled.
 - `null` in `resilience` means no declaration was found — never that the
