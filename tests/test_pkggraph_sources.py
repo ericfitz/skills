@@ -16,7 +16,7 @@ def profile(id_, ecosystem, *pins, own=None):
         name, _, version = pin.rpartition("@") if "@" in pin[1:] else (pin, "", "1")
         package = Package(f"pkg:{ecosystem}/{name}@{version}", name, version)
         packages.setdefault(match_key(ecosystem, name), []).append(package)
-    return Profile(id_, ecosystem, own, packages, "unavailable")
+    return Profile(id_, ecosystem, packages, "unavailable", own=frozenset([own] if own else ()))
 
 
 def run(root, files, *profiles):

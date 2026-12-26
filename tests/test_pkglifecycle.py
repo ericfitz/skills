@@ -644,6 +644,77 @@ def test_a_manifest_never_labels_another_projects_lockfile():
     ]
 
 
+def test_only_the_pinned_version_is_direct():
+    lock = "package-lock.json"
+    wanted = {"site": "1", "css": "7"}
+    out = lifecycle_of(
+        {
+            "package.json": manifest(dependencies=wanted),
+            lock: npm(
+                {
+                    "": {"dependencies": wanted},
+                    "node_modules/site": {"version": "1.0.0", "dependencies": {"css": "6"}},
+                    "node_modules/site/node_modules/css": {"version": "6.0.0"},
+                    "node_modules/css": {"version": "7.0.0"},
+                }
+            ),
+        },
+        [art("site", "site", lock), art("css6", "css", lock, "6.0.0"), art("css7", "css", lock, "7.0.0")],
+    )
+    assert out["direct"] == ["css7", "site"]
+
+
+def test_an_indirect_go_requirement_is_not_direct():
+    text = "module example.com/app\nrequire (\n\texample.com/a v1.0.0\n\texample.com/b v1.0.0 // indirect\n)\n"
+    arts = [art(i, f"example.com/{i}", "go.mod", type_="go-module") for i in ("a", "b")]
+    assert lifecycle_of({"go.mod": text}, arts)["direct"] == ["a"]
+
+
+def test_a_requirements_file_pin_is_direct():
+    reqs = "requirements.txt"
+    out = lifecycle_of({reqs: "aa==1.0\nbb==1.0\n"}, [py("a", "aa", reqs), py("b", "bb", reqs)])
+    assert out["direct"] == ["a", "b"]
+
+
+def test_only_package_names_are_declared():
+    long = "x" * 215
+    requirements = [
+        "https://user:hunter@example.com/x.whl",
+        "https://example.com/y.whl",
+        "see the docs",
+        "hunter@example.com",
+        "ok>=1",
+        "named @ https://user:hunter@example.com/n",
+    ]
+    pyproject = f'[project]\nname = "x"\ndependencies = {json.dumps(requirements)}\n'
+    pyproject += '[dependency-groups]\ndev = [{include-group = "other"}]\n'
+    out = lifecycle_of(
+        {
+            "py/pyproject.toml": pyproject,
+            "web/package.json": manifest(dependencies={"hunter@example.com": "1"}),
+            "req/requirements.txt": f"hunter@example.com\n{long}\nfine\n",
+        },
+        [],
+    )
+    assert [d["name"] for d in out["declared"]] == ["named", "ok", "fine"]
+    assert out["declared_left_out"] == 6
+    assert "hunter" not in json.dumps(out)
+
+
+def test_python_manifests_that_are_not_read_are_named():
+    lone = {"lib/setup.py": "", "lib/setup.cfg": "", "app/Pipfile": ""}
+    described = {
+        "api/setup.py": "",
+        "api/pyproject.toml": '[project]\nname = "api"\ndependencies = ["aa"]\n',
+        "web/Pipfile": "",
+        "web/Pipfile.lock": "{}",
+        "job/setup.cfg": "",
+        "job/requirements.txt": "",
+    }
+    assert lifecycle_of(described, [])["unresolved"] == []
+    assert lifecycle_of({**described, **lone}, [])["unresolved"] == ["Pipfile", "setup.cfg", "setup.py"]
+
+
 def test_requirements_via_links_carry_labels():
     reqs = "requirements.txt"
     out = lifecycle_of(

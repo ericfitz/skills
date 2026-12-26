@@ -7,7 +7,7 @@
 
 syft does not distinguish dev from runtime dependencies, and it fails
 differently per ecosystem: Python/uv reports both from one lockfile with
-identical metadata, while npm silently drops devDependencies entirely.
+identical metadata, and drops npm devDependencies unless told to include them.
 
 So classify declared roots from each manifest, then propagate to transitives
 over the lockfile's own links (syft's where no lockfile is read). A declared
@@ -20,6 +20,11 @@ Usage:
 Reads the run's sealed syft.json and classifies the manifests under the run's scan root (the working tree, or the
 snapshot of a --ref run, which depscan.py extracts). Prints the result to stdout; nothing is written.
 
+It prints eight keys: lifecycle, unresolved, depends_on, direct, declared, declared_left_out, first_party and
+unreached. `direct` lists the artifact ids a manifest or a requirements file asks for (a go.mod `// indirect` line
+asks for nothing). `declared_left_out` counts the declared entries whose name is no package name: none of their text
+is printed, and a count above zero becomes one assumption, with no text from the manifest.
+
 Exit codes:
     0  emitted
     2  the run, its syft.json or its scan root is unusable
@@ -27,6 +32,7 @@ Exit codes:
 
 import json
 import posixpath
+import re
 import sys
 from collections import deque
 from fnmatch import fnmatchcase
@@ -56,6 +62,17 @@ UNPARSEABLE = {
     "build.gradle.kts": "java",
 }
 
+# Python manifests that are not read, named when nothing that is read describes their directory.
+_UNREAD_PYTHON = {"setup.py", "setup.cfg", "Pipfile"}
+_PYTHON_LOCKS = {"uv.lock", "poetry.lock", "Pipfile.lock"}
+
+# What a declared name must be to be printed: a URL or free text is none of these.
+_PACKAGE_NAMES = {
+    "python": re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"),
+    "npm": re.compile(r"(?:@[A-Za-z0-9~-][A-Za-z0-9._~-]*/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*"),
+}
+_MAX_NAME = 214
+
 
 def _walk(root):
     """Yield every file repowalk lists: git-aware (.gitignore honored), minus EXCLUDE_DIRS."""
@@ -82,8 +99,12 @@ def classify_roots(root):
 
 
 def unresolved_ecosystems(root):
-    """Ecosystems present but not classifiable, for an assumption record."""
-    found = {UNPARSEABLE[p.name] for p in _walk(root) if p.name in UNPARSEABLE}
+    """Ecosystems present but not classifiable, and unread Python manifests, for an assumption record."""
+    files = list(_walk(root))
+    found = {UNPARSEABLE[p.name] for p in files if p.name in UNPARSEABLE}
+    described = {p.parent for p in files if p.name in _PYTHON_LOCKS or fnmatchcase(p.name, _REQUIREMENTS)}
+    described.update((Path(root) / rel).parent for rel in classify_roots(root) if rel.endswith("pyproject.toml"))
+    found.update(p.name for p in files if p.name in _UNREAD_PYTHON and p.parent not in described)
     return sorted(found)
 
 
@@ -190,7 +211,8 @@ def _unpinned(root, paths, profiles, roots, own):
 
 
 def seed(root, paths, artifacts, nodes, first_party, profiles):
-    """(seed nodes by build|run, the libraries a manifest or requirements file declares that nothing pins)."""
+    """(seed nodes by build|run, the nodes a manifest or requirements file asks for, the libraries one declares that
+    nothing pins)."""
     spelled = {}  # profile id -> {compared name: the name as written}
     for i, profile in profiles.items():
         written = [package.name for found in profile.packages.values() for package in found]
@@ -213,9 +235,22 @@ def seed(root, paths, artifacts, nodes, first_party, profiles):
             own.add((ecosystem, _key(ecosystem, name)))
 
     seeds, declared = {BUILD: set(), RUN: set()}, []
+    asked = {  # every pin of a requirements file is one it asks for
+        (i, package.id)
+        for i, profile in profiles.items()
+        if fnmatchcase(posixpath.basename(i), _REQUIREMENTS)
+        for found in profile.packages.values()
+        for package in found
+    }
     for path, names in roots.items():
         ecosystem = _MANIFESTS.get(Path(path).name)  # None for Cargo.toml, which has no profile
         candidates = governing(path, profiles, ecosystem)
+        # go.mod also requires what only other modules need, marked `// indirect`.
+        go_direct = (
+            {name.lower() for name, _ in _declarations(path, read_capped(root, path) or "")}
+            if ecosystem == "go"
+            else None
+        )
         missing = {}
         for name, lifecycle in names.items():
             key = _key(ecosystem, name)
@@ -231,6 +266,8 @@ def seed(root, paths, artifacts, nodes, first_party, profiles):
             if not (found or named):
                 found = versions | set(outside.get((_ARTIFACT_TYPES[ecosystem], name), ()))
             seeds[lifecycle] |= found
+            if go_direct is None or name in go_direct:
+                asked |= found
             if not (found or named) and ecosystem in ("python", "node") and (ecosystem, key) not in own:
                 missing[name] = lifecycle
         if not missing:
@@ -243,10 +280,10 @@ def seed(root, paths, artifacts, nodes, first_party, profiles):
             name = written.lower()
             if name in missing:
                 entry = {"name": aliases.get(name, written), "lifecycle": missing[name]}
-                entry["ecosystem"] = "npm" if ecosystem == "node" else ecosystem  # as inventories name it
+                entry["ecosystem"] = _ARTIFACT_TYPES[ecosystem]  # as inventories name it
                 declared.append((path, line or 0, {**entry, "evidence": f"{path}:{line}" if line else path}))
     declared.extend(_unpinned(root, paths, profiles, roots, own))
-    return seeds, [entry for *_, entry in sorted(declared, key=lambda d: (d[0], d[1], d[2]["name"]))]
+    return seeds, asked, [entry for *_, entry in sorted(declared, key=lambda d: (d[0], d[1], d[2]["name"]))]
 
 
 def analyze(root, syft):
@@ -255,7 +292,7 @@ def analyze(root, syft):
     paths = walk_repo(root)[0]
     profiles, edges = read_profiles(syft, root, paths)
     nodes, links, first_party = graph(artifacts, syft.get("artifactRelationships") or [], profiles, edges)
-    seeds, declared = seed(root, paths, artifacts, nodes, first_party, profiles)
+    seeds, asked, declared = seed(root, paths, artifacts, nodes, first_party, profiles)
     lifecycle, unreached = propagate(seeds, artifacts, nodes, links)
 
     holders = {}  # node -> artifact ids
@@ -267,11 +304,18 @@ def analyze(root, syft):
         ids = {i for node in dependencies for i in holders.get(node, ())}
         for artifact_id in holders.get(dependent, ()):
             depends_on.setdefault(artifact_id, set()).update(ids)
+    printable = [
+        entry
+        for entry in declared
+        if len(entry["name"]) <= _MAX_NAME and _PACKAGE_NAMES[entry["ecosystem"]].fullmatch(entry["name"])
+    ]
     return {
         "lifecycle": lifecycle,
         "unresolved": unresolved_ecosystems(root),
         "depends_on": {i: sorted(ids) for i, ids in depends_on.items() if ids},
-        "declared": declared,
+        "direct": sorted({i for node in asked for i in holders.get(node, ())} - first_party),
+        "declared": printable,
+        "declared_left_out": len(declared) - len(printable),
         "first_party": sorted(first_party),
         "unreached": len(set(unreached) - first_party),
     }

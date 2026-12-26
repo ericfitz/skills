@@ -235,7 +235,7 @@ def trace(root: Path, paths: list[str], profiles: dict[str, Profile]) -> tuple[l
     aliases = _aliases(root, paths, counts)
     modules = _python_modules(paths)
     anywhere = {name for _, name in modules}
-    own_modules = [p.own_name for p in profiles.values() if p.ecosystem == "go" and p.own_name]
+    own_modules = [name for p in profiles.values() if p.ecosystem == "go" for name in p.own]
     lines = {}  # (file, package id, kind, profile) -> line numbers
 
     def link(path: str, package: Package, kind: str, profile: Profile, line: int | None):

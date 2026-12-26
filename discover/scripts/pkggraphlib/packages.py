@@ -53,7 +53,6 @@ class Package:
 class Profile:
     id: str
     ecosystem: str
-    own_name: str | None
     packages: dict[str, list[Package]]
     relationships: str
     unreadable: str | None = None  # the manifest beside it, when it does not parse and the own name is unknown
@@ -188,7 +187,7 @@ def read_profiles(syft: dict, root: Path, paths: list[str]) -> tuple[dict[str, P
                     lock = None if text is None else parse_lock(path, text)
                 names = [*([named] if named else []), *(lock.own if lock else ())]
                 own = frozenset(match_key(ecosystem, n) for n in names)
-                found[path] = (ecosystem, named, unreadable, own, lock, {})
+                found[path] = (ecosystem, unreadable, own, lock, {})
             *_, own, _, packages = found[path]
             if match_key(ecosystem, name) in own:
                 continue
@@ -201,17 +200,17 @@ def read_profiles(syft: dict, root: Path, paths: list[str]) -> tuple[dict[str, P
             continue
         dependencies = placed.get(relation.get("parent"), {})
         for path, dependent in placed.get(relation.get("child"), {}).items():
-            if path in dependencies and not found[path][4]:  # a read lockfile's links replace syft's
+            if path in dependencies and not found[path][3]:  # a read lockfile's links replace syft's
                 evidence[dependent, dependencies[path], path] = {path}
     cataloged = {path for _, _, path in evidence}
 
     profiles = {}
-    for path, (ecosystem, named, unreadable, own, lock, packages) in sorted(found.items()):
+    for path, (ecosystem, unreadable, own, lock, packages) in sorted(found.items()):
         by_name = {}
         for package in sorted(packages.values(), key=lambda p: p.id):
             by_name.setdefault(match_key(ecosystem, package.name), []).append(package)
         relationships = "cataloger" if path in cataloged else "unavailable"
-        profile = profiles[path] = Profile(path, ecosystem, named, by_name, relationships, unreadable, own=own)
+        profile = profiles[path] = Profile(path, ecosystem, by_name, relationships, unreadable, own=own)
         profile.unread = PurePosixPath(path).name in READS and not lock
         if lock:
             profile.relationships, profile.direct = "lockfile", lock.direct

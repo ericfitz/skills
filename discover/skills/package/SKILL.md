@@ -150,6 +150,10 @@ write into the target repo.
    - `declared`: the libraries a manifest or a requirements file declares and no
      lockfile pins, each with `name`, `lifecycle`, `ecosystem` and `evidence`
      (step 4).
+   - `direct`: the artifacts a manifest or a requirements file asks for (step 4).
+   - `declared_left_out`: how many declared entries have no package name (a URL or free
+     text). Above zero, record one assumption: "N declared dependencies name no package
+     and are left out", with no text from the manifest.
    - `first_party`: the artifacts that are the repository's own packages (step 4).
    - `unreached`: how many libraries no declared dependency leads to. They are
      labeled `run`; above zero, record one assumption: "N libraries are not reached
@@ -165,8 +169,9 @@ write into the target repo.
    and the deployed artifact does not hold them. When the service itself runs Terraform,
    set those entries to `run` and record an assumption saying so.
 
-   For every entry in the returned `unresolved` list, record one assumption
-   naming the ecosystem and that its packages defaulted to `run`.
+   For every entry in the returned `unresolved` list, record one assumption. An ecosystem
+   name: say that its packages defaulted to `run`. A file name (`setup.py`, `setup.cfg`,
+   `Pipfile`): say that the file is not read, so libraries only it names are not listed.
 
 4. For each syft artifact not listed in `first_party`, emit one dependency:
    - `id` is `package:<name>-<full-version-slug>`, e.g. `package:pgx-v5-5.5.0` —
@@ -182,18 +187,12 @@ write into the target repo.
    - `details.resolution` is your judgment from the location it was catalogued
      at: `declared` for a manifest, `locked` for a lockfile, `installed` for an
      installed tree. syft conflates the three; you must not.
-   - `details.direct` is true when the package is named in a manifest the
-     project owns, false when it is only reachable through another package,
-     null when you cannot tell. syft has no direct flag, so read the
-     manifests in `scan_root` (never run a package manager), one per
-     ecosystem, and do it for every manifest the repo has, including nested
-     modules and workspaces: Go `go.mod` `require` lines without
-     `// indirect`; npm/pnpm/yarn every `package.json` (workspace packages
-     included) `dependencies` and `devDependencies`; Python
-     `pyproject.toml` / `requirements*.txt` names (normalise `-`/`_`/case);
-     Cargo `[dependencies]`; Maven/Gradle declared coordinates. A package
-     found in no manifest of its ecosystem is `false`; an ecosystem you did
-     not parse is `null`.
+   - `details.direct` for a `python`, `npm`, `go-module` or `rust-crate` artifact is
+     true when the artifact is listed in the script's `direct`, else false. Never decide
+     it by name: of two versions of one name, only the listed one is direct. syft has no
+     direct flag, so for any other ecosystem read its manifests in `scan_root` (never run
+     a package manager): true when one names the package (Maven/Gradle declared
+     coordinates), false when none does, `null` for an ecosystem you did not parse.
    - `details.pinned` is true when the version is exact, false for a range.
    - `github-action` artifacts: `ecosystem` `github-actions`, `resolution`
      `declared` (a `uses:` ref in a workflow file), `pinned` true only when

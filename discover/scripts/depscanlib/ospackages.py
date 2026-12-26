@@ -46,12 +46,16 @@ _TOKEN = re.compile(
     r"""(?:'[^']*'?|"(?:\\.|[^"\\])*"?|`[^`]*`?|\$\((?:[^()]|\([^()]*\))*\)?|\$\{[^}]*\}?|\\.|[^\s;|&<>()'"`\\])+"""
 )
 _PLAIN_WORD = re.compile(r"""[^\s"'`\[\],;|&()<>$]+""")
-_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._-]*")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._-]*")
+VERSION_CHARS = r"A-Za-z0-9.+~:_"  # and "-", which a character class takes last
+_VERSION = re.compile(f"[{VERSION_CHARS}-]{{1,100}}")
 _ARCH = re.compile(r":[a-z0-9-]+$")
 _PRINTERS = {"echo", "printf"}
 _KEYWORDS = {"then", "else", "do", "{", "!"}  # shell words that come before a command's first word
 # shortcut: gaps past this many in one Dockerfile are dropped, upgrade when a real one reaches it.
 MAX_GAPS = 1_000
+# shortcut: packages past this many in one Dockerfile are dropped with a gap, upgrade when a real one reaches it.
+MAX_PACKAGES = 5_000
 
 
 def _mentions(text):
@@ -149,7 +153,7 @@ def _split_version(word, ecosystem):
     if ecosystem == "deb":
         name = _ARCH.sub("", name)  # a URL or a path keeps its "/", so it is still no package name
     version = version[0] if version else ""
-    return name, None if not version or set(version) & set("$*`") else version
+    return name, version if _VERSION.fullmatch(version) else None
 
 
 def _scan_command(words, found, gap):
@@ -168,14 +172,16 @@ def _scan_command(words, found, gap):
     if ecosystem is None:
         gap(words[0][2])
     i = _after_options(rest, 0, values)
+    if i >= len(rest) or rest[i][0]:  # the names come from elsewhere, such as xargs' input
+        gap(words[0][2])
     while i < len(rest):
         op, word, start = rest[i]
         if op:  # a redirection ends the list
             break
         name, version = _split_version(word, ecosystem)
         # apt's "name-" removes the package.
-        removal = ecosystem == "deb" and word.endswith("-") and _NAME.fullmatch(_split_version(word[:-1], "deb")[0])
-        if word.endswith((".apk", ".rpm", ".deb")) or not _NAME.fullmatch(name):
+        removal = ecosystem == "deb" and word.endswith("-") and NAME.fullmatch(_split_version(word[:-1], "deb")[0])
+        if word.endswith((".apk", ".rpm", ".deb")) or not NAME.fullmatch(name):
             gap(start)
         elif not removal:
             found.append((name, version, ecosystem, start))
@@ -209,7 +215,8 @@ def _scan_dockerfile(text):
         if keyword == "FROM" and args:
             words = [_unquoted(raw) for _op, raw, _start in args]
             name = words[2] if len(words) > 2 and words[1].upper() == "AS" else None
-            stages.append((name or str(len(stages)), aliases.get(words[0].lower())))
+            label = name if name and NAME.fullmatch(name) else str(len(stages))
+            stages.append((label, aliases.get(words[0].lower())))
             if name:
                 aliases[name.lower()] = len(stages) - 1
         if keyword != "RUN" or not args:
@@ -229,6 +236,9 @@ def _scan_dockerfile(text):
         stage = len(stages) - 1
         packages.extend((name, version, eco, stage, line(start)) for name, version, eco, start in found)
 
+    if len(packages) > MAX_PACKAGES:
+        gaps[packages[MAX_PACKAGES][-1]] = None
+        del packages[MAX_PACKAGES:]
     shipped, stage = set(), len(stages) - 1 if stages else None
     while stage is not None:
         shipped.add(stage)

@@ -6,9 +6,9 @@ import tomllib
 
 BUILD, RUN = "build", "run"
 
-# Strip everything from the first specifier character on: "pyyaml>=6.0" -> "pyyaml",
-# "requests[socks]" -> "requests". Names themselves never contain these; an "@" only opens an npm scope.
-_SPECIFIER = re.compile(r"(?:[<>=!~\[\s;(]|(?<=.)@).*$", re.DOTALL)
+# Strip from the first specifier on: "pyyaml>=6.0" -> "pyyaml", "requests[socks]" -> "requests", "a @ https://..." ->
+# "a". Free text and a bare URL or address are left whole, so they are no package name.
+_SPECIFIER = re.compile(r"(?:[<>=!~\[;(]|(?<=.)@(?=\s*[\w+.-]+://)).*$", re.DOTALL)
 
 
 def _name(raw):
@@ -31,6 +31,11 @@ def _as_list(value):
     return value if isinstance(value, list) else []
 
 
+def _requirements(value):
+    # A PEP 735 `{include-group = ...}` table is no requirement.
+    return [dep for dep in _as_list(value) if isinstance(dep, str)]
+
+
 def _load_toml(text):
     try:
         return tomllib.loads(text)
@@ -43,14 +48,14 @@ def _pyproject(text, out):
     if not data:
         return
     project = _as_dict(data.get("project"))
-    for dep in _as_list(project.get("dependencies")):
+    for dep in _requirements(project.get("dependencies")):
         out[_name(dep)] = RUN
     # An extra ships when selected; it is not a dev tool.
     for deps in _as_dict(project.get("optional-dependencies")).values():
-        for dep in _as_list(deps):
+        for dep in _requirements(deps):
             out.setdefault(_name(dep), RUN)
     for deps in _as_dict(data.get("dependency-groups")).values():
-        for dep in _as_list(deps):
+        for dep in _requirements(deps):
             out.setdefault(_name(dep), BUILD)
 
     # Poetry predates PEP 621 [project] and uses its own [tool.poetry] tables
@@ -81,12 +86,12 @@ def _package_json(text, out):
         return
     for key in ("dependencies", "optionalDependencies"):
         for dep in _as_dict(data.get(key)):
-            out[_name(dep)] = RUN
+            out[dep.strip().lower()] = RUN
     for dep in _as_dict(data.get("devDependencies")):
-        out.setdefault(_name(dep), BUILD)
+        out.setdefault(dep.strip().lower(), BUILD)
     # A library's own dev install of a peer stays a dev tool.
     for dep in _as_dict(data.get("peerDependencies")):
-        out.setdefault(_name(dep), RUN)
+        out.setdefault(dep.strip().lower(), RUN)
 
 
 def _cargo(text, out):
@@ -121,7 +126,7 @@ MANIFESTS = {
 # A requirements line that pins its package exactly, and one that names a package at all. A URL, a path or an option
 # matches neither.
 _PIN = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\]\s*)?==")
-_REQUIREMENT = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?=$|[\[<>=!~;@(,\\]|--)")
+_REQUIREMENT = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?=$|[\[<>=!~;(,\\]|@\s*[\w+.-]+://|--)")
 _ARCHIVES = (".whl", ".tar.gz", ".zip")
 
 

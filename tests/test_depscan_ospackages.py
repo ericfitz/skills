@@ -210,3 +210,36 @@ def test_many_flags_are_read_in_linear_time(tmp_path):
 def test_the_gaps_of_one_file_are_capped(tmp_path):
     found = scan(tmp_path, "FROM debian\nRUN apt-get install \\\n" + "$X \\\n" * 1_001 + "\n")
     assert len(found["os_package_gaps"]) == 1_000
+
+
+def test_a_version_that_is_not_a_version_is_dropped(tmp_path):
+    found = install(tmp_path, f"apt-get install -y aa=1:2.3-4+deb12u1~bpo bb='1.0,--x=<b>' cc={'1' * 101}")
+    assert [(name, version) for name, version, _ in found] == [
+        ("aa", "1:2.3-4+deb12u1~bpo"),
+        ("bb", None),
+        ("cc", None),
+    ]
+
+
+def test_a_stage_alias_that_is_not_a_name_is_its_index(tmp_path):
+    found = scan(tmp_path, "FROM debian AS <b>\nRUN apt-get install -y jq\nFROM <b>\n")
+    assert [(p["stage"], p["lifecycle"]) for p in found["os_packages"]] == [("0", "run")]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "xargs apt-get install -y < list.txt",
+        "xargs -a list.txt apt-get install -y",
+        "apk add --no-cache",
+    ],
+)
+def test_an_install_that_names_no_package_is_a_gap(tmp_path, line):
+    found = scan(tmp_path, f"FROM debian\nRUN {line}\n")
+    assert found["os_packages"] == [] and gaps(found) == [2]
+
+
+def test_the_packages_of_one_file_are_capped(tmp_path):
+    found = scan(tmp_path, "FROM debian\nRUN apt-get install \\\n" + "jq \\\n" * 5_002 + "\n")
+    assert len(found["os_packages"]) == 5_000
+    assert gaps(found) == [5_003]
