@@ -12,6 +12,7 @@ from depscanlib.literals import scan_literals
 from depscanlib.pathclass import classify_path, tag_paths
 from depscanlib.resources import scan_resources
 from depscanlib.source import scan_source
+from depscanlib.tree import tree_digest
 
 EMPTY_FINDINGS = (
     "env_refs",
@@ -52,6 +53,7 @@ def build_scan(root, target=None, ref=None, refused=(), run_id=None):
     """
     root = Path(root)
     paths, method, unsafe = walk_repo_and_links(root)
+    digest = tree_digest(root, paths)  # before any scanner reads: an edit during the scan is then a change
     ignored = git_ignored(root)
     files = classify_files(root, paths)
     findings = {key: [] for key in EMPTY_FINDINGS}
@@ -70,6 +72,7 @@ def build_scan(root, target=None, ref=None, refused=(), run_id=None):
         "ref": ref,
         "listing_method": method,
         "exclusions": sorted(EXCLUDE_DIRS),
+        "tree_digest": digest,
         "ignored": ignored,
         "unsafe_links": sorted(set(unsafe) | set(refused)),
         "syft_excludes": ([f"**/{name}" for name in sorted(EXCLUDE_DIRS)] + [f"./{path}" for path in ignored]),

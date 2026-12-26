@@ -29,6 +29,7 @@ import json
 import sys
 
 import runfiles
+from depscanlib.tree import refuse_changed_tree
 from jsonargs import JsonErrorParser
 from resiliencelib.check import ScanRootMissing, check_documents
 from resiliencelib.evidence import EvidenceError, load_run_inputs
@@ -68,6 +69,8 @@ def main(argv=None):
         run = runfiles.load_run(args.run, script=__file__)
         contract, sealed, text = _contract(run)
         synthesis, scan, exposure = load_run_inputs(run)
+        if not sealed and run.scan_root.is_dir():  # check_documents reports a missing root
+            refuse_changed_tree(run)
         errors = check_documents(contract, synthesis, scan, load_modes(), exposure, scan_root=run.scan_root)
         if not errors and not sealed:
             print(runfiles.seal(run, KEY, validated_by=VALIDATOR, text=text))

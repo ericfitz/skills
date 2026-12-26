@@ -10,6 +10,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
 import runfiles
+from depscanlib.tree import tree_digest
+from repowalk import walk_repo
 
 RECORDED_GRAPH = Path(__file__).resolve().parent / "fixtures" / "exposure" / "fixture_graph.json"
 RECORDED_WIDE_GRAPH = Path(__file__).resolve().parent / "fixtures" / "exposure" / "wide_graph.json"
@@ -283,7 +285,8 @@ def make_run(
     """
     repo.mkdir(parents=True, exist_ok=True)
     run = runfiles.open_run(repo, skill="discover:exposure", ref=open_ref)
-    runfiles.write_json(run, "depscan.json", {"ref": ref})
+    digest = tree_digest(repo, walk_repo(repo)[0])
+    runfiles.write_json(run, "depscan.json", {"ref": ref, "tree_digest": digest})
     runfiles.write_json(run, "synthesis.json", fixture_synthesis() if synthesis is None else synthesis)
     if journeys:
         runfiles.write_json(run, "journeys.json", fixture_journeys() if journeys is True else journeys)

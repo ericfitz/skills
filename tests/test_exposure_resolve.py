@@ -513,6 +513,13 @@ def test_the_same_commit_under_another_ref_name_joins_the_run(tmp_path):
     assert "_require_scan_ref" not in SCRIPT.read_text(encoding="utf-8")
 
 
+def test_a_repository_changed_since_the_scan_is_refused(repo, run, capsys):
+    (repo / "added.py").write_text("x = 1\n", encoding="utf-8")
+    assert cli(args_for(run)) == 2
+    assert "changed since" in error_of(capsys)
+    assert not runfiles.sealed_path(run, "exposure.resolution.json").exists()
+
+
 @pytest.mark.parametrize("text", ["{", "[]", "null", "[" * 100000 + "]" * 100000])
 def test_unusable_scan_is_refused_and_never_read_as_the_working_tree(text, run, capsys):
     scan = plant(run, "depscan.json", text)

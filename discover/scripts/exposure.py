@@ -45,6 +45,7 @@ from pathguard import inside
 from validate import CONTRACTS, resolve_refs, validate
 
 import runfiles
+from depscanlib.tree import refuse_changed_tree
 from exposurelib.codegraph import (
     CALL_RELATIONS,
     GraphBuildError,
@@ -123,6 +124,7 @@ def resolve(args, build, version) -> int:
     run = _load(args.run)
     synthesis = _synthesis(run)
     runfiles.read_json(run, "depscan.json")  # the run's scan: sealed, and this run's own
+    refuse_changed_tree(run)
     source, journeys = load_journeys(run)
     sites = dependency_sites(synthesis)
     tool_version = version()

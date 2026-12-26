@@ -134,6 +134,14 @@ Git-ignored paths are listed in the scan's `ignored[]` and passed on to syft as
 excludes, so nested worktrees of other branches, build output, and provider
 caches do not reach the package inventory.
 
+The scan of a working-tree run carries `tree_digest`, a digest of the names and contents of the
+files it listed. When those files have changed since (an edit, a new or deleted file, another
+branch checked out), `validate.py` does not seal an envelope or `synthesis.json`,
+`exposure.py resolve` and `resilience_evidence.py` do not start, and `resilience_check.py` does not
+seal `resilience.json`: each exits 2 and says to start a new run. Files already sealed can still be
+checked and rendered. `docs/dependencies.md`, `docs/journeys.md` and `.local/`, which the skills
+write, do not count. Use `--ref` when the tree will change while the skills run.
+
 With `runfiles.py open --ref <branch> --skill <plugin:skill>`, `depscan.py --run` extracts a `git archive`
 snapshot of that commit (once per commit: every run of the commit shares it, and it
 is read-only) and scans that instead: only the files committed on that branch,

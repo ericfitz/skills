@@ -150,11 +150,11 @@ directory holding this SKILL.md, two levels up).
    one error per line. Fix the document and run it again (a sealed contract is
    re-checked in place). Never change a status only to satisfy the checker
    without re-reading the evidence. Exit 2 is not a contract error: an input is
-   unreadable, malformed or another run's, the scan index is stale, or the scan
-   root is gone. Read the `{"error": ...}` line; for a stale index or a missing
-   scan root, start a new run, then check again. When the document cannot pass
-   without changing a status against the evidence, stop and report the checker's
-   lines.
+   unreadable, malformed or another run's, the scan index is stale, the
+   repository changed since the scan, or the scan root is gone. Read the
+   `{"error": ...}` line; for any of the last three, start a new run, then
+   check again. When the document cannot pass without changing a status against
+   the evidence, stop and report the checker's lines.
 
 9. `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_report.py --run
    <run_id> [--title <text>]`. It checks the sealed contract again first, so the

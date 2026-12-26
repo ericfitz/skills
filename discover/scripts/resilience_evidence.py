@@ -27,6 +27,7 @@ import os
 import sys
 
 import runfiles
+from depscanlib.tree import refuse_changed_tree
 from jsonargs import JsonErrorParser
 from resiliencelib.evidence import EvidenceError, build_worklist, load_run_inputs
 from resiliencelib.modes import load_modes
@@ -51,6 +52,7 @@ def main(argv=None):
         path = runfiles.scratch(run, "resilience") / WORKLIST
         path.unlink(missing_ok=True)  # a failure below must not leave an earlier worklist to be mistaken for this one
         synthesis, scan, exposure = load_run_inputs(run)
+        refuse_changed_tree(run)
         result = build_worklist(synthesis, scan, load_modes(), exposure)
         indent = args.indent if args.indent > 0 else None
         temporary = path.with_name(f".{WORKLIST}.{os.getpid()}.tmp")

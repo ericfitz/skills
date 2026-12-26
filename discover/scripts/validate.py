@@ -42,6 +42,7 @@ from pathlib import Path
 
 import contractrefs
 import runfiles
+from depscanlib.tree import refuse_changed_tree
 from jsonargs import JsonErrorParser
 
 CONTRACTS = Path(__file__).resolve().parents[1] / "references" / "contracts"
@@ -342,6 +343,8 @@ def _check_run(args):
     errors = _check(args.contract, instance, companions)
     if errors:
         return errors, None
+    if "depscan.json" in row.derived_from:
+        refuse_changed_tree(run)
     return [], runfiles.seal(run, key, validated_by="validate.py", text=text)
 
 

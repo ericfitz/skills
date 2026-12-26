@@ -53,6 +53,7 @@ class TestBuildScan(unittest.TestCase):
                     "scan_version",
                     "syft_excludes",
                     "target",
+                    "tree_digest",
                     "unsafe_links",
                 ],
             )

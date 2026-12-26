@@ -776,6 +776,7 @@ NOT_A_READ = {
     ("discover/scripts/docs_fanout.py", "docs.json"): "docs_fanout.py writes it",
     ("test-api-workflows/scripts/arazzo_lint.py", "arazzo.lint.json"): "arazzo_lint.py writes it",
     ("discover/scripts/exposure.py", "synthesis.exposure.json"): "enrich writes it",
+    ("discover/scripts/validate.py", "depscan.json"): "names a derivation; depscanlib/tree.py reads it, only to seal",
 }
 READER_SOURCES = {
     "discover/scripts/validate.py": ["discover/scripts/validate.py"],
@@ -879,7 +880,9 @@ LIBRARY_MODULES = {
     "dependencies/scripts/bumplib/ecosystems/python.py": "dependencies/scripts/bump.py: uses the resolver directly",
     "dependencies/scripts/bumplib/orchestrate.py": "dependencies/scripts/bump.py: reaches the resolver through a sibling module",
     "dependencies/scripts/bumplib/projects.py": "dependencies/scripts/bump.py: uses the resolver directly",
+    "discover/scripts/depscanlib/report.py": "discover/scripts/depscan.py: reaches the resolver through a sibling module",
     "discover/scripts/depscanlib/run.py": "discover/scripts/depscan.py: uses the resolver directly",
+    "discover/scripts/depscanlib/tree.py": "discover/scripts/validate.py: uses the resolver directly",
     "discover/scripts/exposurelib/contract.py": "discover/scripts/exposure.py: reaches the resolver through a sibling module",
     "discover/scripts/exposurelib/enrich.py": "discover/scripts/exposure.py: reaches the resolver through a sibling module",
     "discover/scripts/exposurelib/journeys.py": "discover/scripts/exposure.py: uses the resolver directly",
