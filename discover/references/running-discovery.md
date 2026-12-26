@@ -136,10 +136,11 @@ caches do not reach the package inventory.
 
 The scan of a working-tree run carries `tree_digest`, a digest of the names and contents of the
 files it listed. When those files have changed since (an edit, a new or deleted file, another
-branch checked out), `validate.py` does not seal an envelope or `synthesis.json`,
-`exposure.py resolve` and `resilience_evidence.py` do not start, and `resilience_check.py` does not
-seal `resilience.json`: each exits 2 and says to start a new run. Files already sealed can still be
-checked and rendered. `docs/dependencies.md`, `docs/journeys.md` and `.local/`, which the skills
+branch checked out), `validate.py` does not seal an envelope or `synthesis.json`, `exposure.py`
+(`resolve`, `link` and `review`) and `resilience_evidence.py` do not start, and
+`resilience_check.py` does not seal `resilience.json`: each exits 2 and says to start a new run. A
+file already sealed is not refused for the change, but `resilience.json` still fails its check when
+a line it cites is gone. `docs/dependencies.md`, `docs/journeys.md` and `.local/`, which the skills
 write, do not count. Use `--ref` when the tree will change while the skills run.
 
 With `runfiles.py open --ref <branch> --skill <plugin:skill>`, `depscan.py --run` extracts a `git archive`

@@ -4,6 +4,7 @@ A run without a ref scans the live tree and its skills go on reading that tree, 
 in one contract. The scan carries a digest of every listed file; whatever builds on the scan compares it first.
 """
 
+import contextlib
 import hashlib
 from pathlib import Path
 
@@ -21,11 +22,10 @@ def tree_digest(root, paths):
     for path in sorted(paths):
         if path in _WRITTEN or path.startswith(".local/"):
             continue
-        try:
-            with open(Path(root) / path, "rb") as handle:
-                content = hashlib.file_digest(handle, "sha256").hexdigest()
-        except OSError:  # deleted but still in git's index, a submodule's directory, or unreadable
-            content = "unreadable"
+        file, content = Path(root) / path, "unreadable"
+        with contextlib.suppress(OSError):
+            if file.is_file():  # not one deleted but still in git's index, a submodule's directory or a FIFO
+                content = hashlib.sha256(file.read_bytes()).hexdigest()
         total.update(path.encode("utf-8", "surrogateescape") + b"\0" + content.encode() + b"\n")
     return total.hexdigest()
 

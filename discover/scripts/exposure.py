@@ -202,6 +202,7 @@ def _resolve(args, run, build, synthesis, source, journeys, sites, tool_version,
 
 def link(args, runner) -> int:
     run = _load(args.run)
+    refuse_changed_tree(run)
     reviewed = _reviewed_links(run)
     if reviewed and not args.force:
         raise ExposureError(
@@ -238,6 +239,7 @@ def _reviewed_links(run) -> int:
 
 def review(args) -> int:
     run = _load(args.run)
+    refuse_changed_tree(run)
     contract, review_doc = runfiles.read_json(run, EXPOSURE_KEY), runfiles.read_json(run, REVIEW_KEY)
     try:
         updated = apply_review(contract, review_doc)

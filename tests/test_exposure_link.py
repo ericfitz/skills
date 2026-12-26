@@ -715,3 +715,14 @@ def test_graph_calls_json_is_staged_then_replaced_and_a_failed_replace_leaves_no
     assert cli(link_args(res_path)) == 2
     assert calls_path.read_text(encoding="utf-8") == '{"earlier": true}\n'  # never a partial file under the final name
     assert not [p.name for p in calls_path.parent.iterdir() if p.name.startswith(".")]  # and no staged leftover
+
+
+def test_link_and_review_refuse_a_repository_changed_since_the_scan(repo, linked, res_path, exposure_path, capsys):
+    write_review(review_path(res_path), [("J2", "service:redis", "corroborated", "read app/cache.py:4")])
+    before = exposure_path.read_bytes()
+    (repo / "added.py").write_text("x = 1\n", encoding="utf-8")
+    for args in ([*link_args(res_path), "--force"], review_args(exposure_path)):
+        capsys.readouterr()
+        assert cli(args) == 2
+        assert "changed since" in json.loads(capsys.readouterr().err)["error"]
+    assert exposure_path.read_bytes() == before
