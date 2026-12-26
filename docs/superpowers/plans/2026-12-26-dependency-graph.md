@@ -44,12 +44,15 @@
 ```python
 Pin = tuple[str, str]  # (name, version), as the lockfile writes them
 
+
 class Lock(NamedTuple):
-    links: frozenset[tuple[Pin, Pin]]    # (dependent, dependency)
-    direct: dict[str, dict[str, str]]    # manifest path in the repo -> {name: resolved version}
-    own: frozenset[str]                  # names of the repository's own workspace packages
+    links: frozenset[tuple[Pin, Pin]]  # (dependent, dependency)
+    direct: dict[str, dict[str, str]]  # manifest path in the repo -> {name: resolved version}
+    own: frozenset[str]  # names of the repository's own workspace packages
+
 
 READS = frozenset({"pnpm-lock.yaml", "package-lock.json", "poetry.lock"})
+
 
 def parse_lock(path: str, text: str) -> Lock | None: ...  # None: unsupported version or does not parse
 ```
@@ -79,16 +82,23 @@ Rules:
 def test_pnpm_links_use_exact_versions_and_keep_optional_ones():
     # app@1.0.0 needs css@6.0.0 (css@7.0.0 is also pinned) and optionally bin@2.0.0; css key has a peer suffix
     assert lock.links == {(("app", "1.0.0"), ("css", "6.0.0")), (("app", "1.0.0"), ("bin", "2.0.0"))}
+
+
 def test_pnpm_direct_versions_per_manifest():
     # importers "." and "packages/web"; web has a link: dependency on the workspace package
     assert lock.direct == {"front/package.json": {"app": "1.0.0"}, "front/packages/web/package.json": {"css": "7.0.0"}}
+
+
 def test_npm_finds_the_nested_version_first():
     # node_modules/a/node_modules/b is 1.0.0, node_modules/b is 2.0.0
     assert (("a", "1.0.0"), ("b", "1.0.0")) in lock.links and (("a", "1.0.0"), ("b", "2.0.0")) not in lock.links
-def test_npm_workspaces_are_the_projects_own(): ...   # own == {"@shop/web"}; no link has it at either end
-def test_poetry_extras_are_not_links(): ...           # idna has extras all = ["pytest"]: no idna -> pytest link
-@pytest.mark.parametrize(...)                         # pnpm '6.0', npm lockfileVersion 1, "{", "\x00"
-def test_what_it_cannot_read_is_none(path, text): assert parse_lock(path, text) is None
+
+
+def test_npm_workspaces_are_the_projects_own(): ...  # own == {"@shop/web"}; no link has it at either end
+def test_poetry_extras_are_not_links(): ...  # idna has extras all = ["pytest"]: no idna -> pytest link
+@pytest.mark.parametrize(...)  # pnpm '6.0', npm lockfileVersion 1, "{", "\x00"
+def test_what_it_cannot_read_is_none(path, text):
+    assert parse_lock(path, text) is None
 ```
 
   In `tests/test_pkggraph_packages.py`: `test_lockfile_links_replace_syfts` (syft gives a false link and misses one; result has only the lockfile's, `relationships == "lockfile"`), `test_an_unreadable_lockfile_keeps_syfts_links_and_is_flagged` (`relationships == "cataloger"`, `unread is True`), and `test_a_link_to_a_package_syft_lacks_is_counted` (`unlisted == 1`). In `tests/test_pkggraph_sources.py`: `test_a_direct_library_pinned_twice_resolves_to_the_manifests_version`, for one `declares` and one `imports` edge.
@@ -132,16 +142,16 @@ Rules:
 - [ ] **Step 1: Write the failing tests** in `tests/test_pkglifecycle.py` through the CLI fixture `a_run`:
 
 ```python
-test_a_build_tools_optional_binary_is_build        # pnpm lock; dev "esbuild" optionally needs "@esbuild/linux-x64" -> "build"
-test_only_the_resolved_version_is_run              # css 6.0.0 under a run root, css 7.0.0 under a dev root -> run, build
-test_two_lockfiles_do_not_share_links              # the same library: dev in web/, run in api/, its child pinned in both -> run
+test_a_build_tools_optional_binary_is_build  # pnpm lock; dev "esbuild" optionally needs "@esbuild/linux-x64" -> "build"
+test_only_the_resolved_version_is_run  # css 6.0.0 under a run root, css 7.0.0 under a dev root -> run, build
+test_two_lockfiles_do_not_share_links  # the same library: dev in web/, run in api/, its child pinned in both -> run
 test_a_manifest_never_labels_another_projects_lockfile
-    # api/pyproject.toml (no lockfile) declares requests; tools/uv.lock pins it for dev -> tools' is "build", api's is in declared
-test_requirements_via_links_carry_labels           # requirements.txt `# via` and a pyproject dev group -> child "build"
+# api/pyproject.toml (no lockfile) declares requests; tools/uv.lock pins it for dev -> tools' is "build", api's is in declared
+test_requirements_via_links_carry_labels  # requirements.txt `# via` and a pyproject dev group -> child "build"
 test_a_manifest_without_a_lockfile_lists_its_libraries
-    # pyproject only: declared == [{"name": "requests", "lifecycle": "run", "ecosystem": "python", "evidence": "pyproject.toml:4"}]
-test_unreached_counts_what_no_manifest_leads_to    # one stray npm package -> "run", unreached == 1
-test_the_projects_own_packages_are_first_party     # a uv root project and an npm workspace package; unreached == 0
+# pyproject only: declared == [{"name": "requests", "lifecycle": "run", "ecosystem": "python", "evidence": "pyproject.toml:4"}]
+test_unreached_counts_what_no_manifest_leads_to  # one stray npm package -> "run", unreached == 1
+test_the_projects_own_packages_are_first_party  # a uv root project and an npm workspace package; unreached == 0
 ```
 
 - [ ] **Step 2: Run them and see them fail**: `uv run pytest -q tests/test_pkglifecycle.py`.
@@ -321,8 +331,8 @@ Rules:
 ```python
 def test_the_image_is_one_argument_and_its_packages_are_listed(): ...  # argv ends with the ref; --from present; 2 apk packages, link by name
 @pytest.mark.parametrize("ref", ["-o=x", "--help", "dir:/etc", "a b", "alpine;id", "$(id)", ""])
-def test_what_is_not_an_image_reference_is_refused(ref): ...           # exit 2, syft never ran
-def test_a_failing_syft_writes_nothing(): ...                          # exit 2, no syft-image.json
+def test_what_is_not_an_image_reference_is_refused(ref): ...  # exit 2, syft never ran
+def test_a_failing_syft_writes_nothing(): ...  # exit 2, no syft-image.json
 ```
 
   `dir:foo` matches the reference form, so also `test_a_folder_scheme_is_not_scanned_as_a_folder`: argv contains `--from`. In `test_pkggraph_run.py`: `scanned_image` is set with and without `syft.json`, and absent without `syft-image.json`. In the model test: `system.image` is passed through or null.
