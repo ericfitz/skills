@@ -218,25 +218,20 @@ LISTENERS = (
 
 
 def run_chrome(page, tmp_path):
-    """What the page's script wrote. On a loaded machine Chrome can hang while it shuts down, after printing the
-    page, or exit without printing it: a printed result counts however Chrome ended, and no result is tried once more."""
+    """What the page's script wrote. On a loaded machine Chrome can hang while it shuts down, after it has printed
+    the page, so a printed result counts however Chrome ended."""
     quiet = ("background-networking", "component-update", "default-apps", "extensions", "gpu", "sync")
-    options = ["--headless", *(f"--disable-{q}" for q in quiet), "--no-first-run", "--use-mock-keychain"]
-    seen = []
-    for attempt in range(2):
-        profile = f"--user-data-dir={tmp_path / f'profile{attempt}'}"
-        command = [CHROME, *options, "--window-size=500,900", profile, "--dump-dom", page.as_uri()]
-        try:
-            chrome = subprocess.run(command, capture_output=True, text=True, timeout=20, check=False)
-            stdout, stderr, how = chrome.stdout, chrome.stderr, f"exited {chrome.returncode}"
-        except subprocess.TimeoutExpired as exc:  # its output is bytes even in text mode
-            stdout, stderr = ((b or b"").decode(errors="replace") for b in (exc.stdout, exc.stderr))
-            how = "timed out"
-        found = re.search(r'<pre id="RESULT">([^<]*)</pre>', stdout)
-        if found:
-            return json.loads(unquote(base64.b64decode(found.group(1)).decode()))
-        seen.append(f"Chrome {how}, {len(stdout)} characters of page: {stderr[-1500:]}")
-    pytest.fail("the page's script did not finish\n" + "\n".join(seen))
+    options = [*(f"--disable-{q}" for q in quiet), "--no-first-run", "--use-mock-keychain", "--window-size=500,900"]
+    command = [CHROME, "--headless", *options, f"--user-data-dir={tmp_path / 'profile'}", "--dump-dom", page.as_uri()]
+    try:
+        chrome = subprocess.run(command, capture_output=True, timeout=60, check=False)
+        how = f"exited {chrome.returncode}"
+    except subprocess.TimeoutExpired as exc:
+        chrome, how = exc, "timed out"
+    stdout, stderr = ((b or b"").decode(errors="replace") for b in (chrome.stdout, chrome.stderr))
+    found = re.search(r'<pre id="RESULT">([^<]*)</pre>', stdout)
+    assert found, f"the page's script did not finish; Chrome {how}, {len(stdout)} characters of page: {stderr[-3000:]}"
+    return json.loads(unquote(base64.b64decode(found.group(1)).decode()))
 
 
 @pytest.mark.skipif(CHROME is None, reason="Chrome is not installed")

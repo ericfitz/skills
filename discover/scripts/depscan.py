@@ -16,7 +16,7 @@ Usage:
 --run scans the target (and, for a --ref run, the snapshot of the commit) that
 `runfiles.py open` recorded for RUN_ID, writes the index as the run's depscan
 file and prints that file's path. A run's scan is written once; --force
-replaces it, unless the files changed and drafts were already written from it.
+replaces it, unless drafts were already written from it.
 A path is refused with --run: the run names its target and ref.
 --indent shapes the stdout index only; the run's file uses the resolver's format.
 Without --run the index of the working tree goes to stdout (PATH
@@ -59,6 +59,8 @@ def main(argv=None):
             if args.path is not None:
                 return _fail("a path is not accepted with --run: the run names its target and ref")
             run = runfiles.load_run(args.run, script=__file__)
+            if args.force:
+                refuse_rescan_under_drafts(run)
             prepared = prepare(run)
             scan = build_scan(
                 prepared.scan_root,
@@ -67,8 +69,6 @@ def main(argv=None):
                 refused=prepared.refused,
                 run_id=run.run_id,
             )
-            if args.force:
-                refuse_rescan_under_drafts(run, scan)
             print(runfiles.write_json(run, "depscan.json", scan, force=args.force))
             return 0
         if args.force:

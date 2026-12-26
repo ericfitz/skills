@@ -102,15 +102,13 @@ def test_a_scan_without_a_digest_is_refused_as_an_old_one(repo):
         refuse_changed_tree(run)
 
 
-def test_a_forced_scan_of_changed_files_is_refused_once_a_draft_exists(repo):
+def test_a_forced_scan_is_refused_once_a_draft_exists(repo):
     run = new_run(repo)
     force = ("depscan.py", "--run", run.run_id, "--force")
     assert script("discover", *force, cwd=repo).returncode == 0
     write(repo / "a.py", "x = 2\n")
     assert script("discover", *force, cwd=repo).returncode == 0
     runfiles.claim_draft(run, "service.json")
-    assert script("discover", *force, cwd=repo).returncode == 0  # the same files
-    write(repo / "a.py", "x = 3\n")
     done = script("discover", *force, cwd=repo)
     assert done.returncode == 2
     assert "service.json" in json.loads(done.stderr)["error"]

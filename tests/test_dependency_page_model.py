@@ -280,10 +280,10 @@ def test_a_file_held_by_two_parts_counts_for_each():
     assert result["part_needs"] == {API: [item["id"]], WEB: [item["id"]]}
 
 
-@pytest.mark.parametrize(("ecosystem", "parts"), [("npm", [API]), ("python", []), (None, [API])])
-def test_a_library_is_matched_by_name_only_within_its_ecosystem(ecosystem, parts):
+@pytest.mark.parametrize(("purl", "parts"), [("pkg:npm/a@1.0.0?x=y", [API]), ("pkg:pypi/a@1.0.0", []), (None, [API])])
+def test_a_library_is_matched_by_name_only_within_its_ecosystem(purl, parts):
     graph = package_graph((API, "file:a.js", "contains", ""), ("file:a.js", "pkg:npm/a@1.0.0", "imports", "one.lock"))
-    result = model(synthesis(library("a", ecosystem=ecosystem), package_graph=graph))
+    result = model(synthesis(library("a", purl=purl), package_graph=graph))
     assert result["items"][0]["parts"] == parts
 
 

@@ -57,17 +57,15 @@ def refuse_changed_tree(run):
     raise runfiles.RunFilesError(f"run {run.run_id}: {why}")
 
 
-def refuse_rescan_under_drafts(run, scan):
-    """Raise RunFilesError when ``scan`` would replace one of different files that drafts were written from."""
+def refuse_rescan_under_drafts(run):
+    """Raise RunFilesError when drafts were already written from the scan that ``--force`` would replace."""
     drafts = [
         key
         for key, row in runfiles.TABLE.items()
         if "depscan.json" in row.derived_from and runfiles.draft_path(run, key).exists()
     ]
-    if not drafts or not runfiles.sealed_path(run, "depscan.json").exists():
-        return
-    if runfiles.read_json(run, "depscan.json").get("tree_digest") != scan["tree_digest"]:
+    if drafts and runfiles.sealed_path(run, "depscan.json").exists():
         raise runfiles.RunFilesError(
-            f"run {run.run_id}: {run.target} has changed since the scan that the drafts of {', '.join(sorted(drafts))} "
-            "were written from; start a new run"
+            f"run {run.run_id}: the drafts of {', '.join(sorted(drafts))} were written from this run's scan; "
+            "start a new run"
         )

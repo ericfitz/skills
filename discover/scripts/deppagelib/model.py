@@ -27,12 +27,6 @@ DECLARED = (
     ("health_check", "description"),
 )
 SHOWN_IMPORTS = 5
-# The ecosystem names an inventory may carry, by the purl type of a package_graph node.
-ECOSYSTEMS = {
-    "pypi": {"python", "pypi", "pip"},
-    "npm": {"node", "npm", "nodejs", "javascript"},
-    "golang": {"go", "golang", "go-module"},
-}
 
 
 def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
@@ -196,11 +190,12 @@ def _libraries(synthesis, part_ids, deps, category_of, adjacent):
             by_version.setdefault((deps[item_id]["name"], details["version"].removeprefix("v")), []).append(item_id)
 
     def match(node):
-        """The items of a package node: by purl, else by name and version within its ecosystem."""
-        names = ECOSYSTEMS.get(node["id"].removeprefix("pkg:").partition("/")[0], set())
+        """The items of a package node: by purl, else by name and version unless their purls are of two types."""
         same = by_version.get((node["name"], node.get("version", "").removeprefix("v")), [])
-        ecosystem = {i: (deps[i].get("details") or {}).get("ecosystem") for i in same}
-        return by_purl.get(node["id"]) or [i for i in same if not ecosystem[i] or ecosystem[i].lower() in names]
+        kind = node["id"].partition("/")[0]
+        return by_purl.get(node["id"]) or [
+            i for i in same if (deps[i]["details"].get("purl") or node["id"]).partition("/")[0] == kind
+        ]
 
     matched = {n["id"]: match(n) for n in graph["nodes"] if n["kind"] == "package"}
     names = {n["id"]: n["name"] for n in graph["nodes"]}
