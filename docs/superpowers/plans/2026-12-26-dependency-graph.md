@@ -212,7 +212,7 @@ buildtool: { label: "Build and deploy tools", one: "Build or deploy tool", q: "A
 - Modify: `discover/scripts/depscanlib/report.py`, `discover/scripts/deppagelib/app.js`, `discover/skills/package/SKILL.md`, `discover/references/contracts/package.schema.json`, `tests/test_depscan_cli.py`, `docs/ARCHITECTURE.md`
 
 **Interfaces:**
-- Produces: `scan_os_packages(root, paths) -> dict[str, list[dict]]` with the finding lists `os_packages` (`{"name", "version", "ecosystem", "stage", "lifecycle", "file", "line"}`, `version` null when not given, `stage` the alias or index as text) and `os_package_gaps` (`{"file", "line", "text"}`: an install argument that is not a plain package name). Both join `EMPTY_FINDINGS`.
+- Produces: `scan_os_packages(root, paths) -> dict[str, list[dict]]` with the finding lists `os_packages` (`{"name", "version", "ecosystem", "stage", "lifecycle", "file", "line"}`, `version` null when not given, `stage` the alias or index as text) and `os_package_gaps` (`{"file", "line"}`: an install argument that is not a plain package name). Both join `EMPTY_FINDINGS`.
 
 Rules:
 

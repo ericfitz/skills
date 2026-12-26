@@ -1,3 +1,4 @@
+import json
 import sys
 import time
 from pathlib import Path
@@ -24,7 +25,8 @@ def install(tmp_path, line):
 
 
 def gaps(found):
-    return [(g["line"], g["text"]) for g in found["os_package_gaps"]]
+    assert all(set(g) == {"file", "line"} for g in found["os_package_gaps"])
+    return [g["line"] for g in found["os_package_gaps"]]
 
 
 def test_a_continued_install_with_comments_and_flags(tmp_path):
@@ -117,19 +119,7 @@ def test_what_is_not_a_plain_name_is_a_gap(tmp_path):
         "RUN apk add " + "x" * 300 + "!\n",
     )
     assert found["os_packages"] == []
-    assert gaps(found) == [
-        (2, "$PKGS"),
-        (2, "https://example.test/y.rpm"),
-        (2, "./a.deb"),
-        (2, "@development"),
-        (3, "linux-headers-$(uname -r)"),
-        (3, "$( cat list )"),
-        (3, "`cat other list`"),
-        (4, "RUN <<EOF"),
-        (7, 'RUN ["apk", "add", "curl"]'),
-        (8, '"apt-get install -y inner"'),
-        (12, "x" * 200),
-    ]
+    assert gaps(found) == [2, 3, 4, 7, 8, 12]  # one record per line
 
 
 @pytest.mark.parametrize(
@@ -160,7 +150,7 @@ def test_a_redirection_ends_the_list(tmp_path):
 def test_a_file_too_large_to_read_is_a_gap(tmp_path):
     found = scan(tmp_path, "FROM debian\nRUN apt-get install -y curl\n" + "#" * 2_000_000)
     assert found["os_packages"] == []
-    assert gaps(found) == [(1, "file is over 2000000 bytes and was not read")]
+    assert gaps(found) == [1]
 
 
 def test_the_scan_holds_the_packages_of_every_dockerfile(tmp_path):
@@ -178,43 +168,37 @@ def test_the_scan_holds_the_packages_of_every_dockerfile(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "line, names, gap_texts",
+    "line, names, gapped",
     [
         # A colon is an architecture only at the end of a name; a URL is never cut into one.
-        (
-            "apt-get install -y https://example.test/x.deb git+https://example.test/r ftp://example.test/y",
-            [],
-            ["https://example.test/x.deb", "git+https://example.test/r", "ftp://example.test/y"],
-        ),
-        (
-            "apt-get install -y 'https://example.test/x.deb?sha=1' curl:arm64=1:8.5",
-            ["curl"],
-            ["'https://example.test/x.deb?sha=1'"],
-        ),
-        ("dnf install -y -x a --exclude b jq", ["jq"], []),
-        ("dnf install --repo a --repoid b --disableplugin c --enableplugin d --forcearch e jq", ["jq"], []),
-        ("apt-get install -y curl- wget:amd64- jq", ["jq"], []),
-        ("echo apt-get install -y a && printf '%s' 'apt-get install b'; if x; then echo apk add c; fi", [], []),
-        ("apk add ./a.apk b.apk && dnf install c.rpm && apt install d.deb", [], ["./a.apk", "b.apk", "c.rpm", "d.deb"]),
-        ('dnf -y groupinstall "Development Tools"', [], ['dnf -y groupinstall "Development Tools"']),
-        (
-            "yum group -y install core && microdnf module install nodejs:20",
-            [],
-            [
-                "yum group -y install core",
-                "microdnf module install nodejs:20",
-            ],
-        ),
-        ('dnf install https://u:"s3cr3t"@h.test/x.rpm', [], ["https://h.test/x.rpm"]),
-        ('dnf install https://u:"s3/cr3t"@h.test/x.rpm', [], ["https://"]),
-        ('dnf install https://u:"s3 cr3t"@h.test/x.rpm', [], ["https://"]),
-        ("dnf install https://u:s3@cr/3t@h.test/x.rpm", [], ["https://"]),
+        ("apt-get install -y https://example.test/x.deb git+https://example.test/r ftp://example.test/y", [], True),
+        ("apt-get install -y 'https://example.test/x.deb?sha=1' curl:arm64=1:8.5", ["curl"], True),
+        ("dnf install -y -x a --exclude b jq", ["jq"], False),
+        ("dnf install --repo a --repoid b --disableplugin c --enableplugin d --forcearch e jq", ["jq"], False),
+        ("apt-get install -y curl- wget:amd64- jq", ["jq"], False),
+        ("echo apt-get install -y a && printf '%s' 'apt-get install b'; if x; then echo apk add c; fi", [], False),
+        ("apk add ./a.apk b.apk && dnf install c.rpm && apt install d.deb", [], True),
+        ('dnf -y groupinstall "Development Tools"', [], True),
+        ("yum group -y install core", [], True),
+        ("microdnf module install nodejs:20", [], True),
     ],
 )
-def test_nothing_is_guessed_and_no_password_is_kept(tmp_path, line, names, gap_texts):
+def test_nothing_is_guessed(tmp_path, line, names, gapped):
     found = scan(tmp_path, f"FROM debian\nRUN {line}\n")
     assert [p["name"] for p in found["os_packages"]] == names
-    assert [g["text"] for g in found["os_package_gaps"]] == gap_texts
+    assert gaps(found) == ([2] if gapped else [])
+
+
+def test_no_password_reaches_the_findings(tmp_path):
+    found = scan(
+        tmp_path,
+        "FROM fedora\n"
+        'RUN bash -c "curl -u bob:hunter-flag example.test && dnf install -y jq"\n'
+        "RUN TOKEN=hunter-env dnf -y groupinstall core\n"
+        "RUN dnf install -y https://bob:hunter-url@example.test/x.rpm\n",
+    )
+    assert gaps(found) == [2, 3, 4]
+    assert "hunter" not in json.dumps(found)
 
 
 def test_many_flags_are_read_in_linear_time(tmp_path):
@@ -224,5 +208,5 @@ def test_many_flags_are_read_in_linear_time(tmp_path):
 
 
 def test_the_gaps_of_one_file_are_capped(tmp_path):
-    found = scan(tmp_path, "FROM debian\nRUN apt-get install " + "$X " * 1_001 + "\n")
+    found = scan(tmp_path, "FROM debian\nRUN apt-get install \\\n" + "$X \\\n" * 1_001 + "\n")
     assert len(found["os_package_gaps"]) == 1_000

@@ -236,10 +236,11 @@ write into the target repo.
    version, keep it, with `pinned` false. When
    `findings.os_package_gaps` has `first-party` records, record one assumption
    for all of them together, naming each `file:line` and saying that what those lines
-   install is not listed. Cite only the `file:line`, **never the `text`**: it may hold a
-   credential. A missing `findings.os_packages` key means the index predates this finding:
-   record one assumption that Dockerfiles were not scanned for OS packages. A failed syft
-   does not stop these entries, but the envelope stays `failed`.
+   install is not listed. A gap gives only the file and the line: you may open the file
+   there, but never copy the command into the assumption, since it can hold a credential. A
+   missing `findings.os_packages` key means the index predates this finding: record one
+   assumption that Dockerfiles were not scanned for OS packages. A failed syft does not stop
+   these entries, but the envelope stays `failed`.
 5b. Record loading sites. Keep the `findings.dynamic_loads` records whose
    `path_class: first-party`. Open each `file:line` under `scan_root`. When
    exactly one inventory package is plainly the one loaded, add

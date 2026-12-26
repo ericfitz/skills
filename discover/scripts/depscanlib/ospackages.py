@@ -1,8 +1,8 @@
 """The operating system packages each Dockerfile's RUN lines install.
 
 The Dockerfile is read, never run, and it is untrusted: what is not plainly a
-package name is reported as a gap, never guessed. A gap's text is the word or
-instruction as written, without URL userinfo, but may still hold a secret.
+package name is reported as a gap, never guessed. A gap is only a file and a line:
+the text there can hold a credential, so none of it enters the findings.
 """
 
 # shortcut: a package installed and removed in the same RUN still counts; upgrade when a report
@@ -15,7 +15,7 @@ from itertools import pairwise
 from pathlib import Path, PurePosixPath
 
 from depscanlib.resources import _is_dockerfile_name
-from pkggraphlib.packages import MAX_BYTES, read_capped
+from pkggraphlib.packages import read_capped
 
 _APT = ("install", "deb", {"-t", "--target-release", "-o", "-c"})
 _APK = ("add", "apk", {"-t", "--virtual", "-X", "--repository", "-p", "--root"})
@@ -47,19 +47,11 @@ _TOKEN = re.compile(
 )
 _PLAIN_WORD = re.compile(r"""[^\s"'`\[\],;|&()<>$]+""")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._-]*")
-_USERINFO = re.compile(r"(?<=://)[^/\s]*@")
 _ARCH = re.compile(r":[a-z0-9-]+$")
 _PRINTERS = {"echo", "printf"}
 _KEYWORDS = {"then", "else", "do", "{", "!"}  # shell words that come before a command's first word
 # shortcut: gaps past this many in one Dockerfile are dropped, upgrade when a real one reaches it.
 MAX_GAPS = 1_000
-
-
-def _without_userinfo(text):
-    """text without URL userinfo; where one may remain, without anything after the first ://."""
-    clean = _USERINFO.sub("", text)
-    head, scheme, rest = clean.partition("://")
-    return head + scheme if "@" in rest else clean
 
 
 def _mentions(text):
@@ -161,30 +153,30 @@ def _split_version(word, ecosystem):
 
 
 def _scan_command(words, found, gap):
-    """Add one command's packages to found as (name, version, ecosystem, offset); gap(text, offset) the rest."""
-    first = next((word for _op, word, _raw, _start in words if word not in _KEYWORDS), "")
+    """Add one command's packages to found as (name, version, ecosystem, offset); gap(offset) the rest."""
+    first = next((word for _op, word, _start in words if word not in _KEYWORDS), "")
     if first.rsplit("/", 1)[-1] in _PRINTERS:
         return
-    for _op, word, raw, start in words:
+    for _op, word, start in words:
         inner = _PLAIN_WORD.findall(word)
         if len(inner) > 1 and {"install", "add"} & set(inner) and _mentions(word):
-            gap(raw, start)  # an install inside a quoted string or a substitution
+            gap(start)  # an install inside a quoted string or a substitution
     installed = _installed(words)
     if not installed:
         return
     ecosystem, values, rest = installed
     if ecosystem is None:
-        gap(" ".join(raw for _op, _word, raw, _start in words), words[0][3])
+        gap(words[0][2])
     i = _after_options(rest, 0, values)
     while i < len(rest):
-        op, word, raw, start = rest[i]
+        op, word, start = rest[i]
         if op:  # a redirection ends the list
             break
         name, version = _split_version(word, ecosystem)
         # apt's "name-" removes the package.
         removal = ecosystem == "deb" and word.endswith("-") and _NAME.fullmatch(_split_version(word[:-1], "deb")[0])
         if word.endswith((".apk", ".rpm", ".deb")) or not _NAME.fullmatch(name):
-            gap(raw, start)
+            gap(start)
         elif not removal:
             found.append((name, version, ecosystem, start))
         i = _after_options(rest, i + 1, values)
@@ -200,16 +192,16 @@ def _is_exec_form(text):
 def _scan_dockerfile(text):
     """Return (packages, gaps) of one Dockerfile, without the file name."""
     stages, aliases = [], {}  # stages: (name, index of the stage it is built FROM or None)
-    packages, gaps = [], []
+    packages, gaps = [], {}  # gaps: the line numbers, each once
     for instruction, starts, tokens, body in _instructions(text):
         offsets = [offset for offset, _number in starts]
 
         def line(offset, offsets=offsets, starts=starts):
             return starts[bisect_right(offsets, offset) - 1][1]
 
-        def gap(raw, offset=0, line=line):
+        def gap(offset=0, line=line):
             if len(gaps) < MAX_GAPS:
-                gaps.append({"line": line(offset), "text": _without_userinfo(raw)[:200]})
+                gaps[line(offset)] = None
 
         keyword = tokens[0][1].upper() if tokens else ""
         first = next((i for i in range(1, len(tokens)) if not tokens[i][1].startswith("--")), len(tokens))
@@ -225,7 +217,7 @@ def _scan_dockerfile(text):
         exec_form = _is_exec_form(instruction[args[0][2] :])
         if exec_form or body is not None or not stages:
             if _mentions(instruction) or _mentions(body or ""):
-                gap(instruction.strip())
+                gap()
             continue
         command, found = [], []
         for op, raw, start in [*args, (";", ";", len(instruction))]:
@@ -233,7 +225,7 @@ def _scan_dockerfile(text):
                 _scan_command(command, found, gap)
                 command = []
             else:
-                command.append((op, _unquoted(raw), raw, start))
+                command.append((op, _unquoted(raw), start))
         stage = len(stages) - 1
         packages.extend((name, version, eco, stage, line(start)) for name, version, eco, start in found)
 
@@ -251,7 +243,7 @@ def _scan_dockerfile(text):
             "line": number,
         }
         for name, version, ecosystem, stage, number in packages
-    ], gaps
+    ], [{"line": number} for number in sorted(gaps)]
 
 
 def scan_os_packages(root, paths):
@@ -262,7 +254,7 @@ def scan_os_packages(root, paths):
             continue
         text = read_capped(Path(root), path)
         if text is None:
-            packages, gaps = [], [{"line": 1, "text": f"file is over {MAX_BYTES} bytes and was not read"}]
+            packages, gaps = [], [{"line": 1}]  # over MAX_BYTES, so not read
         else:
             packages, gaps = _scan_dockerfile(text)
         out["os_packages"].extend(record | {"file": path} for record in packages)
