@@ -61,7 +61,7 @@ def build(run):
     profiles, depends = read_profiles(syft, root, paths)
     links, counts = trace(root, paths, profiles)
     files = sorted({edge["from"].removeprefix("file:") for edge in links})
-    contains, outside = contain(files, components)
+    contains, outside, shared = contain(files, components)
 
     packages = {}  # purl -> node
     for profile_id, profile in sorted(profiles.items()):
@@ -100,6 +100,7 @@ def build(run):
         "pinned_elsewhere": {k.removeprefix("elsewhere:"): n for k, n in counts.items() if k.startswith("elsewhere:")},
         "unparsed": counts["unparsed"],
         "files_in_no_component": outside,
+        "files_in_several_components": shared,
         "unreadable_manifests": sorted({p.unreadable for p in profiles.values() if p.unreadable}),
         "pip_files_without_profile": pip_files_without_profile(root, paths),
     }
@@ -121,6 +122,10 @@ def _gaps(summary):
         (per_language(summary["pinned_elsewhere"]), "imported names are pinned only by a profile elsewhere ({})"),
         (summary["unparsed"], "source or manifest files not parsed: {}"),
         (summary["files_in_no_component"], "files in no component: {}"),
+        (
+            summary["files_in_several_components"],
+            "files counted for several components, so one may be given a library only another uses: {}",
+        ),
         (named(summary["unavailable"]), "no package relationships were found for {}"),
         (
             named(summary["unreadable_manifests"]),

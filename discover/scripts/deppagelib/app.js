@@ -105,6 +105,14 @@ const scanText = id => {
 };
 const scanChip = id => h("span", { class: "chip" + (TYPE.get(id).state === "not-applicable" || TYPE.get(id).state === "discovered" && TYPE.get(id).confidence === "high" ? "" : " warn") }, scanText(id));
 
+/* Which types were not scanned, for a sentence that would otherwise read as "there are none". */
+const notScanned = () => {
+  const bad = D.types.filter(t => t.state === "failed" || t.state === "missing");
+  return bad.length ? ` Not counted in full: ${list(bad.map(t => `${CATS[t.id].label.toLowerCase()} (${typeState(t).toLowerCase()})`))}.` : "";
+};
+/* " through x" when two ends are joined only by libraries the inventory does not list. */
+const through = (a, b) => { const via = D.through[a]?.[b]; return via ? ` through ${via.join(", ")}` : ""; };
+
 const NOF = { cat: "", comp: "", life: "", parts: "", prot: "", watch: false, q: "" };
 const F = { ...NOF };
 let G = "type", current = null, trail = [], cy = null, opener = null;
@@ -164,12 +172,12 @@ function renderTitle() {
   h1.replaceChildren("What ", h("em", {}, NAME), " needs in order to run");
   header.after(header.querySelector("nav"));
   const libs = ITEMS.filter(i => i.type === "package").length, rest = ITEMS.length - libs;
-  const gaps = D.types.filter(t => t.state === "failed" || t.state === "missing");
+  const gaps = notScanned();
   const b = x => h("b", {}, x);
-  const lede = h("p", { class: "lede" }, gaps.length ? "At least " : "", b(plural(ITEMS.length, "condition")), ` must be satisfied for ${NAME} to work.`,
+  const lede = h("p", { class: "lede" }, gaps ? "At least " : "", b(plural(ITEMS.length, "condition")), ` must be satisfied for ${NAME} to work.`,
     libs ? [" ", b(num(libs)), libs === 1 ? " is a library, code written by others." : " are libraries, code written by others."] : "",
     rest ? [libs ? " The other " : " ", b(num(rest)), " must be provided from outside: services, settings, secrets, network connections and compute."] : "",
-    gaps.length ? ` Not counted in full: ${list(gaps.map(t => `${CATS[t.id].label.toLowerCase()} (${typeState(t).toLowerCase()})`))}.` : "");
+    gaps);
   [...header.querySelectorAll("p")].at(-1).before(lede);
 }
 function renderKinds() {
@@ -460,7 +468,7 @@ function factRows(it) {
   return rows;
 }
 function checkLine(c, perspective) {
-  const subject = I.has(c.subject) ? h("button", { class: "link", on: { click: () => select(c.subject) } }, nameOf(c.subject)) : c.subject;
+  const subject = I.has(c.subject) || PARTS.has(c.subject) ? h("button", { class: "link", on: { click: () => select(c.subject) } }, nameOf(c.subject)) : c.subject;
   return h("li", {}, perspective === c.subject ? [`For ${nameOf(c.anchor)}, this ${CHECK_TXT[c.kind]}`] : [subject, " " + CHECK_TXT[c.kind]],
     c.kind === "bound" ? [": ", c.limit ? h("b", {}, c.limit) : h("span", { class: "none" }, "No limit found in source")] : null,
     " ", h("span", { class: "mono mute" }, c.evidence.join(", ")));
@@ -489,7 +497,7 @@ function renderDetail() {
     const first = it.imports && it.imports.shown.length ? h("div", { class: "small" }, it.route[1] === it.id ? "Named in " : `${nameOf(it.route[1])} is named in `, h("span", { class: "mono" }, it.imports.shown.join(", ")),
       it.imports.total > it.imports.shown.length ? ` and ${num(it.imports.total - it.imports.shown.length)} more` : "") : null;
     route = block("How your code reaches this", first, h("div", { class: "pathline" }, chip(it.route[0]), it.route.slice(1).map((b, i) => [
-      h("span", { class: "mute" }, PARTS.has(it.route[i]) || I.get(it.route[i]).needs.includes(b) ? "needs" : "linked to"),
+      h("span", { class: "mute" }, PARTS.has(it.route[i]) || I.get(it.route[i]).needs.includes(b) ? "needs" + through(it.route[i], b) : "linked to"),
       b === it.id ? h("b", { class: it.type === "package" ? "mono" : "" }, it.name) : chip(b)])),
       it.route.length > 2 ? h("span", { class: "mute small" }, "Shortest route. It is highlighted in the graph.") : null);
   }
@@ -533,8 +541,9 @@ function showEdge(edge) {
       h("div", { class: "frow" }, h("button", { class: "gbtn", on: { click: () => toggleGroup(d.g) } }, "Open this box in the graph")));
     return;
   }
-  const rel = d.t === "rel", from = PARTS.has(d.source), target = I.get(d.target);
+  const rel = d.t === "rel", from = PARTS.has(d.source), target = I.get(d.target), via = through(d.source, d.target);
   const say = rel ? `Two facts about the same thing: ${CATS[I.get(d.source).type].one.toLowerCase()} and ${CATS[target.type].one.toLowerCase()}. Each says something different.`
+    : via ? `The link goes${via}, which the list of libraries does not have.`
     : from ? "This part of the system is linked to it directly." : "The contracts record that the first needs the second.";
   panel(h("div", { class: "d-block" }, h("div", { class: "d-kind" }, rel ? "Link between two facts" : "Arrow"),
     h("div", { class: "d-name" }, rel ? `${nameOf(d.source)} and ${target.name} describe the same thing` : `${nameOf(d.source)} needs ${target.name}`), h("p", { class: "d-say" }, say)),
@@ -594,7 +603,7 @@ function renderProtect() {
     const of = its.filter(i => i.type === c);
     return node([h("i", { class: "sw", css: col(c) }), CATS[c].label, h("span", { class: "mute num" }, num(of.length))], of, () => of.map(leaf), level);
   });
-  if (!failing.length) { $("protTree").replaceWith(h("p", { class: "note" }, "Nothing was found that can fail while the app runs.")); return; }
+  if (!failing.length) { $("protTree").replaceWith(h("p", { class: "note" }, "Nothing was found that can fail while the app runs." + notScanned())); return; }
   const untied = failing.filter(i => !i.parts.length);
   $("protTree").append(h("div", { class: "prow phead" }, h("span", { class: "pname" }, "Weakest result beneath each row"), COLS.map(l => h("span", { class: "pcol" }, l))),
     ...(D.parts.length ? [...D.parts.map(p => { const its = failing.filter(i => inPart(i, p.id)); return node(h("b", {}, p.name), its, () => types(its, 1), 0); }),
@@ -609,16 +618,17 @@ function renderChecks() {
     return h("div", { class: "watch-grp" }, h("h3", {}, `${nameOf(a)} · ${plural(mine.length, "check")}`), h("div", { class: "tbl-scroll", tabindex: "0", role: "region", "aria-label": "Checks for " + nameOf(a) }, h("table", {},
       h("thead", {}, h("tr", {}, ["What", "Type", "Check", "Declared limit", "Found at"].map(t => h("th", { scope: "col" }, t)))),
       h("tbody", {}, mine.map(c => {
-        const it = I.get(c.subject);
-        return h("tr", {}, h("td", {}, it ? h("button", { class: "link", on: { click: () => select(it.id, true) } }, it.name) : c.subject),
-          h("td", {}, it ? [h("i", { class: "sw", css: col(it.type) }), " " + CATS[it.type].one] : h("span", { class: "mute" }, "Not a listed condition")),
+        const it = I.get(c.subject), part = PARTS.has(c.subject);
+        return h("tr", {}, h("td", {}, it || part ? h("button", { class: "link", on: { click: () => select(c.subject, true) } }, nameOf(c.subject)) : c.subject),
+          h("td", {}, it || part ? [h("i", { class: "sw", css: col(it?.type ?? "component") }), " " + (it ? CATS[it.type].one : "Part of the system")] : h("span", { class: "mute" }, "Not a listed condition")),
           h("td", {}, CHECK_TXT[c.kind].replace(/^m/, "M")),
           h("td", {}, c.kind !== "bound" ? h("span", { class: "mute" }, "Not applicable") : c.limit ?? h("span", { class: "none" }, "No limit found in source")),
           h("td", { class: "mono" }, c.evidence.join(", ")));
       })))));
-  }), ...(anchors.length ? [] : [h("p", { class: "mute" }, "No checks were derived.")]),
-    D.startup_checks ? h("p", { class: "mute" }, `${plural(D.startup_checks, "check")} on settings read at startup ${D.startup_checks === 1 ? "is" : "are"} left out. `,
-      h("button", { class: "link", on: { click: () => setFilter({ ...NOF, cat: "config" }, true) } }, "See Settings")) : "");
+  }), ...(anchors.length ? [] : [h("p", { class: "mute" }, "No checks were derived." + notScanned())]),
+    ...CAT_IDS.filter(c => D.checks_left_out[c]).map(c => { const n = D.checks_left_out[c]; return h("p", { class: "mute" },
+      `${plural(n, "check")} ${c === "config" ? "on settings read at startup" : `under “${CATS[c].label}”, on what cannot fail while the app runs,`} ${n === 1 ? "is" : "are"} left out. `,
+      h("button", { class: "link", on: { click: () => setFilter({ ...NOF, cat: c }, true) } }, "See " + CATS[c].label)); }));
 }
 function renderGaps() {
   const column = (title, intro, items) => h("div", { class: "gap-col" }, h("h3", {}, title), h("p", { class: "mute small" }, intro), ...items);
@@ -628,7 +638,7 @@ function renderGaps() {
       CAT_IDS.map(c => h("div", { class: "gap-item" }, h("div", {}, h("i", { class: "sw", css: col(c) }), " ", h("b", {}, CATS[c].label)), h("div", {}, scanChip(c))))),
     column(`${plural(D.assumptions.length, "thing")} assumed but not confirmed`, "Statements the report relies on that the source code could not prove.",
       D.assumptions.map(a => h("div", { class: "gap-item" }, h("b", {}, a.claim), h("span", { class: "mute" }, (a.from_protection ? "Protection analysis. " : a.type ? CATS[a.type].label + ". " : "") + "Not confirmed because: " + a.why)))),
-    column("Circular references between libraries", `${plural(D.cycles.length, "circular reference")} between libraries ${D.cycles.length === 1 ? "was" : "were"} recorded. This list may not be complete.`, circles));
+    column("Circular references", `${plural(D.cycles.length, "circular reference")} ${D.cycles.length === 1 ? "was" : "were"} recorded. This list may not be complete.`, circles));
 }
 
 /* ---------- start ---------- */

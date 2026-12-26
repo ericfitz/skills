@@ -187,9 +187,10 @@ beside a glyph is the number of items with that status out of the items the colu
    of the analysis's findings are low confidence, when any are.
 6. **What must stay true while the app runs**: the checks per part or service, with the declared limit
    or "No limit found in source", and the note that they are read from source, not observed. Checks on
-   settings read at startup are left out; one line gives their number and links to Settings.
+   items that cannot fail while the app runs, mostly settings read at startup, are left out; one line per
+   type gives their number and links to it.
 7. **Gaps and open questions**: scan completeness per type, assumptions from both the top level and
-   each category, and those of the protection analysis, labeled so, and one line for circular references between libraries, which says the list may not
+   each category, and those of the protection analysis, labeled so, and one line for circular references, which says the list may not
    be complete.
 
 Changes from the prototype besides wording:

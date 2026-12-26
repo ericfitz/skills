@@ -261,7 +261,7 @@ def test_contain_picks_the_nearest_components_and_a_shared_directory_counts_for_
         {"id": "component:one", "evidence": ["web/a.ts:1"]},
         {"id": "component:two", "evidence": ["web/b.ts:1"]},
     ]
-    edges, outside = contain(["README.md", "cmd/api/x.go", "cmd/y.go", "web/deep/z.ts"], components)
+    edges, outside, shared = contain(["README.md", "cmd/api/x.go", "cmd/y.go", "web/deep/z.ts"], components)
     assert edges == [
         {
             "from": "component:api",
@@ -273,6 +273,7 @@ def test_contain_picks_the_nearest_components_and_a_shared_directory_counts_for_
         {"from": "component:one", "to": "file:web/deep/z.ts", "kind": "contains", "evidence": ["web/a.ts:1"]},
         {"from": "component:two", "to": "file:web/deep/z.ts", "kind": "contains", "evidence": ["web/b.ts:1"]},
     ]
+    assert shared == 1  # web/deep/z.ts
     assert outside == 1  # evidence at the root does not hold cmd/y.go
     assert contain(["cmd/y.go"], components[1:2])[1] == 0  # unless it is the only component
-    assert contain(["x.go"], []) == ([], 1)
+    assert contain(["x.go"], []) == ([], 1, 0)

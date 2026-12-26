@@ -50,6 +50,16 @@ def system():
     document["inventory"]["categories"]["platform"] = {"status": "failed", "dependencies": []}
     document["system_summary"] = {"paragraphs": [f"Shop {HOSTILE}"], "evidence": ["README.md:1"]}
     document["inventory"]["categories"]["service"]["dependencies"][1]["name"] = HOSTILE
+    document["graph"]["cycles"] = [[API, pg]]
+    document["health"] = [
+        {
+            "service_id": API,
+            "conditions": [
+                {"kind": "presence", "subject_id": s, "expectation": None, "evidence": ["x:1"]}
+                for s in (API, "config:MODE")
+            ],
+        }
+    ]
     data = model(
         document,
         finding("high_latency", "covered", ("timeout", "a:1"), item=pg),
@@ -57,6 +67,7 @@ def system():
     )
     # The import site is the one of the route's first library, a, not of b.
     next(i for i in data["items"] if i["id"] == b)["imports"] = {"shown": ["server.js:1"], "total": 1}
+    data["through"] = {a: {b: ["hidden"]}}
     return data
 
 
@@ -100,6 +111,20 @@ def rewrite(run, key, change):
 
 def invalid(run, key):
     rewrite(run, key, lambda data: data.pop("contract_version"))
+
+
+def test_a_package_graph_edge_without_a_profile_is_an_error_object(run, capsys):
+    ends = ("file:a.py", "pkg:pypi/a@1")
+    graph = {
+        "profiles": [],
+        "nodes": [
+            {"id": i, "kind": k, "name": "a", "evidence": ["a"]} for i, k in zip(ends, ("file", "package"), strict=True)
+        ],
+        "edges": [{"from": ends[0], "to": ends[1], "kind": "imports", "evidence": ["a.py:1"]}],
+    }
+    rewrite(run, "synthesis.json", lambda data: data.update(package_graph=graph))
+    assert dependency_report.main(["--run", run.run_id]) == 2
+    assert "is not a profile of package_graph" in json.loads(capsys.readouterr().err)["error"]
 
 
 def other_run(run, key):
@@ -154,6 +179,11 @@ DRIVER = r"""
     out.rollup = document.querySelector("#protTree button.lvl0 [data-roll='0']").textContent;
     click('.row[data-id="package:b@1.0.0"]');
     out.route = text("#detail .pathline");
+    showEdge(cy.getElementById("package:a@1.0.0" + SEP + "package:b@1.0.0"));
+    out.through = text("#detail .d-say");
+    select("package:b@1.0.0");
+    out.checks = text("#watchList");
+    out.gaps = text("#gapCols");
     out.highlighted = cy.edges(".path").length;
     out.zoom = cy.zoom();
     const v = cy.extent(), at = cy.nodes(".sel").position();
@@ -187,6 +217,28 @@ LISTENERS = (
 )
 
 
+def run_chrome(page, tmp_path):
+    """What the page's script wrote. On a loaded machine Chrome can hang while it shuts down, after printing the
+    page, or exit without printing it: a printed result counts however Chrome ended, and no result is tried once more."""
+    quiet = ("background-networking", "component-update", "default-apps", "extensions", "gpu", "sync")
+    options = ["--headless", *(f"--disable-{q}" for q in quiet), "--no-first-run", "--use-mock-keychain"]
+    seen = []
+    for attempt in range(2):
+        profile = f"--user-data-dir={tmp_path / f'profile{attempt}'}"
+        command = [CHROME, *options, "--window-size=500,900", profile, "--dump-dom", page.as_uri()]
+        try:
+            chrome = subprocess.run(command, capture_output=True, text=True, timeout=20, check=False)
+            stdout, stderr, how = chrome.stdout, chrome.stderr, f"exited {chrome.returncode}"
+        except subprocess.TimeoutExpired as exc:  # its output is bytes even in text mode
+            stdout, stderr = ((b or b"").decode(errors="replace") for b in (exc.stdout, exc.stderr))
+            how = "timed out"
+        found = re.search(r'<pre id="RESULT">([^<]*)</pre>', stdout)
+        if found:
+            return json.loads(unquote(base64.b64decode(found.group(1)).decode()))
+        seen.append(f"Chrome {how}, {len(stdout)} characters of page: {stderr[-1500:]}")
+    pytest.fail("the page's script did not finish\n" + "\n".join(seen))
+
+
 @pytest.mark.skipif(CHROME is None, reason="Chrome is not installed")
 def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     app = tmp_path / "app.js"
@@ -194,12 +246,7 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     monkeypatch.setattr(dependency_report, "APP", app)
     page = tmp_path / "page.html"
     page.write_text(dependency_report.page_html(system()), encoding="utf-8")
-    command = [CHROME, "--headless", "--disable-gpu", "--no-first-run", "--window-size=500,900"]
-    command += [f"--user-data-dir={tmp_path / 'profile'}", "--dump-dom", page.as_uri()]
-    dom = subprocess.run(command, capture_output=True, text=True, timeout=90, check=True).stdout
-    found = re.search(r'<pre id="RESULT">([^<]*)</pre>', dom)
-    assert found, "the page's script did not finish"
-    out = json.loads(unquote(base64.b64decode(found.group(1)).decode()))
+    out = run_chrome(page, tmp_path)
     assert out["errors"] == []
     assert out["lede"].startswith("At least 11 conditions") and "(scan failed)" in out["lede"]
     assert out["failed"] == "Scan failed"
@@ -208,7 +255,11 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     assert out["filtered"].startswith("Showing 3 of 11")  # the two libraries and the setting
     assert out["pivot"] == ["found", "na", "none", "unknown"]
     assert out["rollup"] == "1 of 2"  # api: pg found, its network path never analyzed
-    assert "needs" in out["route"] and out["highlighted"] == 2
+    assert "needs through hidden" in out["route"] and "goes through hidden," in out["through"]
+    assert API not in out["checks"] and "Part of the system" in out["checks"]
+    assert "1 check on settings read at startup is left out." in out["checks"]
+    assert "1 circular reference was recorded" in out["gaps"]
+    assert out["highlighted"] == 2
     assert out["inView"] and out["zoom"] <= 1.2
     assert "linked to" in out["related"] and out["both"] == ["needs", "rel"]
     assert HOSTILE.replace("\u2028", "") in [n.replace("\u2028", "") for n in out["hostile"]]

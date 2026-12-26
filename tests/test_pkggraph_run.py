@@ -51,6 +51,7 @@ def test_the_frozen_example_reproduces_each_profiles_path(tmp_path):
         "pinned_elsewhere": {},
         "unparsed": 0,
         "files_in_no_component": 0,
+        "files_in_several_components": 0,
         "unreadable_manifests": [],
         "pip_files_without_profile": [],
     }

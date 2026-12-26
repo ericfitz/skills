@@ -5,6 +5,8 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from validate import CONTRACTS, validate
+
 
 class ReportInputError(ValueError):
     """An explicitly supplied artifact is unavailable or invalid."""
@@ -18,6 +20,15 @@ class Artifact:
     media_type: str
     text: str
     data: object | None
+
+
+def require_valid(name: str, data: object) -> None:
+    """Refuse a contract that does not match its schema."""
+    schema = json.loads((CONTRACTS / f"{name}.schema.json").read_text(encoding="utf-8"))
+    errors = validate(data, schema, base_dir=CONTRACTS)
+    if errors:
+        shown = "; ".join(errors[:5]) + (f"; and {len(errors) - 5} more" if len(errors) > 5 else "")
+        raise ReportInputError(f"{name}.json: does not match the {name} schema: {shown}")
 
 
 def _reject_json_constant(value: str) -> None:

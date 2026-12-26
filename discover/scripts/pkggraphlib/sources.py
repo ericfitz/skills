@@ -318,8 +318,8 @@ def trace(root: Path, paths: list[str], profiles: dict[str, Profile]) -> tuple[l
     return edges, counts
 
 
-def contain(files: list[str], components: list[dict]) -> tuple[list[dict], int]:
-    """`contains` edges from each component with evidence nearest above a file, and how many files have none.
+def contain(files: list[str], components: list[dict]) -> tuple[list[dict], int, int]:
+    """`contains` edges from each component with evidence nearest above a file, how many files have none and several.
 
     Evidence at the repo root (a Dockerfile, a server.js) says nothing about the directories below it, so with
     several components it holds only the files it cites; an only component holds the whole tree.
@@ -331,13 +331,14 @@ def contain(files: list[str], components: list[dict]) -> tuple[list[dict], int]:
         for entry in component.get("evidence") or []:
             place = posixpath.dirname(entry) or ("" if len(components) == 1 else re.sub(r":\d+(-\d+)?$", "", entry))
             at.setdefault(place, {}).setdefault(component["id"], set()).add(entry)
-    edges, outside = [], 0
+    edges, outside, shared = [], 0, 0
     for path in sorted(files):
         place = path
         while place and place not in at:
             place = posixpath.dirname(place)
         holders = at.get(place, {})
         outside += not holders
+        shared += len(holders) > 1
         for component, entries in holders.items():
             edges.append({"from": component, "to": f"file:{path}", "kind": "contains", "evidence": sorted(entries)})
-    return sorted(edges, key=lambda e: (e["from"], e["to"])), outside
+    return sorted(edges, key=lambda e: (e["from"], e["to"])), outside, shared

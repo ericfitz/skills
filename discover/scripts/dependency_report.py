@@ -22,10 +22,10 @@ from pathlib import Path
 
 from deppagelib.model import build_model
 from reportlib.html import e
-from reportlib.inputs import ReportInputError
+from reportlib.inputs import ReportInputError, require_valid
 from reportlib.page import render_page
-from validate import CONTRACTS, validate
 
+import contractrefs
 import runfiles
 from jsonargs import JsonErrorParser
 from resiliencelib.modes import load_modes
@@ -191,11 +191,7 @@ def page_html(model: dict) -> str:
 def _contract(run: runfiles.Run, name: str) -> dict:
     """The run's sealed `name`.json, refused unless it is this run's and matches its schema."""
     data = runfiles.read_json(run, f"{name}.json")
-    schema = json.loads((CONTRACTS / f"{name}.schema.json").read_text(encoding="utf-8"))
-    errors = validate(data, schema, base_dir=CONTRACTS)
-    if errors:
-        shown = "; ".join(errors[:5]) + (f"; and {len(errors) - 5} more" if len(errors) > 5 else "")
-        raise ReportInputError(f"{name}.json: does not match the {name} schema: {shown}")
+    require_valid(name, data)
     return data
 
 
@@ -205,7 +201,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         run = runfiles.load_run(args.run, script=__file__)
-        model = build_model(_contract(run, "synthesis"), _contract(run, "resilience"), load_modes())
+        synthesis = _contract(run, "synthesis")
+        errors = contractrefs.package_graph_errors(synthesis)
+        if errors:
+            raise ReportInputError(f"synthesis.json: package_graph is inconsistent: {'; '.join(errors[:5])}")
+        model = build_model(synthesis, _contract(run, "resilience"), load_modes())
         output = runfiles.write_text(run, REPORT_KEY, page_html(model))
     except (runfiles.RunFilesError, OSError, ValueError, RuntimeError) as exc:
         json.dump({"error": str(exc)}, sys.stderr)

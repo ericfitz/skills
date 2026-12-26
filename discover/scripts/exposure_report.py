@@ -19,8 +19,7 @@ import sys
 import webbrowser
 
 from reportlib.exposure import render_exposure
-from reportlib.inputs import ReportInputError
-from validate import CONTRACTS, resolve_refs, validate
+from reportlib.inputs import ReportInputError, require_valid
 
 import runfiles
 from exposurelib.contract import check_contract
@@ -39,11 +38,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         run = runfiles.load_run(args.run)
         data = runfiles.read_json(run, CONTRACT_KEY)
-        schema = resolve_refs(json.loads((CONTRACTS / "exposure.schema.json").read_text(encoding="utf-8")), CONTRACTS)
-        errors = validate(data, schema, base_dir=CONTRACTS)
-        if errors:
-            shown = "; ".join(errors[:5]) + (f"; and {len(errors) - 5} more" if len(errors) > 5 else "")
-            raise ReportInputError(f"{CONTRACT_KEY}: does not match the exposure schema: {shown}")
+        require_valid("exposure", data)
         problems = check_contract(data)
         if problems:
             raise ReportInputError(f"{CONTRACT_KEY}: fails the exposure contract check: " + "; ".join(problems[:5]))

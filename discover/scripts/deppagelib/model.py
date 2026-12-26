@@ -27,6 +27,12 @@ DECLARED = (
     ("health_check", "description"),
 )
 SHOWN_IMPORTS = 5
+# The ecosystem names an inventory may carry, by the purl type of a package_graph node.
+ECOSYSTEMS = {
+    "pypi": {"python", "pypi", "pip"},
+    "npm": {"node", "npm", "nodejs", "javascript"},
+    "golang": {"go", "golang", "go-module"},
+}
 
 
 def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
@@ -41,7 +47,7 @@ def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
     part_ids = [p["id"] for p in parts]
     edges = synthesis["graph"]["edges"]
     adjacent = adjacency(edges, deps)
-    roots, arrows, lockfiles = _libraries(synthesis, part_ids, deps, category_of, adjacent)
+    roots, arrows, lockfiles, through = _libraries(synthesis, part_ids, deps, category_of, adjacent)
 
     needs, related = {}, {}
     for e in edges:
@@ -121,7 +127,7 @@ def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
             direct.update(roots.get((profile, part), {}))
         part_needs[part] = sorted(direct)
 
-    checks, startup_checks = _checks(synthesis, deps, category_of)
+    checks, checks_left_out = _checks(synthesis, deps, category_of)
     ref = synthesis.get("ref")
     run_id = synthesis["run_id"]
     return {
@@ -135,9 +141,10 @@ def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
         "parts": [{k: p[k] for k in ("id", "name", "role", "evidence")} for p in parts],
         "items": items,
         "part_needs": part_needs,
+        "through": through,
         "checks": checks,
-        "startup_checks": startup_checks,
-        "cycles": sorted(c for c in synthesis["graph"]["cycles"] if all(i in deps for i in c)),
+        "checks_left_out": checks_left_out,
+        "cycles": sorted(c for c in synthesis["graph"]["cycles"] if all(i in deps or i in part_ids for i in c)),
         "findings": {
             "total": len(resilience["findings"]),
             "low_confidence": sum(f["confidence"] == "low" for f in resilience["findings"]),
@@ -163,8 +170,9 @@ def _libraries(synthesis, part_ids, deps, category_of, adjacent):
     """The library graph between inventory ids, one per profile (lockfile), so no walk joins two.
 
     Returns roots {(profile, part): {item: {"imports"|"declares": {file: file:line}}}},
-    arrows {profile: {item: items it needs}} and {item: profiles that pin it}. Without a
-    package_graph there is one unnamed profile, taken from graph.edges, with no sites.
+    arrows {profile: {item: items it needs}}, {item: profiles that pin it} and through
+    {from: {to: [names]}}, the packages with no inventory entry between two ends that no profile
+    joins directly. Without a package_graph there is one unnamed profile, taken from graph.edges, with no sites.
     """
     roots, arrows, lockfiles = {}, {}, {}
     graph = synthesis.get("package_graph")
@@ -175,7 +183,7 @@ def _libraries(synthesis, part_ids, deps, category_of, adjacent):
         for e in synthesis["graph"]["edges"]:
             if e["kind"] == "depends_on" and e["from"] in libraries and e["to"] in libraries:
                 arrows.setdefault(e["from"], set()).add(e["to"])
-        return roots, {"": arrows}, lockfiles
+        return roots, {"": arrows}, lockfiles, {}
 
     by_purl, by_version = {}, {}
     for item_id, category in category_of.items():
@@ -186,11 +194,16 @@ def _libraries(synthesis, part_ids, deps, category_of, adjacent):
             by_purl.setdefault(details["purl"], []).append(item_id)
         if details.get("version"):
             by_version.setdefault((deps[item_id]["name"], details["version"].removeprefix("v")), []).append(item_id)
-    matched = {
-        n["id"]: by_purl.get(n["id"]) or by_version.get((n["name"], n.get("version", "").removeprefix("v")), [])
-        for n in graph["nodes"]
-        if n["kind"] == "package"
-    }
+
+    def match(node):
+        """The items of a package node: by purl, else by name and version within its ecosystem."""
+        names = ECOSYSTEMS.get(node["id"].removeprefix("pkg:").partition("/")[0], set())
+        same = by_version.get((node["name"], node.get("version", "").removeprefix("v")), [])
+        ecosystem = {i: (deps[i].get("details") or {}).get("ecosystem") for i in same}
+        return by_purl.get(node["id"]) or [i for i in same if not ecosystem[i] or ecosystem[i].lower() in names]
+
+    matched = {n["id"]: match(n) for n in graph["nodes"] if n["kind"] == "package"}
+    names = {n["id"]: n["name"] for n in graph["nodes"]}
     for n in graph["nodes"]:
         for item_id in matched.get(n["id"], ()):
             lockfiles.setdefault(item_id, set()).update(n.get("profiles") or [])
@@ -203,33 +216,46 @@ def _libraries(synthesis, part_ids, deps, category_of, adjacent):
             holder.setdefault(e["to"], []).append(e["from"])
 
     def items_at(profile, node):
-        """The items a package node stands for; one with no inventory entry passes through."""
-        found, stack, seen = set(), [node], set()
-        while stack:
-            node = stack.pop()
+        """{item: names passed through} for a package node; one with no inventory entry passes through."""
+        found, queue, seen = {}, [(node, ())], set()
+        for node, via in queue:  # grows while it is walked, nearest first
             if matched.get(node):
-                found.update(matched[node])
+                for item_id in matched[node]:
+                    found.setdefault(item_id, via)
             elif node not in seen:
                 seen.add(node)
-                stack += successors.get((profile, node), ())
+                queue += [(n, (*via, names[node])) for n in successors.get((profile, node), ())]
         return found
+
+    passed = {}  # (from, to) -> the names between them, the fewest any profile has
+
+    def note(a, b, via):
+        passed[a, b] = min(passed.get((a, b), via), via, key=lambda v: (len(v), v))
 
     for profile in graph["profiles"]:
         arrows[profile["id"]] = {}
     for (profile, node), targets in successors.items():
-        below = set().union(*(items_at(profile, t) for t in targets))
-        for item_id in matched.get(node, ()):
-            arrows[profile].setdefault(item_id, set()).update(below)
+        if not matched.get(node):
+            continue
+        for item_id, via in (pair for t in targets for pair in items_at(profile, t).items()):
+            for a in matched[node]:
+                arrows[profile].setdefault(a, set()).add(item_id)
+                note(a, item_id, via)
     for e in graph["edges"]:
         if e["kind"] not in ("imports", "declares"):
             continue
         path = e["from"].removeprefix("file:")
         line = e["evidence"][0] if e["evidence"] else path
         for part in holder.get(e["from"], ()):
-            for item_id in items_at(e["profile"], e["to"]):
+            for item_id, via in items_at(e["profile"], e["to"]).items():
+                note(part, item_id, via)
                 sites = roots.setdefault((e["profile"], part), {}).setdefault(item_id, {})
                 sites.setdefault(e["kind"], {}).setdefault(path, line)
-    return roots, arrows, lockfiles
+    through = {}
+    for (a, b), via in sorted(passed.items()):
+        if via and a != b:
+            through.setdefault(a, {})[b] = list(via)
+    return roots, arrows, lockfiles, through
 
 
 def _stages(dep, category):
@@ -291,13 +317,13 @@ def _protection(handling, findings, floor):
 
 
 def _checks(synthesis, deps, category_of):
-    """(the health conditions to list, how many startup settings were left out)."""
-    checks, startup = [], 0
+    """(the health conditions to list, {type: how many were left out because their item cannot fail while running})."""
+    checks, left_out = [], {}
     for entry in synthesis["health"]:
         for c in entry["conditions"]:
             subject = c["subject_id"]
             if subject in deps and not stands_alone(deps[subject], category_of[subject]):
-                startup += category_of[subject] == "config"
+                left_out[category_of[subject]] = left_out.get(category_of[subject], 0) + 1
                 continue
             checks.append(
                 {
@@ -309,7 +335,7 @@ def _checks(synthesis, deps, category_of):
                 }
             )
     checks.sort(key=lambda c: (c["anchor"], c["subject"], c["kind"], c["limit"] or "", c["evidence"]))
-    return checks, startup
+    return checks, left_out
 
 
 def _types(synthesis):

@@ -154,7 +154,7 @@ def test_which_items_can_fail_and_their_checks():
     ]
     conditions = [
         {"kind": "presence", "subject_id": s, "expectation": None, "evidence": ["x:1"]}
-        for s in ("config:env", "config:flags", "platform:python", "not-an-item")
+        for s in ("config:env", "config:flags", "platform:python", API)
     ]
     conditions.append({"kind": "bound", "subject_id": PG, "expectation": {"value": "timeout: 5s"}, "evidence": ["p:4"]})
     result = model(synthesis(*deps, health=[{"service_id": API, "conditions": conditions}]))
@@ -169,11 +169,11 @@ def test_which_items_can_fail_and_their_checks():
     assert [i["protection"] is None for i in result["items"]] == [not i["can_fail"] for i in result["items"]]
     assert [s["status"] for s in items(result)["package:plugin"]["protection"]] == ["unknown"] * 5
     assert [(c["subject"], c["limit"]) for c in result["checks"]] == [
+        (API, None),
         ("config:flags", None),
-        ("not-an-item", None),
         (PG, "timeout: 5s"),
     ]
-    assert result["startup_checks"] == 1
+    assert result["checks_left_out"] == {"config": 1, "platform": 1}
 
 
 @pytest.mark.parametrize(
@@ -266,6 +266,31 @@ def test_library_routes_never_join_two_lockfiles():
     assert got[idc]["lockfiles"] == ["two.lock"]
     assert got["package:unused@1.0.0"]["route"] is None
     assert result["part_needs"] == {API: [ida], WEB: [idc]}
+    assert result["through"] == {ida: {idb: ["hidden"]}}
+
+
+def test_a_file_held_by_two_parts_counts_for_each():
+    a, shared = "pkg:npm/a@1.0.0", "file:cmd/main.js"
+    graph = package_graph(
+        (API, shared, "contains", ""), (WEB, shared, "contains", ""), (shared, a, "imports", "one.lock")
+    )
+    item = library("a")
+    result = model(synthesis(item, parts=(API, WEB), package_graph=graph))
+    assert items(result)[item["id"]]["parts"] == [API, WEB]
+    assert result["part_needs"] == {API: [item["id"]], WEB: [item["id"]]}
+
+
+@pytest.mark.parametrize(("ecosystem", "parts"), [("npm", [API]), ("python", []), (None, [API])])
+def test_a_library_is_matched_by_name_only_within_its_ecosystem(ecosystem, parts):
+    graph = package_graph((API, "file:a.js", "contains", ""), ("file:a.js", "pkg:npm/a@1.0.0", "imports", "one.lock"))
+    result = model(synthesis(library("a", ecosystem=ecosystem), package_graph=graph))
+    assert result["items"][0]["parts"] == parts
+
+
+def test_a_cycle_through_a_part_is_kept():
+    document = synthesis(dep(PG))
+    document["graph"]["cycles"] = [[API, PG]]
+    assert model(document)["cycles"] == [[API, PG]]
 
 
 def test_libraries_without_a_package_graph():

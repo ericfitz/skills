@@ -20,8 +20,7 @@ import json
 import sys
 import webbrowser
 
-from reportlib.inputs import Artifact, ReportInputError
-from validate import CONTRACTS, validate
+from reportlib.inputs import Artifact, ReportInputError, require_valid
 
 import runfiles
 from jsonargs import JsonErrorParser
@@ -58,11 +57,7 @@ def main(argv: list[str] | None = None) -> int:
         runfiles.check_document(run, runfiles.TABLE[CONTRACT_KEY], path, text)  # refuses another run's file
         data = json.loads(text)
         artifact = Artifact(path.name, path, hashlib.sha256(raw).hexdigest(), "application/json", text, data)
-        schema = json.loads((CONTRACTS / "resilience.schema.json").read_text(encoding="utf-8"))
-        errors = validate(data, schema, base_dir=CONTRACTS)
-        if errors:
-            shown = "; ".join(errors[:5]) + (f"; and {len(errors) - 5} more" if len(errors) > 5 else "")
-            raise ReportInputError(f"{CONTRACT_KEY}: does not match the resilience schema: {shown}")
+        require_valid("resilience", data)
         modes = load_modes()
         synthesis, scan, exposure = load_run_inputs(run)
         try:
