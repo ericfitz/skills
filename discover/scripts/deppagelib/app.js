@@ -284,10 +284,12 @@ const matching = () => ITEMS.filter(i => match(i, true));
 const groupOf = id => PIV[G].key(I.get(id));
 // The libraries an item's T shows: those it needs that pass the filters.
 const teeKids = id => libKids(id).filter(k => match(I.get(k), true));
-// Open while all of them are shown: not grouped by type, they can sit in another box, which may be closed again.
-const isOpen = id => open.libs.has(id) && teeKids(id).every(k => open.groups.has(groupOf(k)));
+// Open while the item and all of them are drawn: a box can be closed by hand, or the T that led to the item.
+const isOpen = id => open.libs.has(id) && cy.getElementById(id).length > 0 && teeKids(id).every(k => open.groups.has(groupOf(k)));
+// Not grouped by type, what an item needs can sit in other boxes, which open with its T.
+function openTee(id) { open.libs.add(id); teeKids(id).forEach(k => open.groups.add(groupOf(k))); }
 // A `needs` arrow of an opened T.
-const inTree = e => open.libs.has(e.data("source")) && isLib(e.data("target"));
+const inTree = e => isOpen(e.data("source")) && isLib(e.data("target"));
 const blindSay = id => I.get(id).type === "service" ? `${nameOf(id)} has dependencies of its own, but this report cannot see what they are.` : `This report cannot see what ${nameOf(id)} depends on.`;
 function teeSay(id) {
   const n = teeKids(id).length;
@@ -457,7 +459,7 @@ function addTees() {
 // and the arrow is then not painted.
 function fitAll() {
   cy.fit(cy.nodes(), 36);
-  if (cy.zoom() >= MIN_ZOOM) return;
+  if (cy.zoom() >= MIN_ZOOM) return true;
   cy.zoom(MIN_ZOOM);
   const b = cy.nodes().boundingBox();
   cy.pan({ x: 30 - b.x1 * MIN_ZOOM, y: 60 - b.y1 * MIN_ZOOM });
@@ -469,33 +471,50 @@ function drawGraph() {
   place();
   countArrows(shown);
   addTees();
-  fitAll();
+  const whole = fitAll();
   $("cy").title = "";
   $("openNote").hidden = !cy.nodes('[t="box"]').length;
   mark();
+  return whole;  // all of the graph is in view
 }
-/* Opens or closes an item's T, opening any closed box that holds what it needs. An opened tree is brought into
-   view; on closing, the item stays where the reader had it. */
+// Where an item, or a box that grows as it opens, is held on screen.
+const center = n => ({ ...n.renderedPosition() });
+const corner = n => { const b = n.renderedBoundingBox({ includeLabels: false, includeOverlays: false }); return { x: b.x1, y: b.y1 }; };
+/* Notes where a node is, and returns what puts it back there, at the same zoom, after a redraw. */
+function hold(id, spot) {
+  const was = cy.getElementById(id), at = was.length ? spot(was) : null, zoom = cy.zoom();
+  return () => {
+    const n = cy.getElementById(id);
+    if (!at || !n.length) return;
+    cy.zoom(zoom);
+    const p = spot(n);
+    cy.panBy({ x: at.x - p.x, y: at.y - p.y });
+  };
+}
+/* Opens or closes an item's T. An opened tree is brought into view; on closing, the item stays where the reader
+   had it. */
 function toggleLib(id) {
-  const kids = teeKids(id);
-  if (!kids.length) return;
-  const was = cy.getElementById(id), at = was.length ? { ...was.renderedPosition() } : null, zoom = cy.zoom(), opening = !isOpen(id);
-  if (opening) { open.libs.add(id); kids.forEach(k => open.groups.add(groupOf(k))); } else open.libs.delete(id);
+  if (!teeKids(id).length) return;
+  const opening = !isOpen(id);
+  if (opening && !cy.getElementById(id).length) reveal(id);  // the inspector can ask for an item that is not drawn
+  const back = hold(id, center);
+  if (opening) openTee(id); else open.libs.delete(id);
   drawGraph();
   const n = cy.getElementById(id);
-  if (n.length && opening) {
+  if (opening && n.length) {
     const seen = n.union(n.outgoers("node"));
     cy.fit(seen, 50);
     if (cy.zoom() > 1.1) { cy.zoom(1.1); cy.center(seen); }
     if (cy.zoom() < MIN_ZOOM) { cy.zoom(.8); const p = n.renderedPosition(); cy.panBy({ x: 80 - p.x, y: cy.height() / 2 - p.y }); }
-  } else if (n.length && at) {
-    cy.zoom(zoom);
-    const p = n.renderedPosition();
-    cy.panBy({ x: at.x - p.x, y: at.y - p.y });
-  }
+  } else back();
   if (current === id) renderDetail();
 }
-function toggleGroup(g) { open.groups.has(g) ? open.groups.delete(g) : open.groups.add(g); drawGraph(); showGroup(g); }
+function toggleGroup(g) {
+  const back = hold("grp:" + g, corner);
+  open.groups.has(g) ? open.groups.delete(g) : open.groups.add(g);
+  if (!drawGraph()) back();  // a graph that fits whole is fitted; in a bigger one the box stays put
+  showGroup(g);
+}
 function initGraph() {
   cy = cytoscape({ container: $("cy"), elements: [], style: graphStyle(), minZoom: .03, maxZoom: 3, userZoomingEnabled: false, boxSelectionEnabled: false });
   cy.on("tap", "node", e => { const d = e.target.data(); if (d.t === "type") toggleGroup(d.g); else if (d.t === "box") showGroup(d.g); else if (d.t === "item" || d.t === "part") select(d.id, false, true); else if (d.t === "tee") teeKids(d.of).length ? toggleLib(d.of) : select(d.of, false, true); });
@@ -688,7 +707,7 @@ function reveal(id) {
     const { from } = libraryEntries(new Set(matching().map(i => i.id)));
     for (let a = from.get(id); a; a = from.get(a)) chain.unshift(a);
   }
-  chain.forEach(n => { open.groups.add(PIV[G].key(I.get(n))); if (n !== id && isLib(n)) open.libs.add(n); });
+  chain.forEach(n => { open.groups.add(groupOf(n)); if (n !== id && isLib(n)) openTee(n); });
   drawGraph();
 }
 // Brings the selected item and its route into view, or only the item when the route is too long to read.
@@ -702,8 +721,9 @@ function zoomToSelection() {
 function select(id, jump, keepView) {
   if (current && current !== id) trail = [...trail.filter(t => t !== id && t !== current), current].slice(-4);
   current = id;
+  if (I.has(id) && !cy.getElementById(id).length) reveal(id);
   renderDetail();
-  if (cy.getElementById(id).length) mark(); else if (I.has(id)) reveal(id);
+  mark();
   if (!keepView) zoomToSelection();
   else {  // the panel narrows the graph, which must not hide what was just chosen
     const n = cy.getElementById(id), v = cy.extent(), at = n.length && n.position();

@@ -261,6 +261,20 @@ DRIVER = r"""
     choose("#fGroup", "parts");
     toggleGroup("1"); closePanel();
     out.apart = [has("package:c@1.0.0"), (tee("package:a@1.0.0").emit("tap"), has("package:c@1.0.0"))];
+    closePanel(); click("#gClose"); select("package:b@1.0.0");
+    out.revealed = [has("package:b@1.0.0"), tee("package:a@1.0.0").hasClass("on")];
+    toggleGroup("2"); closePanel(); out.shut = [tee("package:a@1.0.0").hasClass("on"), shownArrows()];
+    choose("#fGroup", "type"); select("package:b@1.0.0"); click("#gClose");
+    [...document.querySelectorAll("#detail .gbtn")].find(b => b.textContent.includes("it brings in")).click();
+    out.fromPanel = [has("package:a@1.0.0"), has("package:b@1.0.0")];
+    closePanel(); click("#gClose");
+    // Too short a graph to fit whole, with its lowest box brought into view and then opened.
+    document.querySelector(".graph-box").style.cssText = "height:200px;min-height:0"; cy.resize();
+    const corner = () => cy.getElementById("grp:network").renderedBoundingBox({ includeLabels: false, includeOverlays: false });
+    cy.panBy({ x: 0, y: 60 - corner().y1 });
+    const was = corner(); cy.getElementById("grp:network").emit("tap");
+    out.opened2 = cy.getElementById("network:pg-host").length;
+    out.stayed = [corner().x1 - was.x1, corner().y1 - was.y1].map(Math.round);
   } catch (e) { __seen.push("threw " + e.stack); }
   out.errors = __seen.concat(window.pwned ? ["hostile text ran"] : []);
   const pre = document.createElement("pre");
@@ -355,3 +369,7 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     assert out["clear"]  # the T moves past a chosen item's wider label
     assert out["near"] == [f"{WEB}\u0001package:c@1.0.0"]
     assert out["apart"] == [0, 1]  # grouped by parts, the shared library's box opens with the T
+    assert out["revealed"] == [1, True]  # revealing through a T opens it whole
+    assert out["shut"] == [False, []]  # a box closed by hand closes the T, and its arrows go
+    assert out["fromPanel"] == [1, 1]  # b, behind a closed T, is drawn too
+    assert out["opened2"] == 1 and out["stayed"] == [0, 0]
