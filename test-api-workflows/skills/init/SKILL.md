@@ -100,7 +100,9 @@ separate command, because shell variables do not persist between commands.
    `config.yaml` with the two keys. Ensure `.local/` is covered by the
    `.gitignore` of the checkout whose `.local/` is `<local>` (the main
    checkout's when the lookup fell back to it); append a `.local/` entry if it
-   is missing.
+   is missing. That edit, like the `apis.yaml` of step 6, changes the
+   repository: a discover run that scanned the working tree (no `--ref`)
+   refuses its later steps afterward, so finish that run first.
 
 6. **Offer apis.yaml.** Offer — never assume — to also generate a committed
    `apis.yaml` at the repo root in APIs.json format, so the spec locations

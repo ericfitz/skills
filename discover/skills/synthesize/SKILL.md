@@ -235,7 +235,8 @@ repo. A new run is a new file; a sealed `synthesis.json` is never replaced.
    Then seal it
    (`validate.py synthesis --run <run_id>`, exit 0 = valid and sealed, printing the
    sealed path); fix what it names, save the draft again and re-run `pkggraph.py` until
-   it passes. Then reply with the path and a
+   it passes. When it exits 2 because the repository has changed since the scan, stop and
+   report that: no change to the draft fixes it, and the work needs a new run. Then reply with the path and a
    short prose summary: service and component
    count, condition count by `kind`, any category whose status is
    `failed`, every category whose scan confidence is not `high`, and the package

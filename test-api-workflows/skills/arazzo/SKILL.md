@@ -133,6 +133,10 @@ drops entries. Nothing is emitted until they respond.
 
 - Write to the `arazzo_spec` path from the config (default `arazzo.yaml` at
   the repo root, the spec's recommended entry-document name).
+- Writing the document changes the repository, so a discover run that scanned
+  the working tree (no `--ref`) refuses its later steps. When this skill was
+  handed `--run <id>`, say so at the human gate: `discover:synthesize`,
+  `discover:exposure` and `discover:resilience` must finish in that run first.
 - Document header: `arazzo: 1.0.1`. `info` from the repo's name and version,
   with a non-empty `summary` and `description`; exactly one
   `sourceDescriptions` entry, pointing at the OpenAPI spec by relative path
