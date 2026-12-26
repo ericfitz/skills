@@ -106,17 +106,21 @@ const plural = (n, s, p) => `${num(n)} ${n === 1 ? s : p ?? s + "s"}`;
 const countBy = (arr, fn) => { const m = new Map(); arr.forEach(x => m.set(fn(x), (m.get(fn(x)) || 0) + 1)); return [...m].sort((a, b) => b[1] - a[1]); };
 const list = names => names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names.at(-1);
 const glyph = status => h("i", { class: "pg " + ST[status].v, "aria-hidden": "true" });
+// A label inside a sentence.
+const lower = label => label.toLowerCase().replace(/\bos\b/, "OS");
 const typeState = t => t.state === "failed" ? "Scan failed" : t.state === "missing" ? "Not scanned" : t.state === "not-applicable" ? "Does not apply to this system" : null;
+// The package scan's confidence is about libraries loaded by name, so it says nothing about OS packages or tools.
+const complete = t => t.state === "discovered" && (t.confidence === "high" || t.id === "ospkg" || t.id === "buildtool");
 const scanText = id => {
   const t = TYPE.get(id);
-  return typeState(t) ?? (id in LIB_TYPES && t.confidence !== "high" ? "List complete; search for libraries loaded by name " + SEARCHED[t.confidence] : CONFIDENCE[t.confidence]);
+  return typeState(t) ?? (complete(t) ? CONFIDENCE.high : id === "package" ? "List complete; search for libraries loaded by name " + SEARCHED[t.confidence] : CONFIDENCE[t.confidence]);
 };
-const scanChip = id => h("span", { class: "chip" + (TYPE.get(id).state === "not-applicable" || TYPE.get(id).state === "discovered" && TYPE.get(id).confidence === "high" ? "" : " warn") }, scanText(id));
+const scanChip = id => h("span", { class: "chip" + (TYPE.get(id).state === "not-applicable" || complete(TYPE.get(id)) ? "" : " warn") }, scanText(id));
 
 /* Which types were not scanned, for a sentence that would otherwise read as "there are none". */
 const notScanned = () => {
   const bad = D.types.filter(t => t.state === "failed" || t.state === "missing");
-  return bad.length ? ` Not counted in full: ${list(bad.map(t => `${CATS[t.id].label.toLowerCase()} (${typeState(t).toLowerCase()})`))}.` : "";
+  return bad.length ? ` Not counted in full: ${list(bad.map(t => `${lower(CATS[t.id].label)} (${typeState(t).toLowerCase()})`))}.` : "";
 };
 /* " through x" when two ends are joined only by libraries the inventory does not list. */
 const through = (a, b) => { const via = D.through[a]?.[b]; return via ? ` through ${via.join(", ")}` : ""; };
@@ -519,7 +523,7 @@ function renderDetail() {
       h("div", { class: "d-name" + (isLib(it.id) || it.type === "config" ? " mono" : "") }, it.name), h("p", { class: "d-say" }, describe(it)),
       h("div", { class: "chips" }, it.stages.length ? it.stages.map(s => h("span", { class: "chip" }, PH[s])) : h("span", { class: "chip" }, "When it is needed is not known"),
         it.can_fail ? h("span", { class: "chip watch" }, "Can fail while running") : null,
-        TYPE.get(it.type).state !== "discovered" || TYPE.get(it.type).confidence !== "high" ? scanChip(it.type) : null)),
+        complete(TYPE.get(it.type)) ? null : scanChip(it.type))),
     route,
     kids ? h("div", { class: "frow" }, h("button", { class: "gbtn", on: { click: () => toggleLib(it.id) } }, `${open.libs.has(it.id) ? "Hide" : "Show in the graph"} the ${it.type === "ospkg" ? plural(kids, "package") : plural(kids, "library", "libraries")} it brings in`)) : null,
     it.type === "service" ? h("div", { class: "frow" }, h("button", { class: "gbtn", on: { click: () => toggleLib(it.id) } }, `${open.libs.has(it.id) ? "Hide" : "Show"} its own dependencies in the graph`)) : null,
@@ -555,7 +559,7 @@ function showEdge(edge) {
     return;
   }
   const rel = d.t === "rel", from = PARTS.has(d.source), target = I.get(d.target), via = through(d.source, d.target);
-  const say = rel ? `Two facts about the same thing: ${CATS[I.get(d.source).type].one.toLowerCase()} and ${CATS[target.type].one.toLowerCase()}. Each says something different.`
+  const say = rel ? `Two facts about the same thing: ${lower(CATS[I.get(d.source).type].one)} and ${lower(CATS[target.type].one)}. Each says something different.`
     : via ? `The link goes${via}, which the list of libraries does not have.`
     : from ? "This part of the system is linked to it directly." : "The contracts record that the first needs the second.";
   panel(h("div", { class: "d-block" }, h("div", { class: "d-kind" }, rel ? "Link between two facts" : "Arrow"),

@@ -340,23 +340,28 @@ def test_libraries_without_a_package_graph():
 
 
 def test_an_unpinned_package_takes_its_links_from_the_graph():
-    graph = package_graph((API, "file:a.js", "contains", ""), ("file:a.js", "pkg:npm/a@1.0.0", "imports", "one.lock"))
-    pinned, curl = library("a"), dep("package:apk-curl", details={"ecosystem": "apk"})
+    graph = package_graph(
+        (API, "file:a.js", "contains", ""),
+        ("file:a.js", "pkg:npm/a@1.0.0", "imports", "one.lock"),
+        ("file:a.js", "pkg:npm/b@1.0.0", "imports", "one.lock"),
+    )
+    pinned, other, curl = library("a"), library("b"), dep("package:apk-curl", details={"ecosystem": "apk"})
     libcurl = dep("package:apk-libcurl", details={"ecosystem": "apk"})
     edges = [
         edge(API, curl["id"], "relates_to"),
         edge(curl["id"], libcurl["id"]),
         # A pinned package takes neither a part nor a link between pinned ones from graph.edges.
         edge(WEB, pinned["id"], "relates_to"),
-        edge(pinned["id"], pinned["id"]),
+        edge(pinned["id"], other["id"]),
     ]
-    result = model(synthesis(pinned, curl, libcurl, parts=(API, WEB), edges=edges, package_graph=graph))
+    result = model(synthesis(pinned, other, curl, libcurl, parts=(API, WEB), edges=edges, package_graph=graph))
     got = items(result)
     assert got[curl["id"]]["parts"] == [API]
     assert got[libcurl["id"]]["route"] == [API, curl["id"], libcurl["id"]]
     assert got[curl["id"]]["needs"] == [libcurl["id"]]
     assert got[pinned["id"]]["parts"] == [API]
-    assert result["part_needs"] == {API: [pinned["id"], curl["id"]], WEB: []}
+    assert got[pinned["id"]]["needs"] == []
+    assert result["part_needs"] == {API: [pinned["id"], curl["id"], other["id"]], WEB: []}
 
 
 @pytest.mark.parametrize(

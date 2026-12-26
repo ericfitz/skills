@@ -182,6 +182,7 @@ DRIVER = r"""
     out.failed = text('.kind[data-type="platform"] .kind-n');
     out.cards = ["ospkg", "buildtool"].map(t => text(`.kind[data-type="${t}"] .kind-n`));
     out.splits = ["ospkg", "buildtool"].map(t => text(`.kind[data-type="${t}"] .kind-split`));
+    out.chips = ["package", "ospkg", "buildtool"].map(t => text(`.kind[data-type="${t}"] .chip:last-child`));
     select("package:apk-x");
     out.tag = [text("#detail .d-name"), text('.row[data-id="package:apk-x"] .row-name'), [...document.querySelectorAll("b")].filter(b => b.textContent === "x").length];
     closePanel();
@@ -271,6 +272,11 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     assert out["box"] == "External services\n2\nprotection not found: 1 of 2"
     assert out["filtered"].startswith("Showing 1 of 13")  # the setting: no library is needed to start
     assert out["cards"] == ["1", "1"]
+    assert out["chips"] == [
+        "List complete; search for libraries loaded by name completeness not recorded",
+        "Scan complete",
+        "Scan complete",
+    ]
     assert out["splits"] == ["Installed by a Dockerfile1", "GitHub Actions1"]
     assert out["tag"] == [TAG, TAG, 0]
     assert out["pivot"] == ["found", "na", "none", "unknown"]
