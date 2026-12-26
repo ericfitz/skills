@@ -5,7 +5,7 @@
   --warn:#8a5200;--warn-bg:#fdf1d8;
   --s-ok:#1a7f43;--s-part:#b97f00;--s-none:#c5372c;--s-unk:#66756f;--s-na:#aab5b0;
   --k-package:#4d61cf;--k-service:#0a8566;--k-config:#96650c;--k-security:#ad3d76;--k-network:#0b7791;
-  --k-platform:#7650b6;--k-component:#13201c;
+  --k-platform:#7650b6;--k-component:#13201c;--k-ospkg:#5f7012;--k-buildtool:#56635f;
   --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --mono:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
 }
@@ -15,7 +15,7 @@
   --band:#0a2a21;--accent:#4fd3a0;--warn:#f0c064;--warn-bg:#33270c;
   --s-ok:#45c97a;--s-part:#e9b949;--s-none:#ff7a6e;--s-unk:#9aa8a2;--s-na:#4a5a54;
   --k-package:#93a3ff;--k-service:#45d6a4;--k-config:#e6bb5e;--k-security:#f294c6;--k-network:#58cbe6;
-  --k-platform:#bea0f5;--k-component:#e6efeb;
+  --k-platform:#bea0f5;--k-component:#e6efeb;--k-ospkg:#b8cf5a;--k-buildtool:#a9b8b3;
 }}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}

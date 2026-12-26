@@ -16,6 +16,14 @@ Each skill reads only its own section before classifying evidence from
 | `platform` | What OS and cloud resources does it declare a need for? | CPU/memory/disk/GPU requests, target architecture, OS, language runtime version, and named cloud resources (a queue, a bucket, a managed database) as declared in Dockerfile, compose, k8s, IaC, or CI resource blocks. `lifecycle` is `run`, except facts about the CI/build environment itself (runner OS, CI container image), which are `build`. | A cloud resource's *reachability path* — a bucket's declared size is `platform`; the network egress needed to reach it is `network`. The resource's role as a dependency the application calls is `service`, linked. |
 | `network` | What names, hosts, and ports must resolve and connect? | The path used to reach something: hostnames, IPs, ports, DNS records, egress rules, proxy and ingress configuration, and the `direction` (inbound/outbound) each implies. | The identity or purpose of what's on the other end of that path — a listening port that a Postgres container exposes is `network` (the path); the fact that the system depends on Postgres for storage is `service` (the thing). Both get recorded, linked. |
 
+The reports show `package` in three groups, by `details.ecosystem`; the contract has the one category.
+
+- **App libraries**: code written by others that the system is built with; every ecosystem not named below.
+- **OS packages** (`apk`, `deb`, `rpm`): what the operating system image must have installed. The id is
+  `package:<ecosystem>-<name>`, with no version.
+- **Build and deploy tools** (`github-actions`, `terraform`): automation that builds, tests or deploys the
+  system, never part of the running app.
+
 ## The service/network adjudication rule
 
 `service` and `network` overlap by design, not by accident: both will see the same

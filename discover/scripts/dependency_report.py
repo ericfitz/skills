@@ -153,7 +153,7 @@ def _sections(model: dict) -> list[tuple[str, str, str]]:
         f"<pre>{e(licenses)}</pre></details>"
     )
     return [
-        ("kinds", "Six types of condition", kinds),
+        ("kinds", "Eight types of condition", kinds),
         ("who", "Who needs what", who),
         ("explore", "Explore everything", explore),
         ("protect", "Protection found in the code", protect),

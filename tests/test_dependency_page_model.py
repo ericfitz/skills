@@ -183,16 +183,51 @@ def test_which_items_can_fail_and_their_checks():
         (dep("service:a", lifecycle="build"), ["build"]),
         (dep("service:a", on_path=["background", "build"]), ["build", "runtime"]),
         (dep("service:a"), []),
-        (dep("package:a"), ["build", "startup"]),
-        (dep("package:a", lifecycle="build"), ["build"]),
-        (
-            dep("package:a", details={"loading_sites": [{"kind": "dynamic-import", "evidence": ["a:1"]}]}),
-            ["build", "startup", "runtime"],
-        ),
     ],
 )
 def test_stages(item, expected):
     assert model(synthesis(item))["items"][0]["stages"] == expected
+
+
+SITES = [{"kind": "dynamic-import", "evidence": ["a:1"]}]
+
+
+@pytest.mark.parametrize(
+    ("item", "expected"),
+    [
+        (dep("package:a", lifecycle="build"), ["build"]),
+        (dep("package:a"), ["runtime"]),
+        (dep("package:a", on_path=["startup"], details={"loading_sites": SITES}), ["runtime"]),
+        (dep("package:a", details={"ecosystem": "github-actions"}), ["build"]),
+    ],
+)
+def test_a_library_has_one_stage(item, expected):
+    assert model(synthesis(item))["items"][0]["stages"] == expected
+
+
+def test_page_types_come_from_the_ecosystem():
+    ecosystems = ("npm", "apk", "deb", "rpm", "github-actions", "terraform")
+    deps = [dep(f"package:{e}", details={"ecosystem": e}) for e in ecosystems]
+    conditions = [
+        {"kind": "presence", "subject_id": d["id"], "expectation": None, "evidence": ["x:1"]} for d in deps[:2]
+    ]
+    document = synthesis(*deps, health=[{"service_id": API, "conditions": conditions}])
+    document["inventory"]["provenance"] = {"package": {"confidence": "partial"}}
+    result = model(document)
+    assert {i["id"].partition(":")[2]: i["type"] for i in result["items"]} == {
+        "npm": "package",
+        "apk": "ospkg",
+        "deb": "ospkg",
+        "rpm": "ospkg",
+        "github-actions": "buildtool",
+        "terraform": "buildtool",
+    }
+    assert result["checks_left_out"] == {"package": 1, "ospkg": 1}
+    assert [(t["id"], t["state"], t["confidence"]) for t in result["types"][:3]] == [
+        ("package", "discovered", "partial"),
+        ("ospkg", "discovered", "partial"),
+        ("buildtool", "discovered", "partial"),
+    ]
 
 
 def test_parts_and_routes_beyond_libraries():
@@ -225,7 +260,7 @@ def package_graph(*edges, unlisted=()):
         pinned = sorted({e[3] for e in edges if n in e[:2]})
         nodes.append({"id": n, "kind": "package", "name": name, "version": version, "profiles": pinned})
     return {
-        "profiles": [{"id": p} for p in sorted({e[3] for e in edges if e[3]})],
+        "profiles": [{"id": p, "relationships": "lockfile"} for p in sorted({e[3] for e in edges if e[3]})],
         "nodes": nodes,
         "edges": [
             {"from": a, "to": b, "kind": kind, "evidence": [f"{a.removeprefix('file:')}:{n}"], "profile": profile}
@@ -304,6 +339,58 @@ def test_libraries_without_a_package_graph():
     assert result["part_needs"] == {API: [ida]}
 
 
+def test_an_unpinned_package_takes_its_links_from_the_graph():
+    graph = package_graph((API, "file:a.js", "contains", ""), ("file:a.js", "pkg:npm/a@1.0.0", "imports", "one.lock"))
+    pinned, curl = library("a"), dep("package:apk-curl", details={"ecosystem": "apk"})
+    libcurl = dep("package:apk-libcurl", details={"ecosystem": "apk"})
+    edges = [
+        edge(API, curl["id"], "relates_to"),
+        edge(curl["id"], libcurl["id"]),
+        # A pinned package takes neither a part nor a link between pinned ones from graph.edges.
+        edge(WEB, pinned["id"], "relates_to"),
+        edge(pinned["id"], pinned["id"]),
+    ]
+    result = model(synthesis(pinned, curl, libcurl, parts=(API, WEB), edges=edges, package_graph=graph))
+    got = items(result)
+    assert got[curl["id"]]["parts"] == [API]
+    assert got[libcurl["id"]]["route"] == [API, curl["id"], libcurl["id"]]
+    assert got[curl["id"]]["needs"] == [libcurl["id"]]
+    assert got[pinned["id"]]["parts"] == [API]
+    assert result["part_needs"] == {API: [pinned["id"], curl["id"]], WEB: []}
+
+
+@pytest.mark.parametrize(
+    ("item", "relationships", "expected"),
+    [
+        (dep(PG), None, True),
+        (library("a", purl="pkg:npm/a@1.0.0"), "unavailable", True),
+        (library("a"), "lockfile", False),
+        (library("a"), None, True),
+        (library("a", purl="pkg:npm/a@1.0.0"), None, False),
+        (dep("package:a", details={"ecosystem": "terraform"}), None, False),
+    ],
+)
+def test_needs_unknown(item, relationships, expected):
+    """`relationships` is that of the one profile that pins library `a`; None when none does."""
+    node = "pkg:npm/a@1.0.0"
+    graph = package_graph((API, "file:a.js", "contains", ""), unlisted=[])
+    if relationships:
+        graph = package_graph((API, "file:a.js", "contains", ""), ("file:a.js", node, "imports", "one.lock"))
+        graph["profiles"][0]["relationships"] = relationships
+    assert model(synthesis(item, package_graph=graph))["items"][0]["needs_unknown"] is expected
+
+
+def test_a_run_without_the_new_fields_still_builds():
+    """No ecosystem on an entry, no profile whose links came from a lockfile, no scanned image."""
+    graph = package_graph((API, "file:a.js", "contains", ""), ("file:a.js", "pkg:npm/a@1.0.0", "imports", "one.lock"))
+    graph["profiles"][0]["relationships"] = "cataloger"
+    result = model(synthesis(library("a"), dep("package:b"), package_graph=graph))
+    assert [(i["type"], i["stages"], i["needs_unknown"]) for i in result["items"]] == [
+        ("package", ["runtime"], False),
+        ("package", ["runtime"], True),
+    ]
+
+
 def test_no_parts():
     result = model(synthesis(dep(PG), library("a"), parts=()))
     assert result["parts"] == []
@@ -320,6 +407,8 @@ def test_scan_states():
     document["inventory"]["provenance"] = {"service": {"confidence": "partial"}, "security": {"confidence": None}}
     assert [(t["id"], t["state"], t["confidence"]) for t in model(document)["types"]] == [
         ("package", "missing", None),
+        ("ospkg", "missing", None),
+        ("buildtool", "missing", None),
         ("service", "discovered", "partial"),
         ("config", "failed", None),
         ("security", "discovered", None),

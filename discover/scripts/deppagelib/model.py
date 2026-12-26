@@ -9,7 +9,13 @@ from pathlib import PurePosixPath
 from depgraphlib.health import adjacency, onward, stands_alone
 from resiliencelib.modes import HANDLING_KINDS
 
-TYPES = ("package", "service", "config", "security", "network", "platform")
+TYPES = ("package", "ospkg", "buildtool", "service", "config", "security", "network", "platform")
+# The page type of a `package` entry by its ecosystem; any other ecosystem is an app library. The contract has one
+# category for all three, so links and health logic stay keyed on the category.
+PACKAGE_TYPES = {
+    **dict.fromkeys(("apk", "deb", "rpm"), "ospkg"),
+    **dict.fromkeys(("github-actions", "terraform"), "buildtool"),
+}
 STAGES = ("build", "startup", "runtime")
 # The handling kinds of each protection column, in column order. `other` has none.
 COLUMNS = (
@@ -37,6 +43,9 @@ def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
         for d in block.get("dependencies") or []:
             deps[d["id"]] = d
             category_of[d["id"]] = category
+    type_of = {i: _page_type(deps[i], category) for i, category in category_of.items()}
+    profiles = (synthesis.get("package_graph") or {}).get("profiles", [])
+    relationships = {p["id"]: p["relationships"] for p in profiles}
     parts = sorted(synthesis.get("components") or [], key=lambda p: p["id"])
     part_ids = [p["id"] for p in parts]
     edges = synthesis["graph"]["edges"]
@@ -91,13 +100,14 @@ def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
     for item_id, dep in sorted(deps.items()):
         category = category_of[item_id]
         _, route, profile = routes.get(item_id, (0, None, ""))
+        page_type = type_of[item_id]
         can_fail = stands_alone(dep, category)
         handling = _handling(dep, findings.get(item_id, []))
         item = {
             "id": item_id,
-            "type": category,
+            "type": page_type,
             "name": dep["name"],
-            "stages": _stages(dep, category),
+            "stages": _stages(dep, category, page_type),
             "parts": sorted(reached_by.get(item_id, ())),
             "can_fail": can_fail,
             "needs": sorted(needs.get(item_id, ())),
@@ -106,12 +116,20 @@ def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
             "route": route,
             "protection": _protection(handling, findings.get(item_id, []), floor) if can_fail else None,
             "other_handling": [h for h in handling if h["kind"] == "other"],
+            "needs_unknown": category == "service",
         }
         if category == "package":
             sites = roots.get((profile, route[0]), {}).get(route[1], {}) if route else {}
             files = sites.get("imports") or sites.get("declares") or {}
             item["imports"] = {"shown": [files[f] for f in sorted(files)][:SHOWN_IMPORTS], "total": len(files)}
             item["lockfiles"] = sorted(lockfiles.get(item_id, ()))
+            if page_type != "buildtool" and not any(category_of[n] == "package" for n in needs.get(item_id, ())):
+                pinned_by = item["lockfiles"]
+                item["needs_unknown"] = (
+                    all(relationships[p] == "unavailable" for p in pinned_by)
+                    if pinned_by
+                    else not (dep.get("details") or {}).get("purl")
+                )
         items.append(item)
 
     part_needs = {}
@@ -121,7 +139,7 @@ def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
             direct.update(roots.get((profile, part), {}))
         part_needs[part] = sorted(direct)
 
-    checks, checks_left_out = _checks(synthesis, deps, category_of)
+    checks, checks_left_out = _checks(synthesis, deps, category_of, type_of)
     ref = synthesis.get("ref")
     run_id = synthesis["run_id"]
     return {
@@ -166,23 +184,14 @@ def _libraries(synthesis, part_ids, deps, category_of, adjacent):
     Returns roots {(profile, part): {item: {"imports"|"declares": {file: file:line}}}},
     arrows {profile: {item: items it needs}}, {item: profiles that pin it} and through
     {from: {to: [names]}}, the packages with no inventory entry between two ends that no profile
-    joins directly. Without a package_graph there is one unnamed profile, taken from graph.edges, with no sites.
+    joins directly. The items no profile pins, which is all of them without a package_graph, take their links from
+    graph.edges, as one unnamed profile with no sites.
     """
     roots, arrows, lockfiles = {}, {}, {}
-    graph = synthesis.get("package_graph")
-    if graph is None:
-        libraries = {i for i, c in category_of.items() if c == "package"}
-        for part in part_ids:
-            roots["", part] = {i: {} for i in adjacent.get(part, set()) & libraries}
-        for e in synthesis["graph"]["edges"]:
-            if e["kind"] == "depends_on" and e["from"] in libraries and e["to"] in libraries:
-                arrows.setdefault(e["from"], set()).add(e["to"])
-        return roots, {"": arrows}, lockfiles, {}
-
+    graph = synthesis.get("package_graph") or {"profiles": [], "nodes": [], "edges": []}
+    libraries = {i for i, c in category_of.items() if c == "package"}
     by_purl, by_version = {}, {}
-    for item_id, category in category_of.items():
-        if category != "package":
-            continue
+    for item_id in sorted(libraries):
         details = deps[item_id].get("details") or {}
         if details.get("purl"):
             by_purl.setdefault(details["purl"], []).append(item_id)
@@ -202,6 +211,15 @@ def _libraries(synthesis, part_ids, deps, category_of, adjacent):
     for n in graph["nodes"]:
         for item_id in matched.get(n["id"], ()):
             lockfiles.setdefault(item_id, set()).update(n.get("profiles") or [])
+
+    unpinned = {i for i in libraries if not lockfiles.get(i)}
+    for part in part_ids:
+        roots["", part] = {i: {} for i in adjacent.get(part, set()) & unpinned}
+    arrows[""] = {}
+    for e in synthesis["graph"]["edges"]:
+        a, b = e["from"], e["to"]
+        if e["kind"] == "depends_on" and a in libraries and b in libraries and (a in unpinned or b in unpinned):
+            arrows[""].setdefault(a, set()).add(b)
 
     successors, holder = {}, {}
     for e in graph["edges"]:
@@ -253,15 +271,21 @@ def _libraries(synthesis, part_ids, deps, category_of, adjacent):
     return roots, arrows, lockfiles, through
 
 
-def _stages(dep, category):
+def _page_type(dep, category):
+    if category != "package":
+        return category
+    return PACKAGE_TYPES.get((dep.get("details") or {}).get("ecosystem"), "package")
+
+
+def _stages(dep, category, page_type):
     lifecycle = dep.get("lifecycle")
+    if category == "package":
+        return ["build"] if lifecycle == "build" or page_type == "buildtool" else ["runtime"]
     on_path = set((dep.get("resilience") or {}).get("on_path") or [])
-    library = category == "package"
     found = {
-        "build": lifecycle == "build" or "build" in on_path or library,
-        "startup": "startup" in on_path or (library and lifecycle == "run"),
-        "runtime": bool(on_path & {"request", "background"})
-        or (library and bool((dep.get("details") or {}).get("loading_sites"))),
+        "build": lifecycle == "build" or "build" in on_path,
+        "startup": "startup" in on_path,
+        "runtime": bool(on_path & {"request", "background"}),
     }
     return [s for s in STAGES if found[s]]
 
@@ -311,14 +335,14 @@ def _protection(handling, findings, floor):
     return columns
 
 
-def _checks(synthesis, deps, category_of):
+def _checks(synthesis, deps, category_of, type_of):
     """(the health conditions to list, {type: how many were left out because their item cannot fail while running})."""
     checks, left_out = [], {}
     for entry in synthesis["health"]:
         for c in entry["conditions"]:
             subject = c["subject_id"]
             if subject in deps and not stands_alone(deps[subject], category_of[subject]):
-                left_out[category_of[subject]] = left_out.get(category_of[subject], 0) + 1
+                left_out[type_of[subject]] = left_out.get(type_of[subject], 0) + 1
                 continue
             checks.append(
                 {
@@ -336,13 +360,15 @@ def _checks(synthesis, deps, category_of):
 def _types(synthesis):
     categories = synthesis["inventory"]["categories"]
     provenance = synthesis["inventory"].get("provenance") or {}
+    scanned_as = dict.fromkeys(PACKAGE_TYPES.values(), "package")
     return [
         {
             "id": t,
-            "state": categories[t]["status"] if t in categories else "missing",
-            "confidence": (provenance.get(t) or {}).get("confidence"),
+            "state": categories[c]["status"] if c in categories else "missing",
+            "confidence": (provenance.get(c) or {}).get("confidence"),
         }
         for t in TYPES
+        for c in [scanned_as.get(t, t)]
     ]
 
 

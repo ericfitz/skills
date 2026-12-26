@@ -89,7 +89,11 @@ path.
      `package` dependency that has `details.loading_sites`, list every site's
      `kind` and `file:line`; a dependency with none lists nothing, and an empty
      list never reads as "confirmed bundled". Assumptions about computed or
-     unmatched loading sites go in the category's assumptions. For a
+     unmatched loading sites go in the category's assumptions. The `package`
+     category is rendered as three subsections, split by `details.ecosystem`:
+     "OS packages" (`apk`, `deb`, `rpm`), "Build and deploy tools"
+     (`github-actions`, `terraform`) and "App libraries" (everything else). The
+     confidence sentences above stay with the category, and are said once. For a
      category whose `status` is `not-applicable`, say the category does not
      apply to this project. For a category whose `status` is `failed`, state
      that the scan for that category failed and why, if the contract's

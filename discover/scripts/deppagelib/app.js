@@ -6,7 +6,9 @@ const NAME = D.system.name;
 
 /* ---------- wording ---------- */
 const CATS = {
-  package: { label: "Libraries", one: "Library", q: "Code written by others that your code is built with." },
+  package: { label: "App libraries", one: "Library", q: "Code written by others that your code is built with." },
+  ospkg: { label: "OS packages", one: "OS package", q: "Packages the operating system image must have installed." },
+  buildtool: { label: "Build and deploy tools", one: "Build or deploy tool", q: "Automation that builds, tests or deploys the system. Never part of the running app." },
   service: { label: "External services", one: "External service", q: "Databases, queues and outside APIs the system relies on." },
   config: { label: "Settings", one: "Setting", q: "Values the system reads to decide how it behaves." },
   security: { label: "Secrets and permissions", one: "Secret or permission", q: "Credentials and access rights the system must be given. Names only, never values." },
@@ -54,6 +56,9 @@ const ITEMS = D.items;
 const PARTS = new Map(D.parts.map(p => [p.id, p]));
 const TYPE = new Map(D.types.map(t => [t.id, t]));
 const nameOf = id => (I.get(id) || PARTS.get(id))?.name ?? id;
+// The page types of the contract's one `package` category, with what to call one in a sentence.
+const LIB_TYPES = { package: "A library", ospkg: "An operating system package", buildtool: "A build or deploy tool" };
+const isLib = id => I.get(id)?.type in LIB_TYPES;
 const NEEDED_BY = new Map();
 const addBy = (b, a) => (NEEDED_BY.get(b) ?? NEEDED_BY.set(b, []).get(b)).push(a);
 for (const [p, ids] of Object.entries(D.part_needs)) ids.forEach(b => addBy(b, p));
@@ -62,7 +67,7 @@ const DIRECT = new Set(Object.values(D.part_needs).flat());
 const details = it => it.record.details || {};
 const kindOf = it => {
   const d = details(it);
-  if (it.type === "package") return d.direct === true ? "Used directly by your code" : d.direct === false ? "Brought in by other libraries" : "How it was asked for is not recorded";
+  if (isLib(it.id)) return d.direct === true ? "Used directly by your code" : d.direct === false ? "Brought in by other libraries" : "How it was asked for is not recorded";
   const k = it.type === "config" ? d.mechanism : d.kind;
   return k ? KINDS[k] ?? String(k) : "Kind not recorded";
 };
@@ -101,7 +106,7 @@ const glyph = status => h("i", { class: "pg " + ST[status].v, "aria-hidden": "tr
 const typeState = t => t.state === "failed" ? "Scan failed" : t.state === "missing" ? "Not scanned" : t.state === "not-applicable" ? "Does not apply to this system" : null;
 const scanText = id => {
   const t = TYPE.get(id);
-  return typeState(t) ?? (id === "package" && t.confidence !== "high" ? "List complete; search for libraries loaded by name " + SEARCHED[t.confidence] : CONFIDENCE[t.confidence]);
+  return typeState(t) ?? (id in LIB_TYPES && t.confidence !== "high" ? "List complete; search for libraries loaded by name " + SEARCHED[t.confidence] : CONFIDENCE[t.confidence]);
 };
 const scanChip = id => h("span", { class: "chip" + (TYPE.get(id).state === "not-applicable" || TYPE.get(id).state === "discovered" && TYPE.get(id).confidence === "high" ? "" : " warn") }, scanText(id));
 
@@ -171,7 +176,7 @@ function renderTitle() {
   const header = document.querySelector("header"), h1 = header.querySelector("h1");
   h1.replaceChildren("What ", h("em", {}, NAME), " needs in order to run");
   header.after(header.querySelector("nav"));
-  const libs = ITEMS.filter(i => i.type === "package").length, rest = ITEMS.length - libs;
+  const libs = ITEMS.filter(i => isLib(i.id)).length, rest = ITEMS.length - libs;
   const gaps = notScanned();
   const b = x => h("b", {}, x);
   const lede = h("p", { class: "lede" }, gaps ? "At least " : "", b(plural(ITEMS.length, "condition")), ` must be satisfied for ${NAME} to work.`,
@@ -217,13 +222,13 @@ function strip(it) {
 }
 function subtitle(it) {
   const d = details(it);
-  if (it.type === "package") return [d.version, d.ecosystem].filter(Boolean).join(" · ");
+  if (isLib(it.id)) return [d.version, d.ecosystem].filter(Boolean).join(" · ");
   if (it.type === "config") return d.default == null ? "No default recorded" : "Default " + d.default;
   return d.declared_value ?? d.scope ?? d.protocol ?? d.direction ?? "";
 }
 function rowButton(it) {
   return h("button", { class: "row", css: col(it.type), "data-id": it.id, "aria-current": String(current === it.id), on: { click: () => select(it.id) } },
-    h("i", { class: "dot" }), h("span", { class: "row-name" + (it.type === "package" || it.type === "config" ? " mono" : "") }, it.name),
+    h("i", { class: "dot" }), h("span", { class: "row-name" + (isLib(it.id) || it.type === "config" ? " mono" : "") }, it.name),
     h("span", { class: "chips" }, it.stages.join() === "build" ? h("span", { class: "chip" }, "build only") : null,
       it.can_fail ? h("span", { class: "chip watch" }, "can fail") : null, it.protection ? strip(it) : null),
     h("span", { class: "row-sub" }, subtitle(it)));
@@ -249,7 +254,6 @@ function renderList() {
 }
 
 /* ---------- graph ---------- */
-const isLib = id => I.get(id)?.type === "package";
 const libKids = id => I.get(id).needs.filter(isLib);
 /* The libraries shown without opening anything: those a part is linked to, those no other library in
    the set needs, and one of each circle nothing else leads to. `from` records how the rest are reached. */
@@ -265,7 +269,7 @@ function libraryEntries(set) {
 const matching = () => ITEMS.filter(i => match(i, true));
 function visible(shown) {
   const pv = PIV[G], set = new Set(shown.map(i => i.id)), ok = id => open.groups.has(pv.key(I.get(id)));
-  const vis = new Set(shown.filter(i => i.type !== "package" && ok(i.id)).map(i => i.id));
+  const vis = new Set(shown.filter(i => !isLib(i.id) && ok(i.id)).map(i => i.id));
   const queue = libraryEntries(set).entries.filter(ok);
   queue.forEach(i => vis.add(i));
   while (queue.length) {
@@ -295,7 +299,7 @@ function elements(shown) {
   });
   vis.forEach(id => {
     const it = I.get(id), parent = "grp:" + pv.key(it), svc = it.type === "service", isOpen = open.libs.has(id);
-    const more = it.type === "package" ? libKids(id).filter(k => inShown.has(k) && !vis.has(k)).length : 0;
+    const more = isLib(id) ? libKids(id).filter(k => inShown.has(k) && !vis.has(k)).length : 0;
     const d = { id, parent, label: more ? `${it.name} +${more}` : svc && !isOpen ? it.name + " +?" : it.name, t: "item", cv: "--k-" + it.type };
     if (it.protection) d.p = it.protection.map(p => p.status);
     els.push({ data: d });
@@ -388,7 +392,7 @@ function initGraph() {
   $("gFit").onclick = () => cy.fit(undefined, 36);
   $("gOpen").onclick = () => {
     PIV[G].keys.forEach(k => open.groups.add(k));
-    ITEMS.forEach(i => { if (i.type === "service" || i.type === "package" && libKids(i.id).length) open.libs.add(i.id); });
+    ITEMS.forEach(i => { if (i.type === "service" || isLib(i.id) && libKids(i.id).length) open.libs.add(i.id); });
     drawGraph();
   };
   $("gClose").onclick = () => { open.groups.clear(); open.libs.clear(); drawGraph(); };
@@ -442,7 +446,7 @@ function handlingLines(entries) {
 function protectionBlock(it) {
   const grid = h("div", { class: "prot" }, it.protection.map((p, i) => [glyph(p.status), h("div", {}, h("b", {}, COLS[i]), " ",
     h("span", { class: "mute" }, ST[p.status].label.toLowerCase() + (p.low_confidence ? ", low confidence" : "")),
-    p.status === "unknown" ? h("div", { class: "small" }, it.type === "package" ? "The protection analysis does not cover libraries." : "The protection analysis did not assess this.") : null,
+    p.status === "unknown" ? h("div", { class: "small" }, isLib(it.id) ? "The protection analysis does not cover libraries." : "The protection analysis did not assess this.") : null,
     handlingLines(p.evidence))]));
   return [grid, it.protection.some(p => p.low_confidence)
     ? h("p", { class: "mute small" }, "Low confidence means the result rests on the model reading the code or on a doubtful match, not on a pattern the scan recognizes.") : null];
@@ -450,10 +454,12 @@ function protectionBlock(it) {
 function describe(it) {
   const who = it.parts.length ? list(it.parts.map(nameOf)) : null, d = details(it);
   const relies = what => who ? `${what} that ${who} ${it.parts.length > 1 ? "rely" : "relies"} on.` : `${what}. No part of the system was found to rely on it.`;
-  if (it.type === "package") return [`A library${d.ecosystem ? " from " + d.ecosystem : ""}${d.version ? ", version " + d.version : ""}.`,
+  // A build tool is never part of the running app, whatever the service does with it.
+  const life = it.type === "buildtool" ? "build" : it.record.lifecycle;
+  if (isLib(it.id)) return [`${LIB_TYPES[it.type]}${d.ecosystem ? " from " + d.ecosystem : ""}${d.version ? ", version " + d.version : ""}.`,
     d.direct === true ? "Your code asks for it by name." : d.direct === false ? "It is here because another library needs it." : "",
-    it.record.lifecycle === "run" ? "It is part of the running app." : it.record.lifecycle === "build" ? "It is used to build and test, and is not part of the running app." : "",
-    it.stages.includes("runtime") ? "Code loads it by name." : "", who ? "" : "No part of the system was found to rely on it."].filter(Boolean).join(" ");
+    life === "run" ? "It is part of the running app." : life === "build" ? "It is used to build and test, and is not part of the running app." : "",
+    it.can_fail ? "Code loads it by name." : "", who ? "" : "No part of the system was found to rely on it."].filter(Boolean).join(" ");
   if (it.type === "service") return relies("An external service") + " It has dependencies of its own that this report cannot see.";
   if (it.type === "config") return [relies("A setting"),
     d.required === false ? "It is optional." : d.required !== true ? "" : d.default == null ? "It is required and no default was found, so someone must supply it." : "It is required and has a default."].filter(Boolean).join(" ");
@@ -490,7 +496,7 @@ function renderDetail() {
       checksBlock(p.id), block("Where this was found", evidenceList(p.evidence)), rawRecord(p));
     return;
   }
-  const it = I.get(current), kids = it.type === "package" ? libKids(it.id).length : 0, facts = factRows(it);
+  const it = I.get(current), kids = isLib(it.id) ? libKids(it.id).length : 0, facts = factRows(it);
   d.style.cssText = col(it.type);
   let route = null;
   if (it.route) {
@@ -498,12 +504,12 @@ function renderDetail() {
       it.imports.total > it.imports.shown.length ? ` and ${num(it.imports.total - it.imports.shown.length)} more` : "") : null;
     route = block("How your code reaches this", first, h("div", { class: "pathline" }, chip(it.route[0]), it.route.slice(1).map((b, i) => [
       h("span", { class: "mute" }, PARTS.has(it.route[i]) || I.get(it.route[i]).needs.includes(b) ? "needs" + (through(it.route[i], b) && `,${through(it.route[i], b)},`) : "linked to"),
-      b === it.id ? h("b", { class: it.type === "package" ? "mono" : "" }, it.name) : chip(b)])),
+      b === it.id ? h("b", { class: isLib(it.id) ? "mono" : "" }, it.name) : chip(b)])),
       it.route.length > 2 ? h("span", { class: "mute small" }, "Shortest route. It is highlighted in the graph.") : null);
   }
   panel(trailRow(),
     h("div", { class: "d-block" }, h("div", { class: "d-kind" }, h("i", { class: "sw" }), CATS[it.type].one, h("span", { class: "mute" }, kindOf(it))),
-      h("div", { class: "d-name" + (it.type === "package" || it.type === "config" ? " mono" : "") }, it.name), h("p", { class: "d-say" }, describe(it)),
+      h("div", { class: "d-name" + (isLib(it.id) || it.type === "config" ? " mono" : "") }, it.name), h("p", { class: "d-say" }, describe(it)),
       h("div", { class: "chips" }, it.stages.length ? it.stages.map(s => h("span", { class: "chip" }, PH[s])) : h("span", { class: "chip" }, "When it is needed is not known"),
         it.can_fail ? h("span", { class: "chip watch" }, "Can fail while running") : null,
         TYPE.get(it.type).state !== "discovered" || TYPE.get(it.type).confidence !== "high" ? scanChip(it.type) : null)),
@@ -554,7 +560,7 @@ function showEdge(edge) {
 function reveal(id) {
   if (!match(I.get(id), true)) { Object.assign(F, NOF); sync(); renderList(); }
   const it = I.get(id), chain = it.route ? it.route.slice(1) : [id];
-  if (!it.route && it.type === "package") {
+  if (!it.route && isLib(id)) {
     const { from } = libraryEntries(new Set(matching().map(i => i.id)));
     for (let a = from.get(id); a; a = from.get(a)) chain.unshift(a);
   }
@@ -637,7 +643,7 @@ function renderGaps() {
     column("How complete each scan was", "A scan that is not complete may have missed items. An empty list from such a scan means none were found, not that none exist.",
       CAT_IDS.map(c => h("div", { class: "gap-item" }, h("div", {}, h("i", { class: "sw", css: col(c) }), " ", h("b", {}, CATS[c].label)), h("div", {}, scanChip(c))))),
     column(`${plural(D.assumptions.length, "thing")} assumed but not confirmed`, "Statements the report relies on that the source code could not prove.",
-      D.assumptions.map(a => h("div", { class: "gap-item" }, h("b", {}, a.claim), h("span", { class: "mute" }, (a.from_protection ? "Protection analysis. " : a.type ? CATS[a.type].label + ". " : "") + "Not confirmed because: " + a.why)))),
+      D.assumptions.map(a => h("div", { class: "gap-item" }, h("b", {}, a.claim), h("span", { class: "mute" }, (a.from_protection ? "Protection analysis. " : a.type ? (a.type === "package" ? "Libraries, OS packages and tools" : CATS[a.type].label) + ". " : "") + "Not confirmed because: " + a.why)))),
     column("Circular references", `${plural(D.cycles.length, "circular reference")} ${D.cycles.length === 1 ? "was" : "were"} recorded. This list may not be complete.`, circles));
 }
 

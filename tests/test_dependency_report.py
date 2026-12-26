@@ -23,12 +23,14 @@ from runfiles_fixtures import install, new_run
 from test_dependency_page_model import API, WEB, dep, edge, finding, model, synthesis
 
 HOSTILE = '</script><img src=x onerror="window.pwned=1"><!--\u2028&'
+TAG = "</script><b>x"
+OSPKG = "package:apk-x"
 SECRET_KINDS = ("secret", "permission", "role", "policy", "certificate-ref")
 
 
 def system():
-    """A small system with every shape the page draws: a related pair, two libraries, untied secrets of
-    five kinds, a failed scan."""
+    """A small system with every shape the page draws: a related pair, two libraries, an OS package, a build tool,
+    untied secrets of five kinds, a failed scan."""
     a, b, pg, cache, host = (
         "package:a@1.0.0",
         "package:b@1.0.0",
@@ -39,17 +41,27 @@ def system():
     document = synthesis(
         dep(a, details={"version": "1.0.0", "direct": True}),
         dep(b, details={"version": "1.0.0", "direct": False}),
+        dep(OSPKG, details={"ecosystem": "apk"}),
+        dep("package:checkout@4", lifecycle="build", details={"ecosystem": "github-actions"}),
         dep(pg, on_path=["request"], details={"used_by": [{"component_id": API, "evidence": ["a:2"]}]}),
         dep(cache, on_path=["request"]),
         dep(host, on_path=["request"]),
         dep("config:MODE", on_path=["startup"], details={"mechanism": "env"}),
         *(dep(f"security:{k}", details={"kind": k}) for k in SECRET_KINDS),
         parts=(API, WEB),
-        edges=[edge(API, a), edge(a, b), edge(API, pg), edge(pg, host, "relates_to"), edge(WEB, cache)],
+        edges=[
+            edge(API, a),
+            edge(a, b),
+            edge(API, pg),
+            edge(pg, host, "relates_to"),
+            edge(WEB, cache),
+            edge(API, OSPKG, "relates_to"),
+        ],
     )
     document["inventory"]["categories"]["platform"] = {"status": "failed", "dependencies": []}
     document["system_summary"] = {"paragraphs": [f"Shop {HOSTILE}"], "evidence": ["README.md:1"]}
     document["inventory"]["categories"]["service"]["dependencies"][1]["name"] = HOSTILE
+    next(d for d in document["inventory"]["categories"]["package"]["dependencies"] if d["id"] == OSPKG)["name"] = TAG
     document["graph"]["cycles"] = [[API, pg]]
     document["health"] = [
         {
@@ -77,7 +89,7 @@ def test_hostile_names_stay_inert_and_nothing_is_loaded():
     scripts = [t.text for t in tags if t.tag == "script"]
     assert len(scripts) == 2  # the data block and the page's own script
     data = json.loads(scripts[0])
-    assert HOSTILE in [i["name"] for i in data["items"]]
+    assert {HOSTILE, TAG} <= {i["name"] for i in data["items"]}
     assert not set("<>&\u2028\u2029") & set(scripts[0])
     assert "<img" not in html.replace(scripts[1], "")
     assert not {"link", "img", "iframe", "object", "embed", "base"} & {t.tag for t in tags}
@@ -168,6 +180,10 @@ DRIVER = r"""
     out.lede = text(".lede");
     out.box = cy.getElementById("grp:service").data("label");
     out.failed = text('.kind[data-type="platform"] .kind-n');
+    out.cards = ["ospkg", "buildtool"].map(t => text(`.kind[data-type="${t}"] .kind-n`));
+    select("package:apk-x");
+    out.tag = [text("#detail .d-name"), text('.row[data-id="package:apk-x"] .row-name'), [...document.querySelectorAll("b")].filter(b => b.textContent === "x").length];
+    closePanel();
     cy.getElementById("grp:service").emit("tap");
     out.opened = cy.getElementById("service:pg").length;
     click('#lifeBtns [data-v="startup"]');
@@ -243,11 +259,13 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     page.write_text(dependency_report.page_html(system()), encoding="utf-8")
     out = run_chrome(page, tmp_path)
     assert out["errors"] == []
-    assert out["lede"].startswith("At least 11 conditions") and "(scan failed)" in out["lede"]
+    assert out["lede"].startswith("At least 13 conditions") and "(scan failed)" in out["lede"]
     assert out["failed"] == "Scan failed"
     assert out["opened"] == 1
     assert out["box"] == "External services\n2\nprotection not found: 1 of 2"
-    assert out["filtered"].startswith("Showing 3 of 11")  # the two libraries and the setting
+    assert out["filtered"].startswith("Showing 1 of 13")  # the setting: no library is needed to start
+    assert out["cards"] == ["1", "1"]
+    assert out["tag"] == [TAG, TAG, 0]
     assert out["pivot"] == ["found", "na", "none", "unknown"]
     assert out["rollup"] == "1 of 2"  # api: pg found, its network path never analyzed
     assert "needs, through hidden," in out["route"] and "goes through hidden," in out["through"]
