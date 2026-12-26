@@ -157,6 +157,7 @@ def test_build_graph_sets_graphify_out_and_returns_graph_json(tmp_path):
     result = build_graph(root, out, run=_fake_run(record))
     assert result == out / "graph.json"
     assert record["env"]["GRAPHIFY_OUT"] == str(out)
+    assert record["env"]["GRAPHIFY_NO_AUTO_REFRESH"] == "1"  # else it rewrites its skill in the user's home
     assert record["argv"] == ["graphify", "update", str(root)]
 
 

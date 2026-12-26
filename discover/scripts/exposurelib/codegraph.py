@@ -107,13 +107,18 @@ class CodeGraph:
         return SiteResolution(fnode.id, "enclosing", None)
 
 
+def graphify_env() -> dict:
+    """The environment of every graphify call: without the flag it rewrites its skill in the user's home."""
+    return {**os.environ, "GRAPHIFY_NO_AUTO_REFRESH": "1"}
+
+
 def build_graph(root: Path, out_dir: Path, run=subprocess.run) -> Path:
     """Run `graphify update <root>` with GRAPHIFY_OUT=<out_dir>; return out_dir/graph.json."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     target = out_dir / "graph.json"
     target.unlink(missing_ok=True)  # a leftover graph from an earlier run must never be mistaken for this build
-    env = {**os.environ, "GRAPHIFY_OUT": str(out_dir)}
+    env = {**graphify_env(), "GRAPHIFY_OUT": str(out_dir)}
     try:
         proc = run(["graphify", "update", str(root)], env=env, capture_output=True, text=True)
     except FileNotFoundError as exc:
@@ -127,7 +132,7 @@ def build_graph(root: Path, out_dir: Path, run=subprocess.run) -> Path:
 
 def graphify_version(run=subprocess.run) -> str:
     try:
-        proc = run(["graphify", "--version"], capture_output=True, text=True)
+        proc = run(["graphify", "--version"], env=graphify_env(), capture_output=True, text=True)
     except FileNotFoundError as exc:
         raise GraphBuildError(f"graphify is not installed; {INSTALL_HINT}") from exc
     match = re.search(r"(\d+\.\d+\.\d+\S*)", proc.stdout or "")

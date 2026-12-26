@@ -7,6 +7,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from exposurelib.codegraph import graphify_env
+
 
 class PathQueryError(RuntimeError):
     """graphify printed something this parser does not recognize, or is not installed."""
@@ -52,7 +54,7 @@ def graphify_path(source_id: str, target_id: str, graph: Path, run=subprocess.ru
         return PathResult("path", 0, None, None)  # graphify exits 3 for this case
     argv = ["graphify", "path", source_id, target_id, "--graph", str(graph)]
     try:
-        proc = run(argv, capture_output=True, text=True)
+        proc = run(argv, env=graphify_env(), capture_output=True, text=True)
     except FileNotFoundError as exc:
         raise PathQueryError("graphify is not installed; install it with: uv tool install graphifyy") from exc
     return parse_path_output(proc.returncode, proc.stdout, proc.stderr)
