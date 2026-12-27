@@ -52,7 +52,6 @@ class Model:
     trimmed: list[str] = field(default_factory=list)
     cluster_of: dict[str, str] = field(default_factory=dict)
     journeys_of_persona: dict[str, list[str]] = field(default_factory=dict)
-    links_of_journey: dict[str, list[dict]] = field(default_factory=dict)
     scenarios_of_journey: dict[str, list[str]] = field(default_factory=dict)
     workflows: list[Workflow] = field(default_factory=list)
     workflows_of_journey: dict[str, list[str]] = field(default_factory=dict)
@@ -120,7 +119,7 @@ def _index_synthesis(model: Model) -> None:
     synthesis = model.bundle.synthesis()
     if synthesis is None:
         return
-    name = model.bundle.inputs[model.bundle.synthesis_kind()].name
+    name = model.bundle.inputs["synthesis"].name
 
     def add(record: dict, pointer: str) -> None:
         if isinstance(record.get("id"), str):
@@ -178,12 +177,8 @@ def _index_workflows(model: Model) -> list[str]:
     return lines
 
 
-def _index_links(model: Model) -> None:
+def _index_scenarios(model: Model) -> None:
     bundle = model.bundle
-    exposure = bundle.data("exposure")
-    for _, link in _dicts(exposure.get("links") if isinstance(exposure, dict) else None):
-        if isinstance(link.get("journey_id"), str):
-            model.links_of_journey.setdefault(link["journey_id"], []).append(link)
     scenarios = bundle.data("scenarios")
     for _, scenario in _dicts(scenarios.get("scenarios") if isinstance(scenarios, dict) else None):
         if isinstance(scenario.get("journey_id"), str) and isinstance(scenario.get("id"), str):
@@ -231,12 +226,6 @@ def _input_diagnostics(model: Model) -> list[str]:
                     name,
                     f"$.coverage_gaps[{i}].id",
                 )
-    exposure = bundle.data("exposure")
-    if isinstance(exposure, dict):
-        name = bundle.inputs["exposure"].name
-        for i, link in _dicts(exposure.get("links")):
-            check("journey", journeys_present, link.get("journey_id"), name, f"$.links[{i}].journey_id")
-            check("dependency", deps_present, link.get("dependency_id"), name, f"$.links[{i}].dependency_id")
     resilience = bundle.data("resilience")
     if isinstance(resilience, dict):
         name = bundle.inputs["resilience"].name
@@ -249,7 +238,7 @@ def _input_diagnostics(model: Model) -> list[str]:
             check("dependency", deps_present, scenario.get("dependency_id"), name, f"$.scenarios[{i}].dependency_id")
     synthesis = bundle.synthesis()
     if synthesis is not None:
-        name = bundle.inputs[bundle.synthesis_kind()].name
+        name = bundle.inputs["synthesis"].name
         graph = synthesis.get("graph")
         for i, edge in _dicts(graph.get("edges") if isinstance(graph, dict) else None):
             if edge.get("kind") not in ("depends_on", "relates_to"):
@@ -277,7 +266,7 @@ def build_model(bundle: Bundle) -> Model:
     _index_simple(model, "scenarios", "scenarios", "scenario")
     _index_simple(model, "chaos-plan", "scenarios", "chaos")
     api_lines = _index_workflows(model)
-    _index_links(model)
+    _index_scenarios(model)
     model.diagnostics = [*bundle.diagnostics, *_input_diagnostics(model), *api_lines]
     return model
 

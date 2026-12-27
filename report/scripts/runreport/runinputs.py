@@ -39,18 +39,14 @@ _CONTRACTS: tuple[tuple[str, str], ...] = (
     ("journeys.json", "journeys"),
     ("topology.json", "topology"),
     ("synthesis.json", "synthesis"),
-    ("synthesis.exposure.json", "synthesis-exposure"),
-    ("exposure.json", "exposure"),
     ("resilience.json", "resilience"),
     ("scenarios.json", "scenarios"),
 )
 _ENVELOPES = tuple(key for key, row in runfiles.TABLE.items() if row.schema == "discovery")
-# A file whose own row names no schema is validated against its parent contract's.
-_SCHEMA_FROM = {"synthesis.exposure.json": "synthesis.json"}
 
 
 def _schema_for(run: runfiles.Run, key: str) -> tuple[Path | None, dict | None]:
-    path = runfiles.schema_path(run, _SCHEMA_FROM.get(key, key))
+    path = runfiles.schema_path(run, key)
     return (path, _load_schema(path)) if path is not None else (None, None)
 
 

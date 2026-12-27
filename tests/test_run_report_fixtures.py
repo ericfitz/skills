@@ -33,7 +33,6 @@ personas = _load("personas.json")
 journeys = _load("journeys.json")
 matrix = _load("access-matrix.json")
 scenarios = _load("scenarios.json")
-exposure = _load("exposure.json")
 resilience = _load("resilience.json")
 chaos = _load("chaos-plan.json")
 docs = _load("docs.json")
@@ -56,8 +55,6 @@ def test_ids_agree_across_contracts():
     assert contractrefs.matrix_errors(matrix, personas, journeys) == []
     assert {s["journey_id"] for s in scenarios["scenarios"]} - {None} <= kept
     assert {r for s in scenarios["scenarios"] for r in s["requirement_ids"]} <= requirement_ids
-    assert {link["journey_id"] for link in exposure["links"]} <= kept
-    assert {link["dependency_id"] for link in exposure["links"]} <= node_ids
     assert {f["dependency_id"] for f in resilience["findings"]} <= node_ids
     assert {s["dependency_id"] for s in chaos["scenarios"]} <= node_ids
     assert {g["id"] for g in scenarios["coverage_gaps"]} <= kept | requirement_ids
@@ -87,12 +84,6 @@ def test_expected_facts_of_the_full_set():
     assert len(operations) == 5
 
 
-def test_synthesis_exposure_differs_only_by_the_journey_requirement():
-    plain = json.dumps(_load("synthesis.json"), sort_keys=True)
-    marked = json.dumps(_load("synthesis.exposure.json"), sort_keys=True)
-    assert "journey:J1" not in plain and marked.count("journey:J1") == 1
-
-
 def test_summaries_examples_and_variants():
     schema = json.loads(SUMMARIES_SCHEMA.read_text(encoding="utf-8"))
     for path in (EXAMPLE, FULL / "summaries.json", SUMMARIES / "bad-cite.json"):
@@ -104,7 +95,7 @@ def test_summaries_examples_and_variants():
         "gaps",
         "stack",
         "dependencies",
-        "exposure",
+        "resilience",
         "plans",
         "arazzo",
         "not-covered",

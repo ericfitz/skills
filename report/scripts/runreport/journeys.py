@@ -127,17 +127,9 @@ def _card(ctx: Context, journey_id: str, color: str) -> str:
         else f'<p class="blurb" data-source="narrative">{e(journey.get("narrative", ""))}</p>'
     )
     needs = [n for n in journey.get("depends_on") or [] if isinstance(n, str)]
-    reached = _unique(
-        [
-            str(link["dependency_id"])
-            for link in model.links_of_journey.get(journey_id, [])
-            if link.get("status") == "reachable" and isinstance(link.get("dependency_id"), str)
-        ]
-    )
     workflows = _unique([w.workflow_id for w in model.workflows if w.journey_id == journey_id])
     rows = [
         ("Depends on", [ctx.link("journey", n) for n in _unique(needs)]),
-        ("Dependencies reached", [ctx.link("dependency", d) for d in reached]),
         ("Scenarios", [ctx.link("scenario", s) for s in model.scenarios_of_journey.get(journey_id, [])]),
         ("Workflows", [ctx.link("workflow", w) for w in workflows]),
     ]

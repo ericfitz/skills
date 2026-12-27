@@ -1,4 +1,4 @@
-"""Stack, dependencies, exposure, test-plan and Arazzo sections."""
+"""Stack, dependencies, resilience, test-plan and Arazzo sections."""
 
 import json
 import sys
@@ -13,7 +13,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from run_report_fixtures import Document, copy_full, new_run, render, where
 from run_report_fixtures import render_edited as shared_render_edited
-from runfiles_fixtures import install
 
 from runreport.layout import LABEL_MAX_PX
 from runreport.model import anchor, build_model
@@ -26,8 +25,7 @@ NAMES = [
     "topology.json",
     "docs.json",
     "journeys.json",
-    "synthesis.exposure.json",
-    "exposure.json",
+    "synthesis.json",
     "resilience.json",
     "scenarios.json",
     "chaos-plan.json",
@@ -156,7 +154,7 @@ def test_health_conditions_and_cycles_listed(tmp_path):
 
 def test_large_inventory_renders_every_row(tmp_path):
     def edit(files):
-        deps = files["synthesis.exposure.json"]["inventory"]["categories"]["package"]["dependencies"]
+        deps = files["synthesis.json"]["inventory"]["categories"]["package"]["dependencies"]
         template = deps[0]
         deps.extend({**template, "id": f"package:bulk-{n}", "name": f"bulk-{n}"} for n in range(3000))
 
@@ -166,26 +164,16 @@ def test_large_inventory_renders_every_row(tmp_path):
     assert "3004 packages" in page.section("Dependencies and health").text
 
 
-def test_exposure_wording_never_reads_as_safe(tmp_path):
-    body = Document(render(tmp_path)).section("Exposure and resilience")
-    j4 = next(h for h in body.all("h4") if "J4" in h.text)
-    table = next(s for s in _following(body, j4) if s.tag == "div" and "scroll" in s.classes)
-    assert "not reached (not proof of absence)" in table.text
-    assert "safe" not in body.text.lower()
-    assert "reachable" in body.text and "unresolved" in body.text
-    assert "links: total 3" in body.text
+def test_resilience_findings_grouped_by_status(tmp_path):
+    body = Document(render(tmp_path)).section("Resilience")
+    headings = [h.text for h in body.all("h3") if "(" in h.text]
+    assert [h.split(" (")[0] for h in headings] == ["gap", "partial", "covered"]
+    assert any("network:postgres-5432/unreachable" in tr.text for tr in body.all("tr"))
 
 
 def _following(parent, element):
     siblings = parent.all()
     return siblings[siblings.index(element) + 1 :]
-
-
-def test_resilience_findings_grouped_by_status(tmp_path):
-    body = Document(render(tmp_path)).section("Exposure and resilience")
-    headings = [h.text for h in body.all("h4") if "(" in h.text]
-    assert [h.split(" (")[0] for h in headings] == ["gap", "partial", "covered"]
-    assert any("network:postgres-5432/unreachable" in tr.text for tr in body.all("tr"))
 
 
 def test_scenarios_grouped_by_journey_with_cross_cutting(tmp_path):
@@ -264,7 +252,7 @@ def test_every_row_has_a_closed_raw_control(tmp_path):
     for title in (
         "Stack and topology",
         "Dependencies and health",
-        "Exposure and resilience",
+        "Resilience",
         "Test plans",
         "Arazzo workflows",
     ):
@@ -328,7 +316,7 @@ def _graph_svg(html):
 
 def test_dependency_graph_draws_each_node_and_edge_once(tmp_path):
     def edit(files):
-        data = files["synthesis.exposure.json"]
+        data = files["synthesis.json"]
         data["components"].append({"id": "service:postgres-primary", "name": "PG again", "role": "x"})
         data["graph"]["edges"].append(dict(data["graph"]["edges"][0]))
 
@@ -348,7 +336,7 @@ def test_dependency_graph_marks_depends_on_cycles_only(tmp_path):
     assert sentence not in Document(html).section("Dependencies and health").text
 
     def close_cycle(files):
-        edges = files["synthesis.exposure.json"]["graph"]["edges"]
+        edges = files["synthesis.json"]["graph"]["edges"]
         edges.append(
             {"from": "service:postgres-primary", "to": "component:api", "kind": "depends_on", "lifecycle": "run"}
         )
@@ -371,7 +359,7 @@ def test_dependency_graph_draws_each_relates_to_pair_once(tmp_path):
     assert sentence in Document(html).section("Dependencies and health").text
 
     def one_edge(files):
-        files["synthesis.exposure.json"]["graph"]["edges"] = files["synthesis.exposure.json"]["graph"]["edges"][:1]
+        files["synthesis.json"]["graph"]["edges"] = files["synthesis.json"]["graph"]["edges"][:1]
 
     html = render_edited(tmp_path / "b", one_edge)
     assert sentence not in Document(html).section("Dependencies and health").text
@@ -381,7 +369,7 @@ def test_dependency_graph_labels_are_clipped(tmp_path):
     long_id = "network:" + "n" * 40
 
     def edit(files):
-        files["synthesis.exposure.json"]["inventory"]["categories"]["network"]["dependencies"][0]["id"] = long_id
+        files["synthesis.json"]["inventory"]["categories"]["network"]["dependencies"][0]["id"] = long_id
 
     svg = _graph_svg(render_edited(tmp_path, edit))
     link = next(a for a in svg.all("a") if long_id in a.all("title")[0].text)
@@ -428,7 +416,7 @@ def _bezier_points(d, steps=200):
 
 def test_relates_to_over_a_cycle_closing_pair_bows_to_the_opposite_side_of_the_dashed_arc(tmp_path):
     def close_cycle(files):
-        edges = files["synthesis.exposure.json"]["graph"]["edges"]
+        edges = files["synthesis.json"]["graph"]["edges"]
         edges.append(
             {"from": "service:postgres-primary", "to": "component:api", "kind": "depends_on", "lifecycle": "run"}
         )
@@ -451,7 +439,7 @@ def test_every_station_label_fits_inside_the_viewbox_in_the_first_and_last_colum
     long_id = "network:" + "n" * 40
 
     def edit(files):
-        files["synthesis.exposure.json"]["inventory"]["categories"]["network"]["dependencies"][0]["id"] = long_id
+        files["synthesis.json"]["inventory"]["categories"]["network"]["dependencies"][0]["id"] = long_id
 
     svg = _graph_svg(render_edited(tmp_path, edit))
     width = float(svg.attrs["viewbox"].split()[2])
@@ -464,7 +452,7 @@ def test_every_station_label_fits_inside_the_viewbox_in_the_first_and_last_colum
 @pytest.mark.parametrize("kind", ["calls", 7, None])
 def test_an_edge_with_an_unknown_kind_is_diagnosed_listed_and_not_drawn(tmp_path, kind):
     def edit(files):
-        graph = files["synthesis.exposure.json"]["graph"]
+        graph = files["synthesis.json"]["graph"]
         edge = {"from": "network:postgres-5432", "to": "component:api", "lifecycle": "run"}
         if kind is not None:
             edge["kind"] = kind
@@ -475,7 +463,7 @@ def test_an_edge_with_an_unknown_kind_is_diagnosed_listed_and_not_drawn(tmp_path
     count = lambda h: len([p for p in _graph_svg(h).all("path") if "track" in p.classes])  # noqa: E731
     assert count(html) == count(base)
     text = Document(html).root.text
-    assert f"synthesis.exposure.json:$.graph.edges[8].kind: unknown edge kind {kind!r}; edge not drawn" in text
+    assert f"synthesis.json:$.graph.edges[8].kind: unknown edge kind {kind!r}; edge not drawn" in text
     assert "All edges (9)" in Document(html).section("Dependencies and health").text
     assert "unknown edge kind" not in Document(base).root.text
 
@@ -486,7 +474,7 @@ def _path_xs(d):
 
 def test_every_track_fits_inside_the_viewbox_when_all_stations_share_a_column(tmp_path):
     def edit(files):
-        edges = files["synthesis.exposure.json"]["graph"]["edges"]
+        edges = files["synthesis.json"]["graph"]["edges"]
         edges[:] = [ed for ed in edges if ed["kind"] == "relates_to"]
 
     svg = _graph_svg(render_edited(tmp_path, edit))
@@ -494,23 +482,6 @@ def test_every_track_fits_inside_the_viewbox_when_all_stations_share_a_column(tm
     xs = [x for p in svg.all("path") if "track" in p.classes for x in _path_xs(p.attrs["d"])]
     assert len(svg.all("path")) == 2 and max(xs) > 80 + 100  # the same-column runs leave the station column
     assert max(xs) <= width and min(xs) >= 0
-
-
-def test_diagnostic_names_the_synthesis_file_the_report_reads(tmp_path):
-    from run_report_fixtures import FULL
-
-    target = tmp_path / "project"
-    target.mkdir()
-    run = new_run(target, records=())
-    install(run, "synthesis.json", FULL / "synthesis.exposure.json")
-    install(run, "synthesis.exposure.json", FULL / "synthesis.exposure.json")
-    bundle = load_run_bundle(run)
-    bundle.inputs["synthesis-exposure"].data = []  # as if that file did not hold an object
-    bundle.synthesis()["graph"]["edges"][0]["kind"] = "calls"
-    model = build_model(bundle)
-    assert [m for m in model.diagnostics if "unknown edge kind" in m] == [
-        "synthesis.json:$.graph.edges[0].kind: unknown edge kind 'calls'; edge not drawn"
-    ]
 
 
 def test_an_unknown_coverage_gap_axis_is_diagnosed_and_still_listed(tmp_path):

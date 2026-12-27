@@ -24,7 +24,7 @@ from runfiles_fixtures import install
 from runreport import render as render_module
 from runreport.model import anchor
 
-PINNED_FULL_SHA256 = "d66db899d1450ea2306710fe0012728c33078a2239a71472bfe4a1f7c31b63cd"
+PINNED_FULL_SHA256 = "93cfddb909dfebcc316744eba4776978452870f4dbe6bcc0f249d07d73c3175c"
 
 DISCOVERY_ONLY = ["stack.json", "docs.json", "personas.json", "journeys.json", "access-matrix.json", "topology.json"]
 SECTION_IDS = [
@@ -34,7 +34,7 @@ SECTION_IDS = [
     "gaps",
     "stack",
     "dependencies",
-    "exposure",
+    "resilience",
     "plans",
     "arazzo",
     "not-covered",
@@ -134,7 +134,7 @@ def test_partial_runs_render(tmp_path, names):
     assert all(page.by_id(key) is not None for key in SECTION_IDS)
     assert failures(text) == []
     absent = page.by_id("not-covered").text
-    for missing in ("Chaos plan", "Exposure", "Resilience"):
+    for missing in ("Chaos plan", "Resilience"):
         assert missing in absent
     if "scenarios.json" not in names:
         assert "Integration scenarios" in absent
@@ -155,7 +155,6 @@ def test_worked_examples_render(tmp_path):
         for stem in ("stack", "docs", "personas", "access-matrix", "journeys", "topology", "synthesis")
     ]
     examples += [
-        (REPO / "discover" / "references" / "contracts" / "examples" / "exposure.example.json", "exposure.json"),
         (REPO / "discover" / "references" / "contracts" / "examples" / "resilience.example.json", "resilience.json"),
         (
             REPO / "test-integration" / "references" / "contracts" / "examples" / "scenario.example.json",
@@ -264,39 +263,39 @@ def test_hostile_strings_are_inert(tmp_path):
         assert any(needle in text for text in visible), needle
 
 
-def _unvalidated_exposure(tmp_path):
+def _unvalidated_resilience(tmp_path):
     target = tmp_path / "project"
     target.mkdir()
     run = copy_full(new_run(target, records=()))  # no plugin record: nothing is validated against its schema
-    exposure = json.loads(where(run, "exposure.json").read_text())
-    exposure["links"] = [{}]
-    where(run, "exposure.json").write_text(json.dumps(exposure), encoding="utf-8")
+    resilience = json.loads(where(run, "resilience.json").read_text())
+    resilience["findings"] = [{}]
+    where(run, "resilience.json").write_text(json.dumps(resilience), encoding="utf-8")
     return [str(target), "--run", run.run_id], runfiles.sealed_path(run, "run-report.html")
 
 
 def test_malformed_unvalidated_input_degrades_one_section(tmp_path, monkeypatch):
-    argv, out = _unvalidated_exposure(tmp_path)
-    # The section renderers tolerate every single-field type error in exposure.json, so the input renders.
+    argv, out = _unvalidated_resilience(tmp_path)
+    # The section renderers tolerate every single-field type error in resilience.json, so the input renders.
     assert cli.main(argv) == 0
     assert failures(out.read_text(encoding="utf-8")) == []
     # A renderer that does raise on such data is contained to its own section, end to end through main().
 
     def boom(ctx):
-        raise KeyError("journey_id")
+        raise KeyError("dependency_id")
 
-    sections = [(k, h, boom if k == "exposure" else f) for k, h, f in render_module.SECTIONS]
+    sections = [(k, h, boom if k == "resilience" else f) for k, h, f in render_module.SECTIONS]
     monkeypatch.setattr(render_module, "SECTIONS", sections)
     assert cli.main(argv) == 0
     page = Document(out.read_text(encoding="utf-8"))
     found = [e for e in page.root.all() if "render-failure" in e.classes]
     assert len(found) == 1 and "KeyError" in found[0].text
-    assert found[0] in page.by_id("exposure").all()
+    assert found[0] in page.by_id("resilience").all()
     assert page.by_id("journeys").all("details")
     block = page.by_id("not-covered").all()
     heading = next(i for i, x in enumerate(block) if x.tag == "h3" and x.text == "Sections that could not be rendered")
     items = next(x for x in block[heading:] if x.tag == "ul")
     assert len(items.all("li")) >= 1, "the unrendered-sections list is empty"
-    assert [li.text for li in items.all("li")] == ["exposure"]
+    assert [li.text for li in items.all("li")] == ["resilience"]
 
 
 def _fixed_ids(monkeypatch, tmp_path):
@@ -437,7 +436,7 @@ def test_every_raw_control_points_at_its_record(tmp_path):
     checked, derived, bare = _check_raw_controls(Document(text), lambda name: _contract(run, name))
     assert derived == 2
     assert bare == 0
-    assert checked >= 90
+    assert checked >= 86
 
 
 def test_every_raw_control_points_at_its_record_when_a_persona_has_no_cells(tmp_path):

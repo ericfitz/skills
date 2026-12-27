@@ -27,8 +27,7 @@ JSON_NAMES = [
     "access-matrix.json",
     "scenarios.json",
     "docs.json",
-    "exposure.json",
-    "synthesis.exposure.json",
+    "synthesis.json",
     "chaos-plan.json",
     "shop.arazzo.yaml",
 ]
@@ -236,7 +235,6 @@ def test_journey_cards_grouped_by_cluster_with_cross_links(tmp_path):
     assert "#scenario-S1" in targets
     assert "#workflow-J2-cancel-order" in targets and "#workflow-J2-cancel-failure" in targets
     assert "2 operations" in j2.text
-    assert "#dependency-service.3a.postgres-primary" in link_targets(page.by_id("journey-J1"))
     assert [h.text for h in body.all("h3") if "id" in h.attrs] == ["Order lifecycle", "Settlement"]
 
 

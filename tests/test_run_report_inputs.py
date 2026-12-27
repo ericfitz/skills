@@ -194,7 +194,7 @@ def test_more_errors_are_counted(tmp_path):
         ("stack", "1.1.0", False),
         ("scenarios", "1.1.0", True),
         ("synthesis", "1.0.0", True),
-        ("exposure", "1.1.0", False),
+        ("resilience", "1.1.0", False),
     ],
 )
 def test_supported_versions(tmp_path, kind, version, ok):
@@ -305,14 +305,21 @@ def test_journeys_doc_block_missing_keys_is_rejected(tmp_path):
         load_bundle([InputSpec(doc)])
 
 
-def test_synthesis_exposure_is_preferred(tmp_path):
-    copy_full(tmp_path, ["synthesis.json", "synthesis.exposure.json"])
-    bundle = _load(tmp_path, ["synthesis.json", "synthesis.exposure.json"])
-    assert bundle.synthesis() is bundle.data("synthesis-exposure")
-    assert "synthesis: using synthesis.exposure.json" in bundle.notes
-    only = _load(tmp_path, ["synthesis.json"])
-    assert only.synthesis() is only.data("synthesis")
-    assert only.notes == []
+def test_leftover_exposure_files_are_ignored(tmp_path):
+    from run_report_fixtures import new_run
+    from runfiles_fixtures import install
+    from runreport.runinputs import load_run_bundle
+
+    target = tmp_path / "project"
+    target.mkdir()
+    run = new_run(target)
+    install(run, "synthesis.json", FULL / "synthesis.json")
+    leftovers = [f"{stem}.{run.run_id}.json" for stem in ("exposure", "synthesis.exposure")]
+    for name in leftovers:
+        (run.directory / name).write_text("{}", encoding="utf-8")
+    bundle = load_run_bundle(run)
+    assert not {loaded.path.name for loaded in bundle.inputs.values()} & set(leftovers)
+    assert bundle.synthesis() == json.loads((run.directory / f"synthesis.{run.run_id}.json").read_text("utf-8"))
 
 
 def test_arazzo_recognized_by_name_and_by_content(tmp_path):
@@ -570,34 +577,6 @@ def test_a_summaries_draft_that_is_a_fifo_is_refused_without_blocking(tmp_path):
         signal.alarm(0)
         signal.signal(signal.SIGALRM, previous)
     assert errors and "not a regular file" in errors[0]
-
-
-@pytest.mark.parametrize(
-    ("exposure", "synthesis", "notes"),
-    [
-        ({}, {}, ["synthesis: using synthesis.exposure.json"]),
-        ({}, [], ["synthesis: using synthesis.exposure.json"]),
-        ([], {}, ["synthesis: using synthesis.json"]),
-        ([], [], []),
-    ],
-)
-def test_the_synthesis_note_names_the_file_in_use(tmp_path, exposure, synthesis, notes):
-    loaded = {
-        kind: inputs.LoadedInput(kind, name, tmp_path / name, None, data, False)
-        for kind, name, data in (
-            ("synthesis-exposure", "synthesis.exposure.json", exposure),
-            ("synthesis", "synthesis.json", synthesis),
-        )
-    }
-    assert inputs.assemble(loaded, [], []).notes == notes
-
-
-@pytest.mark.parametrize(
-    ("kind", "name"), [("synthesis-exposure", "synthesis.exposure.json"), ("synthesis", "synthesis.json")]
-)
-def test_the_synthesis_note_needs_both_files_loaded(tmp_path, kind, name):
-    loaded = {kind: inputs.LoadedInput(kind, name, tmp_path / name, None, {}, False)}
-    assert inputs.assemble(loaded, [], []).notes == []
 
 
 def test_a_ref_run_reads_the_snapshots_journeys_document_not_the_working_trees(tmp_path):

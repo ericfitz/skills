@@ -753,8 +753,6 @@ CONSUMERS = [
             "access-matrix.json",
             "journeys.json",
             "synthesis.json",
-            "synthesis.exposure.json",
-            "exposure.json",
             "resilience.json",
             *ENVELOPE_KEYS,
             "chaos-plan.json",
@@ -770,6 +768,7 @@ NOT_READ_BY_A_SCRIPT = {
     "critique.json": "read by the agent through `runfiles.py path`, never by a script",
     "state.json": "read by the agent through `runfiles.py path`, never by a script",
     "arazzo.lint.json": "written by arazzo_lint.py and read by the agent only",
+    "synthesis.exposure.json": "written by exposure enrich and read by no script",
 }
 # Keys that appear as a literal in a script's source without the script reading that run file (it writes it).
 NOT_A_READ = {

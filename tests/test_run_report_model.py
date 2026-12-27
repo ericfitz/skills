@@ -49,7 +49,6 @@ def test_full_model_indexes():
     assert model.coverage.total == 5 and model.diagnostics == []
     assert model.pointers[("journey", "J2")] == ("journeys.md", "/candidates/1")
     assert model.exists("journey", "J3") and not model.exists("journey", "J99")
-    assert [link["journey_id"] for links in model.links_of_journey.values() for link in links]
 
 
 @pytest.mark.parametrize(
@@ -76,19 +75,6 @@ def test_resolve_cite(cite, expected):
     assert resolve_cite(model, cite) == expected
 
 
-def test_exposure_ids_match_synthesis_ids_or_are_diagnosed(tmp_path):
-    import json
-
-    run = _run(tmp_path)
-    path = where(run, "exposure.json")
-    data = json.loads(path.read_text())
-    data["links"][0]["dependency_id"] = "service:gone"
-    path.write_text(json.dumps(data))
-    diagnostics = build_model(load_run_bundle(run)).diagnostics
-    assert len(diagnostics) == 1
-    assert diagnostics[0].startswith("exposure.json:$.links[0].dependency_id") and "'service:gone'" in diagnostics[0]
-
-
 def test_other_cross_references_are_diagnosed(tmp_path):
     import json
 
@@ -105,7 +91,7 @@ def test_other_cross_references_are_diagnosed(tmp_path):
 
 
 def test_dangling_checks_run_only_when_the_target_is_supplied(tmp_path):
-    run = _run(tmp_path, ["scenarios.json", "exposure.json", "chaos-plan.json"])
+    run = _run(tmp_path, ["scenarios.json", "resilience.json", "chaos-plan.json"])
     built = build_model(load_run_bundle(run))
     assert built.diagnostics == []
 
@@ -181,11 +167,6 @@ DANGLING = [
         "scenarios.json",
         _assign(["coverage_gaps", 0, "id"], "J77"),
         "scenarios.json:$.coverage_gaps[0].id: unresolved journey identifier 'J77'",
-    ),
-    (
-        "exposure.json",
-        _assign(["links", 0, "journey_id"], "J77"),
-        "exposure.json:$.links[0].journey_id: unresolved journey identifier 'J77'",
     ),
     (
         "resilience.json",

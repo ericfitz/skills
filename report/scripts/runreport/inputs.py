@@ -29,8 +29,6 @@ KINDS: tuple[str, ...] = (
     "journeys-doc",
     "topology",
     "synthesis",
-    "synthesis-exposure",
-    "exposure",
     "resilience",
     "scenarios",
     "chaos-plan",
@@ -48,8 +46,6 @@ FILE_NAMES: dict[str, str] = {
     "journeys.md": "journeys-doc",
     "topology.json": "topology",
     "synthesis.json": "synthesis",
-    "synthesis.exposure.json": "synthesis-exposure",
-    "exposure.json": "exposure",
     "resilience.json": "resilience",
     "scenarios.json": "scenarios",
     "chaos-plan.json": "chaos-plan",
@@ -72,17 +68,6 @@ SIGNATURES: dict[str, tuple[str, ...]] = {
     "journeys-doc": ("contract_version", "candidates", "sources_read"),
     "topology": ("contract_version", "shape", "components", "assumptions"),
     "synthesis": ("contract_version", "target", "inventory", "graph", "health", "assumptions"),
-    "synthesis-exposure": ("contract_version", "target", "inventory", "graph", "health", "assumptions"),
-    "exposure": (
-        "contract_version",
-        "target",
-        "journey_source",
-        "engine",
-        "journeys",
-        "links",
-        "assumptions",
-        "statistics",
-    ),
     "resilience": ("contract_version", "target", "inputs", "findings", "assumptions", "coverage"),
     "scenarios": ("contract_version", "boundary", "scenarios"),
     "chaos-plan": (
@@ -104,7 +89,6 @@ SUPPORTED_VERSIONS: dict[str, tuple[str, ...]] = {
     "journeys": ("1.0.0", "1.1.0"),
     "journeys-doc": ("1.0.0", "1.1.0"),
     "synthesis": ("1.0.0", "1.1.0"),
-    "synthesis-exposure": ("1.0.0", "1.1.0"),
     "scenarios": ("1.0.0", "1.1.0"),
     "discovery": ("1.0.0", "1.1.0"),
 }
@@ -118,8 +102,7 @@ OUTPUTS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Journeys", ("journeys", "journeys-doc")),
     ("Confirmed journeys doc", ("journeys-doc",)),
     ("Topology", ("topology",)),
-    ("Dependency synthesis", ("synthesis", "synthesis-exposure")),
-    ("Exposure", ("exposure",)),
+    ("Dependency synthesis", ("synthesis",)),
     ("Resilience", ("resilience",)),
     ("Integration scenarios", ("scenarios",)),
     ("Chaos plan", ("chaos-plan",)),
@@ -132,7 +115,7 @@ _TEXT_SUFFIXES = {".json", ".md", ".yaml", ".yml"}
 _YAML_SUFFIXES = {".yaml", ".yml"}
 # Recognition by keys tries kinds with more required keys first; ties keep KINDS order.
 _BY_KEYS = sorted(
-    (k for k in KINDS if k in SIGNATURES and k not in ("journeys-doc", "synthesis-exposure")),
+    (k for k in KINDS if k in SIGNATURES and k != "journeys-doc"),
     key=lambda k: -len(SIGNATURES[k]),
 )
 
@@ -198,16 +181,9 @@ class Bundle:
         data = self.data("personas")
         return data if isinstance(data, dict) else None
 
-    def synthesis_kind(self) -> str:
-        """The input key synthesis() reads from; the caller has checked that one is a mapping."""
-        return next(k for k in ("synthesis-exposure", "synthesis") if isinstance(self.data(k), dict))
-
     def synthesis(self) -> dict | None:
-        for kind in ("synthesis-exposure", "synthesis"):
-            data = self.data(kind)
-            if isinstance(data, dict):
-                return data
-        return None
+        data = self.data("synthesis")
+        return data if isinstance(data, dict) else None
 
     def absent(self) -> list[str]:
         missing = []
@@ -445,8 +421,6 @@ def _add_notes(bundle: Bundle) -> None:
         bundle.notes.append(f"journeys: using {doc.name} (confirmed); {plain.name} supplies trimmed candidates only")
     if doc is not None and bundle.embedded_personas() is not None and "personas" in bundle.inputs:
         bundle.notes.append(f"personas: using the personas embedded in {doc.name} (confirmed)")
-    if "synthesis-exposure" in bundle.inputs and "synthesis" in bundle.inputs and bundle.synthesis() is not None:
-        bundle.notes.append(f"synthesis: using {bundle.inputs[bundle.synthesis_kind()].name}")
 
 
 def _identifier_diagnostics(records: object, filename: str, group: str, label: str) -> tuple[set[str], list[str]]:

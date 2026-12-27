@@ -27,8 +27,6 @@ SCHEMAS: dict[str, Path] = {
     "access-matrix.json": _DISCOVER / "access-matrix.schema.json",
     "topology.json": _DISCOVER / "topology.schema.json",
     "synthesis.json": _DISCOVER / "synthesis.schema.json",
-    "synthesis.exposure.json": _DISCOVER / "synthesis.schema.json",
-    "exposure.json": _DISCOVER / "exposure.schema.json",
     "resilience.json": _DISCOVER / "resilience.schema.json",
     "scenarios.json": _INTEGRATION / "scenario.schema.json",
     "chaos-plan.json": _INTEGRATION / "chaos-plan.schema.json",

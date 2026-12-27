@@ -38,10 +38,10 @@
         "service:postgres-primary"
       ]
     },
-    "exposure": {
-      "text": "Only J1 provably reaches Postgres; chaos scenarios probe its failure modes.",
+    "resilience": {
+      "text": "An unreachable Postgres is the main resilience gap; chaos scenarios probe its failure modes.",
       "cites": [
-        "journey:J1",
+        "service:postgres-primary",
         "chaos:service:postgres-primary/unavailable"
       ]
     },

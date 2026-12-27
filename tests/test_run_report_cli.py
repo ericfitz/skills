@@ -101,7 +101,7 @@ def test_inputs_are_the_runs_sealed_contracts(target):
         install(run, name, FULL / name)
     draft = runfiles.claim_draft(run, "journeys.json")  # a draft is never read
     draft.write_text("{", encoding="utf-8")
-    (runfiles.scratch(run, "x") / "exposure.json").write_text("{", encoding="utf-8")  # nor scratch
+    (runfiles.scratch(run, "x") / "resilience.json").write_text("{", encoding="utf-8")  # nor scratch
     assert report(run) == 0
     assert set(input_rows(run)) == {"stack.json", "docs.json", "personas.json", "topology.json", "synthesis.json"}
 

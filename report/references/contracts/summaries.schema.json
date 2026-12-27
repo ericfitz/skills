@@ -124,7 +124,7 @@
           },
           "additionalProperties": false
         },
-        "exposure": {
+        "resilience": {
           "type": "object",
           "required": [
             "text",

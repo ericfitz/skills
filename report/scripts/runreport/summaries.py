@@ -18,7 +18,7 @@ SECTION_KEYS = (
     "gaps",
     "stack",
     "dependencies",
-    "exposure",
+    "resilience",
     "plans",
     "arazzo",
     "not-covered",

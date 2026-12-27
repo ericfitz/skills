@@ -1,4 +1,4 @@
-"""System sections: stack and topology, dependencies and health, exposure and resilience."""
+"""System sections: stack and topology, dependencies and health, resilience."""
 
 from __future__ import annotations
 
@@ -14,11 +14,6 @@ if TYPE_CHECKING:
 # A station label is centered on its station and up to LABEL_MAX_PX wide: the side padding holds half of it.
 _COL, _ROW, _PAD_X, _PAD_Y = 200, 72, -(-LABEL_MAX_PX // 2), 36
 _STATUS_ORDER = ("gap", "partial", "not_assessable", "covered")
-_LINK_WORDING = {
-    "reachable": "reachable",
-    "not_reached": "not reached (not proof of absence)",
-    "unresolved": "unresolved",
-}
 
 
 def dicts(value: object) -> list[tuple[int, dict]]:
@@ -296,10 +291,7 @@ def _graph(ctx: Context, synthesis: dict, drawn: list[tuple[str, str]], edges: l
 def dependencies_section(ctx: Context) -> str:
     synthesis = ctx.model.bundle.synthesis()
     if synthesis is None:
-        return ctx.summary("dependencies", "No dependency model was supplied.") + not_run(
-            "synthesis.json (or synthesis.exposure.json)"
-        )
-    kind = ctx.model.bundle.synthesis_kind()
+        return ctx.summary("dependencies", "No dependency model was supplied.") + not_run("synthesis.json")
     inventory = synthesis.get("inventory")
     categories = inventory.get("categories") if isinstance(inventory, dict) else None
     categories = categories if isinstance(categories, dict) else {}
@@ -320,7 +312,7 @@ def dependencies_section(ctx: Context) -> str:
                 shown(body, "status") if isinstance(body, dict) else "not supplied",
                 raw_at(
                     ctx,
-                    kind,
+                    "synthesis",
                     {k: v for k, v in body.items() if k != "dependencies"},
                     "inventory",
                     "categories",
@@ -350,7 +342,7 @@ def dependencies_section(ctx: Context) -> str:
                     f"<code>{shown(c, 'id')}</code>",
                     shown(c, "name"),
                     shown(c, "role"),
-                    raw_at(ctx, kind, c, "components", i),
+                    raw_at(ctx, "synthesis", c, "components", i),
                 ],
                 ident_for(c.get("id")),
             )
@@ -374,7 +366,7 @@ def dependencies_section(ctx: Context) -> str:
                     f"<code>{shown(d, 'id')}</code>",
                     shown(d, "name"),
                     shown(d, "lifecycle"),
-                    raw_at(ctx, kind, d, "inventory", "categories", name, "dependencies", i),
+                    raw_at(ctx, "synthesis", d, "inventory", "categories", name, "dependencies", i),
                 ],
                 ident_for(d.get("id")),
             )
@@ -390,7 +382,7 @@ def dependencies_section(ctx: Context) -> str:
                 f"<code>{shown(n, 'id')}</code>",
                 shown(n, "name"),
                 shown(n, "category"),
-                raw_at(ctx, kind, n, "graph", "nodes", i),
+                raw_at(ctx, "synthesis", n, "graph", "nodes", i),
             ],
             ident_for(n.get("id")),
         )
@@ -422,7 +414,7 @@ def dependencies_section(ctx: Context) -> str:
                 shown(ed, "to"),
                 shown(ed, "kind"),
                 shown(ed, "lifecycle"),
-                raw_at(ctx, kind, ed, "graph", "edges", i),
+                raw_at(ctx, "synthesis", ed, "graph", "edges", i),
             ]
         )
         for i, ed in graph_edges
@@ -471,7 +463,7 @@ def dependencies_section(ctx: Context) -> str:
                         ctx.link("dependency", subject) if isinstance(subject, str) else shown(cond, "subject_id"),
                         expected,
                         " ".join(required) or "none recorded",
-                        raw_at(ctx, kind, cond, "health", i, "conditions", j),
+                        raw_at(ctx, "synthesis", cond, "health", i, "conditions", j),
                     ]
                 )
             )
@@ -486,84 +478,21 @@ def dependencies_section(ctx: Context) -> str:
     return "".join(parts)
 
 
-# ---- Exposure and resilience --------------------------------------------------------------------------------
+# ---- Resilience ---------------------------------------------------------------------------------------
 
 
-def _statistics(stats: object) -> str:
-    if not isinstance(stats, dict):
-        return ""
-    lines = []
-    for group, values in stats.items():
-        if isinstance(values, dict):
-            lines.append(f"{e(group)}: " + ", ".join(f"{e(k)} {e(v)}" for k, v in values.items()))
-        else:
-            lines.append(f"{e(group)}: {e(values)}")
-    return "<h4>Statistics</h4>" + _list(lines)
-
-
-def _exposure_block(ctx: Context) -> str:
-    exposure = ctx.model.bundle.data("exposure")
-    if not isinstance(exposure, dict):
-        return "<h3>Exposure</h3>" + not_run("exposure.json")
-    links = dicts(exposure.get("links"))
-    by_journey: dict[str, list[tuple[int, dict]]] = {}
-    for i, link in links:
-        by_journey.setdefault(str(link.get("journey_id")), []).append((i, link))
-    listed = dicts(exposure.get("journeys"))
-    order = [str(j["id"]) for _, j in listed if isinstance(j.get("id"), str)]
-    order += [j for j in by_journey if j not in order]
-    meta = {str(j["id"]): (i, j) for i, j in listed if isinstance(j.get("id"), str)}
-    parts = ["<h3>Exposure</h3>"]
-    for journey_id in dict.fromkeys(order):
-        entry = meta.get(journey_id)
-        title = ctx.link("journey", journey_id, f"{journey_id} {entry[1].get('name', '')}".strip() if entry else None)
-        detail = ""
-        if entry is not None:
-            reason = entry[1].get("unresolved_reason")
-            detail = (
-                f"<p>Entry point: {shown(entry[1], 'entry_point')}."
-                + (f" Not resolved to a graph node: {e(reason)}" if reason else "")
-                + "</p>"
-                + raw_at(ctx, "exposure", entry[1], "journeys", entry[0])
-            )
-        rows = []
-        for i, link in by_journey.get(journey_id, []):
-            status = link.get("status")
-            words = (
-                _LINK_WORDING.get(status, f"unrecognized status: {e(status)}")
-                if isinstance(status, str)
-                else "unrecognized status"
-            )
-            unresolved = link.get("unresolved")
-            if isinstance(unresolved, dict) and unresolved.get("reason"):
-                words += f" ({e(unresolved['reason'])})"
-            dep = link.get("dependency_id")
-            rows.append(
-                row(
-                    [
-                        ctx.link("dependency", dep) if isinstance(dep, str) else shown(link, "dependency_id"),
-                        words,
-                        shown(link, "review"),
-                        raw_at(ctx, "exposure", link, "links", i),
-                    ]
-                )
-            )
-        body = table(["Dependency", "Status", "Review", "Raw data"], rows) if rows else "<p>No links recorded.</p>"
-        parts.append(f"<h4>{title}</h4>{detail}{body}")
-    parts.append(_statistics(exposure.get("statistics")))
-    return "".join(parts)
-
-
-def _resilience_block(ctx: Context) -> str:
+def resilience_section(ctx: Context) -> str:
+    supplied = "supplied" if "resilience" in ctx.model.bundle.inputs else "not supplied"
+    summary = ctx.summary("resilience", f"Resilience: output {supplied}.")
     resilience = ctx.model.bundle.data("resilience")
     if not isinstance(resilience, dict):
-        return "<h3>Resilience</h3>" + not_run("resilience.json")
+        return summary + not_run("resilience.json")
     findings = dicts(resilience.get("findings"))
     groups: dict[str, list[tuple[int, dict]]] = {s: [] for s in _STATUS_ORDER}
     for i, finding in findings:
         status = finding.get("status")
         groups.setdefault(status if isinstance(status, str) else "(no status)", []).append((i, finding))
-    parts = [f"<h3>Resilience</h3><p>{len(findings)} findings.</p>"]
+    parts = [summary, f"<p>{len(findings)} findings.</p>"]
     for status, members in groups.items():
         if not members:
             continue
@@ -585,17 +514,7 @@ def _resilience_block(ctx: Context) -> str:
                 )
             )
         parts.append(
-            f"<h4>{e(label)} ({len(members)})</h4>"
+            f"<h3>{e(label)} ({len(members)})</h3>"
             + table(["Finding", "Dependency", "Failure mode", "Confidence", "Remediations", "Raw data"], rows)
         )
     return "".join(parts)
-
-
-def exposure_section(ctx: Context) -> str:
-    bundle = ctx.model.bundle
-    present = [k for k in ("exposure", "resilience") if k in bundle.inputs]
-    return (
-        ctx.summary("exposure", f"Exposure and resilience: {len(present)} of 2 outputs supplied.")
-        + _exposure_block(ctx)
-        + _resilience_block(ctx)
-    )

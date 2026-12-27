@@ -8,7 +8,7 @@ argument-hint: "[path] [--run <id>] [--title <text>] [--no-open]"
 
 Render the outputs of one run as a single self-contained HTML page: an overview,
 the personas and access matrix, journeys, gaps, stack and topology,
-dependencies, exposure and resilience, test plans and Arazzo workflows, and a
+dependencies, resilience, test plans and Arazzo workflows, and a
 list of what was not run. Raw contract data stays one click away.
 
 ## Usage
@@ -36,7 +36,7 @@ them, never read the target's source, and never run discovery. The report reads:
 
 - the sealed contracts of the run that the report renders: `stack.json`, `docs.json`,
   `personas.json`, `journeys.json`, `access-matrix.json`, `topology.json`,
-  `synthesis.json`, `synthesis.exposure.json`, `exposure.json`, `resilience.json` and
+  `synthesis.json`, `resilience.json` and
   `scenarios.json` (conventions, critique and state are not rendered);
 - the chaos plan of this run in `.local/chaos/`, when there is one;
 - the confirmed journeys document `docs/journeys.md` under the scan root (the snapshot for a `--ref` run), when the project has one;
@@ -57,8 +57,7 @@ run names. A contract whose plugin left no record is rendered "not validated". A
 | `journeys.json` | journeys |
 | `journeys.md` (its last fenced `json` block) | journeys document |
 | `topology.json` | topology |
-| `synthesis.json`, `synthesis.exposure.json` | dependency synthesis |
-| `exposure.json` | exposure |
+| `synthesis.json` | dependency synthesis |
 | `resilience.json` | resilience |
 | `scenarios.json` | integration test scenarios |
 | `chaos-plan.json` | chaos plan |
@@ -86,7 +85,7 @@ cite table. It reads the run's sealed files, each printed by
 `runfiles.py path [path] --run <run_id> stack.json` (and likewise for the other
 files), plus the scan root's `docs/journeys.md` (the snapshot's for a `--ref` run) and the run's chaos plan under `.local/chaos/` (at the git top
 level; the main checkout's in a linked worktree that has none) when they exist, and nothing else.
-Tell it that `stack.json`, `synthesis.json` and `synthesis.exposure.json` can each hold more
+Tell it that `stack.json` and `synthesis.json` can each hold more
 than its context does (over 3 MB), so it must never read one whole. Hand it these two commands,
 which print what the summaries need and every citable id except those of packages beyond the
 first 100 direct ones, and have it query anything further by id
@@ -99,7 +98,7 @@ first 100 direct ones, and have it query anything further by id
       dependencies: [.inventory.categories | del(.package)[] | .dependencies[]? | {id, name, lifecycle}],
       edges: [.graph.edges[]? | select([.from, .to] | all(startswith("package:") | not)) | {from, to, kind}],
       health: [.health[]? | {service_id, conditions: (.conditions | group_by(.kind) | map({(.[0].kind): length}) | add)}]
-    }' <synthesis.json or synthesis.exposure.json>
+    }' <synthesis.json>
 
 It writes only the draft, which is already claimed for it (it never runs `draft`), as one JSON object that carries `"run_id": "<run_id>"`, and replies when done.
 Per-journey entries are for kept journeys; an entry for a trimmed journey is replaced

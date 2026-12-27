@@ -15,7 +15,7 @@ from .page import render_page
 from .people import personas_section
 from .plans import arazzo_section, plans_section
 from .summaries import Prose
-from .system import dependencies_section, exposure_section, stack_section
+from .system import dependencies_section, resilience_section, stack_section
 
 _GENERIC_TITLES = {"readme", "read me", "overview", "documentation", "getting started"}
 _SECTION_ERRORS = (KeyError, TypeError, AttributeError, IndexError, ValueError)
@@ -100,7 +100,7 @@ SECTIONS: list[tuple[str, str, Callable[[Context], str]]] = [
     ("gaps", "Gaps and disagreements", gaps_section),
     ("stack", "Stack and topology", stack_section),
     ("dependencies", "Dependencies and health", dependencies_section),
-    ("exposure", "Exposure and resilience", exposure_section),
+    ("resilience", "Resilience", resilience_section),
     ("plans", "Test plans", plans_section),
     ("arazzo", "Arazzo workflows", arazzo_section),
     ("not-covered", "Not covered and not run", not_covered_section),

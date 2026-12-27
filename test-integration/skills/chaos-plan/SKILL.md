@@ -208,6 +208,6 @@ Both need only the plan, so they work after the run that generated it is gone. N
 - Read-only: this skill generates a plan and executes nothing against any environment.
 - Record names and locations, never a secret value: a secret is referenced by its name only.
 - A category whose discovery failed or did not run is reported as such, never as nothing to test.
-- Consume other skills' output by contract file or by name: obtain the contracts from `discover:synthesize`,
+- Consume other skills' output by contract file or by name: obtain the contracts from `discover:synthesize` and
   `discover:resilience` by name; never by path.
 - Never accept a proposed failure mode on the user's behalf, and never edit a generated plan to satisfy the checker.
