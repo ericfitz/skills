@@ -12,11 +12,6 @@ from chaoslib.schema import load_schema, validate
 
 STATUS_LABEL = {"gap": "Gap", "partial": "Partial", "not_assessable": "Not assessable", "covered": "Covered"}
 STATUS_CLASS = {"gap": "bad", "partial": "warn", "not_assessable": "muted", "covered": "ok"}
-LINK_LABEL = {
-    "reachable": "reachable",
-    "not_reached": "not reached (treated as possibly exposed)",
-    "unresolved": "unresolved (treated as possibly exposed)",
-}
 BASIS_LABEL = {
     "target": "target: every expected signal must be observed",
     "current": "current: record what is observed; remediation signals are target state",
@@ -87,20 +82,6 @@ def _executed_note(plan: dict, sentence: str, scope: str = "") -> str:
 def _banner(plan: dict) -> str:
     scenarios = _scenarios(plan)
     items = [_executed_note(plan, "This plan was generated from static analysis.")]
-    ordering = plan["journey_ordering"]
-    if not ordering["available"]:
-        reason = ordering["reason"] if ordering["reason"] is not None else "Journey ordering is unavailable."
-        items.append(f"Journey ordering is unavailable. {reason}")
-    elif not plan["journeys"]:
-        items.append(
-            "The exposure contract lists no journeys, so scenarios are ordered by status alone and none has a "
-            "criticality."
-        )
-    if plan["inputs"]["journey_source"] == "candidate":
-        items.append(
-            "The journeys are unconfirmed candidates, so the criticality ordering rests on candidates, not on "
-            "journeys a person confirmed."
-        )
     for name, entry in sorted(plan["coverage"]["categories"].items()):
         if entry["status"] in ("failed", "not-run"):
             items.append(
@@ -142,19 +123,6 @@ def _banner(plan: dict) -> str:
     skipped = len(plan["skipped_proposed"])
     if skipped:
         items.append(f"{plural(skipped, 'proposed finding')} skipped: not accepted, so no scenario was produced.")
-    outside = sum(1 for s in scenarios if s["exposure_basis"] == "not_analyzed")
-    if outside:
-        items.append(
-            f"{plural(outside, 'scenario')} for dependencies outside the exposure analysis, treated as "
-            "possibly exposed to every journey."
-        )
-    unproven = sum(1 for s in scenarios for j in s["exposed_journeys"] if j["link_status"] != "reachable")
-    unproven_in = sum(1 for s in scenarios if any(j["link_status"] != "reachable" for j in s["exposed_journeys"]))
-    if unproven:
-        items.append(
-            f"{plural(unproven, 'journey link')} not proven reachable (not_reached or unresolved), in "
-            f"{plural(unproven_in, 'scenario')}: unproven exposure is treated as possibly exposed, never as safe."
-        )
     count = len(plan["assumptions"])
     if count:
         items.append(f"{plural(count, 'assumption')} recorded; see the Assumptions section.")
@@ -208,29 +176,17 @@ def _summary(plan: dict) -> str:
         f'<div class="tile"><span class="value">{counts[status]}</span><span class="label">{label}</span></div>'
         for status, label in STATUS_LABEL.items()
     )
-    ordering = plan["journey_ordering"]
     inputs = plan["inputs"]
     ref = plan["ref"]
-    exposure_version = inputs["exposure_contract_version"]
     accepted = inputs["accepted_proposed"]
     facts = [
         f"Target: <code>{e(plan['target'])}</code>",
         "Ref: " + (f"<code>{e(ref['name'])}</code> at <code>{e(ref['commit'])}</code>" if ref else "not a ref run"),
         f"Plan contract version: {e(plan['contract_version'])}",
-        "Journey ordering: "
-        + ("available" if ordering["available"] else "unavailable")
-        + (f" ({e(ordering['reason'])})" if ordering["reason"] is not None else ""),
         "Input contract versions: "
-        f"resilience {e(inputs['resilience_contract_version'])}, synthesis {e(inputs['synthesis_contract_version'])}, "
-        "exposure " + (e(exposure_version) if exposure_version is not None else "not supplied"),
+        f"resilience {e(inputs['resilience_contract_version'])}, synthesis {e(inputs['synthesis_contract_version'])}",
         f"Accepted proposed modes: {plural(len(accepted), 'mode')}"
         + (": " + ", ".join(f"<code>{e(m)}</code>" for m in accepted) if accepted else ""),
-        f"Journeys: {plural(len(plan['journeys']), 'journey', 'journeys')}"
-        + (
-            ": " + ", ".join(f"{e(j['id'])} {e(j['name'])} ({e(j['business_criticality'])})" for j in plan["journeys"])
-            if plan["journeys"]
-            else ""
-        ),
     ]
     return (
         f"<p><strong>{plural(len(scenarios), 'scenario')}</strong> in priority order.</p>"
@@ -253,8 +209,6 @@ def _flags(sc: dict) -> str:
         names.append("all methods irreversible")
     if any(t["unresolved"] for t in sc["targets"]):
         names.append("unresolved target")
-    if sc["exposure_basis"] == "not_analyzed":
-        names.append("outside exposure analysis")
     return "".join(f'<span class="flag">{e(name)}</span>' for name in names)
 
 
@@ -300,39 +254,6 @@ def _signal(signal: dict) -> str:
     return "<br>".join(parts[:4]) + "".join(parts[4:])
 
 
-def _journey(journey: dict, names: dict[str, str]) -> str:
-    name = names.get(journey["journey_id"])
-    label = f"{e(journey['journey_id'])} {e(name)}" if name is not None else e(journey["journey_id"])
-    return f"{label}: {e(journey['business_criticality'])}, link {LINK_LABEL.get(journey['link_status'], 'unknown')}"
-
-
-def _exposure(sc: dict, names: dict[str, str]) -> str:
-    basis = sc["exposure_basis"]
-    lines = [_journey(j, names) for j in sc["exposed_journeys"]]
-    if basis == "no_exposure_input":
-        return _none("No journey ordering: no exposure contract was supplied.")
-    note = ""
-    if basis == "not_analyzed":
-        note = (
-            '<p class="not-analyzed"><strong>Not in the exposure analysis: treated as possibly exposed to every '
-            "journey.</strong></p>"
-        )
-    return note + (_ul(lines, "journey") or _none("no exposed journeys recorded"))
-
-
-def _baseline(sc: dict) -> str:
-    note = sc["journey_baseline"]["note"]
-    if note is None:
-        return ""
-    text = note
-    if sc["exposure_basis"] == "not_analyzed":
-        text += (
-            " The dependency is not in the exposure analysis, so no journeys are listed although it ranks as "
-            "possibly exposed to every journey; run the journeys you judge relevant."
-        )
-    return f'<p class="journey-baseline">{e(text)}</p>'
-
-
 def _restore(sc: dict) -> str:
     state = sc["restore_state"]
     if state is None:
@@ -361,20 +282,12 @@ def _result(sc: dict) -> str:
     )
 
 
-def _scenario(sc: dict, names: dict[str, str], plan: dict) -> str:
-    priority = sc["priority"]
-    crit = priority["criticality"]
-    if crit is None:
-        crit = (
-            "no journey ordering"
-            if not plan["journey_ordering"]["available"]
-            else "no journeys in the exposure contract"
-        )
+def _scenario(sc: dict) -> str:
     cls = STATUS_CLASS.get(sc["status"], NEUTRAL)
     summary = (
-        f'<span class="rank">#{e(priority["rank"])}</span> <code class="sid">{e(sc["id"])}</code> '
+        f'<span class="rank">#{e(sc["priority"]["rank"])}</span> <code class="sid">{e(sc["id"])}</code> '
         f'<span class="status {cls}">{STATUS_LABEL.get(sc["status"], "Unknown")}</span> '
-        f"{e(crit)}{_flags(sc)}"
+        f"{_flags(sc)}"
     )
     methods = _ul([_method(m) for m in sc["injection_methods"]])
     if not methods:
@@ -385,12 +298,10 @@ def _scenario(sc: dict, names: dict[str, str], plan: dict) -> str:
         f"confidence {e(found['confidence'])}"
     )
     body = (
-        f"<p>{e(priority['rationale'])}</p>"
         f"<p>Dependency <code>{e(sc['dependency_id'])}</code> ({e(sc['dependency_name'])}), "
         f"failure mode <code>{e(sc['failure_mode'])}</code>, category {e(sc['category'])}.</p>"
         f"<h4>Targets</h4>{_ul([_target(t) for t in sc['targets']])}"
         f"<h4>Injection methods</h4>{methods}"
-        f"<h4>Exposed journeys</h4>{_exposure(sc, names)}{_baseline(sc)}"
         f"<h4>Expected signals</h4>{_ul([_signal(s) for s in sc['expected_signals']]) or _none('none')}"
         f'<h4>Pass criterion</h4><p class="basis">Basis {BASIS_LABEL.get(sc["pass_criterion"]["basis"], "unknown")}. '
         f"{e(sc['pass_criterion']['description'])}</p>"
@@ -408,7 +319,6 @@ def _scenario_section(plan: dict) -> str:
 
 
 def _scenario_body(plan: dict) -> str:
-    names = {j["id"]: j["name"] for j in plan["journeys"]}
     scenarios = _scenarios(plan)
     if not scenarios:
         limited = plan["skipped_proposed"] or any(
@@ -420,7 +330,7 @@ def _scenario_body(plan: dict) -> str:
             else "No scenario was generated: the resilience contract has no finding in a discovered category."
         )
         return f"<p>{plural(0, 'scenario')}. {_none(why)}</p>"
-    return "".join(_scenario(sc, names, plan) for sc in scenarios)
+    return "".join(_scenario(sc) for sc in scenarios)
 
 
 def _protocol(plan: dict) -> str:

@@ -123,11 +123,6 @@ def _chaos(ctx: Context) -> str:
             ident = anchor("chaos", cid)
         dep = scenario.get("dependency_id")
         priority = scenario.get("priority") if isinstance(scenario.get("priority"), dict) else {}
-        exposed = [
-            ctx.link("journey", x["journey_id"])
-            for _, x in dicts(scenario.get("exposed_journeys"))
-            if isinstance(x.get("journey_id"), str)
-        ]
         rows.append(
             row(
                 [
@@ -135,18 +130,14 @@ def _chaos(ctx: Context) -> str:
                     ctx.link("dependency", dep) if isinstance(dep, str) else shown(scenario, "dependency_id"),
                     shown(scenario, "failure_mode"),
                     shown(scenario, "status"),
-                    shown(priority, "criticality"),
                     shown(priority, "rank"),
-                    " ".join(exposed) or "none recorded",
                     raw_at(ctx, "chaos-plan", scenario, "scenarios", i),
                 ],
                 ident,
             )
         )
     body = (
-        table(
-            ["Id", "Dependency", "Failure mode", "Status", "Criticality", "Rank", "Exposed journeys", "Raw data"], rows
-        )
+        table(["Id", "Dependency", "Failure mode", "Status", "Rank", "Raw data"], rows)
         if rows
         else "<p>No chaos scenarios recorded.</p>"
     )

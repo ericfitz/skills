@@ -14,9 +14,9 @@ Usage:
         [--accept-proposed MODE[,MODE...]]... [--force]
     uv run --script chaos_plan.py check [TARGET] [--run RUN_ID|latest]
 
-``generate`` reads the run's sealed ``resilience.json`` and ``synthesis.json``, ``exposure.json`` when the run has
-sealed it, and ``profile.json`` when sealed (else the profile NAME from ``.local/chaos/profiles/NAME.json``, which
-becomes the run's ``profile.json``). A file that carries another run's id is refused. It writes
+``generate`` reads the run's sealed ``resilience.json`` and ``synthesis.json``, and ``profile.json`` when sealed (else
+the profile NAME from ``.local/chaos/profiles/NAME.json``, which becomes the run's ``profile.json``). A file that
+carries another run's id is refused. It writes
 ``.local/chaos/chaos-plan.<run_id>.json``. ``check`` reads only that plan (``--run`` defaults to the newest) and
 works after the run is gone.
 
@@ -39,13 +39,7 @@ import runfiles
 from chaoslib.check import check_plan
 from chaoslib.cli import ChaosError, JsonErrorParser, read_json_object, run_guarded
 from chaoslib.generate import build_plan
-from chaoslib.inputs import (
-    STATUSES,
-    read_exposure,
-    read_profile,
-    read_resilience,
-    read_synthesis,
-)
+from chaoslib.inputs import STATUSES, read_profile, read_resilience, read_synthesis
 from chaoslib.methods import load_methods
 
 PLAN_KEY = "chaos-plan.json"
@@ -139,14 +133,12 @@ def _generate(args, parser: JsonErrorParser) -> int:
             raise ChaosError(f"run {run.run_id} belongs to target {run.target}, not {given}; start a new run for it")
     resilience = read_resilience(runfiles.read_json(run, "resilience.json"))
     synthesis = read_synthesis(runfiles.read_json(run, "synthesis.json"))
-    exposed = runfiles.sealed_path(run, "exposure.json").exists()
-    exposure = read_exposure(runfiles.read_json(run, "exposure.json")) if exposed else None
     profile, named = _profile(run, args.profile)
     out = runfiles.sealed_path(run, PLAN_KEY)
     if out.exists() and not args.force:
         raise ChaosError(f"{out}: exists; pass --force to replace it (it may hold results an executor filled in)")
     table = _table()
-    plan = build_plan(resilience, synthesis, exposure, profile, table, accept)
+    plan = build_plan(resilience, synthesis, profile, table, accept)
     errors = check_plan(plan, table)
     if errors:
         shown = "; ".join(errors[:3]) + (f" (+{len(errors) - 3} more)" if len(errors) > 3 else "")
@@ -174,7 +166,6 @@ def _generate(args, parser: JsonErrorParser) -> int:
         "plan": str(out),
         "scenarios": len(scenarios),
         "by_status": {status: sum(1 for s in scenarios if s["status"] == status) for status in STATUSES},
-        "journey_ordering": plan["journey_ordering"]["available"],
         "skipped_proposed": [s["finding_id"] for s in plan["skipped_proposed"]],
         "unresolved_targets": sum(1 for s in scenarios for t in s["targets"] if t["unresolved"]),
         "no_injection_method": sum(1 for s in scenarios if s["no_injection_method"]),

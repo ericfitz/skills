@@ -18,16 +18,13 @@ RUN_PROTOCOL: list[dict] = [
         "id": "baseline",
         "title": "Baseline",
         "instruction": (
-            "Before each injection, observe normal behavior: run the scenario's exposed journeys and confirm "
-            "that they succeed and that the scenario's expected signals are currently quiet. A scenario whose "
-            "journey_baseline.skipped is true lists no exposed journeys: skip the journey run, as its note "
-            "says, and confirm only that the signals are quiet. If a journey fails or a signal is not quiet, "
-            "do not inject; tell the user. Then choose the injection method (for a scenario whose "
-            "no_injection_method is true, the method the user confirms under step 3) and fill in the "
-            "scenario's restore_state: the method (the class of one of the scenario's injection_methods), and "
-            "how to return to this baseline after the fault (the "
-            "value, definition or state the method changes, or where that is recorded; never a credential or "
-            "secret value). Do not inject until restore_state is filled in."
+            "Before each injection, observe normal behavior: confirm that the scenario's expected signals are "
+            "currently quiet. If a signal is not quiet, do not inject; tell the user. Then choose the injection "
+            "method (for a scenario whose no_injection_method is true, the method the user confirms under step 3) "
+            "and fill in the scenario's restore_state: the method (the class of one of the scenario's "
+            "injection_methods), and how to return to this baseline after the fault (the value, definition or "
+            "state the method changes, or where that is recorded; never a credential or secret value). Do not "
+            "inject until restore_state is filled in."
         ),
     },
     {
@@ -47,12 +44,10 @@ RUN_PROTOCOL: list[dict] = [
         "id": "observe_and_judge",
         "title": "Observe and judge",
         "instruction": (
-            "While the fault is active, run the scenario's exposed journeys and compare what you observe with "
-            "its expected_signals. A scenario whose journey_baseline.skipped is true lists no exposed "
-            "journeys: skip the journey run and judge by expected_signals alone. Judge by pass_criterion: "
-            "basis target means every expected signal must be observed; basis current means record what is "
-            "observed, because signals whose source is remediation are target state. Fill in the scenario's "
-            "result."
+            "While the fault is active, compare what you observe with the scenario's expected_signals. Judge by "
+            "pass_criterion: basis target means every expected signal must be observed; basis current means record "
+            "what is observed, because signals whose source is remediation are target state. Fill in the "
+            "scenario's result."
         ),
     },
     {

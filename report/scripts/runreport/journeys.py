@@ -139,7 +139,6 @@ def _card(ctx: Context, journey_id: str, color: str) -> str:
         ("Depends on", [ctx.link("journey", n) for n in _unique(needs)]),
         ("Dependencies reached", [ctx.link("dependency", d) for d in reached]),
         ("Scenarios", [ctx.link("scenario", s) for s in model.scenarios_of_journey.get(journey_id, [])]),
-        ("Chaos scenarios", [ctx.link("chaos", c) for c in model.chaos_of_journey.get(journey_id, [])]),
         ("Workflows", [ctx.link("workflow", w) for w in workflows]),
     ]
     items = "".join(f"<li>{e(label)}: {' '.join(links)}</li>" for label, links in rows if links)

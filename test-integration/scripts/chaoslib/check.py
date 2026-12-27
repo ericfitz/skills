@@ -7,16 +7,12 @@ import os
 
 from chaoslib.generate import (
     CONTRACT_VERSION,
-    JOURNEY_BASELINE_SKIPPED_NOTE,
+    VERIFY_STEPS,
     category_limitation,
-    journey_baseline_for,
     pass_description_for,
-    proven_rank,
-    rationale_for,
     sort_key,
-    verify_steps_for,
 )
-from chaoslib.inputs import CRITICALITIES, has_dot_segments, is_file_line
+from chaoslib.inputs import has_dot_segments, is_file_line
 from chaoslib.methods import methods_for
 from chaoslib.protocol import RUN_PROTOCOL
 from chaoslib.schema import load_schema, validate
@@ -31,10 +27,6 @@ def _show(value: object) -> str:
 
 def _nonempty(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
-
-
-def _top(criticalities: list[str]) -> str | None:
-    return min(criticalities, key=CRITICALITIES.index) if criticalities else None
 
 
 class _Errors:
@@ -65,29 +57,6 @@ def _check_top(plan: dict, scenarios: list[dict], table: dict, out: _Errors) -> 
                 f"must be the standard step {expected['step']} ({expected['id']})",
             )
 
-    inputs, ordering = plan["inputs"], plan["journey_ordering"]
-    no_exposure = inputs["exposure_contract_version"] is None and inputs["journey_source"] is None
-    if (inputs["exposure_contract_version"] is None) != (inputs["journey_source"] is None):
-        out.add(
-            "$", "exposure", "$.inputs", "exposure_contract_version and journey_source must both be null or both set"
-        )
-    if ordering["available"] and ordering["reason"] is not None:
-        out.add("$", "exposure", "$.journey_ordering.reason", "must be null when journey ordering is available")
-    if not ordering["available"]:
-        if not _nonempty(ordering["reason"]):
-            out.add("$", "exposure", "$.journey_ordering.reason", "must say why ordering is unavailable")
-        if plan["journeys"]:
-            out.add("$", "exposure", "$.journeys", "must be empty when journey ordering is unavailable")
-    if ordering["available"] == no_exposure:
-        out.add(
-            "$", "exposure", "$.journey_ordering.available", "must be false exactly when no exposure input was recorded"
-        )
-    seen: set[str] = set()
-    for i, journey in enumerate(plan["journeys"]):
-        if journey["id"] in seen:
-            out.add("$", "exposure", f"$.journeys[{i}].id", f"duplicate journey id {_show(journey['id'])}")
-        seen.add(journey["id"])
-
     profile = plan["environment_profile"]
     if not profile["supplied"]:
         for key in ("name", "cloud"):
@@ -113,6 +82,7 @@ def _check_top(plan: dict, scenarios: list[dict], table: dict, out: _Errors) -> 
                 "for it and that this does not mean nothing needs testing",
             )
 
+    inputs = plan["inputs"]
     ids = {sc["id"] for sc in scenarios}
     accepted = set(inputs["accepted_proposed"])
     for i, mode in enumerate(inputs["accepted_proposed"]):
@@ -162,6 +132,8 @@ def _check_identity(sc: dict, path: str, plan: dict, out: _Errors) -> None:
         )
     if not _nonempty(sc["dependency_name"]):
         out.add(sid, "category", f"{path}.dependency_name", "must not be empty")
+    if sc["proposed"] and sc["failure_mode"] not in plan["inputs"]["accepted_proposed"]:
+        out.add(sid, "proposed", f"{path}.proposed", "a proposed scenario's mode must be in inputs.accepted_proposed")
     state = plan["coverage"]["categories"][sc["category"]]["status"]
     if state != "discovered":
         out.add(
@@ -205,13 +177,8 @@ def _check_identity(sc: dict, path: str, plan: dict, out: _Errors) -> None:
     for i, step in enumerate(steps):
         if not _nonempty(step):
             out.add(sid, "verify", f"{path}.verify_steps[{i}]", "must not be empty")
-    if all(_nonempty(step) for step in steps) and steps != verify_steps_for(bool(sc["exposed_journeys"])):
-        out.add(
-            sid,
-            "verify",
-            f"{path}.verify_steps",
-            "must be the standard steps for whether the scenario has exposed journeys",
-        )
+    if all(_nonempty(step) for step in steps) and steps != VERIFY_STEPS:
+        out.add(sid, "verify", f"{path}.verify_steps", "must be the standard steps")
 
 
 def _check_signals(sc: dict, path: str, out: _Errors) -> None:
@@ -332,68 +299,8 @@ def _check_methods(sc: dict, path: str, table: dict, out: _Errors) -> None:
         )
 
 
-def _check_exposure(sc: dict, path: str, plan: dict, out: _Errors) -> None:
+def _check_restore(sc: dict, path: str, out: _Errors) -> None:
     sid = sc["id"]
-    basis, exposed = sc["exposure_basis"], sc["exposed_journeys"]
-    criticality = sc["priority"]["criticality"]
-    journeys = {j["id"]: j["business_criticality"] for j in plan["journeys"]}
-    if sc["proposed"] and sc["failure_mode"] not in plan["inputs"]["accepted_proposed"]:
-        out.add(sid, "proposed", f"{path}.proposed", "a proposed scenario's mode must be in inputs.accepted_proposed")
-    if not plan["journey_ordering"]["available"]:
-        if basis != "no_exposure_input":
-            out.add(
-                sid,
-                "exposure",
-                f"{path}.exposure_basis",
-                "must be no_exposure_input when journey ordering is unavailable",
-            )
-        if exposed:
-            out.add(sid, "exposure", f"{path}.exposed_journeys", "must be empty when journey ordering is unavailable")
-        if criticality is not None:
-            out.add(
-                sid, "exposure", f"{path}.priority.criticality", "must be null when journey ordering is unavailable"
-            )
-        return
-    if basis == "no_exposure_input":
-        out.add(sid, "exposure", f"{path}.exposure_basis", "no_exposure_input contradicts available journey ordering")
-    if (basis == "links") != bool(exposed):
-        out.add(sid, "exposure", f"{path}.exposed_journeys", "must be non-empty exactly when exposure_basis is links")
-    seen: set[str] = set()
-    for i, entry in enumerate(exposed):
-        where = f"{path}.exposed_journeys[{i}]"
-        if entry["journey_id"] not in journeys:
-            out.add(sid, "exposure", f"{where}.journey_id", f"{_show(entry['journey_id'])} is not in journeys[]")
-        elif journeys[entry["journey_id"]] != entry["business_criticality"]:
-            out.add(
-                sid,
-                "exposure",
-                f"{where}.business_criticality",
-                f"must equal the journey's criticality {journeys[entry['journey_id']]}",
-            )
-        if entry["journey_id"] in seen:
-            out.add(sid, "exposure", f"{where}.journey_id", f"journey {_show(entry['journey_id'])} appears twice")
-        seen.add(entry["journey_id"])
-    expected = _top(list(journeys.values()))  # a journey without a link for this dependency is possibly exposed
-    if basis != "no_exposure_input" and criticality != expected:
-        out.add(
-            sid,
-            "exposure",
-            f"{path}.priority.criticality",
-            f"must be {expected}, the highest among all journeys (a journey with no link is possibly exposed)",
-        )
-
-
-def _check_baseline_and_restore(sc: dict, path: str, out: _Errors) -> None:
-    sid = sc["id"]
-    if sc["journey_baseline"] != journey_baseline_for(bool(sc["exposed_journeys"])):
-        want = "skipped true with the standard note" if not sc["exposed_journeys"] else "skipped false with a null note"
-        out.add(
-            sid,
-            "baseline",
-            f"{path}.journey_baseline",
-            f"must be the standard value for whether the scenario has exposed journeys ({want}; "
-            f"the note is {JOURNEY_BASELINE_SKIPPED_NOTE!r} when skipped)",
-        )
     restore = sc["restore_state"]
     if restore is None:
         if sc["result"] is not None:
@@ -444,31 +351,17 @@ def _check_result(sc: dict, path: str, out: _Errors) -> None:
         out.add(sid, "result", where, "not_observed needs at least one signal with observed false")
 
 
-def _check_priority(scenarios: list[dict], plan: dict, out: _Errors) -> None:
+def _check_priority(scenarios: list[dict], out: _Errors) -> None:
     expected = sorted(scenarios, key=sort_key)
     for i, (sc, want) in enumerate(zip(scenarios, expected, strict=True)):
-        path = f"$.scenarios[{i}].priority"
         rank = sc["priority"]["rank"]
         if rank != i + 1:
-            out.add(sc["id"], "priority", f"{path}.rank", f"must be {i + 1} (its position), got {rank}")
+            out.add(
+                sc["id"], "priority", f"$.scenarios[{i}].priority.rank", f"must be {i + 1} (its position), got {rank}"
+            )
         if sc is not want and sc["id"] != want["id"]:
             out.add(
                 sc["id"], "priority", f"$.scenarios[{i}]", f"out of order: sort order puts {_show(want['id'])} here"
-            )
-        rationale = sc["priority"]["rationale"]
-        if not _nonempty(rationale):
-            out.add(sc["id"], "priority", f"{path}.rationale", "must not be empty")
-            continue
-        unlinked = max(0, len(plan["journeys"]) - len(sc["exposed_journeys"]))
-        want_text = rationale_for(
-            sc["exposure_basis"], sc["priority"]["criticality"], proven_rank(sc), sc["status"], unlinked
-        )
-        if rationale != want_text:
-            out.add(
-                sc["id"],
-                "priority",
-                f"{path}.rationale",
-                f"must be the generated text, which states the proof level the links support: {want_text!r}",
             )
 
 
@@ -488,10 +381,9 @@ def _rules(plan: dict, table: dict) -> list[str]:
         _check_signals(sc, path, out)
         _check_targets(sc, path, assumed, out)
         _check_methods(sc, path, table, out)
-        _check_exposure(sc, path, plan, out)
-        _check_baseline_and_restore(sc, path, out)
+        _check_restore(sc, path, out)
         _check_result(sc, path, out)
-    _check_priority(scenarios, plan, out)
+    _check_priority(scenarios, out)
     return out.lines
 
 

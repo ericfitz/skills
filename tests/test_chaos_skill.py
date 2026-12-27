@@ -15,7 +15,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test-integration" / "scripts"))
 
 import runfiles
-from chaos_fixtures import EXAMPLES
 from chaos_run import world
 from stderr_json import last_error
 from chaoslib.check import check_plan
@@ -117,12 +116,7 @@ PHRASES = (
     "`covered` scenarios have `basis: target`: the handling exists today, so every expected signal must be observed.",
     "`partial`, `gap` and `not_assessable` scenarios have `basis: current`: record what is observed; signals whose "
     "`source` is `remediation` are target state, and the scenario is run again after remediation.",
-    "Scenarios are ordered by journey criticality, then by status (`gap` first, `covered` last), then by whether a "
-    "`reachable` link exists at that criticality (proven first), then id. A journey with no link for a dependency, a "
-    "`not_reached` link and an `unresolved` link all count as possibly exposed and never lower a scenario's "
-    "criticality, but none counts as proven, so at equal criticality and status a scenario with a `reachable` link "
-    "ranks before one with only possible links; a dependency outside the exposure analysis counts as possibly "
-    "exposed to every journey and is never proven.",
+    "Scenarios are ordered by status (`gap` first, `covered` last), then id.",
     "A target has `file:line` evidence, or `unresolved: true` with a reason and null evidence; every unresolved "
     "target is named in `assumptions[]`.",
     "Each injection method has a `reversible` flag; `false` means the action cannot be undone and needs the user's "
@@ -139,16 +133,13 @@ PHRASES = (
     "Only for mode names the user explicitly accepts",
     "Never accept one on the user's behalf",
     "A profile never replaces the user's explicit statement that this is a test environment",
-    "seals `exposure.json` in the run, which `generate` then reads",
-    "say journey ordering is unavailable",
     "`coverage.categories[*].status`",
-    "`by_status.not_assessable` count in the generator's summary line (step 5), not a field of the plan",
+    "`by_status.not_assessable` count in the generator's summary line (step 4), not a field of the plan",
     "The result is filled in place in the plan file",
     "refreshes the report",
     "zero-based index into expected_signals",
     "`not_observed` needs at least one `observed: false`",
     "--force",
-    "synthesis.exposure.json",
     "runfiles.py open [path] [--ref <branch>] --skill test-integration:chaos-plan",
     "executes nothing",
     "never as nothing to test",
@@ -188,9 +179,9 @@ def test_protocol_steps_in_the_skill_are_the_ones_in_the_plan():
 
 def test_profile_keys_in_the_skill_match_the_reader():
     body = section("Procedure")
-    step4 = re.search(r"^4\. .*?(?=^5\. )", body, re.MULTILINE | re.DOTALL)
-    assert step4
-    keys = re.findall(r"^\s+- `(\w+)` \(", step4.group(0), re.MULTILINE)
+    step3 = re.search(r"^3\. .*?(?=^4\. )", body, re.MULTILINE | re.DOTALL)
+    assert step3
+    keys = re.findall(r"^\s+- `(\w+)` \(", step3.group(0), re.MULTILINE)
     assert keys == ["name", "cloud", "addressing", "do_not_touch"]
     profile = {
         "name": "staging-chaos",
@@ -203,7 +194,7 @@ def test_profile_keys_in_the_skill_match_the_reader():
     assert read["name"] == "staging-chaos" and read["do_not_touch"][0]["reason"] is None
     with pytest.raises(Exception, match="unknown key"):
         read_profile({**profile, "password_name": "x"})
-    flat = squash(step4.group(0))
+    flat = squash(step3.group(0))
     assert '{"name": ..., "value": ...}' in flat and '{"resource": ..., "reason": ...}' in flat
     assert "`reason` may be null" in flat
 
@@ -228,7 +219,7 @@ def test_flags_in_the_skill_are_the_ones_the_parsers_accept():
         assert "--ref" not in used and "--skill" not in used
     every = set(FLAG.findall(raw())) - {"--script", "--ref", "--skill"}
     assert every <= generate | check | report, every - (generate | check | report)
-    for gone in ("--resilience", "--synthesis", "--exposure", "--out"):
+    for gone in ("--resilience", "--synthesis", "--out"):
         assert gone not in raw(), gone
     assert re.search(r"--accept-proposed <mode>\[,<mode>\.\.\.\]", raw())
 
@@ -250,8 +241,8 @@ RESTORE = {"method": "inject_error_response", "return_to_baseline": "remove the 
 
 
 def _two_signal_index(plan) -> int:
-    """Index of the first scenario with exactly two expected signals (the example's order puts one-signal first)."""
-    return next(i for i, sc in enumerate(plan["scenarios"]) if len(sc["expected_signals"]) == 2)
+    """Index of the scenario with two expected signals that RESTORE's injection method belongs to."""
+    return next(i for i, sc in enumerate(plan["scenarios"]) if sc["id"] == "service:postgres-primary/error_response")
 
 
 def test_outcome_sentence_agrees_with_the_checker():
@@ -275,39 +266,6 @@ def test_outcome_sentence_agrees_with_the_checker():
     assert any("observed false" in e for e in judged("not_observed", [True, True]))
     assert judged("fail", [True, False]) == []  # contradicted behavior is the executing agent's call
     assert "fail" in text() and "contradicted an expected signal" in text()
-
-
-def test_exposure_statuses_never_read_as_safe():
-    """A not_reached or unresolved link keeps the scenario at that journey's criticality (it is possibly exposed, never safe)."""
-    from chaoslib.generate import build_plan
-    from chaoslib.inputs import read_exposure, read_resilience, read_synthesis
-
-    def doc(name):
-        return json.loads((EXAMPLES / name).read_text(encoding="utf-8"))
-
-    exposure = doc("exposure.example.json")
-    for link in exposure["links"]:
-        if link["dependency_id"] == "service:postgres-primary" and link["journey_id"] == "J1":
-            link["status"], link["review"], link["review_note"] = "not_reached", "corroborated", "no route"
-            link["unresolved"] = None
-    plan = build_plan(
-        read_resilience(doc("resilience.example.json")),
-        read_synthesis(doc("synthesis.example.json")),
-        read_exposure(exposure),
-        None,
-        load_methods(),
-        [],
-    )
-    by_id = {s["id"]: s for s in plan["scenarios"]}
-    pg = by_id["service:postgres-primary/error_response"]
-    j1 = next(j for j in pg["exposed_journeys"] if j["journey_id"] == "J1")
-    assert j1["link_status"] == "not_reached"  # kept as possibly exposed
-    assert pg["priority"]["criticality"] == "critical"  # corroborated review does not demote it
-    outside = by_id["network:postgres-5432/unreachable"]
-    assert outside["exposure_basis"] == "not_analyzed" and outside["priority"]["criticality"] == "critical"
-    flat = text()
-    for phrase in ("possibly exposed", "never safe", "corroborated", "uncorroborated"):
-        assert phrase in flat, phrase
 
 
 # --- the real commands ---------------------------------------------------------------------------------------------
@@ -384,13 +342,12 @@ def test_commands_in_the_skill_run_end_to_end(tmp_path):
 
 
 def test_documented_omission_variant_runs(tmp_path):
-    """Step 5: without a profile, drop the optional argument; without an exposure contract the plan has no ordering."""
-    w = world(tmp_path, exposure=False)
+    """Step 4: without a profile, drop the optional argument."""
+    w = world(tmp_path)
     command = commands()[0]
     assert "[--profile <name>]" in command
     proc = _call(command.replace(" [--profile <name>]", ""), w)
     assert proc.returncode == 0, proc.stderr
-    assert json.loads(proc.stdout)["journey_ordering"] is False
     plan = json.loads(w.plan.read_text(encoding="utf-8"))
     assert plan["environment_profile"]["supplied"] is False
     assert w.check().returncode == 0
@@ -405,7 +362,7 @@ class TestPipeline:
         assert proc.returncode == 0, proc.stderr
         summary = json.loads(proc.stdout)
         assert summary["plan"] == str(w.plan)
-        assert summary["journey_ordering"] is True and summary["scenarios"] == 8
+        assert summary["scenarios"] == 8
         assert w.check().returncode == 0
         report = w.report()
         assert report.returncode == 0, report.stderr
@@ -439,59 +396,14 @@ class TestPipeline:
 # --- meaning pins: sentences parsed, not tokens -------------------------------------------------------------------
 
 
-def _scenario(sid, status, criticality, links):
-    return {
-        "id": sid,
-        "status": status,
-        "priority": {"criticality": criticality},
-        "exposed_journeys": [{"business_criticality": c, "link_status": ls} for c, ls in links],
-    }
-
-
-def test_ordering_sentence_describes_the_real_sort_key():
-    from chaoslib.generate import sort_key
-
-    proven_covered = _scenario("a/covered", "covered", "high", [("high", "reachable")])
-    unproven_gap = _scenario("b/gap", "gap", "high", [("high", "not_reached"), ("high", "unresolved")])
-    no_link_gap = _scenario("c/gap", "gap", "high", [])
-    higher = _scenario("z/covered", "covered", "critical", [("critical", "unresolved")])
-    ranked = [s["id"] for s in sorted([no_link_gap, unproven_gap, proven_covered, higher], key=sort_key)]
-    # criticality first (an unresolved link keeps critical on top), then status beats proof, then proof, then id
-    assert ranked == ["z/covered", "b/gap", "c/gap", "a/covered"]
-    flat = text()
-    order = re.search(r"Scenarios are ordered by (.*?)\. A journey with no link", flat).group(1)
-    positions = [
-        order.index(x)
-        for x in ("journey criticality", "by status", "`reachable` link exists", "(proven first)", "then id")
-    ]
-    assert positions == sorted(positions)
-    assert "none counts as proven" in flat
-    assert "ranks before one with only possible links" in flat
-
-
-def test_review_values_are_not_swapped():
-    flat = text()
-    body = re.search(r"`corroborated` means (.*?)\(the code may", flat).group(1)
-    first, second = body.split(", and `uncorroborated` means ")
-    assert "agrees there is no route" in first and "not confirmed" not in first
-    assert "that was not confirmed" in second and "no route" not in second
-
-
 def test_proposed_modes_are_never_accepted_for_the_user():
-    body = re.search(r"6\. \*\*Proposed modes\.\*\*(.*?)7\. \*\*Check", raw(), re.DOTALL).group(1)
+    body = re.search(r"5\. \*\*Proposed modes\.\*\*(.*?)6\. \*\*Check", raw(), re.DOTALL).group(1)
     flat = squash(body)
     assert "Only for mode names the user explicitly accepts" in flat
     assert "Never accept one on the user's behalf" in flat
     for loophole in ("when likely", "if likely", "by default", "on the user's behalf when"):
         assert loophole not in flat
     assert "--force" in flat and "--accept-proposed" in flat
-
-
-def test_exposure_argument_is_never_the_synthesis_copy():
-    for match in re.finditer(r"synthesis\.exposure\.json", raw()):
-        assert raw()[: match.start()].endswith("not `"), raw()[match.start() - 60 : match.end()]
-    step3 = squash(re.search(r"3\. \*\*Exposure\.\*\*(.*?)4\. \*\*Environment", raw(), re.DOTALL).group(1))
-    assert "`exposure.json` is the exposure contract, not `synthesis.exposure.json`" in step3
 
 
 def test_check_exit_codes_in_the_skill_are_the_real_ones(tmp_path):
@@ -546,10 +458,10 @@ def test_protocol_ids_in_the_skill_are_the_plan_ids():
 
 
 def test_profile_file_never_replaces_the_test_environment_statement():
-    step4 = squash(re.search(r"4\. \*\*Environment profile\.\*\*(.*?)5\. \*\*Generate", raw(), re.DOTALL).group(1))
-    assert "read `.local/chaos/profiles/<name>.json`" in step4 and "still ask the questions it leaves empty" in step4
-    assert "never replaces the user's explicit statement that this is a test environment" in step4
-    assert "Never change the user's file" in step4
+    step3 = squash(re.search(r"3\. \*\*Environment profile\.\*\*(.*?)4\. \*\*Generate", raw(), re.DOTALL).group(1))
+    assert "read `.local/chaos/profiles/<name>.json`" in step3 and "still ask the questions it leaves empty" in step3
+    assert "never replaces the user's explicit statement that this is a test environment" in step3
+    assert "Never change the user's file" in step3
 
 
 # --- registration, requirements, docs ----------------------------------------------------------------------------
@@ -632,23 +544,23 @@ def test_docs_claims_match_source():
 
 
 def test_a_merged_profile_is_sealed_in_the_run_and_never_passed_to_the_generator():
-    step4 = squash(re.search(r"4\. \*\*Environment profile\.\*\*(.*?)5\. \*\*Generate", raw(), re.DOTALL).group(1))
-    assert "write a new `profile.json` in the run" in step4
-    assert "runfiles.py draft [path] --run <run_id> profile.json" in step4
-    assert "runfiles.py seal [path] --run <run_id> profile.json" in step4
-    assert "do not pass `--profile` to the generator then: it refuses a run that already holds a profile" in step4
-    assert "pass `--profile <name>` and the generator copies the file into the run" in step4
+    step3 = squash(re.search(r"3\. \*\*Environment profile\.\*\*(.*?)4\. \*\*Generate", raw(), re.DOTALL).group(1))
+    assert "write a new `profile.json` in the run" in step3
+    assert "runfiles.py draft [path] --run <run_id> profile.json" in step3
+    assert "runfiles.py seal [path] --run <run_id> profile.json" in step3
+    assert "do not pass `--profile` to the generator then: it refuses a run that already holds a profile" in step3
+    assert "pass `--profile <name>` and the generator copies the file into the run" in step3
 
 
 def test_the_regeneration_steps_drop_the_profile_flag_once_the_run_holds_a_profile():
     body = raw()
-    step5 = squash(re.search(r"5\. \*\*Generate\.\*\*(.*?)6\. \*\*Proposed", body, re.DOTALL).group(1))
-    step6 = squash(re.search(r"6\. \*\*Proposed modes\.\*\*(.*?)7\. \*\*Check", body, re.DOTALL).group(1))
-    step7 = squash(re.search(r"7\. \*\*Check\.\*\*(.*?)8\. \*\*Report", body, re.DOTALL).group(1))
-    assert "Pass `--profile <name>` only when step 4 left a named profile to copy" in step5
-    assert "then add `--force` and drop `--profile`" in step5
-    assert "without `--profile`" in step6
-    assert "re-run step 5 with `--force` and without `--profile`" in step7
+    step4 = squash(re.search(r"4\. \*\*Generate\.\*\*(.*?)5\. \*\*Proposed", body, re.DOTALL).group(1))
+    step5 = squash(re.search(r"5\. \*\*Proposed modes\.\*\*(.*?)6\. \*\*Check", body, re.DOTALL).group(1))
+    step6 = squash(re.search(r"6\. \*\*Check\.\*\*(.*?)7\. \*\*Report", body, re.DOTALL).group(1))
+    assert "Pass `--profile <name>` only when step 3 left a named profile to copy" in step4
+    assert "then add `--force` and drop `--profile`" in step4
+    assert "without `--profile`" in step5
+    assert "re-run step 4 with `--force` and without `--profile`" in step6
 
 
 def test_no_injection_method_scenarios_need_a_proposed_method_and_confirmation():
@@ -673,15 +585,9 @@ def test_the_restore_record_is_filled_during_the_baseline_step_before_any_inject
 
 def test_the_old_plan_consequence_is_stated():
     flat = text()
-    assert "fails `check` (exit 1, naming `journey_baseline`, `restore_state` and `finding`)" in flat
-    assert "refused by the report (exit 2)" in flat and "`generate ... --force`" in flat
+    assert "can fail `check` (exit 1) and be refused by the report (exit 2)" in flat
+    assert "`generate ... --force`" in flat
     assert "keep it as a record" in flat
-
-
-def test_unresolved_means_an_end_could_not_be_found_in_the_graph():
-    flat = text()
-    assert "an end of the pair (the journey's entry or the dependency) could not be found in the code graph" in flat
-    assert "could not be queried" not in flat
 
 
 def test_architecture_says_the_plan_is_project_data_under_dot_local_chaos():
@@ -695,7 +601,7 @@ def test_architecture_says_the_plan_is_project_data_under_dot_local_chaos():
 
 
 def test_step_two_obtains_a_missing_input_into_the_run():
-    step2 = text().split("2. **Run and inputs.**", 1)[1].split("3. **Exposure.**", 1)[0]
+    step2 = text().split("2. **Run and inputs.**", 1)[1].split("3. **Environment profile.**", 1)[0]
     for phrase in (
         "`runfiles.py path [path] --run <run_id> synthesis.json` prints the sealed file's path and exits 2",
         "invoke `discover:synthesize` by name with `--run <run_id>` and the same target",
@@ -706,15 +612,10 @@ def test_step_two_obtains_a_missing_input_into_the_run():
         assert phrase in step2, phrase
     assert "file-writing tool" not in step2
     assert "<work_dir>" not in raw()
-    step3 = text().split("3. **Exposure.**", 1)[1].split("4. **Environment profile.**", 1)[0]
-    assert (
-        "hand it `--run <run_id>`: it reads that run's sealed `synthesis.json`, so that it does not run `discover:synthesize` again"
-        in step3
-    )
 
 
 def test_step_two_says_the_inputs_are_paired_by_run_not_by_digest():
-    step2 = squash(text().split("2. **Run and inputs.**", 1)[1].split("3. **Exposure.**", 1)[0])
+    step2 = squash(text().split("2. **Run and inputs.**", 1)[1].split("3. **Environment profile.**", 1)[0])
     for phrase in (
         "The inputs are paired by run, not by digest",
         "`generate` exits 2, naming both ids, for a file that carries another run's id or none",

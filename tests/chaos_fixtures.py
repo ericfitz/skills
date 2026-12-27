@@ -30,10 +30,6 @@ def synthesis_doc() -> dict:
     return _example("synthesis.example.json")
 
 
-def exposure_doc() -> dict:
-    return _example("exposure.example.json")
-
-
 def _handling(item) -> dict:
     if isinstance(item, dict):
         return copy.deepcopy(item)
@@ -113,40 +109,6 @@ def add_dependency(
     }
     bucket["dependencies"].append(dep)
     return dep
-
-
-def exposure_with(journeys, links) -> dict:
-    """An exposure document with the given journeys (id, name, criticality) and links (journey, dep, status)."""
-    doc = exposure_doc()
-    doc["journeys"] = [
-        j
-        if isinstance(j, dict)
-        else {
-            "id": j[0],
-            "name": j[1],
-            "business_criticality": j[2],
-            "entry_point": "GET /x",
-            "resolved_node": None,
-            "unresolved_reason": "none",
-        }
-        for j in journeys
-    ]
-    doc["links"] = [
-        link
-        if isinstance(link, dict)
-        else {
-            "journey_id": link[0],
-            "dependency_id": link[1],
-            "status": link[2],
-            "review": "none",
-            "review_note": None,
-            "unresolved": None,
-            "evidence": [],
-            "covered_by": [],
-        }
-        for link in links
-    ]
-    return doc
 
 
 def irreversible_table() -> dict:

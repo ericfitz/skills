@@ -11,8 +11,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chaos_fixtures import (
     PROFILE,
     add_dependency,
-    exposure_doc,
-    exposure_with,
     finding,
     irreversible_table,
     resilience_doc,
@@ -23,14 +21,10 @@ from chaoslib.inputs import (
     CATEGORIES,
     CATEGORY_STATES,
     CONFIDENCES,
-    CRITICALITIES,
     HANDLING_KINDS,
-    JOURNEY_SOURCES,
-    LINK_STATUSES,
     SIGNAL_KINDS,
     STATUSES,
     is_file_line,
-    read_exposure,
     read_profile,
     read_resilience,
     read_synthesis,
@@ -48,7 +42,6 @@ def _schema(name: str) -> dict:
 
 def test_constants_match_the_published_schemas():
     res = _schema("resilience.schema.json")["properties"]
-    exp = _schema("exposure.schema.json")["properties"]
     item = res["findings"]["items"]["properties"]
     signal = item["remediation"]["items"]["properties"]["expected_signal"]["properties"]
     states = res["coverage"]["properties"]["categories"]["properties"]
@@ -59,15 +52,10 @@ def test_constants_match_the_published_schemas():
     assert sorted(CATEGORIES) == sorted(set(states) - {"package"})
     for category in states:
         assert sorted(CATEGORY_STATES) == sorted(states[category]["properties"]["status"]["enum"])
-    assert sorted(CRITICALITIES) == sorted(exp["journeys"]["items"]["properties"]["business_criticality"]["enum"])
-    assert sorted(LINK_STATUSES) == sorted(exp["links"]["items"]["properties"]["status"]["enum"])
-    assert sorted(JOURNEY_SOURCES) == sorted(exp["journey_source"]["enum"])
     # orderings the sort keys depend on
     assert STATUSES == ("gap", "partial", "not_assessable", "covered")
     assert CATEGORIES == ("config", "network", "platform", "security", "service")
     assert SIGNAL_KINDS == ("metric", "alarm", "log", "behavior")
-    assert CRITICALITIES == ("critical", "high", "medium", "low")
-    assert LINK_STATUSES == ("reachable", "not_reached", "unresolved")
     assert CATEGORY_STATES == ("discovered", "not-applicable", "failed", "not-run")
 
 
@@ -177,27 +165,6 @@ def test_descriptor_omits_null_fields_and_splits_config_keys():
     )
     names = [(p["name"], p["value"]) for p in read_synthesis(doc)["dependencies"]["service:cache"]["descriptor"]]
     assert names == [("kind", "cache"), ("config_key", "A"), ("config_key", "B")]
-
-
-def test_reads_the_published_exposure_example():
-    result = read_exposure(exposure_doc())
-    assert len(result["journeys"]) == 2
-    assert len(result["links"]) == 4
-    assert result["journey_source"] == "confirmed"
-    assert result["journeys"][0] == {"id": "J1", "name": "Create an order", "business_criticality": "critical"}
-    assert result["links"][2] == {
-        "journey_id": "J1",
-        "dependency_id": "service:postgres-primary",
-        "status": "reachable",
-    }
-
-
-def test_synthesis_exposure_passed_as_exposure_is_named():
-    with pytest.raises(ChaosError, match=r"synthesis\.exposure\.json") as caught:
-        read_exposure(synthesis_doc())
-    assert str(caught.value) == (
-        "exposure: this is a synthesis document; pass the exposure contract exposure.json, not synthesis.exposure.json"
-    )
 
 
 def test_profile_defaults_and_unknown_key():
@@ -446,7 +413,6 @@ HOSTILE = [
         "res-ref-name-int",
     ),
     (read_synthesis, synthesis_doc, _set("inventory", "categories", "package", value="x"), "syn-package-bucket-string"),
-    (read_exposure, exposure_doc, _set("links", 0, "dependency_id", value=""), "exp-link-empty-dep"),
     (
         read_profile,
         lambda: copy.deepcopy(PROFILE),
@@ -560,20 +526,6 @@ HOSTILE = [
     ),
     (read_synthesis, synthesis_doc, _set("ref", value="main"), "syn-ref-string"),
     (read_synthesis, synthesis_doc, _set("target", value="repo"), "syn-target-relative"),
-    # exposure
-    (read_exposure, exposure_doc, _delete("links"), "exp-links-missing"),
-    (read_exposure, exposure_doc, _whole([]), "exp-top-level-list"),
-    (read_exposure, exposure_doc, _set("journeys", value=None), "exp-journeys-none"),
-    (read_exposure, exposure_doc, _set("journeys", 0, "business_criticality", value="urgent"), "exp-criticality"),
-    (read_exposure, exposure_doc, _set("journeys", 0, "id", value=""), "exp-journey-empty-id"),
-    (read_exposure, exposure_doc, _set("journeys", 0, "id", value=4), "exp-journey-id-int"),
-    (read_exposure, exposure_doc, _set("links", 0, "status", value="maybe"), "exp-link-status"),
-    (read_exposure, exposure_doc, _set("links", 0, "journey_id", value="J9"), "exp-link-unknown-journey"),
-    (read_exposure, exposure_doc, _set("links", 1, value="x"), "exp-link-string"),
-    (read_exposure, exposure_doc, _set("journey_source", value="guess"), "exp-journey-source"),
-    (read_exposure, exposure_doc, _set("ref", value="main"), "exp-ref-string"),
-    (read_exposure, exposure_doc, _set("target", value="repo"), "exp-target-relative"),
-    (read_exposure, exposure_doc, _set("links", 0, "dependency_id", value=_deep()), "exp-deep-field"),
     # profile
     (read_profile, lambda: copy.deepcopy(PROFILE), _set("addressing", value=[{"name": 1}]), "prof-addressing-name"),
     (
@@ -599,7 +551,6 @@ HOSTILE = [
 LABELS = {
     read_resilience: "resilience: ",
     read_synthesis: "synthesis: ",
-    read_exposure: "exposure: ",
     read_profile: "profile: ",
 }
 
@@ -619,23 +570,10 @@ def test_hostile_documents_raise_only_chaos_error(reader, factory, mutate):
         assert expect in message
 
 
-def test_duplicate_journey_ids_and_links_are_rejected():
-    doc = exposure_with([("J1", "a", "high"), ("J1", "b", "low")], [("J1", "service:x", "reachable")])
-    with pytest.raises(ChaosError, match=r"duplicate journey id 'J1'"):
-        read_exposure(doc)
-    doc = exposure_with(
-        [("J1", "a", "high")],
-        [("J1", "service:x", "reachable"), ("J1", "service:x", "unresolved")],
-    )
-    with pytest.raises(ChaosError, match=r"duplicate link"):
-        read_exposure(doc)
-
-
 def test_readers_do_not_mutate_their_input():
     for reader, factory in [
         (read_resilience, resilience_doc),
         (read_synthesis, synthesis_doc),
-        (read_exposure, exposure_doc),
     ]:
         doc = factory()
         before = copy.deepcopy(doc)
@@ -663,7 +601,6 @@ def test_every_constant_value_round_trips_through_the_readers():
     [
         (read_resilience, resilience_doc, "resilience"),
         (read_synthesis, synthesis_doc, "synthesis"),
-        (read_exposure, exposure_doc, "exposure"),
         (read_profile, dict, "profile"),
     ],
 )
@@ -681,7 +618,7 @@ def test_an_unexpected_internal_error_still_surfaces_as_chaos_error(monkeypatch,
 @pytest.mark.parametrize("target", ["/a/../b", "/a/./b", "/a/b/..", "/./a"])
 @pytest.mark.parametrize(
     "reader, doc",
-    [(read_resilience, resilience_doc), (read_synthesis, synthesis_doc), (read_exposure, exposure_doc)],
+    [(read_resilience, resilience_doc), (read_synthesis, synthesis_doc)],
 )
 def test_readers_reject_a_non_normalized_target(reader, doc, target):
     document = doc()
@@ -730,9 +667,9 @@ def test_a_named_profile_file_carries_no_run_id():
 
 def test_a_stray_keyword_on_a_reader_is_a_programming_error_not_a_bad_document():
     with pytest.raises(TypeError):
-        read_exposure(exposure_doc(), stamped=True, bogus=True)
+        read_resilience(resilience_doc(), stamped=True, bogus=True)
     with pytest.raises(TypeError):
-        read_exposure(exposure_doc(), bogus=True)
+        read_resilience(resilience_doc(), bogus=True)
 
 
 def test_the_stamped_keyword_is_declared_on_every_guarded_reader():

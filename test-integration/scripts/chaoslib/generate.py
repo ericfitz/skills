@@ -3,18 +3,13 @@
 import copy
 
 from chaoslib.cli import ChaosError
-from chaoslib.inputs import CATEGORIES, CRITICALITIES, STATUSES, is_file_line
+from chaoslib.inputs import CATEGORIES, STATUSES, is_file_line
 from chaoslib.methods import methods_for
 from chaoslib.protocol import RUN_PROTOCOL
 
 CONTRACT_VERSION = "1.0.0"
-NO_EXPOSURE_REASON = "No exposure contract was supplied; scenarios are ordered by status alone."
 UNRESOLVED_MISSING = "not in the synthesis inventory; its category may not have been discovered"
 UNRESOLVED_NO_EVIDENCE = "the synthesis inventory cites no file:line for it"
-JOURNEY_BASELINE_SKIPPED_NOTE = (
-    "No exposed journeys are listed for this scenario, so the journey run is skipped at baseline and under "
-    "the fault; judge by the expected signals alone."
-)
 _UNAVAILABLE_STATES = ("failed", "not-run")
 _NO_NAMES: list[str] = []  # read-only default; never mutated
 _CHECKS = {
@@ -37,6 +32,13 @@ _PASS_LIMITED = (
 )
 
 
+VERIFY_STEPS = [
+    "Confirm every expected signal has returned to its baseline state.",
+    "Exercise the dependent component's normal request path and confirm it succeeds.",
+    "If recovery cannot be verified, stop and tell the user.",
+]
+
+
 _QUOTE_LIMIT = 300  # ids are named in full up to this length, like the readers do
 
 
@@ -56,17 +58,9 @@ def basis_for(status: str) -> str:
     return "target" if _status_index(status) == STATUSES.index("covered") else "current"
 
 
-def proven_rank(scenario: dict) -> int:
-    top = scenario["priority"]["criticality"]
-    exposed = scenario["exposed_journeys"]
-    return 0 if any(j["business_criticality"] == top and j["link_status"] == "reachable" for j in exposed) else 1
-
-
-def sort_key(scenario: dict) -> tuple:
-    """(criticality index, null last; status index; proven index; id); proven = reachable link at top criticality."""
-    top = scenario["priority"]["criticality"]
-    crit = len(CRITICALITIES) if top is None else CRITICALITIES.index(top)
-    return (crit, _status_index(scenario["status"]), proven_rank(scenario), scenario["id"])
+def sort_key(scenario: dict) -> tuple[int, str]:
+    """(status index, id)."""
+    return (_status_index(scenario["status"]), scenario["id"])
 
 
 def _check_findings(findings: list[dict]) -> None:
@@ -169,69 +163,8 @@ def _targets(found: dict, dependencies: dict[str, dict]) -> list[dict]:
     return targets
 
 
-def _exposure(dep_id: str, exposure: dict | None) -> tuple[str, list[dict], str | None]:
-    if exposure is None:
-        return "no_exposure_input", [], None
-    order = {j["id"]: i for i, j in enumerate(exposure["journeys"])}
-    crit = {j["id"]: j["business_criticality"] for j in exposure["journeys"]}
-    links = sorted(
-        (lk for lk in exposure["links"] if lk["dependency_id"] == dep_id), key=lambda lk: order[lk["journey_id"]]
-    )
-    top = _top(list(crit.values()))  # a journey with no link for this dependency is possibly exposed to it
-    if links:
-        exposed = [
-            {
-                "journey_id": lk["journey_id"],
-                "business_criticality": crit[lk["journey_id"]],
-                "link_status": lk["status"],
-            }
-            for lk in links
-        ]
-        return "links", exposed, top
-    return "not_analyzed", [], top
-
-
-def _top(criticalities: list[str]) -> str | None:
-    return min(criticalities, key=CRITICALITIES.index) if criticalities else None
-
-
-def rationale_for(basis: str, criticality: str | None, proven: int, status: str, unlinked: int = 0) -> str:
-    """The generator's rationale text; the checker recomputes it so a plan cannot claim proven against its links."""
-    if basis == "no_exposure_input":
-        where = "journey ordering unavailable"
-    elif criticality is None:
-        where = "no journeys in the exposure contract"
-    elif proven == 0:
-        where = f"criticality {criticality}, proven by a reachable link"
-    else:
-        where = f"criticality {criticality}, only possible (no reachable link at that criticality)"
-    text = f"{where}; status {status}"
-    if basis == "not_analyzed":
-        text += "; possibly exposed to every journey (no exposure link for this dependency)"
-    elif unlinked:
-        text += f"; {unlinked} journey(s) with no exposure link for this dependency are counted as possibly exposed"
-    return text + "."
-
-
 def pass_description_for(basis: str, limited: bool) -> str:
     return _PASS_TARGET if basis == "target" else (_PASS_LIMITED if limited else _PASS_CURRENT)
-
-
-def verify_steps_for(has_exposed_journeys: bool) -> list[str]:
-    return [
-        "Confirm every expected signal has returned to its baseline state.",
-        "Run each exposed journey and confirm it succeeds."
-        if has_exposed_journeys
-        else "Exercise the dependent component's normal request path and confirm it succeeds.",
-        "If recovery cannot be verified, stop and tell the user.",
-    ]
-
-
-def journey_baseline_for(has_exposed_journeys: bool) -> dict:
-    """{"skipped": False, "note": None} or {"skipped": True, "note": JOURNEY_BASELINE_SKIPPED_NOTE}"""
-    if has_exposed_journeys:
-        return {"skipped": False, "note": None}
-    return {"skipped": True, "note": JOURNEY_BASELINE_SKIPPED_NOTE}
 
 
 def category_limitation(category: str, state: str) -> dict:
@@ -248,7 +181,7 @@ def category_limitation(category: str, state: str) -> dict:
     }
 
 
-def _scenario(found: dict, dependencies: dict, exposure: dict | None, table: dict) -> dict:
+def _scenario(found: dict, dependencies: dict, table: dict) -> dict:
     mode = found["failure_mode"]
     proposed = found["proposed"]
     methods = [] if proposed else methods_for(table, mode)
@@ -258,8 +191,7 @@ def _scenario(found: dict, dependencies: dict, exposure: dict | None, table: dic
     signals = _signals(found, mode)
     basis = basis_for(status)
     description = pass_description_for(basis, limited)
-    exposure_basis, exposed, criticality = _exposure(found["dependency_id"], exposure)
-    scenario = {
+    return {
         "id": f"{found['dependency_id']}/{mode}",
         "dependency_id": found["dependency_id"],
         "dependency_name": found["dependency_name"],
@@ -273,21 +205,13 @@ def _scenario(found: dict, dependencies: dict, exposure: dict | None, table: dic
         "status": status,
         "targets": _targets(found, dependencies),
         "injection_methods": copy.deepcopy(methods),
-        "exposure_basis": exposure_basis,
-        "exposed_journeys": exposed,
         "expected_signals": signals,
         "pass_criterion": {"basis": basis, "description": description},
-        "verify_steps": verify_steps_for(bool(exposed)),
-        "journey_baseline": journey_baseline_for(bool(exposed)),
-        "priority": {"rank": 0, "criticality": criticality, "rationale": ""},
+        "verify_steps": list(VERIFY_STEPS),
+        "priority": {"rank": 0},
         "restore_state": None,
         "result": None,
     }
-    unlinked = len(exposure["journeys"]) - len(exposed) if exposure is not None else 0
-    scenario["priority"]["rationale"] = rationale_for(
-        exposure_basis, criticality, proven_rank(scenario), status, unlinked
-    )
-    return scenario
 
 
 def _assumptions(scenarios: list[dict], resilience: dict) -> list[dict]:
@@ -323,7 +247,6 @@ def _assumptions(scenarios: list[dict], resilience: dict) -> list[dict]:
 def build_plan(
     resilience: dict,
     synthesis: dict,
-    exposure: dict | None,
     profile: dict | None,
     table: dict,
     accept_proposed: list[str] = _NO_NAMES,
@@ -362,14 +285,10 @@ def build_plan(
             raise ChaosError(
                 f"generate: failure mode {mode!r} (finding {dep_id}/{mode}) is not in the injection-method table"
             )
-        scenarios.append(_scenario(found, synthesis["dependencies"], exposure, table))
+        scenarios.append(_scenario(found, synthesis["dependencies"], table))
     scenarios.sort(key=sort_key)
     for rank, sc in enumerate(scenarios, start=1):
         sc["priority"]["rank"] = rank
-    if exposure is None:
-        ordering = {"available": False, "reason": NO_EXPOSURE_REASON}
-    else:
-        ordering = {"available": True, "reason": None}
     return {
         "contract_version": CONTRACT_VERSION,
         "target": resilience["target"],
@@ -377,17 +296,13 @@ def build_plan(
         "inputs": {
             "resilience_contract_version": resilience["contract_version"],
             "synthesis_contract_version": synthesis["contract_version"],
-            "exposure_contract_version": None if exposure is None else exposure["contract_version"],
-            "journey_source": None if exposure is None else exposure["journey_source"],
             "accepted_proposed": accepted,
         },
-        "journey_ordering": ordering,
         "environment_profile": copy.deepcopy(profile)
         if profile is not None
         else {"supplied": False, "name": None, "cloud": None, "addressing": [], "do_not_touch": []},
         "run_protocol": copy.deepcopy(RUN_PROTOCOL),
         "coverage": {"categories": {c: {"status": resilience["categories"][c]} for c in CATEGORIES}},
-        "journeys": [] if exposure is None else copy.deepcopy(exposure["journeys"]),
         "scenarios": scenarios,
         "skipped_proposed": sorted(skipped, key=lambda s: s["finding_id"]),
         "assumptions": _assumptions(scenarios, resilience),

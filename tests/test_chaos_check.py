@@ -10,16 +10,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from chaos_fixtures import (
     PROFILE,
-    exposure_doc,
-    exposure_with,
     finding,
     irreversible_table,
     resilience_doc,
     synthesis_doc,
 )
 from chaoslib.check import check_plan
-from chaoslib.generate import JOURNEY_BASELINE_SKIPPED_NOTE, build_plan
-from chaoslib.inputs import STATUSES, read_exposure, read_profile, read_resilience, read_synthesis
+from chaoslib.generate import build_plan
+from chaoslib.inputs import read_profile, read_resilience, read_synthesis
 from chaoslib.methods import load_methods
 from chaoslib.protocol import RUN_PROTOCOL
 
@@ -28,12 +26,10 @@ NET = "network:postgres-5432"
 EXAMPLE = Path(__file__).resolve().parents[1] / "test-integration/references/contracts/examples/chaos-plan.example.json"
 
 
-def make(resilience=None, exposure="example", profile=PROFILE, table=None, accept=(), synthesis=None) -> dict:
-    exp = exposure_doc() if exposure == "example" else exposure
+def make(resilience=None, profile=PROFILE, table=None, accept=(), synthesis=None) -> dict:
     return build_plan(
         read_resilience(resilience if resilience is not None else resilience_doc()),
         read_synthesis(synthesis if synthesis is not None else synthesis_doc()),
-        None if exp is None else read_exposure(exp),
         None if profile is None else read_profile(profile),
         table if table is not None else load_methods(),
         list(accept),
@@ -41,7 +37,7 @@ def make(resilience=None, exposure="example", profile=PROFILE, table=None, accep
 
 
 def base() -> dict:
-    """A plan with every feature the rules touch: exposure, an accepted proposed mode, a skipped one."""
+    """A plan with every feature the rules touch: an accepted proposed mode, a skipped one."""
     resilience = resilience_doc()
     resilience["findings"].append(
         finding(NET, "clock_skew", "gap", category="network", proposed=True, signals=[("metric", "skew is visible")])
@@ -64,13 +60,11 @@ def variants():
     ]
     auth["assumptions"] = []
     return {
-        "with_exposure": lambda: make(),
-        "no_exposure": lambda: make(exposure=None),
+        "example_inputs": lambda: make(),
         "replica_lag_accepted": lambda: base(),
         "irreversible_table": lambda: make(auth, table=irreversible_table()),
         "no_profile": lambda: make(profile=None),
         "no_findings": lambda: make(no_findings),
-        "no_findings_no_exposure": lambda: make(no_findings, exposure=None),
     }
 
 
@@ -92,7 +86,6 @@ def test_base_plan_has_what_the_mutations_need():
     assert [s["failure_mode"] for s in plan["skipped_proposed"]] == ["clock_skew"]
     assert any(t["unresolved"] for t in sc(plan, f"{SVC}/unavailable")["targets"])
     assert sc(plan, f"{SVC}/unavailable")["status"] == "covered"
-    assert [e["link_status"] for e in sc(plan, f"{SVC}/unavailable")["exposed_journeys"]] == ["reachable", "unresolved"]
     assert plan["skipped_proposed"]
 
 
@@ -117,18 +110,6 @@ def _gap(plan):
 def _swap_first_two(plan):
     plan["scenarios"][0], plan["scenarios"][1] = plan["scenarios"][1], plan["scenarios"][0]
     plan["scenarios"][0]["priority"]["rank"], plan["scenarios"][1]["priority"]["rank"] = 1, 2
-
-
-def _swap_proven_order(plan):
-    # the superseded key (proven before status): a proven covered scenario ahead of a possibly-exposed gap
-    scenarios = plan["scenarios"]
-
-    def proven(s):
-        return 0 if any(j["link_status"] == "reachable" for j in s["exposed_journeys"]) else 1
-
-    scenarios.sort(key=lambda s: (proven(s), STATUSES.index(s["status"]), s["id"]))
-    for rank, scenario in enumerate(scenarios, start=1):
-        scenario["priority"]["rank"] = rank
 
 
 def m_covered_current(plan):
@@ -345,79 +326,6 @@ def m_proposed_is_vocabulary(plan):
     scenario["all_methods_irreversible"] = False
 
 
-def m_unavailable_with_criticality(plan):
-    plan["journey_ordering"] = {"available": False, "reason": "none supplied"}
-
-
-def m_unavailable_no_reason(plan):
-    plan["journey_ordering"] = {"available": False, "reason": None}
-    plan["inputs"]["exposure_contract_version"] = None
-    plan["inputs"]["journey_source"] = None
-
-
-def m_unavailable_with_journeys(plan):
-    plan["journey_ordering"] = {"available": False, "reason": "none"}
-    plan["inputs"]["exposure_contract_version"] = None
-    plan["inputs"]["journey_source"] = None
-
-
-def m_available_with_reason(plan):
-    plan["journey_ordering"]["reason"] = "x"
-
-
-def m_available_without_input(plan):
-    plan["inputs"]["exposure_contract_version"] = None
-    plan["inputs"]["journey_source"] = None
-
-
-def m_half_input(plan):
-    plan["inputs"]["journey_source"] = None
-
-
-def m_crit_low(plan):
-    _covered(plan)["priority"]["criticality"] = "low"
-
-
-def m_journey_unknown(plan):
-    _covered(plan)["exposed_journeys"][0]["journey_id"] = "J9"
-
-
-def m_journey_crit(plan):
-    _covered(plan)["exposed_journeys"][1]["business_criticality"] = "low"
-
-
-def m_journey_twice(plan):
-    scenario = _covered(plan)
-    scenario["exposed_journeys"][1] = copy.deepcopy(scenario["exposed_journeys"][0])
-
-
-def m_links_empty(plan):
-    _covered(plan)["exposed_journeys"] = []
-
-
-def m_not_analyzed_with_links(plan):
-    _gap(plan)["exposed_journeys"] = copy.deepcopy(_covered(plan)["exposed_journeys"])
-
-
-def m_no_exposure_basis_while_available(plan):
-    _gap(plan)["exposure_basis"] = "no_exposure_input"
-
-
-def m_dup_journey(plan):
-    plan["journeys"].append(copy.deepcopy(plan["journeys"][0]))
-
-
-def m_not_analyzed_crit(plan):
-    _gap(plan)["priority"]["criticality"] = "high"
-
-
-def m_unavailable_scenario_links(plan):
-    plan["journey_ordering"] = {"available": False, "reason": "none"}
-    plan["inputs"]["exposure_contract_version"] = None
-    plan["inputs"]["journey_source"] = None
-    plan["journeys"] = []
-
-
 def m_rank_twice(plan):
     plan["scenarios"][1]["priority"]["rank"] = 1
 
@@ -425,10 +333,6 @@ def m_rank_twice(plan):
 def m_rank_zero(plan):
     for i, s in enumerate(plan["scenarios"]):
         s["priority"]["rank"] = i
-
-
-def m_rationale_empty(plan):
-    plan["scenarios"][0]["priority"]["rationale"] = ""
 
 
 def m_protocol_weaken(plan):
@@ -514,27 +418,11 @@ def m_description_empty(plan):
     _gap(plan)["pass_criterion"]["description"] = ""
 
 
-def _linked(plan):
-    return next(s for s in plan["scenarios"] if s["exposed_journeys"])
-
-
-def _unlinked(plan):
-    return next(s for s in plan["scenarios"] if not s["exposed_journeys"])
-
-
 def _restore(scenario, method=None):
     scenario["restore_state"] = {
         "method": method or (scenario["injection_methods"][0]["class"] if scenario["injection_methods"] else "manual"),
         "return_to_baseline": "scale back to 3",
     }
-
-
-def m_baseline_skipped_with_journeys(plan):
-    _linked(plan)["journey_baseline"] = {"skipped": True, "note": JOURNEY_BASELINE_SKIPPED_NOTE}
-
-
-def m_baseline_note_changed(plan):
-    _unlinked(plan)["journey_baseline"]["note"] = "Skip everything."
 
 
 def m_restore_method_empty(plan):
@@ -596,8 +484,8 @@ def m_signal_twice(plan):
     _covered(plan)["result"] = _result("fail", [(0, True), (0, False)])
 
 
-def m_order_not_proven(plan):
-    # a proven covered scenario ahead of every gap: wrong under the status-before-proven key
+def m_order_not_by_status(plan):
+    # a covered scenario ahead of every gap
     scenarios = plan["scenarios"]
     scenarios.insert(0, scenarios.pop(scenarios.index(_covered(plan))))
     for rank, scenario in enumerate(scenarios, start=1):
@@ -610,8 +498,6 @@ def m_swap(plan):
 
 RULES = [
     ("version", "$.contract_version", m_version),
-    ("baseline", ".journey_baseline", m_baseline_skipped_with_journeys),
-    ("baseline", ".journey_baseline", m_baseline_note_changed),
     ("restore", ".restore_state.method", m_restore_method_empty),
     ("restore", ".restore_state.return_to_baseline", m_restore_return_blank),
     ("restore", ".restore_state.method", m_restore_method_foreign),
@@ -668,29 +554,10 @@ RULES = [
     ("proposed", "skipped_proposed[1].failure_mode", m_skipped_is_vocabulary),
     ("proposed", ".finding_id: must be dependency_id/failure_mode", m_skipped_id_shape),
     ("proposed", "is also a scenario id", m_skipped_is_scenario),
-    ("exposure", "$.journey_ordering.available", m_unavailable_with_criticality),
-    ("exposure", "$.journey_ordering.reason", m_unavailable_no_reason),
-    ("exposure", "$.journey_ordering.reason", m_available_with_reason),
-    ("exposure", "$.journeys", m_unavailable_with_journeys),
-    ("exposure", "$.journey_ordering.available", m_available_without_input),
-    ("exposure", "$.inputs", m_half_input),
-    ("exposure", ".priority.criticality", m_crit_low),
-    ("exposure", ".journey_id", m_journey_unknown),
-    ("exposure", ".business_criticality", m_journey_crit),
-    ("exposure", ".journey_id", m_journey_twice),
-    ("exposure", ".exposed_journeys", m_links_empty),
-    ("exposure", ".exposed_journeys", m_not_analyzed_with_links),
-    ("exposure", ".exposure_basis", m_no_exposure_basis_while_available),
-    ("exposure", "$.journeys[", m_dup_journey),
-    ("exposure", ".priority.criticality", m_not_analyzed_crit),
-    ("exposure", ".exposure_basis", m_unavailable_scenario_links),
-    ("exposure", ".exposed_journeys: must be empty when journey ordering", m_unavailable_scenario_links),
-    ("exposure", ".priority.criticality: must be null when journey ordering", m_unavailable_scenario_links),
     ("priority", ".rank", m_rank_twice),
     ("priority", ".rank", m_rank_zero),
-    ("priority", ".rationale", m_rationale_empty),
     ("priority", "$.scenarios[", m_swap),
-    ("priority", "$.scenarios[0]", m_order_not_proven),
+    ("priority", "$.scenarios[0]", m_order_not_by_status),
     ("protocol", "$.run_protocol[0]", m_protocol_weaken),
     ("protocol", "$.run_protocol[1]", m_protocol_reorder),
     ("profile", ".cloud", m_profile_cloud),
@@ -732,20 +599,16 @@ def test_every_rule_in_the_checker_has_a_mutation():
         "targets",
         "methods",
         "proposed",
-        "exposure",
         "priority",
         "protocol",
         "profile",
         "assumptions",
         "result",
-        "baseline",
         "restore",
     }
 
 
 DETAILS = {
-    m_baseline_skipped_with_journeys: "standard value",
-    m_baseline_note_changed: "standard value",
     m_restore_method_empty: "must not be empty",
     m_restore_return_blank: "must not be empty",
     m_restore_method_foreign: "is not one of the scenario's injection methods",
@@ -820,28 +683,14 @@ def test_valid_results_pass():
     assert check_plan(plan, load_methods()) == []
 
 
-def test_sort_order_is_the_controller_ruled_key_not_just_rank_numbers():
-    # J1 reachable at critical makes the service scenarios proven; the network ones are only possible.
+def test_a_reordered_plan_with_consistent_ranks_is_out_of_order():
     plan = base()
-    ids = [s["id"] for s in plan["scenarios"]]
-    # status first: the network gaps lead, ahead of the proven covered service scenarios
-    assert ids.index(f"{NET}/unreachable") < ids.index(f"{SVC}/unavailable")
-    assert plan["scenarios"][-1]["status"] == "covered"
-    # same ranks, wrong order: the superseded key (proven before status) puts proven service scenarios first
-    _swap_proven_order(plan)
-    errors = check_plan(plan, load_methods())
-    assert any("priority" in e and "out of order" in e for e in errors)
-    assert not any(".rank" in e for e in errors)
-
-
-def test_sort_order_with_ties_broken_by_status_then_id():
-    exposure = exposure_with([("J1", "Only", "critical")], [("J1", SVC, "reachable"), ("J1", NET, "reachable")])
-    plan = make(exposure=exposure)
-    assert check_plan(plan, load_methods()) == []
     plan["scenarios"].reverse()
     for rank, scenario in enumerate(plan["scenarios"], start=1):
         scenario["priority"]["rank"] = rank
-    assert any(": priority: " in e for e in check_plan(plan, load_methods()))
+    errors = check_plan(plan, load_methods())
+    assert any("priority" in e and "out of order" in e for e in errors)
+    assert not any(".rank" in e for e in errors)
 
 
 def test_schema_errors_come_first_and_alone():
@@ -944,28 +793,21 @@ def test_shipped_example_exercises_what_the_published_inputs_allow():
     assert {sig["source"] for s in scenarios for sig in s["expected_signals"]} == {"handling", "remediation"}
     assert {s["status"] for s in scenarios} == {"gap", "partial", "covered"}
     assert any(t["unresolved"] for s in scenarios for t in s["targets"])
-    assert {s["exposure_basis"] for s in scenarios} == {"links", "not_analyzed"}
-    assert {e["link_status"] for s in scenarios for e in s["exposed_journeys"]} == {"reachable", "unresolved"}
-    assert plan["skipped_proposed"] and plan["journey_ordering"]["available"]
+    assert plan["skipped_proposed"]
     assert all(s["result"] is None for s in scenarios)
     assert plan["environment_profile"]["supplied"]
 
 
 def test_variants_cover_what_the_published_inputs_cannot_produce():
-    """not_reached, no_injection_method, not_assessable and a result record: a synthetic copy, all still valid."""
+    """no_injection_method, not_assessable and a result record: a synthetic copy, all still valid."""
     resilience = resilience_doc()
     resilience["findings"][0]["status"] = "not_assessable"
     resilience["findings"][0]["handling"] = []
-    exposure = exposure_doc()
-    for link in exposure["links"]:
-        if link["dependency_id"] == SVC and link["journey_id"] == "J2":
-            link["status"] = "not_reached"
-    plan = make(resilience, exposure, accept=["replica_lag"])
+    plan = make(resilience, accept=["replica_lag"])
     assert check_plan(plan, load_methods()) == []
     scenarios = plan["scenarios"]
     assert any(s["no_injection_method"] and s["proposed"] for s in scenarios)
     assert any(s["limited"] and s["status"] == "not_assessable" for s in scenarios)
-    assert any(e["link_status"] == "not_reached" for s in scenarios for e in s["exposed_journeys"])
     target = next(s for s in scenarios if s["expected_signals"])
     _restore(target)
     target["result"] = _result("fail", [(0, False)])
@@ -1088,17 +930,6 @@ def test_a_scenario_wrongly_gap_is_named():
     assert any(".status: must equal the finding status covered, got gap" in e for e in check_plan(plan, load_methods()))
 
 
-def test_whitespace_only_reason_for_unavailable_ordering_is_rejected():
-    plan = base()
-    m_unavailable_with_journeys(plan)
-    plan["journeys"] = []
-    plan["journey_ordering"]["reason"] = "   "
-    for scenario in plan["scenarios"]:
-        scenario.update(exposure_basis="no_exposure_input", exposed_journeys=[])
-        scenario["priority"]["criticality"] = None
-    assert any("$.journey_ordering.reason: must say why" in e for e in check_plan(plan, load_methods()))
-
-
 def test_empty_string_profile_fields_are_rejected_when_not_supplied():
     plan = base()
     plan["environment_profile"] = {"supplied": False, "name": "", "cloud": "", "addressing": [], "do_not_touch": []}
@@ -1121,21 +952,6 @@ def test_remediation_signal_with_empty_string_evidence_is_rejected():
     signal = next(s for s in _gap(plan)["expected_signals"] if s["source"] == "remediation")
     signal["evidence"] = ""
     assert any("a remediation signal has no evidence" in e for e in check_plan(plan, load_methods()))
-
-
-def test_partial_links_check_the_criticality_over_all_journeys():
-    # J1 critical has no link for the dependency; its only link is to the low journey J2
-    exposure = exposure_with([("J1", "Checkout", "critical"), ("J2", "Browse", "low")], [("J2", SVC, "reachable")])
-    plan = make(exposure=exposure)
-    scenario = sc(plan, f"{SVC}/unavailable")
-    assert scenario["priority"]["criticality"] == "critical"
-    assert check_plan(plan, load_methods()) == []
-    scenario["priority"]["criticality"] = "low"  # the pre-fix value: "low, proven by a reachable link"
-    errors = check_plan(plan, load_methods())
-    assert any(
-        "exposure" in e and "must be critical, the highest among all journeys" in e and "$.scenarios[" in e
-        for e in errors
-    ), errors
 
 
 def test_schema_validator_bounds_echoed_hostile_values():

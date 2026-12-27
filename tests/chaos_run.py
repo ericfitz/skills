@@ -1,6 +1,6 @@
 """A run holding the chaos-plan inputs (#156): the published examples, sealed in a run of a committed git target.
 
-``world`` opens a run, installs the resilience, synthesis and (optionally) exposure examples as the run's sealed files
+``world`` opens a run, installs the resilience and synthesis examples as the run's sealed files
 and returns the pieces a CLI test needs. Scripts run through ``pipeline_fixtures.script`` from a working directory
 that is neither the target nor the run root, so the environment carries the per-test TMPDIR.
 """
@@ -22,9 +22,8 @@ from repobuilder import git_commit_all, git_init
 from runfiles_fixtures import foreign, install, new_run
 
 SKILL = "test-integration:chaos-plan"
-INPUTS = (  # in freeze order: resilience.json is derived from the other two, so it is sealed last
+INPUTS = (  # in freeze order: resilience.json is derived from synthesis.json, so it is sealed last
     ("synthesis.json", "synthesis.example.json"),
-    ("exposure.json", "exposure.example.json"),
     ("resilience.json", "resilience.example.json"),
 )
 
@@ -122,12 +121,10 @@ def sibling(world: World) -> runfiles.Run:
     return run
 
 
-def world(tmp_path, *, exposure: bool = True, ignore: bool = True, target: str | None = None) -> World:
+def world(tmp_path, *, ignore: bool = True, target: str | None = None) -> World:
     """Open a run and seal the example inputs (retargeted when ``target`` is given)."""
     root = target_repo(tmp_path, ignore=ignore)
     run = new_run(root, skill=SKILL)
     for key, name in INPUTS:
-        if key == "exposure.json" and not exposure:
-            continue
         install(run, key, example(name, target=target))
     return World(run, root, elsewhere(tmp_path))

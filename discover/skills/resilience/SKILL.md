@@ -128,7 +128,7 @@ directory holding this SKILL.md, two levels up).
    `proposed_reason`, never counted as a gap.
 
 8. Copy `inputs` and `coverage` from the worklist. Each finding copies `id` (the
-   worklist item id), `dependency_id`, `dependency_name`, `category`,
+   worklist item id), `dependency_id`, `dependency_name`, `category` and
    `failure_mode` from its worklist item, and
    `requirement.source` and `requirement.conditions` too.
    `requirement.description` is required by the schema and is not in the

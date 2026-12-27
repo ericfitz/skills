@@ -1,17 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "test-integration chaos plan: an ordered failure-injection test plan derived from the resilience, synthesis and exposure contracts",
+  "title": "test-integration chaos plan: an ordered failure-injection test plan derived from the resilience and synthesis contracts",
   "type": "object",
   "required": [
     "contract_version",
     "target",
     "ref",
     "inputs",
-    "journey_ordering",
     "environment_profile",
     "run_protocol",
     "coverage",
-    "journeys",
     "scenarios",
     "skipped_proposed",
     "assumptions"
@@ -50,8 +48,6 @@
       "required": [
         "resilience_contract_version",
         "synthesis_contract_version",
-        "exposure_contract_version",
-        "journey_source",
         "accepted_proposed"
       ],
       "properties": {
@@ -61,47 +57,11 @@
         "synthesis_contract_version": {
           "type": "string"
         },
-        "exposure_contract_version": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "journey_source": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "enum": [
-            "confirmed",
-            "candidate",
-            null
-          ]
-        },
         "accepted_proposed": {
           "type": "array",
           "items": {
             "type": "string"
           }
-        }
-      },
-      "additionalProperties": false
-    },
-    "journey_ordering": {
-      "type": "object",
-      "required": [
-        "available",
-        "reason"
-      ],
-      "properties": {
-        "available": {
-          "type": "boolean"
-        },
-        "reason": {
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "additionalProperties": false
@@ -324,38 +284,9 @@
       },
       "additionalProperties": false
     },
-    "journeys": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "business_criticality"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "business_criticality": {
-            "type": "string",
-            "enum": [
-              "critical",
-              "high",
-              "medium",
-              "low"
-            ]
-          }
-        },
-        "additionalProperties": false
-      }
-    },
     "scenarios": {
       "type": "array",
-      "description": "Ordered by this sort key: (1) priority.criticality, critical first and null last; (2) status, in the order gap, partial, not_assessable, covered; (3) proven first, where a scenario is proven when at least one of its exposed_journeys at its top criticality has link_status reachable; (4) id. priority.rank is the 1-based position in this order.",
+      "description": "Ordered by this sort key: (1) status, in the order gap, partial, not_assessable, covered; (2) id. priority.rank is the 1-based position in this order.",
       "items": {
         "type": "object",
         "required": [
@@ -372,12 +303,9 @@
           "status",
           "targets",
           "injection_methods",
-          "exposure_basis",
-          "exposed_journeys",
           "expected_signals",
           "pass_criterion",
           "verify_steps",
-          "journey_baseline",
           "priority",
           "restore_state",
           "result"
@@ -574,50 +502,6 @@
               "additionalProperties": false
             }
           },
-          "exposure_basis": {
-            "type": "string",
-            "enum": [
-              "links",
-              "not_analyzed",
-              "no_exposure_input"
-            ],
-            "description": "links: the exposure analysis produced at least one link for this dependency; not_analyzed: an exposure contract was supplied but this dependency was not in the analyzed universe (it has no link), which is not evidence of non-exposure, so it is treated as possibly exposed to every journey; no_exposure_input: no exposure contract was supplied, so journey ordering is unavailable."
-          },
-          "exposed_journeys": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "journey_id",
-                "business_criticality",
-                "link_status"
-              ],
-              "properties": {
-                "journey_id": {
-                  "type": "string"
-                },
-                "business_criticality": {
-                  "type": "string",
-                  "enum": [
-                    "critical",
-                    "high",
-                    "medium",
-                    "low"
-                  ]
-                },
-                "link_status": {
-                  "type": "string",
-                  "enum": [
-                    "reachable",
-                    "not_reached",
-                    "unresolved"
-                  ],
-                  "description": "reachable: a path from the journey to the dependency was found; not_reached: no path was found; unresolved: the path could not be determined. not_reached and unresolved count as possibly exposed."
-                }
-              },
-              "additionalProperties": false
-            }
-          },
           "expected_signals": {
             "type": "array",
             "items": {
@@ -715,55 +599,16 @@
             },
             "minItems": 1
           },
-          "journey_baseline": {
-            "type": "object",
-            "required": [
-              "skipped",
-              "note"
-            ],
-            "properties": {
-              "skipped": {
-                "type": "boolean"
-              },
-              "note": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            },
-            "additionalProperties": false,
-            "description": "Whether the journey run is skipped for this scenario (true exactly when exposed_journeys is empty) and, when it is, the note that says so."
-          },
           "priority": {
             "type": "object",
-            "description": "Position in the plan and why. The scenarios array sort key is stated on scenarios.",
+            "description": "Position in the plan. The scenarios array sort key is stated on scenarios.",
             "required": [
-              "rank",
-              "criticality",
-              "rationale"
+              "rank"
             ],
             "properties": {
               "rank": {
                 "type": "integer",
                 "description": "1-based position of the scenario in the ordered scenarios array."
-              },
-              "criticality": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "enum": [
-                  "critical",
-                  "high",
-                  "medium",
-                  "low",
-                  null
-                ],
-                "description": "null when no exposure contract was supplied (journey ordering unavailable), so scenarios are ordered by status alone, and null when the exposure contract has no journeys; otherwise the highest business_criticality among all the journeys, because a journey with no link for the dependency (including every journey, when exposure_basis is not_analyzed) is treated as possibly exposed to it."
-              },
-              "rationale": {
-                "type": "string"
               }
             },
             "additionalProperties": false

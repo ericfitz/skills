@@ -737,7 +737,7 @@ CONSUMERS = [
     (
         "test-integration",
         ["chaos_plan.py", "generate", "TARGET", "--run", "RUN", "--force"],
-        ("resilience.json", "synthesis.json", "exposure.json", "profile.json"),
+        ("resilience.json", "synthesis.json", "profile.json"),
     ),
     ("test-integration", ["chaos_plan.py", "check", "TARGET", "--run", "RUN"], ("chaos-plan.json",)),
     ("test-integration", ["chaos_report.py", "TARGET", "--run", "RUN", "--force"], ("chaos-plan.json",)),

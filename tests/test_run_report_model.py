@@ -12,7 +12,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "report" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from run_report_fixtures import FULL, copy_full, load_fixtures, new_run, where
+from run_report_fixtures import copy_full, load_fixtures, new_run, where
 
 from runreport.inputs import load_bundle
 from runreport.model import ANCHOR_KINDS, anchor, build_model, resolve_cite
@@ -50,7 +50,6 @@ def test_full_model_indexes():
     assert model.pointers[("journey", "J2")] == ("journeys.md", "/candidates/1")
     assert model.exists("journey", "J3") and not model.exists("journey", "J99")
     assert [link["journey_id"] for links in model.links_of_journey.values() for link in links]
-    assert any(model.chaos_of_journey.values())
 
 
 @pytest.mark.parametrize(
@@ -162,24 +161,6 @@ def test_step_workflow_references_are_checked(tmp_path):
     assert built.coverage.unknown_steps == (("health-probe", "probe", "getHealthz"),)
 
 
-def _first_exposed_index(data):
-    return next(i for i, s in enumerate(data["scenarios"]) if s.get("exposed_journeys"))
-
-
-def _first_exposed(data):
-    k = _first_exposed_index(data)
-    data["scenarios"][k]["exposed_journeys"][0]["journey_id"] = "J77"
-    return k
-
-
-def _chaos_exposed_line():
-    import json
-
-    data = json.loads((FULL / "chaos-plan.json").read_text())
-    k = _first_exposed_index(data)
-    return f"chaos-plan.json:$.scenarios[{k}].exposed_journeys[0].journey_id: unresolved journey identifier 'J77'"
-
-
 def _assign(path, value):
     def edit(data):
         target = data
@@ -216,7 +197,6 @@ DANGLING = [
         _assign(["scenarios", 0, "dependency_id"], "service:gone"),
         "chaos-plan.json:$.scenarios[0].dependency_id: unresolved dependency identifier 'service:gone'",
     ),
-    ("chaos-plan.json", _first_exposed, _chaos_exposed_line()),
 ]
 
 

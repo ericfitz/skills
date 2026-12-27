@@ -54,7 +54,6 @@ class Model:
     journeys_of_persona: dict[str, list[str]] = field(default_factory=dict)
     links_of_journey: dict[str, list[dict]] = field(default_factory=dict)
     scenarios_of_journey: dict[str, list[str]] = field(default_factory=dict)
-    chaos_of_journey: dict[str, list[str]] = field(default_factory=dict)
     workflows: list[Workflow] = field(default_factory=list)
     workflows_of_journey: dict[str, list[str]] = field(default_factory=dict)
     coverage: Coverage | None = None
@@ -189,14 +188,6 @@ def _index_links(model: Model) -> None:
     for _, scenario in _dicts(scenarios.get("scenarios") if isinstance(scenarios, dict) else None):
         if isinstance(scenario.get("journey_id"), str) and isinstance(scenario.get("id"), str):
             model.scenarios_of_journey.setdefault(scenario["journey_id"], []).append(scenario["id"])
-    chaos = bundle.data("chaos-plan")
-    for _, scenario in _dicts(chaos.get("scenarios") if isinstance(chaos, dict) else None):
-        for _, exposed in _dicts(scenario.get("exposed_journeys")):
-            journey_id, chaos_id = exposed.get("journey_id"), scenario.get("id")
-            if isinstance(journey_id, str) and isinstance(chaos_id, str):
-                listed = model.chaos_of_journey.setdefault(journey_id, [])
-                if chaos_id not in listed:
-                    listed.append(chaos_id)
 
 
 def _input_diagnostics(model: Model) -> list[str]:
@@ -256,14 +247,6 @@ def _input_diagnostics(model: Model) -> list[str]:
         name = bundle.inputs["chaos-plan"].name
         for i, scenario in _dicts(chaos.get("scenarios")):
             check("dependency", deps_present, scenario.get("dependency_id"), name, f"$.scenarios[{i}].dependency_id")
-            for j, exposed in _dicts(scenario.get("exposed_journeys")):
-                check(
-                    "journey",
-                    journeys_present,
-                    exposed.get("journey_id"),
-                    name,
-                    f"$.scenarios[{i}].exposed_journeys[{j}].journey_id",
-                )
     synthesis = bundle.synthesis()
     if synthesis is not None:
         name = bundle.inputs[bundle.synthesis_kind()].name

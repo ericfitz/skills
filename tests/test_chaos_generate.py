@@ -11,30 +11,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chaos_fixtures import (
     PROFILE,
     add_dependency,
-    exposure_doc,
-    exposure_with,
     finding,
     irreversible_table,
     resilience_doc,
     synthesis_doc,
 )
 from chaoslib.cli import ChaosError
-from chaoslib.generate import JOURNEY_BASELINE_SKIPPED_NOTE, basis_for, build_plan, sort_key
-from chaoslib.inputs import STATUSES, read_exposure, read_profile, read_resilience, read_synthesis
+from chaoslib.generate import basis_for, build_plan
+from chaoslib.inputs import STATUSES, read_profile, read_resilience, read_synthesis
 from chaoslib.methods import load_methods
 from chaoslib.protocol import RUN_PROTOCOL
 from chaoslib.schema import load_schema, validate
 
-NO_EXPOSURE_REASON = "No exposure contract was supplied; scenarios are ordered by status alone."
 SVC = "service:postgres-primary"
 NET = "network:postgres-5432"
-EXPECTED_ORDER = [  # all critical: status first (gap, partial, covered), then proven, then id
+EXPECTED_ORDER = [  # status first (gap, partial, covered), then id
     f"{NET}/low_throughput",
     f"{NET}/unreachable",
     f"{NET}/unresolvable",
+    f"{NET}/high_latency",
     f"{SVC}/error_response",
     f"{SVC}/low_throughput",
-    f"{NET}/high_latency",
     f"{SVC}/high_latency",
     f"{SVC}/unavailable",
 ]
@@ -51,14 +48,11 @@ def res(findings=None, **states) -> dict:
     return doc
 
 
-def plan(resilience=None, synthesis=None, exposure="example", profile=PROFILE, table=None, accept=()) -> dict:
+def plan(resilience=None, synthesis=None, profile=PROFILE, table=None, accept=()) -> dict:
     accept = [] if accept == () else accept
-    if exposure == "example":
-        exposure = exposure_doc()
     return build_plan(
         read_resilience(resilience if resilience is not None else resilience_doc()),
         read_synthesis(synthesis if synthesis is not None else synthesis_doc()),
-        None if exposure is None else read_exposure(exposure),
         None if profile is None else read_profile(profile),
         table if table is not None else load_methods(),
         accept,
@@ -69,30 +63,35 @@ def scenario(doc: dict, scenario_id: str) -> dict:
     return next(s for s in doc["scenarios"] if s["id"] == scenario_id)
 
 
-def two_services(link_status="reachable", a_status="covered", b_status="gap", b_crit="low"):
-    """Services a and b; a links to a critical journey, b to a journey of b_crit."""
-    synthesis = synthesis_doc()
-    for name in ("a", "b"):
-        add_dependency(synthesis, "service", f"service:{name}", name, [f"{name}.yml:3"])
-    findings = [
-        finding(
-            "service:a", "unavailable", a_status, handling=[("fallback", "a.go:5")] if a_status == "covered" else ()
-        ),
-        finding("service:b", "unavailable", b_status),
-    ]
-    exposure = exposure_with(
-        [("J1", "Checkout", "critical"), ("J2", "Browse", b_crit)],
-        [("J1", "service:a", link_status), ("J2", "service:b", "reachable")],
-    )
-    return plan(res(findings), synthesis, exposure)
-
-
 def test_one_scenario_per_dependency_and_mode():
     doc = plan()
     assert [s["id"] for s in doc["scenarios"]] == EXPECTED_ORDER
     assert [s["priority"]["rank"] for s in doc["scenarios"]] == list(range(1, 9))
     assert doc["contract_version"] == "1.0.0"
     assert all(s["result"] is None for s in doc["scenarios"])
+
+
+def test_scenarios_are_ordered_by_status_then_id():
+    findings = [
+        finding(SVC, "unavailable", "covered", handling=[("fallback", "a.go:5")]),
+        finding(SVC, "high_latency", "gap"),
+        finding(SVC, "error_response", "gap"),
+    ]
+    doc = plan(res(findings))
+    assert [s["id"] for s in doc["scenarios"]] == [
+        f"{SVC}/error_response",
+        f"{SVC}/high_latency",
+        f"{SVC}/unavailable",
+    ]
+    assert [s["priority"] for s in doc["scenarios"]] == [{"rank": 1}, {"rank": 2}, {"rank": 3}]
+
+
+def test_the_plan_has_no_journey_fields():
+    doc = plan()
+    assert not {"journey_ordering", "journeys"} & set(doc)
+    assert not {"exposure_contract_version", "journey_source"} & set(doc["inputs"])
+    for sc in doc["scenarios"]:
+        assert not {"exposure_basis", "exposed_journeys", "journey_baseline"} & set(sc)
 
 
 def test_proposed_mode_is_skipped_unless_accepted():
@@ -135,7 +134,7 @@ def test_duplicate_finding_ids_are_rejected():
     resilience = read_resilience(res([finding(SVC, "unavailable", "gap")]))
     resilience["findings"].append(copy.deepcopy(resilience["findings"][0]))
     with pytest.raises(ChaosError, match="duplicate finding id"):
-        build_plan(resilience, read_synthesis(synthesis_doc()), None, None, load_methods())
+        build_plan(resilience, read_synthesis(synthesis_doc()), None, load_methods())
 
 
 @pytest.mark.parametrize(
@@ -152,7 +151,7 @@ def test_finding_whose_dependency_prefix_is_not_its_category_is_rejected(depende
     resilience["findings"][0].update(dependency_id=dependency_id, category=category)
     resilience["findings"][0]["id"] = f"{dependency_id}/unavailable"
     with pytest.raises(ChaosError, match=dependency_id.split(":")[0]):
-        build_plan(resilience, read_synthesis(synthesis_doc()), None, None, load_methods())
+        build_plan(resilience, read_synthesis(synthesis_doc()), None, load_methods())
 
 
 @pytest.mark.parametrize(
@@ -173,26 +172,6 @@ def test_accepted_name_whose_only_finding_is_in_an_unavailable_category_is_recor
     doc = plan(res(findings, network="failed"), accept=["replica_lag"])
     assert doc["inputs"]["accepted_proposed"] == ["replica_lag"]
     assert doc["scenarios"] == [] and doc["skipped_proposed"] == []
-
-
-def test_not_reached_and_unresolved_links_are_kept_as_exposed_journeys():
-    synthesis = synthesis_doc()
-    add_dependency(synthesis, "service", "service:a", "a", ["a.yml:3"])
-    exposure = exposure_with(
-        [("J1", "Checkout", "critical"), ("J2", "Browse", "low")],
-        [("J1", "service:a", "not_reached"), ("J2", "service:a", "unresolved")],
-    )
-    doc = plan(res([finding("service:a", "unavailable", "gap")]), synthesis, exposure)
-    sc = doc["scenarios"][0]
-    assert sc["exposure_basis"] == "links"
-    assert [(j["journey_id"], j["link_status"]) for j in sc["exposed_journeys"]] == [
-        ("J1", "not_reached"),
-        ("J2", "unresolved"),
-    ]
-    assert sc["priority"]["criticality"] == "critical"
-    assert "only possible" in sc["priority"]["rationale"]
-    assert "possibly exposed to every journey" not in sc["priority"]["rationale"]
-    assert sc["verify_steps"][1] == "Run each exposed journey and confirm it succeeds."
 
 
 def test_conventions_and_confidence_are_copied_into_the_scenario():
@@ -233,30 +212,14 @@ def test_step_3_uses_the_propose_and_confirm_wording():
     assert "ask the user how" not in text
 
 
-def test_protocol_names_the_two_scenario_fields_where_they_are_used():
+def test_protocol_names_restore_state_where_it_is_used():
     text = {p["id"]: p["instruction"] for p in RUN_PROTOCOL}
-    assert "journey_baseline.skipped is true" in text["baseline"] and "currently quiet" in text["baseline"]
+    assert "currently quiet" in text["baseline"]
     assert (
         "fill in the scenario's restore_state" in text["baseline"]
         and "never a credential or secret value" in text["baseline"]
     )
-    assert "journey_baseline.skipped is true" in text["observe_and_judge"]
     assert "restore_state" in text["restore_and_verify"] and "stop and tell the user" in text["restore_and_verify"]
-
-
-def test_a_scenario_without_exposed_journeys_skips_the_journey_baseline_with_a_note():
-    doc = plan(exposure=None)
-    assert all(
-        s["journey_baseline"] == {"skipped": True, "note": JOURNEY_BASELINE_SKIPPED_NOTE} for s in doc["scenarios"]
-    )
-
-
-def test_a_scenario_with_exposed_journeys_keeps_the_journey_baseline():
-    linked = [s for s in plan()["scenarios"] if s["exposed_journeys"]]
-    unlinked = [s for s in plan()["scenarios"] if not s["exposed_journeys"]]
-    assert linked and unlinked
-    assert all(s["journey_baseline"] == {"skipped": False, "note": None} for s in linked)
-    assert all(s["journey_baseline"]["skipped"] for s in unlinked)  # exposure_basis not_analyzed
 
 
 def test_restore_method_is_said_to_be_an_injection_method_class():
@@ -426,181 +389,6 @@ def test_reversible_flag_meaning():
     assert scenario(doc, f"{SVC}/authentication_failed")["all_methods_irreversible"] is False
 
 
-def test_without_exposure_says_so_and_orders_by_status():
-    doc = plan(exposure=None)
-    assert doc["journey_ordering"] == {"available": False, "reason": NO_EXPOSURE_REASON}
-    assert doc["journeys"] == []
-    assert doc["inputs"]["exposure_contract_version"] is None and doc["inputs"]["journey_source"] is None
-    for sc in doc["scenarios"]:
-        assert sc["priority"]["criticality"] is None
-        assert sc["exposure_basis"] == "no_exposure_input" and sc["exposed_journeys"] == []
-        assert "journey ordering unavailable" in sc["priority"]["rationale"]
-    order = [STATUSES.index(s["status"]) for s in doc["scenarios"]]
-    assert order == sorted(order)
-    assert [s["id"] for s in doc["scenarios"]][:3] == [
-        f"{NET}/low_throughput",
-        f"{NET}/unreachable",
-        f"{NET}/unresolvable",
-    ]
-
-
-def test_a_dependency_linked_only_to_a_low_journey_is_not_ranked_low():
-    # service:b has one link, to the low journey; J1 (critical) has no link for it, so it is possibly exposed
-    doc = two_services(a_status="covered", b_status="gap", b_crit="low")
-    b = scenario(doc, "service:b/unavailable")
-    assert b["priority"]["criticality"] == "critical"
-    assert "criticality critical, only possible" in b["priority"]["rationale"]
-    assert "1 journey(s) with no exposure link" in b["priority"]["rationale"]
-    assert [(j["journey_id"], j["link_status"]) for j in b["exposed_journeys"]] == [("J2", "reachable")]
-    assert "proven" not in b["priority"]["rationale"].replace("only possible", "")
-    assert [s["priority"]["criticality"] for s in doc["scenarios"]] == ["critical", "critical"]
-
-
-def test_a_fully_linked_dependency_has_no_unlinked_note():
-    sc = scenario(plan(), f"{SVC}/unavailable")  # linked to both journeys in the published exposure example
-    assert sc["priority"]["criticality"] == "critical" and "no exposure link" not in sc["priority"]["rationale"]
-
-
-def test_partial_links_are_accepted_and_never_proven_below_the_top():
-    # the review's scenario: J1 critical, J2 low; the only link of service:a is a reachable one to J2
-    synthesis = synthesis_doc()
-    add_dependency(synthesis, "service", "service:a", "a", ["a.yml:3"])
-    exposure = exposure_with(
-        [("J1", "Checkout", "critical"), ("J2", "Browse", "low")], [("J2", "service:a", "reachable")]
-    )
-    doc = plan(res([finding("service:a", "unavailable", "gap")]), synthesis, exposure)
-    sc = doc["scenarios"][0]
-    assert sc["priority"]["criticality"] == "critical"
-    assert "criticality low" not in sc["priority"]["rationale"]
-    assert "only possible" in sc["priority"]["rationale"] and "proven by" not in sc["priority"]["rationale"]
-
-
-@pytest.mark.parametrize("link_status", ["reachable", "not_reached", "unresolved"])
-def test_unproven_links_never_rank_lower(link_status):
-    doc = two_services(link_status=link_status)
-    sc = scenario(doc, "service:a/unavailable")
-    assert sc["priority"]["criticality"] == "critical"
-    assert sc["exposure_basis"] == "links"
-    assert [(j["journey_id"], j["link_status"]) for j in sc["exposed_journeys"]] == [("J1", link_status)]
-    # service:b is a gap, so it leads whatever the link status of service:a
-    assert [s["id"] for s in doc["scenarios"]] == ["service:b/unavailable", "service:a/unavailable"]
-
-
-def test_a_gap_network_scenario_ranks_above_a_covered_service_scenario_of_equal_criticality():
-    doc = plan()
-    ids = [s["id"] for s in doc["scenarios"]]
-    gap_net, covered_svc = scenario(doc, f"{NET}/unreachable"), scenario(doc, f"{SVC}/unavailable")
-    assert gap_net["priority"]["criticality"] == covered_svc["priority"]["criticality"] == "critical"
-    assert (gap_net["status"], covered_svc["status"]) == ("gap", "covered")
-    assert gap_net["priority"]["rank"] < covered_svc["priority"]["rank"]
-    assert ids.index(f"{NET}/unreachable") < ids.index(f"{SVC}/unavailable")
-    # proven (service) only breaks ties inside one status: partial service before partial network
-    assert ids.index(f"{SVC}/low_throughput") < ids.index(f"{NET}/high_latency")
-
-
-def test_status_is_ranked_before_proof_in_the_sort_key():
-    def sc(status, link, ident):
-        return {
-            "id": ident,
-            "status": status,
-            "priority": {"criticality": "critical"},
-            "exposed_journeys": [{"journey_id": "J", "business_criticality": "critical", "link_status": link}],
-        }
-
-    rows = [sc("covered", "reachable", "proven-covered"), sc("gap", "not_reached", "possible-gap")]
-    assert [r["id"] for r in sorted(rows, key=sort_key)] == ["possible-gap", "proven-covered"]
-    rows = [sc("gap", "not_reached", "a-possible"), sc("gap", "reachable", "b-proven")]
-    assert [r["id"] for r in sorted(rows, key=sort_key)] == ["b-proven", "a-possible"]
-
-
-def test_proven_reachable_ranks_before_only_possible_at_the_same_criticality_and_status():
-    synthesis = synthesis_doc()
-    for name in ("a", "b"):
-        add_dependency(synthesis, "service", f"service:{name}", name, [f"{name}.yml:3"])
-    findings = [finding("service:a", "unavailable", "gap"), finding("service:b", "unavailable", "gap")]
-    exposure = exposure_with(
-        [("J1", "Checkout", "critical")],
-        [("J1", "service:a", "not_reached"), ("J1", "service:b", "reachable")],
-    )
-    doc = plan(res(findings), synthesis, exposure)
-    assert [s["id"] for s in doc["scenarios"]] == ["service:b/unavailable", "service:a/unavailable"]
-    assert "proven" in doc["scenarios"][0]["priority"]["rationale"]
-    assert "only possible" in doc["scenarios"][1]["priority"]["rationale"]
-    # equal proof: id decides
-    exposure = exposure_with(
-        [("J1", "Checkout", "critical")],
-        [("J1", "service:a", "reachable"), ("J1", "service:b", "reachable")],
-    )
-    doc = plan(res(findings), synthesis, exposure)
-    assert [s["id"] for s in doc["scenarios"]] == ["service:a/unavailable", "service:b/unavailable"]
-
-
-def test_proof_is_judged_at_the_top_criticality_only():
-    # a: reachable only to a low journey, unresolved to a critical one -> top critical is only possible
-    synthesis = synthesis_doc()
-    for name in ("a", "b"):
-        add_dependency(synthesis, "service", f"service:{name}", name, [f"{name}.yml:3"])
-    findings = [finding("service:a", "unavailable", "gap"), finding("service:b", "unavailable", "gap")]
-    exposure = exposure_with(
-        [("J1", "Checkout", "critical"), ("J2", "Browse", "low")],
-        [
-            ("J1", "service:a", "unresolved"),
-            ("J2", "service:a", "reachable"),
-            ("J1", "service:b", "reachable"),
-        ],
-    )
-    doc = plan(res(findings), synthesis, exposure)
-    assert [s["id"] for s in doc["scenarios"]] == ["service:b/unavailable", "service:a/unavailable"]
-
-
-def test_sort_key_orders_null_criticality_last_then_status_proof_id():
-    def sc(crit, link, status, ident):
-        journeys = [] if link is None else [{"journey_id": "J", "business_criticality": crit, "link_status": link}]
-        return {"id": ident, "status": status, "priority": {"criticality": crit}, "exposed_journeys": journeys}
-
-    rows = [
-        sc(None, None, "gap", "z"),
-        sc("low", "reachable", "gap", "a"),
-        sc("critical", "not_reached", "covered", "b"),
-        sc("critical", "reachable", "covered", "c"),
-        sc("critical", "reachable", "gap", "d"),
-        sc("critical", "reachable", "gap", "a2"),
-    ]
-    # critical: gap before covered (d, a2 are proven gaps), then proven before possible; low; null last
-    assert [r["id"] for r in sorted(rows, key=sort_key)] == ["a2", "d", "c", "b", "a", "z"]
-
-
-def test_exposure_with_no_journeys_has_null_criticality():
-    exposure = exposure_with([], [])
-    doc = plan(exposure=exposure)
-    assert doc["journey_ordering"] == {"available": True, "reason": None}
-    assert all(s["priority"]["criticality"] is None and s["exposed_journeys"] == [] for s in doc["scenarios"])
-    assert all(s["exposure_basis"] == "not_analyzed" for s in doc["scenarios"])
-
-
-def test_dependency_without_links_is_possibly_exposed_to_every_journey():
-    sc = scenario(plan(), f"{NET}/unreachable")
-    assert sc["exposure_basis"] == "not_analyzed"
-    assert sc["exposed_journeys"] == []
-    assert sc["priority"]["criticality"] == "critical"
-    assert "possibly exposed to every journey" in sc["priority"]["rationale"]
-    assert "only possible" in sc["priority"]["rationale"]
-
-
-def test_exposed_journeys_carry_link_status():
-    doc = plan()
-    for mode in ("unavailable", "error_response"):
-        sc = scenario(doc, f"{SVC}/{mode}")
-        assert sc["exposure_basis"] == "links"
-        assert [(j["journey_id"], j["business_criticality"], j["link_status"]) for j in sc["exposed_journeys"]] == [
-            ("J1", "critical", "reachable"),
-            ("J2", "high", "unresolved"),
-        ]
-        assert "proven" in sc["priority"]["rationale"] and "only possible" not in sc["priority"]["rationale"]
-    assert [j["id"] for j in doc["journeys"]] == ["J1", "J2"]
-    assert doc["inputs"]["journey_source"] == "confirmed"
-
-
 def test_run_protocol_is_embedded_and_states_the_safety_steps():
     doc = plan()
     assert doc["run_protocol"] == RUN_PROTOCOL
@@ -633,15 +421,16 @@ def test_profile_supplied_and_absent():
     }
 
 
-def test_verify_steps_name_journeys_or_the_request_path():
-    with_journeys = scenario(plan(), f"{SVC}/unavailable")["verify_steps"]
-    assert with_journeys == [
-        "Confirm every expected signal has returned to its baseline state.",
-        "Run each exposed journey and confirm it succeeds.",
-        "If recovery cannot be verified, stop and tell the user.",
-    ]
-    without = scenario(plan(), f"{NET}/unreachable")["verify_steps"]
-    assert without[1] == "Exercise the dependent component's normal request path and confirm it succeeds."
+def test_verify_steps_name_the_request_path():
+    assert all(
+        s["verify_steps"]
+        == [
+            "Confirm every expected signal has returned to its baseline state.",
+            "Exercise the dependent component's normal request path and confirm it succeeds.",
+            "If recovery cannot be verified, stop and tell the user.",
+        ]
+        for s in plan()["scenarios"]
+    )
 
 
 def test_failed_and_not_run_categories_are_carried():
@@ -693,13 +482,12 @@ def test_resilience_assumptions_are_carried_onto_scenarios():
 def test_generation_is_deterministic_and_does_not_mutate_inputs():
     resilience = read_resilience(resilience_doc())
     synthesis = read_synthesis(synthesis_doc())
-    exposure = read_exposure(exposure_doc())
-    before = copy.deepcopy((resilience, synthesis, exposure))
-    args = (resilience, synthesis, exposure, read_profile(PROFILE), load_methods())
+    before = copy.deepcopy((resilience, synthesis))
+    args = (resilience, synthesis, read_profile(PROFILE), load_methods())
     first = json.dumps(build_plan(*args), sort_keys=True)
     second = json.dumps(build_plan(*args), sort_keys=True)
     assert first == second
-    assert (resilience, synthesis, exposure) == before
+    assert (resilience, synthesis) == before
     reversed_findings = copy.deepcopy(resilience)
     reversed_findings["findings"].reverse()
     assert json.dumps(build_plan(reversed_findings, *args[1:]), sort_keys=True) == first
@@ -707,8 +495,7 @@ def test_generation_is_deterministic_and_does_not_mutate_inputs():
 
 def test_generated_plan_matches_the_schema():
     assert validate(plan(), load_schema()) == []
-    assert validate(plan(exposure=None, profile=None, accept=["replica_lag"]), load_schema()) == []
-    assert validate(two_services(), load_schema()) == []
+    assert validate(plan(profile=None, accept=["replica_lag"]), load_schema()) == []
 
 
 @pytest.mark.parametrize("state", ["not-applicable"])
@@ -736,13 +523,13 @@ def test_generator_errors_name_ids_over_sixty_characters_in_full():
     resilience = read_resilience(res([finding(SVC, "unavailable", "gap")]))
     resilience["findings"][0].update(dependency_id="network:x", category="service", id=LONG_ID)
     with pytest.raises(ChaosError) as caught:
-        build_plan(resilience, read_synthesis(synthesis_doc()), None, None, load_methods())
+        build_plan(resilience, read_synthesis(synthesis_doc()), None, load_methods())
     assert repr(LONG_ID) in str(caught.value) and "..." not in str(caught.value)
     resilience = read_resilience(res([finding(SVC, "unavailable", "gap")]))
     resilience["findings"][0]["id"] = LONG_ID
     resilience["findings"].append(copy.deepcopy(resilience["findings"][0]))
     with pytest.raises(ChaosError) as caught:
-        build_plan(resilience, read_synthesis(synthesis_doc()), None, None, load_methods())
+        build_plan(resilience, read_synthesis(synthesis_doc()), None, load_methods())
     assert repr(LONG_ID) in str(caught.value)
     doc = res([finding(SVC, "unavailable", "gap")], service="not-applicable")
     doc["findings"][0]["id"] = LONG_ID
@@ -755,5 +542,5 @@ def test_generator_errors_bound_a_hostile_id():
     resilience = read_resilience(res([finding(SVC, "unavailable", "gap")]))
     resilience["findings"][0].update(dependency_id="network:x", category="service", id="q" * 100000)
     with pytest.raises(ChaosError) as caught:
-        build_plan(resilience, read_synthesis(synthesis_doc()), None, None, load_methods())
+        build_plan(resilience, read_synthesis(synthesis_doc()), None, load_methods())
     assert len(str(caught.value)) < 1500

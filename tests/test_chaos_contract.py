@@ -29,7 +29,6 @@ SUPPORTED = {
 }
 SCENARIO_REQUIRED = SCHEMA["properties"]["scenarios"]["items"]["required"]
 SCENARIO = SCHEMA["properties"]["scenarios"]["items"]["properties"]
-CRITICALITY = ["critical", "high", "medium", "low"]
 CATEGORIES = ["config", "network", "platform", "security", "service"]
 FINDING_STATUSES = ["covered", "partial", "gap", "not_assessable"]
 
@@ -81,11 +80,8 @@ class TestChaosPlanSchema(unittest.TestCase):
         self.assertEqual(SCENARIO["finding"]["properties"]["status"]["enum"], FINDING_STATUSES)
         self.assertEqual(SCENARIO["finding"]["properties"]["confidence"]["enum"], ["high", "low"])
 
-    def test_journey_baseline_and_restore_state_are_required_scenario_keys(self):
-        self.assertIn("journey_baseline", SCENARIO_REQUIRED)
+    def test_restore_state_is_a_required_scenario_key(self):
         self.assertIn("restore_state", SCENARIO_REQUIRED)
-        self.assertEqual(SCENARIO["journey_baseline"]["required"], ["skipped", "note"])
-        self.assertIs(SCENARIO["journey_baseline"]["additionalProperties"], False)
 
     def test_restore_state_object_is_closed_and_fully_required(self):
         restore = SCENARIO["restore_state"]
@@ -101,10 +97,6 @@ class TestChaosPlanSchema(unittest.TestCase):
         self.assertEqual(SCENARIO["finding"]["properties"]["confidence"]["enum"], ["high", "low"])
         self.assertEqual(SCENARIO["category"]["enum"], CATEGORIES)
         self.assertEqual(SCENARIO["pass_criterion"]["properties"]["basis"]["enum"], ["target", "current"])
-        self.assertEqual(SCENARIO["exposure_basis"]["enum"], ["links", "not_analyzed", "no_exposure_input"])
-        exposed = SCENARIO["exposed_journeys"]["items"]["properties"]
-        self.assertEqual(exposed["link_status"]["enum"], ["reachable", "not_reached", "unresolved"])
-        self.assertEqual(exposed["business_criticality"]["enum"], CRITICALITY)
         self.assertEqual(SCENARIO["result"]["properties"]["outcome"]["enum"], ["pass", "fail", "not_observed"])
         signal = SCENARIO["expected_signals"]["items"]["properties"]
         self.assertEqual(signal["source"]["enum"], ["handling", "remediation"])
@@ -112,7 +104,6 @@ class TestChaosPlanSchema(unittest.TestCase):
         target = SCENARIO["targets"]["items"]["properties"]
         self.assertEqual(target["role"]["enum"], ["primary", "related"])
         self.assertEqual(target["category"]["enum"], CATEGORIES)
-        self.assertEqual(SCENARIO["priority"]["properties"]["criticality"]["enum"], [*CRITICALITY, None])
         top = SCHEMA["properties"]
         steps = top["run_protocol"]["items"]["properties"]["id"]["enum"]
         self.assertEqual(
@@ -133,8 +124,6 @@ class TestChaosPlanSchema(unittest.TestCase):
                 categories[name]["properties"]["status"]["enum"],
                 ["discovered", "not-applicable", "failed", "not-run"],
             )
-        self.assertEqual(top["inputs"]["properties"]["journey_source"]["enum"], ["confirmed", "candidate", None])
-        self.assertEqual(top["journeys"]["items"]["properties"]["business_criticality"]["enum"], CRITICALITY)
 
     def test_run_protocol_is_exactly_six_steps(self):
         protocol = SCHEMA["properties"]["run_protocol"]
@@ -147,9 +136,6 @@ class TestChaosPlanSchema(unittest.TestCase):
     def test_descriptions_pin_enum_meanings(self):
         basis = SCENARIO["pass_criterion"]["properties"]["basis"]["description"]
         self.assertIn("run again after remediation", basis)
-        link = SCENARIO["exposed_journeys"]["items"]["properties"]["link_status"]["description"]
-        self.assertIn("possibly exposed", link)
-        self.assertIn("possibly exposed", SCENARIO["exposure_basis"]["description"])
         self.assertIn(
             "without data loss", SCENARIO["injection_methods"]["items"]["properties"]["reversible"]["description"]
         )
@@ -158,41 +144,13 @@ class TestChaosPlanSchema(unittest.TestCase):
             self.assertIn(phrase, outcome)
         self.assertIn("file:line", SCENARIO["targets"]["items"]["properties"]["unresolved"]["description"])
 
-    def test_exposure_basis_not_analyzed_means_outside_the_analyzed_universe(self):
-        desc = SCENARIO["exposure_basis"]["description"]
-        self.assertIn("not in the analyzed universe", desc)
-        self.assertNotIn("was analyzed for exposure", desc)
-        self.assertIn("possibly exposed to every journey", desc)
-        self.assertIn("no exposure contract", desc)
-
-    def test_link_status_unresolved_is_possibly_exposed(self):
-        desc = SCENARIO["exposed_journeys"]["items"]["properties"]["link_status"]["description"]
-        self.assertIn("unresolved: the path could not be determined", desc)
-
     def test_priority_fields_are_documented(self):
         priority = SCENARIO["priority"]["properties"]
         self.assertIn("1-based", priority["rank"]["description"])
-        self.assertIn("null when no exposure contract was supplied", priority["criticality"]["description"])
-
-    def test_criticality_description_is_true_for_partial_and_not_analyzed_links(self):
-        desc = SCENARIO["priority"]["properties"]["criticality"]["description"]
-        self.assertIn("highest business_criticality among all the journeys", desc)
-        self.assertIn("not_analyzed", desc)
-        self.assertIn("null when the exposure contract has no journeys", desc)
-        self.assertNotIn("among the scenario's exposed journeys", desc)  # false for not_analyzed
 
     def test_scenarios_description_states_the_sort_key_in_order(self):
         desc = SCHEMA["properties"]["scenarios"]["description"]
-        parts = (
-            "priority.criticality, critical first and null last",
-            "status, in the order gap, partial, not_assessable, covered",
-            "proven first",
-            "link_status reachable",
-            "id",
-        )
-        positions = [desc.index(part) for part in parts]
-        self.assertEqual(positions, sorted(positions))
-        self.assertLess(desc.index("(2) status"), desc.index("(3) proven"))  # status before proven
+        self.assertIn("(1) status, in the order gap, partial, not_assessable, covered; (2) id.", desc)
 
     def test_scenario_flags_are_documented(self):
         self.assertIn("not_assessable", SCENARIO["limited"]["description"])
@@ -208,9 +166,6 @@ class TestChaosPlanSchema(unittest.TestCase):
         for mutate in (
             lambda d: d["scenarios"][0].__setitem__("status", "maybe"),
             lambda d: d["scenarios"][0].__setitem__("extra", 1),
-            lambda d: next(sc for sc in d["scenarios"] if sc["exposed_journeys"])["exposed_journeys"][0].__setitem__(
-                "link_status", "maybe"
-            ),
             lambda d: d["run_protocol"].pop(),
             lambda d: d["scenarios"][0].__setitem__("targets", []),
             lambda d: d["scenarios"][0].__setitem__("result", {"outcome": "maybe", "observed_signals": []}),

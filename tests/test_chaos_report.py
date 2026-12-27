@@ -18,8 +18,6 @@ from chaos_run import target_repo
 from stderr_json import last_error
 from chaos_fixtures import (
     PLAN_SCHEMA,
-    exposure_doc,
-    exposure_with,
     finding,
     irreversible_table,
     plan_example,
@@ -27,8 +25,8 @@ from chaos_fixtures import (
     saturated_plan,
     synthesis_doc,
 )
-from chaoslib.generate import JOURNEY_BASELINE_SKIPPED_NOTE, build_plan
-from chaoslib.inputs import read_exposure, read_resilience, read_synthesis
+from chaoslib.generate import build_plan
+from chaoslib.inputs import read_resilience, read_synthesis
 from chaoslib.cli import ChaosError
 from chaoslib.markup import e, page, plural
 from chaoslib.methods import load_methods
@@ -40,7 +38,6 @@ SCRIPT = REPO / "test-integration" / "scripts" / "chaos_report.py"
 RENDER_SOURCE = REPO / "test-integration" / "scripts" / "chaoslib" / "render.py"
 SVC = "service:postgres-primary"
 EXAMPLE_ID = runfiles.EXAMPLE_RUN_ID
-NO_EXPOSURE_REASON = "No exposure contract was supplied; scenarios are ordered by status alone."
 VOID = {"meta", "link", "br", "hr", "input", "img", "wbr"}
 
 
@@ -114,15 +111,13 @@ def doc_of(plan_doc, title=None):
     return Document(render_plan(plan_doc, title))
 
 
-def generated(findings=None, *, exposure="example", table=None, accept=()):
+def generated(findings=None, *, table=None, accept=()):
     resilience = resilience_doc()
     if findings is not None:
         resilience["findings"] = findings
-    exp = exposure_doc() if exposure == "example" else exposure
     return build_plan(
         read_resilience(resilience),
         read_synthesis(synthesis_doc()),
-        None if exp is None else read_exposure(exp),
         None,
         table if table is not None else load_methods(),
         list(accept),
@@ -153,14 +148,8 @@ def test_evidence_is_inside_details(plan):
     assert any("docker-compose.yml:12" in d.text for d in section.all("details"))
 
 
-def test_banner_without_exposure():
-    banner = doc_of(generated(exposure=None)).banner
-    assert NO_EXPOSURE_REASON in banner
-    assert "This plan was generated from static analysis. Nothing was executed." in banner
-
-
-def test_banner_for_available_ordering_has_no_unavailable_item(plan):
-    assert "ordering is unavailable" not in doc_of(plan).banner
+def test_banner_says_nothing_was_executed(plan):
+    assert "This plan was generated from static analysis. Nothing was executed." in doc_of(plan).banner
 
 
 def test_banner_names_not_run_categories(plan):
@@ -184,31 +173,6 @@ def test_banner_counts_limited_and_no_method_scenarios(plan):
     banner = doc_of(plan).banner
     assert "1 limited scenario (not assessable)" in banner
     assert "2 scenarios with no injection method" in banner
-
-
-def test_banner_for_candidate_journeys(plan):
-    plan["inputs"]["journey_source"] = "candidate"
-    assert "unconfirmed candidates" in doc_of(plan).banner
-    plan["inputs"]["journey_source"] = "confirmed"
-    assert "unconfirmed candidates" not in doc_of(plan).banner
-
-
-def test_banner_for_not_analyzed_dependencies(plan):
-    banner = doc_of(plan).banner
-    assert "4 scenarios for dependencies outside the exposure analysis" in banner
-    assert "possibly exposed to every journey" in banner
-    for sc in plan["scenarios"][1:]:
-        sc["exposure_basis"] = "links"
-    plan["scenarios"][0]["exposure_basis"] = "not_analyzed"
-    assert "1 scenario for dependencies outside the exposure analysis" in doc_of(plan).banner
-    plan["scenarios"][0]["exposure_basis"] = "links"
-    assert "outside the exposure analysis" not in doc_of(plan).banner
-
-
-def test_banner_says_unproven_exposure_is_never_safe(plan):
-    banner = doc_of(plan).banner
-    assert "never as safe" in banner
-    assert "4 journey links not proven reachable" in banner
 
 
 def test_banner_counts_unresolved_targets_skipped_and_assumptions(plan):
@@ -292,11 +256,6 @@ def test_no_findings_plan_renders_and_says_so():
     assert "config: not-run" in document.banner
 
 
-def test_no_journey_ordering_is_labelled_in_the_scenario_summary():
-    document = doc_of(generated(exposure=None))
-    assert "no journey ordering" in document.section("scenarios").all("summary")[0].text
-
-
 @pytest.mark.parametrize(
     "count, phrase",
     [
@@ -340,7 +299,6 @@ def test_scenario_summary_shows_flags(plan):
         assert flag in summaries[0]
     for flag in ("all methods irreversible", "proposed mode"):
         assert flag in summaries[1]
-    assert "outside exposure analysis" in summaries[4]
     assert "limited" not in summaries[2]
 
 
@@ -448,7 +406,6 @@ def test_hostile_strings_are_inert_in_every_free_text_field():
     assert {
         "$.scenarios[].restore_state.method",
         "$.scenarios[].restore_state.return_to_baseline",
-        "$.scenarios[].journey_baseline.note",
         "$.scenarios[].finding.id",
     } <= visited
     for element in document.root.all():
@@ -473,14 +430,13 @@ def test_the_walker_covers_every_free_text_field():
 
 def test_saturated_plan_fills_every_nullable_and_empty_array():
     plan = saturated_plan()
-    assert plan["ref"] and plan["journey_ordering"]["reason"] and plan["inputs"]["exposure_contract_version"]
+    assert plan["ref"]
     for sc in plan["scenarios"]:
         assert sc["result"] and sc["result"]["observed_signals"][0]["note"]
         assert sc["restore_state"]["method"] and sc["restore_state"]["return_to_baseline"]
-        assert sc["journey_baseline"]["note"]
         for target in sc["targets"]:
             assert target["name"] and target["reason"] and target["evidence"] and target["descriptor"]
-        assert sc["exposed_journeys"] and sc["injection_methods"]
+        assert sc["injection_methods"]
         for signal in sc["expected_signals"]:
             assert signal["evidence"] and signal["conventions"]
     assert plan["inputs"]["accepted_proposed"]
@@ -501,7 +457,7 @@ def test_hostile_enum_values_are_rejected_not_rendered():
     mutate(base, _schema(), "$", lambda p, old: visited.append(p) or old, enums=True)
     positions = [i for i, p in enumerate(visited) if p in enum_paths]
     assert len(positions) >= 15
-    assert enum_paths - {"$.inputs.journey_source"} <= {visited[i] for i in positions}
+    assert enum_paths <= {visited[i] for i in positions}
     for position in positions:
         counter = []
 
@@ -539,18 +495,13 @@ def test_hostile_free_text_never_reaches_an_attribute_or_creates_an_element():
     "mutate_plan",
     [
         lambda p: p["scenarios"][0].update(status="bogus"),
-        lambda p: p["scenarios"][0]["priority"].update(criticality="urgent"),
-        lambda p: p["scenarios"][0]["exposed_journeys"][0].update(link_status="maybe"),
         lambda p: p["scenarios"][0]["expected_signals"][0].update(source="guess"),
         lambda p: p["scenarios"][0]["expected_signals"][0].update(kind="vibe"),
         lambda p: p["scenarios"][0]["pass_criterion"].update(basis="hope"),
-        lambda p: p["scenarios"][0].update(exposure_basis="assumed"),
         lambda p: p["scenarios"][0]["targets"][0].update(role="boss"),
         lambda p: p["scenarios"][0]["finding"].update(confidence="medium"),
         lambda p: p["coverage"]["categories"]["config"].update(status="skipped"),
-        lambda p: p["inputs"].update(journey_source="rumor"),
         lambda p: p["run_protocol"][0].update(id="anything"),
-        lambda p: p["journeys"][0].update(business_criticality="vital"),
     ],
 )
 def test_unknown_enum_values_raise(plan, mutate_plan):
@@ -817,36 +768,6 @@ def test_pass_criterion_basis_labels_are_not_swapped(plan):
     assert row_text(second, "basis")[0].startswith("Basis current: record what is observed; remediation signals are")
 
 
-def link(journey_id, status):
-    return {"journey_id": journey_id, "business_criticality": "high", "link_status": status}
-
-
-def test_link_status_labels_and_the_unproven_banner_count_are_exact(plan):
-    scenarios = plan["scenarios"]
-    scenarios[0]["exposed_journeys"] = [link("J1", "reachable")] * 4
-    scenarios[1]["exposed_journeys"] = [link("J1", "not_reached")] * 2
-    scenarios[2]["exposed_journeys"] = [link("J2", "unresolved")]
-    for sc in scenarios[3:]:
-        sc["exposed_journeys"] = []
-    document = doc_of(plan)
-    found = rows(document)
-    assert set(row_text(found[scenarios[0]["id"]], "journey")) == {"J1 Create an order: high, link reachable"}
-    assert set(row_text(found[scenarios[1]["id"]], "journey")) == {
-        "J1 Create an order: high, link not reached (treated as possibly exposed)"
-    }
-    assert row_text(found[scenarios[2]["id"]], "journey") == [
-        "J2 Cancel an order: high, link unresolved (treated as possibly exposed)"
-    ]
-    assert "3 journey links not proven reachable (not_reached or unresolved), in 2 scenarios" in document.banner
-
-
-def test_not_analyzed_scenario_carries_the_possibly_exposed_note(plan):
-    found = rows(doc_of(plan))
-    notes = [row_text(row, "not-analyzed") for row in found.values()]
-    assert sum(1 for n in notes if n) == 4
-    assert all("treated as possibly exposed to every journey" in n[0] for n in notes if n)
-
-
 def test_result_block_pins_outcome_signal_index_and_observed_flag(plan):
     scenarios = plan["scenarios"]
     for i, sc in enumerate(scenarios[:3]):
@@ -945,14 +866,6 @@ def test_nothing_was_executed_is_not_shown_beside_recorded_results(plan):
     assert "The generator executed nothing; the results shown were recorded by the executing agent" in filled.banner
 
 
-def test_a_skipped_journey_baseline_shows_its_note(plan):
-    skipped = next(sc for sc in plan["scenarios"] if sc["journey_baseline"]["skipped"])
-    kept = next(sc for sc in plan["scenarios"] if not sc["journey_baseline"]["skipped"])
-    found = rows(doc_of(plan))
-    assert JOURNEY_BASELINE_SKIPPED_NOTE in found[skipped["id"]].text
-    assert JOURNEY_BASELINE_SKIPPED_NOTE not in found[kept["id"]].text
-
-
 def test_restore_state_is_shown_or_said_to_be_unrecorded(plan):
     first, second = plan["scenarios"][0], plan["scenarios"][1]
     first["restore_state"] = {"method": "stop_service", "return_to_baseline": "<b>scale</b> back to 3"}
@@ -983,7 +896,7 @@ def test_a_restore_record_counts_as_execution_for_the_generated_note(plan):
 def test_a_plan_from_before_the_contract_change_is_refused_by_the_report(tmp_path):
     plan = plan_example()
     for scenario in plan["scenarios"]:
-        del scenario["journey_baseline"], scenario["restore_state"]
+        del scenario["restore_state"]
         scenario["findings"] = [scenario.pop("finding")]
     root = write_plan(tmp_path, plan)
     proc = run(root)
@@ -993,12 +906,6 @@ def test_a_plan_from_before_the_contract_change_is_refused_by_the_report(tmp_pat
         and "Traceback" not in proc.stderr
     )
     assert not report_path(root).exists()
-
-
-def test_zero_journeys_with_ordering_available_is_not_labelled_as_unavailable():
-    document = doc_of(generated(exposure=exposure_with([], [])))
-    label = document.section("scenarios").all("summary")[0].text
-    assert "no journeys in the exposure contract" in label and "no journey ordering" not in label
 
 
 def test_zero_scenarios_with_every_category_discovered_says_there_were_no_findings():
@@ -1059,12 +966,3 @@ def test_the_pending_restore_warning_says_how_to_reset_when_nothing_was_injected
     assert "If the fault was never injected, nothing needs restoring: set restore_state back to null" in (
         doc_of(plan).banner
     )
-
-
-def test_a_not_analyzed_scenario_with_a_skipped_baseline_explains_why_no_journeys_are_listed(plan):
-    found = rows(doc_of(plan))
-    for sc in plan["scenarios"]:
-        text = found[sc["id"]].text
-        mentioned = "ranks as possibly exposed to every journey" in text
-        assert mentioned == (sc["exposure_basis"] == "not_analyzed" and sc["journey_baseline"]["skipped"])
-    assert any(sc["exposure_basis"] == "not_analyzed" and sc["journey_baseline"]["skipped"] for sc in plan["scenarios"])

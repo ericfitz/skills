@@ -14,8 +14,6 @@ from chaoslib.cli import ChaosError
 STATUSES = ("gap", "partial", "not_assessable", "covered")  # worst first
 CATEGORIES = ("config", "network", "platform", "security", "service")
 SIGNAL_KINDS = ("metric", "alarm", "log", "behavior")
-CRITICALITIES = ("critical", "high", "medium", "low")  # highest first
-LINK_STATUSES = ("reachable", "not_reached", "unresolved")
 CATEGORY_STATES = ("discovered", "not-applicable", "failed", "not-run")
 HANDLING_KINDS = (
     "timeout",
@@ -31,7 +29,6 @@ HANDLING_KINDS = (
     "other",
 )
 CONFIDENCES = ("high", "low")
-JOURNEY_SOURCES = ("confirmed", "candidate")
 
 # Details fields copied into a synthesis descriptor, per category. Nothing else leaves the reader.
 _DESCRIPTOR_FIELDS = {
@@ -328,51 +325,6 @@ def read_synthesis(doc: dict) -> dict:
                 "descriptor": _descriptor(r, category, details, f"{dpath}.details"),
             }
     return {**result, "dependencies": dependencies}
-
-
-@_guarded("exposure")
-def read_exposure(doc: dict) -> dict:
-    """Read an exposure contract file: journeys with criticality, and journey-to-dependency links."""
-    r = _Reader("exposure")
-    r.obj(doc, "$")
-    if "inventory" in doc and "links" not in doc:
-        raise ChaosError(
-            "exposure: this is a synthesis document; pass the exposure contract exposure.json, "
-            "not synthesis.exposure.json"
-        )
-    result = r.header(doc)
-    source = r.enum(r.required(doc, "journey_source", "$"), JOURNEY_SOURCES, "$.journey_source")
-    journeys, ids = [], set()
-    for i, raw in enumerate(r.arr(r.required(doc, "journeys", "$"), "$.journeys")):
-        path = f"$.journeys[{i}]"
-        raw = r.obj(raw, path)
-        journey_id = r.string(r.required(raw, "id", path), f"{path}.id", nonempty=True)
-        if journey_id in ids:
-            raise r.fail(f"{path}.id", f"duplicate journey id {_ident(journey_id)}")
-        ids.add(journey_id)
-        journeys.append(
-            {
-                "id": journey_id,
-                "name": r.string(r.required(raw, "name", path), f"{path}.name"),
-                "business_criticality": r.enum(
-                    r.required(raw, "business_criticality", path), CRITICALITIES, f"{path}.business_criticality"
-                ),
-            }
-        )
-    links, pairs = [], set()
-    for i, raw in enumerate(r.arr(r.required(doc, "links", "$"), "$.links")):
-        path = f"$.links[{i}]"
-        raw = r.obj(raw, path)
-        journey_id = r.string(r.required(raw, "journey_id", path), f"{path}.journey_id", nonempty=True)
-        dep_id = r.string(r.required(raw, "dependency_id", path), f"{path}.dependency_id", nonempty=True)
-        status = r.enum(r.required(raw, "status", path), LINK_STATUSES, f"{path}.status")
-        if journey_id not in ids:
-            raise r.fail(f"{path}.journey_id", f"link names unknown journey {_ident(journey_id)}")
-        if (journey_id, dep_id) in pairs:
-            raise r.fail(path, f"duplicate link for journey {_ident(journey_id)} and dependency {_ident(dep_id)}")
-        pairs.add((journey_id, dep_id))
-        links.append({"journey_id": journey_id, "dependency_id": dep_id, "status": status})
-    return {**result, "journey_source": source, "journeys": journeys, "links": links}
 
 
 @_guarded("profile")

@@ -85,27 +85,9 @@
   },
   "inputs": {
     "accepted_proposed": [],
-    "exposure_contract_version": "1.0.0",
-    "journey_source": "confirmed",
     "resilience_contract_version": "1.0.0",
     "synthesis_contract_version": "1.1.0"
   },
-  "journey_ordering": {
-    "available": true,
-    "reason": null
-  },
-  "journeys": [
-    {
-      "business_criticality": "critical",
-      "id": "J1",
-      "name": "Create an order"
-    },
-    {
-      "business_criticality": "high",
-      "id": "J2",
-      "name": "Cancel an order"
-    }
-  ],
   "ref": null,
   "run_protocol": [
     {
@@ -116,7 +98,7 @@
     },
     {
       "id": "baseline",
-      "instruction": "Before each injection, observe normal behavior: run the scenario's exposed journeys and confirm that they succeed and that the scenario's expected signals are currently quiet. A scenario whose journey_baseline.skipped is true lists no exposed journeys: skip the journey run, as its note says, and confirm only that the signals are quiet. If a journey fails or a signal is not quiet, do not inject; tell the user. Then choose the injection method (for a scenario whose no_injection_method is true, the method the user confirms under step 3) and fill in the scenario's restore_state: the method (the class of one of the scenario's injection_methods), and how to return to this baseline after the fault (the value, definition or state the method changes, or where that is recorded; never a credential or secret value). Do not inject until restore_state is filled in.",
+      "instruction": "Before each injection, observe normal behavior: confirm that the scenario's expected signals are currently quiet. If a signal is not quiet, do not inject; tell the user. Then choose the injection method (for a scenario whose no_injection_method is true, the method the user confirms under step 3) and fill in the scenario's restore_state: the method (the class of one of the scenario's injection_methods), and how to return to this baseline after the fault (the value, definition or state the method changes, or where that is recorded; never a credential or secret value). Do not inject until restore_state is filled in.",
       "step": 2,
       "title": "Baseline"
     },
@@ -128,7 +110,7 @@
     },
     {
       "id": "observe_and_judge",
-      "instruction": "While the fault is active, run the scenario's exposed journeys and compare what you observe with its expected_signals. A scenario whose journey_baseline.skipped is true lists no exposed journeys: skip the journey run and judge by expected_signals alone. Judge by pass_criterion: basis target means every expected signal must be observed; basis current means record what is observed, because signals whose source is remediation are target state. Fill in the scenario's result.",
+      "instruction": "While the fault is active, compare what you observe with the scenario's expected_signals. Judge by pass_criterion: basis target means every expected signal must be observed; basis current means record what is observed, because signals whose source is remediation are target state. Fill in the scenario's result.",
       "step": 4,
       "title": "Observe and judge"
     },
@@ -167,8 +149,6 @@
           "source": "remediation"
         }
       ],
-      "exposed_journeys": [],
-      "exposure_basis": "not_analyzed",
       "failure_mode": "low_throughput",
       "finding": {
         "confidence": "low",
@@ -190,10 +170,6 @@
           "reversible": true
         }
       ],
-      "journey_baseline": {
-        "note": "No exposed journeys are listed for this scenario, so the journey run is skipped at baseline and under the fault; judge by the expected signals alone.",
-        "skipped": true
-      },
       "limited": false,
       "no_injection_method": false,
       "pass_criterion": {
@@ -201,9 +177,7 @@
         "description": "Record what is observed while the fault is active. Signals whose source is remediation are target state and are not expected until the remediation is done; run this scenario again after remediation, when every expected signal must be observed."
       },
       "priority": {
-        "criticality": "critical",
-        "rank": 1,
-        "rationale": "criticality critical, only possible (no reachable link at that criticality); status gap; possibly exposed to every journey (no exposure link for this dependency)."
+        "rank": 1
       },
       "proposed": false,
       "restore_state": null,
@@ -292,8 +266,6 @@
           "source": "remediation"
         }
       ],
-      "exposed_journeys": [],
-      "exposure_basis": "not_analyzed",
       "failure_mode": "unreachable",
       "finding": {
         "confidence": "low",
@@ -309,10 +281,6 @@
           "reversible": true
         }
       ],
-      "journey_baseline": {
-        "note": "No exposed journeys are listed for this scenario, so the journey run is skipped at baseline and under the fault; judge by the expected signals alone.",
-        "skipped": true
-      },
       "limited": false,
       "no_injection_method": false,
       "pass_criterion": {
@@ -320,9 +288,7 @@
         "description": "Record what is observed while the fault is active. Signals whose source is remediation are target state and are not expected until the remediation is done; run this scenario again after remediation, when every expected signal must be observed."
       },
       "priority": {
-        "criticality": "critical",
-        "rank": 2,
-        "rationale": "criticality critical, only possible (no reachable link at that criticality); status gap; possibly exposed to every journey (no exposure link for this dependency)."
+        "rank": 2
       },
       "proposed": false,
       "restore_state": null,
@@ -411,8 +377,6 @@
           "source": "remediation"
         }
       ],
-      "exposed_journeys": [],
-      "exposure_basis": "not_analyzed",
       "failure_mode": "unresolvable",
       "finding": {
         "confidence": "low",
@@ -428,10 +392,6 @@
           "reversible": true
         }
       ],
-      "journey_baseline": {
-        "note": "No exposed journeys are listed for this scenario, so the journey run is skipped at baseline and under the fault; judge by the expected signals alone.",
-        "skipped": true
-      },
       "limited": false,
       "no_injection_method": false,
       "pass_criterion": {
@@ -439,14 +399,132 @@
         "description": "Record what is observed while the fault is active. Signals whose source is remediation are target state and are not expected until the remediation is done; run this scenario again after remediation, when every expected signal must be observed."
       },
       "priority": {
-        "criticality": "critical",
-        "rank": 3,
-        "rationale": "criticality critical, only possible (no reachable link at that criticality); status gap; possibly exposed to every journey (no exposure link for this dependency)."
+        "rank": 3
       },
       "proposed": false,
       "restore_state": null,
       "result": null,
       "status": "gap",
+      "targets": [
+        {
+          "category": "network",
+          "descriptor": [
+            {
+              "name": "kind",
+              "value": "port"
+            },
+            {
+              "name": "value",
+              "value": "postgres:5432"
+            },
+            {
+              "name": "direction",
+              "value": "outbound"
+            },
+            {
+              "name": "protocol",
+              "value": "tcp"
+            }
+          ],
+          "evidence": [
+            "docker-compose.yml:15"
+          ],
+          "id": "network:postgres-5432",
+          "name": "postgres:5432",
+          "reason": null,
+          "role": "primary",
+          "unresolved": false
+        },
+        {
+          "category": "service",
+          "descriptor": [
+            {
+              "name": "kind",
+              "value": "database"
+            },
+            {
+              "name": "protocol",
+              "value": "postgres"
+            },
+            {
+              "name": "managed_by",
+              "value": "compose"
+            },
+            {
+              "name": "config_key",
+              "value": "DATABASE_URL"
+            }
+          ],
+          "evidence": [
+            "docker-compose.yml:12",
+            "internal/db/pool.go:41"
+          ],
+          "id": "service:postgres-primary",
+          "name": "postgres",
+          "reason": null,
+          "role": "related",
+          "unresolved": false
+        }
+      ],
+      "verify_steps": [
+        "Confirm every expected signal has returned to its baseline state.",
+        "Exercise the dependent component's normal request path and confirm it succeeds.",
+        "If recovery cannot be verified, stop and tell the user."
+      ]
+    },
+    {
+      "all_methods_irreversible": false,
+      "category": "network",
+      "dependency_id": "network:postgres-5432",
+      "dependency_name": "postgres:5432",
+      "expected_signals": [
+        {
+          "check": "The system behaves as described.",
+          "conventions": [],
+          "description": "ConnectTimeout set on the pgx config; no scan pattern matches the assignment",
+          "evidence": "internal/db/pool.go:50",
+          "finding_id": "network:postgres-5432/high_latency",
+          "kind": "behavior",
+          "source": "handling"
+        },
+        {
+          "check": "The system behaves as described.",
+          "conventions": [],
+          "description": "With a black-holed port, the connection attempt fails within 3 seconds",
+          "evidence": null,
+          "finding_id": "network:postgres-5432/high_latency",
+          "kind": "behavior",
+          "source": "remediation"
+        }
+      ],
+      "failure_mode": "high_latency",
+      "finding": {
+        "confidence": "low",
+        "id": "network:postgres-5432/high_latency",
+        "status": "partial"
+      },
+      "id": "network:postgres-5432/high_latency",
+      "injection_methods": [
+        {
+          "class": "delay",
+          "description": "add latency to traffic between the dependent component and the target",
+          "restore": "remove the latency rule",
+          "reversible": true
+        }
+      ],
+      "limited": false,
+      "no_injection_method": false,
+      "pass_criterion": {
+        "basis": "current",
+        "description": "Record what is observed while the fault is active. Signals whose source is remediation are target state and are not expected until the remediation is done; run this scenario again after remediation, when every expected signal must be observed."
+      },
+      "priority": {
+        "rank": 4
+      },
+      "proposed": false,
+      "restore_state": null,
+      "result": null,
+      "status": "partial",
       "targets": [
         {
           "category": "network",
@@ -544,19 +622,6 @@
           "source": "remediation"
         }
       ],
-      "exposed_journeys": [
-        {
-          "business_criticality": "critical",
-          "journey_id": "J1",
-          "link_status": "reachable"
-        },
-        {
-          "business_criticality": "high",
-          "journey_id": "J2",
-          "link_status": "unresolved"
-        }
-      ],
-      "exposure_basis": "links",
       "failure_mode": "error_response",
       "finding": {
         "confidence": "high",
@@ -572,10 +637,6 @@
           "reversible": true
         }
       ],
-      "journey_baseline": {
-        "note": null,
-        "skipped": false
-      },
       "limited": false,
       "no_injection_method": false,
       "pass_criterion": {
@@ -583,9 +644,7 @@
         "description": "Record what is observed while the fault is active. Signals whose source is remediation are target state and are not expected until the remediation is done; run this scenario again after remediation, when every expected signal must be observed."
       },
       "priority": {
-        "criticality": "critical",
-        "rank": 4,
-        "rationale": "criticality critical, proven by a reachable link; status partial."
+        "rank": 5
       },
       "proposed": false,
       "restore_state": null,
@@ -664,7 +723,7 @@
       ],
       "verify_steps": [
         "Confirm every expected signal has returned to its baseline state.",
-        "Run each exposed journey and confirm it succeeds.",
+        "Exercise the dependent component's normal request path and confirm it succeeds.",
         "If recovery cannot be verified, stop and tell the user."
       ]
     },
@@ -693,19 +752,6 @@
           "source": "remediation"
         }
       ],
-      "exposed_journeys": [
-        {
-          "business_criticality": "critical",
-          "journey_id": "J1",
-          "link_status": "reachable"
-        },
-        {
-          "business_criticality": "high",
-          "journey_id": "J2",
-          "link_status": "unresolved"
-        }
-      ],
-      "exposure_basis": "links",
       "failure_mode": "low_throughput",
       "finding": {
         "confidence": "high",
@@ -727,10 +773,6 @@
           "reversible": true
         }
       ],
-      "journey_baseline": {
-        "note": null,
-        "skipped": false
-      },
       "limited": false,
       "no_injection_method": false,
       "pass_criterion": {
@@ -738,9 +780,7 @@
         "description": "Record what is observed while the fault is active. Signals whose source is remediation are target state and are not expected until the remediation is done; run this scenario again after remediation, when every expected signal must be observed."
       },
       "priority": {
-        "criticality": "critical",
-        "rank": 5,
-        "rationale": "criticality critical, proven by a reachable link; status partial."
+        "rank": 6
       },
       "proposed": false,
       "restore_state": null,
@@ -819,134 +859,6 @@
       ],
       "verify_steps": [
         "Confirm every expected signal has returned to its baseline state.",
-        "Run each exposed journey and confirm it succeeds.",
-        "If recovery cannot be verified, stop and tell the user."
-      ]
-    },
-    {
-      "all_methods_irreversible": false,
-      "category": "network",
-      "dependency_id": "network:postgres-5432",
-      "dependency_name": "postgres:5432",
-      "expected_signals": [
-        {
-          "check": "The system behaves as described.",
-          "conventions": [],
-          "description": "ConnectTimeout set on the pgx config; no scan pattern matches the assignment",
-          "evidence": "internal/db/pool.go:50",
-          "finding_id": "network:postgres-5432/high_latency",
-          "kind": "behavior",
-          "source": "handling"
-        },
-        {
-          "check": "The system behaves as described.",
-          "conventions": [],
-          "description": "With a black-holed port, the connection attempt fails within 3 seconds",
-          "evidence": null,
-          "finding_id": "network:postgres-5432/high_latency",
-          "kind": "behavior",
-          "source": "remediation"
-        }
-      ],
-      "exposed_journeys": [],
-      "exposure_basis": "not_analyzed",
-      "failure_mode": "high_latency",
-      "finding": {
-        "confidence": "low",
-        "id": "network:postgres-5432/high_latency",
-        "status": "partial"
-      },
-      "id": "network:postgres-5432/high_latency",
-      "injection_methods": [
-        {
-          "class": "delay",
-          "description": "add latency to traffic between the dependent component and the target",
-          "restore": "remove the latency rule",
-          "reversible": true
-        }
-      ],
-      "journey_baseline": {
-        "note": "No exposed journeys are listed for this scenario, so the journey run is skipped at baseline and under the fault; judge by the expected signals alone.",
-        "skipped": true
-      },
-      "limited": false,
-      "no_injection_method": false,
-      "pass_criterion": {
-        "basis": "current",
-        "description": "Record what is observed while the fault is active. Signals whose source is remediation are target state and are not expected until the remediation is done; run this scenario again after remediation, when every expected signal must be observed."
-      },
-      "priority": {
-        "criticality": "critical",
-        "rank": 6,
-        "rationale": "criticality critical, only possible (no reachable link at that criticality); status partial; possibly exposed to every journey (no exposure link for this dependency)."
-      },
-      "proposed": false,
-      "restore_state": null,
-      "result": null,
-      "status": "partial",
-      "targets": [
-        {
-          "category": "network",
-          "descriptor": [
-            {
-              "name": "kind",
-              "value": "port"
-            },
-            {
-              "name": "value",
-              "value": "postgres:5432"
-            },
-            {
-              "name": "direction",
-              "value": "outbound"
-            },
-            {
-              "name": "protocol",
-              "value": "tcp"
-            }
-          ],
-          "evidence": [
-            "docker-compose.yml:15"
-          ],
-          "id": "network:postgres-5432",
-          "name": "postgres:5432",
-          "reason": null,
-          "role": "primary",
-          "unresolved": false
-        },
-        {
-          "category": "service",
-          "descriptor": [
-            {
-              "name": "kind",
-              "value": "database"
-            },
-            {
-              "name": "protocol",
-              "value": "postgres"
-            },
-            {
-              "name": "managed_by",
-              "value": "compose"
-            },
-            {
-              "name": "config_key",
-              "value": "DATABASE_URL"
-            }
-          ],
-          "evidence": [
-            "docker-compose.yml:12",
-            "internal/db/pool.go:41"
-          ],
-          "id": "service:postgres-primary",
-          "name": "postgres",
-          "reason": null,
-          "role": "related",
-          "unresolved": false
-        }
-      ],
-      "verify_steps": [
-        "Confirm every expected signal has returned to its baseline state.",
         "Exercise the dependent component's normal request path and confirm it succeeds.",
         "If recovery cannot be verified, stop and tell the user."
       ]
@@ -967,19 +879,6 @@
           "source": "handling"
         }
       ],
-      "exposed_journeys": [
-        {
-          "business_criticality": "critical",
-          "journey_id": "J1",
-          "link_status": "reachable"
-        },
-        {
-          "business_criticality": "high",
-          "journey_id": "J2",
-          "link_status": "unresolved"
-        }
-      ],
-      "exposure_basis": "links",
       "failure_mode": "high_latency",
       "finding": {
         "confidence": "high",
@@ -995,10 +894,6 @@
           "reversible": true
         }
       ],
-      "journey_baseline": {
-        "note": null,
-        "skipped": false
-      },
       "limited": false,
       "no_injection_method": false,
       "pass_criterion": {
@@ -1006,9 +901,7 @@
         "description": "Pass when every expected signal is observed while the fault is active and recovery is verified after restore."
       },
       "priority": {
-        "criticality": "critical",
-        "rank": 7,
-        "rationale": "criticality critical, proven by a reachable link; status covered."
+        "rank": 7
       },
       "proposed": false,
       "restore_state": null,
@@ -1087,7 +980,7 @@
       ],
       "verify_steps": [
         "Confirm every expected signal has returned to its baseline state.",
-        "Run each exposed journey and confirm it succeeds.",
+        "Exercise the dependent component's normal request path and confirm it succeeds.",
         "If recovery cannot be verified, stop and tell the user."
       ]
     },
@@ -1125,19 +1018,6 @@
           "source": "handling"
         }
       ],
-      "exposed_journeys": [
-        {
-          "business_criticality": "critical",
-          "journey_id": "J1",
-          "link_status": "reachable"
-        },
-        {
-          "business_criticality": "high",
-          "journey_id": "J2",
-          "link_status": "unresolved"
-        }
-      ],
-      "exposure_basis": "links",
       "failure_mode": "unavailable",
       "finding": {
         "confidence": "high",
@@ -1159,10 +1039,6 @@
           "reversible": true
         }
       ],
-      "journey_baseline": {
-        "note": null,
-        "skipped": false
-      },
       "limited": false,
       "no_injection_method": false,
       "pass_criterion": {
@@ -1170,9 +1046,7 @@
         "description": "Pass when every expected signal is observed while the fault is active and recovery is verified after restore."
       },
       "priority": {
-        "criticality": "critical",
-        "rank": 8,
-        "rationale": "criticality critical, proven by a reachable link; status covered."
+        "rank": 8
       },
       "proposed": false,
       "restore_state": null,
@@ -1251,7 +1125,7 @@
       ],
       "verify_steps": [
         "Confirm every expected signal has returned to its baseline state.",
-        "Run each exposed journey and confirm it succeeds.",
+        "Exercise the dependent component's normal request path and confirm it succeeds.",
         "If recovery cannot be verified, stop and tell the user."
       ]
     }

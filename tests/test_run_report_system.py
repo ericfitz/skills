@@ -212,18 +212,14 @@ def test_coverage_gaps_sorted_by_priority(tmp_path):
     assert gap.all("a")[0].attrs["href"] == "#requirement-R2"
 
 
-def test_chaos_rows_link_dependency_and_journeys(tmp_path):
+def test_chaos_rows_link_dependency(tmp_path):
     page = Document(render(tmp_path))
-    chaos = json.loads((REPO / "tests/fixtures/run_report/full/chaos-plan.json").read_text())["scenarios"]
-    first = chaos[0]
+    first = json.loads((REPO / "tests/fixtures/run_report/full/chaos-plan.json").read_text())["scenarios"][0]
     row = page.by_id(anchor("chaos", first["id"]))
     assert row.tag == "tr" and first["failure_mode"] in row.text
-    assert str(first["priority"]["rank"]) in row.text and first["priority"]["criticality"] in row.text
-    with_journeys = next(s for s in chaos if s["exposed_journeys"])
-    cells = page.by_id(anchor("chaos", with_journeys["id"]))
-    hrefs = [a.attrs["href"] for a in cells.all("a")]
-    assert f"#journey-{with_journeys['exposed_journeys'][0]['journey_id']}" in hrefs
-    assert f"#dependency-{with_journeys['dependency_id'].replace(':', '.3a.')}" in hrefs
+    assert str(first["priority"]["rank"]) in row.text
+    hrefs = [a.attrs["href"] for a in row.all("a")]
+    assert f"#dependency-{first['dependency_id'].replace(':', '.3a.')}" in hrefs
 
 
 def test_plans_blocks_degrade_independently(tmp_path):

@@ -52,7 +52,7 @@ def test_chaos_hook_has_no_foreign_flags():
     for flag in ("--input", "--schema", "--openapi"):
         assert flag not in text
     assert re.search(r"sub-?agent", text, re.IGNORECASE) is None
-    step = section(HOOKS["chaos-plan"], "10. **Run report.**", "\n## ")
+    step = section(HOOKS["chaos-plan"], "9. **Run report.**", "\n## ")
     assert "`[path] --run <run_id>`" in step and "no file" in step and ".local/chaos/" in step
     assert "schema" not in step.replace("their schemas", "")
 
@@ -92,6 +92,6 @@ def test_discover_skills_are_asked_for_their_schema_path():
     assert "`discover:stack` for the target path, and ask it for its schema path" in itest
     assert "and ask it for its schema path" in itest.split("Phase 2")[1].split("Phase 3")[0]
     assert "ask each discover skill it invokes for its schema path" in itest
-    steps = section(HOOKS["chaos-plan"], "2. **Run and inputs.**", "4. **Environment profile.**")
-    for skill in ("synthesize", "resilience", "exposure"):
+    steps = section(HOOKS["chaos-plan"], "2. **Run and inputs.**", "3. **Environment profile.**")
+    for skill in ("synthesize", "resilience"):
         assert re.search(rf"`discover:{skill}`[^.;]{{0,80}}schema path", steps), skill

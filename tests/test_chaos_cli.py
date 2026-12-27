@@ -66,11 +66,11 @@ def prune(run: runfiles.Run) -> None:
 def test_a_plan_from_before_the_contract_change_fails_check_by_name(tmp_path):
     plan = plan_example()
     for scenario in plan["scenarios"]:
-        del scenario["journey_baseline"], scenario["restore_state"]
+        del scenario["restore_state"]
         scenario["findings"] = [scenario.pop("finding")]
     proc = checked(tmp_path, plan)
     assert proc.returncode == 1
-    for name in ("journey_baseline", "restore_state", "finding"):
+    for name in ("restore_state", "finding"):
         assert f"missing required property '{name}'" in proc.stdout, name
 
 
@@ -83,7 +83,6 @@ def test_generate_writes_the_plan_and_prints_a_summary(tmp_path):
         "plan": str(w.plan),
         "scenarios": 8,
         "by_status": {"gap": 3, "partial": 3, "not_assessable": 0, "covered": 2},
-        "journey_ordering": True,
         "skipped_proposed": ["service:postgres-primary/replica_lag"],
         "unresolved_targets": 4,
         "no_injection_method": 0,
@@ -95,11 +94,10 @@ def test_generate_writes_the_plan_and_prints_a_summary(tmp_path):
     assert w.plan.read_text(encoding="utf-8").endswith("}\n")
 
 
-def test_summary_without_exposure_or_profile(tmp_path):
-    w = world(tmp_path, exposure=False)
+def test_generate_without_a_profile(tmp_path):
+    w = world(tmp_path)
     proc = w.generate()
     assert proc.returncode == 0, proc.stderr
-    assert json.loads(proc.stdout)["journey_ordering"] is False
     plan = json.loads(w.plan.read_text(encoding="utf-8"))
     assert plan["environment_profile"] == {
         "supplied": False,
@@ -126,9 +124,7 @@ def test_a_target_other_than_the_runs_is_refused(tmp_path):
     assert not w.plan.exists()
 
 
-@pytest.mark.parametrize(
-    "flag", ["--resilience", "--synthesis", "--exposure", "--out", "--profile-file", "--ref", "--indent"]
-)
+@pytest.mark.parametrize("flag", ["--resilience", "--synthesis", "--out", "--profile-file", "--ref", "--indent"])
 def test_generate_takes_only_target_run_and_profile_name(tmp_path, flag):
     w = world(tmp_path)
     assert_json_error(w.generate(flag, "x.json"))
@@ -174,15 +170,6 @@ def test_a_synthesis_of_another_run_is_rejected(tmp_path):
     w = world(tmp_path)
     other = sibling(w)
     w.plant(other, "synthesis.json")
-    message = assert_json_error(w.generate())
-    assert w.run_id in message and other.run_id in message
-    assert not w.plan.exists()
-
-
-def test_an_exposure_of_another_run_is_rejected(tmp_path):
-    w = world(tmp_path)
-    other = sibling(w)
-    w.plant(other, "exposure.json")
     message = assert_json_error(w.generate())
     assert w.run_id in message and other.run_id in message
     assert not w.plan.exists()
@@ -401,7 +388,7 @@ def test_a_stale_temp_file_from_a_killed_run_is_ignored(tmp_path):
 def test_inputs_are_never_modified(tmp_path):
     w = world(tmp_path)
     profile = w.write_profile("staging")
-    keys = ("resilience.json", "synthesis.json", "exposure.json")
+    keys = ("resilience.json", "synthesis.json")
     before = {key: w.sealed(key).read_bytes() for key in keys} | {"profile": profile.read_bytes()}
     assert w.generate("--profile", "staging").returncode == 0
     assert {key: w.sealed(key).read_bytes() for key in keys} | {"profile": profile.read_bytes()} == before
@@ -438,14 +425,6 @@ def test_accept_proposed_forms(tmp_path):
     assert not w.plan.exists()
 
 
-def test_wrong_exposure_document_is_named(tmp_path):
-    w = world(tmp_path)
-    w.install("exposure.json", example("synthesis.example.json"))
-    message = assert_json_error(w.generate())
-    assert "synthesis.exposure.json" in message
-    assert not w.plan.exists()
-
-
 HOSTILE = [
     (b"", "empty"),
     (b"{", "truncated"),
@@ -459,7 +438,7 @@ HOSTILE = [
 ]
 
 
-@pytest.mark.parametrize("key", ["resilience.json", "synthesis.json", "exposure.json"])
+@pytest.mark.parametrize("key", ["resilience.json", "synthesis.json"])
 @pytest.mark.parametrize(("content", "label"), HOSTILE, ids=[label for _, label in HOSTILE])
 def test_hostile_input_is_one_json_error(tmp_path, key, content, label):
     w = world(tmp_path)
