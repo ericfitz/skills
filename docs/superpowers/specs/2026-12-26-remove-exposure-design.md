@@ -1,6 +1,6 @@
 # Remove `discover:exposure` and graphify
 
-Status: draft, awaiting Eric's approval.
+Status: approved by Eric, 2026-12-26.
 
 ## Decision (Eric, 2026-12-26)
 
@@ -59,5 +59,5 @@ otherwise behave as they do today when a run has no exposure file. Nothing repla
 
 - `rg -i --hidden -g '!.git' 'graphify|exposure|exposed_journeys|journey_ordering|journey_baseline'` finds only: dated
   documents under `docs/superpowers/`, existing ADRs, the list of removed flags in `README.md`, the tests that ban the
-  old `--exposure` flag, and unrelated uses of the word. The untracked `HANDOFF.md` does not count.
+  old `--exposure` flag, the tests that name removed fields or leftover files, and unrelated uses of the word. The untracked `HANDOFF.md` does not count.
 - The five CI checks pass.

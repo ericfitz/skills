@@ -34,7 +34,7 @@ from the directory holding this SKILL.md, two levels up).
 Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory` it prints; otherwise run
 `runfiles.py open [path] [--ref <branch>] --skill test-integration:chaos-plan` and use the same. `--ref` belongs to
 `open`, and a joined run keeps the ref it was opened with; the scripts do not take it.
-There is no path flag. The inputs are files of the run, named by key and read by the script: `resilience.json`,
+There is no path flag. The inputs are files of the run, named by key and read by the script: `resilience.json` and
 `synthesis.json`.
 `--profile <name>` names an environment profile in `.local/chaos/profiles/<name>.json`: lower case letters, digits
 and hyphens, never a path.
