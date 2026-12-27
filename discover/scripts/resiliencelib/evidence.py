@@ -8,7 +8,6 @@ belong together because they are files of one run: `load_run_inputs` reads them
 through the resolver, which refuses a file of another run.
 """
 
-import copy
 import re
 
 import runfiles
@@ -74,26 +73,16 @@ def _languages(sites: list[str]) -> dict:
     }
 
 
-def _without_journeys(doc: dict) -> dict:
-    """The document with the journey:<id> entries `exposure.py enrich` appends to required_for[] removed."""
-    out = copy.deepcopy(doc)
-    for entry in out.get("health") or []:
-        for cond in (entry.get("conditions") or []) if isinstance(entry, dict) else []:
-            if isinstance(cond, dict) and isinstance(cond.get("required_for"), list):
-                cond["required_for"] = [r for r in cond["required_for"] if not str(r).startswith("journey:")]
-    return out
-
-
-def _check_health(health: object, label: str) -> None:
+def _check_health(health: object) -> None:
     if health is None:
-        raise EvidenceError(f"{label} is not a synthesis document: missing 'health'")
+        raise EvidenceError("synthesis is not a synthesis document: missing 'health'")
     if not isinstance(health, list):
-        raise EvidenceError(f"{label} 'health' must be a list, not {type(health).__name__}")
+        raise EvidenceError(f"synthesis 'health' must be a list, not {type(health).__name__}")
     for i, entry in enumerate(health):
         if not isinstance(entry, dict):
-            raise EvidenceError(f"{label} health[{i}]: not an object")
+            raise EvidenceError(f"synthesis health[{i}]: not an object")
         if not isinstance(entry.get("service_id"), str):
-            raise EvidenceError(f"{label} health[{i}]: missing 'service_id'")
+            raise EvidenceError(f"synthesis health[{i}]: missing 'service_id'")
 
 
 def _check_scan_records(findings: object) -> None:
@@ -113,7 +102,7 @@ def _check_scan_records(findings: object) -> None:
                 raise EvidenceError(f"scan findings.{key}[{i}]: needs a string 'file' and an integer 'line'")
 
 
-def _check_inputs(synthesis: dict, scan: dict, exposure: dict | None) -> None:
+def _check_inputs(synthesis: dict, scan: dict) -> None:
     try:
         categories = synthesis["inventory"]["categories"]
         synthesis["inventory"]["provenance"]
@@ -125,7 +114,7 @@ def _check_inputs(synthesis: dict, scan: dict, exposure: dict | None) -> None:
     for name, cat in categories.items():
         if name not in (*CATEGORIES, "package") or cat.get("status") not in CATEGORY_STATUSES:
             raise EvidenceError(f"synthesis category {name!r} has an unrecognized name or status")
-    _check_health(synthesis["health"], "synthesis")
+    _check_health(synthesis["health"])
     try:
         findings, coverage = scan["findings"], scan["coverage"]
         scan["target"], scan["scan_version"]
@@ -138,13 +127,6 @@ def _check_inputs(synthesis: dict, scan: dict, exposure: dict | None) -> None:
         missing.append("coverage.alarm_formats")
     if missing:
         raise EvidenceError(STALE.format(what=", ".join(missing)))
-    if exposure is not None:
-        _check_health(exposure.get("health"), "exposure")
-        if _without_journeys(exposure) != _without_journeys(synthesis):
-            raise EvidenceError(
-                "exposure is stale: it is not an enriched copy of this synthesis (synthesis was rerun or changed "
-                "after 'exposure.py enrich'); rerun enrich"
-            )
 
 
 def _correlate(dep: dict, sites: set[str], scan: dict, seen: set[int]) -> list[dict]:
@@ -174,19 +156,6 @@ def _correlate(dep: dict, sites: set[str], scan: dict, seen: set[int]) -> list[d
     return sorted(out, key=lambda r: (r["file"], r["line"], r["key"], r["kind"]))
 
 
-def _journeys(exposure: dict | None, dependency_id: str) -> list[str]:
-    if exposure is None:
-        return []
-    return sorted(
-        {
-            r
-            for _, cond in _conditions(exposure["health"], dependency_id)
-            for r in cond.get("required_for", [])
-            if r.startswith("journey:")
-        }
-    )
-
-
 def _coverage(synthesis: dict, scan: dict) -> dict:
     cats = synthesis["inventory"]["categories"]
     prov = synthesis["inventory"]["provenance"]
@@ -210,7 +179,7 @@ def _coverage(synthesis: dict, scan: dict) -> dict:
     }
 
 
-def _item(dep, category, mode, anchors, sites, correlated, journeys) -> dict:
+def _item(dep, category, mode, anchors, sites, correlated) -> dict:
     kinds = [c for _, c in anchors if c["kind"] in mode["condition_kinds"]]
     conditions = sorted({(a, c["kind"], c["subject_id"]) for a, c in anchors if c["kind"] in mode["condition_kinds"]})
     floor = any(r["kind"] in mode["floor_kinds"] for r in correlated)
@@ -233,33 +202,21 @@ def _item(dep, category, mode, anchors, sites, correlated, journeys) -> dict:
         "scanned": correlated,
         "floor_evidence": floor,
         "needs_sweep": not floor,
-        "journeys": journeys,
     }
 
 
-def load_run_inputs(run) -> tuple[dict, dict, dict | None]:
-    """The run's synthesis, scan and (when sealed) enriched synthesis.
+def load_run_inputs(run) -> tuple[dict, dict]:
+    """The run's synthesis and scan.
 
     Each file is read through the resolver, so one that carries another run's id (or none) raises
-    `runfiles.RunFilesError` naming both ids. The enriched `synthesis.exposure.json` is the worklist's `exposure`
-    input when the run has sealed it.
+    `runfiles.RunFilesError` naming both ids.
     """
-    synthesis = runfiles.read_json(run, "synthesis.json")
-    scan = runfiles.read_json(run, "depscan.json")
-    exposure = None
-    if runfiles.sealed_path(run, "synthesis.exposure.json").exists():
-        exposure = runfiles.read_json(run, "synthesis.exposure.json")
-    return synthesis, scan, exposure
+    return runfiles.read_json(run, "synthesis.json"), runfiles.read_json(run, "depscan.json")
 
 
-def build_worklist(
-    synthesis: dict,
-    scan: dict,
-    modes: list[dict],
-    exposure: dict | None = None,
-) -> dict:
+def build_worklist(synthesis: dict, scan: dict, modes: list[dict]) -> dict:
     """Return the worklist; raise EvidenceError for a stale, mismatched or malformed input."""
-    _check_inputs(synthesis, scan, exposure)
+    _check_inputs(synthesis, scan)
     coverage = _coverage(synthesis, scan)
     health = synthesis["health"]
     items, seen = [], set()
@@ -288,8 +245,7 @@ def build_worklist(
             sites = call_site_files(dep, health)
             correlated = _correlate(dep, set(sites), scan, seen)
             anchors = _conditions(health, dep["id"])
-            journeys = _journeys(exposure, dep["id"])
-            items += [_item(dep, category, m, anchors, sites, correlated, journeys) for m in applicable]
+            items += [_item(dep, category, m, anchors, sites, correlated) for m in applicable]
     items.sort(key=lambda i: i["id"])
 
     def loose(key):
@@ -299,7 +255,6 @@ def build_worklist(
     inputs = {
         "synthesis_contract_version": synthesis["contract_version"],
         "scan": {"scan_version": scan["scan_version"], "confidence": scan["coverage"]["confidence"]},
-        "exposure": exposure is not None,
     }
     return {
         "target": synthesis["target"],

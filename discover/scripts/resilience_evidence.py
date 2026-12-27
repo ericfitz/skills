@@ -12,8 +12,7 @@ Usage:
     uv run --script resilience_evidence.py --run RUN_ID [--indent N]
     python3 resilience_evidence.py --run RUN_ID [--indent N]   # fallback
 
-Reads the run's sealed synthesis.json and depscan.json, and synthesis.exposure.json when the run has sealed it
-(its required_for[] journeys fill each item's journeys[]). Writes worklist.json in the resilience scratch
+Reads the run's sealed synthesis.json and depscan.json. Writes worklist.json in the resilience scratch
 directory of the run (`runfiles.py scratch`), replacing a previous one, and prints its path.
 
 Exit codes:
@@ -51,9 +50,9 @@ def main(argv=None):
         run = runfiles.load_run(args.run, script=__file__)
         path = runfiles.scratch(run, "resilience") / WORKLIST
         path.unlink(missing_ok=True)  # a failure below must not leave an earlier worklist to be mistaken for this one
-        synthesis, scan, exposure = load_run_inputs(run)
+        synthesis, scan = load_run_inputs(run)
         refuse_changed_tree(run)
-        result = build_worklist(synthesis, scan, load_modes(), exposure)
+        result = build_worklist(synthesis, scan, load_modes())
         indent = args.indent if args.indent > 0 else None
         temporary = path.with_name(f".{WORKLIST}.{os.getpid()}.tmp")
         try:

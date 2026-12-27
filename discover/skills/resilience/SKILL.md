@@ -46,11 +46,7 @@ the checker prints one error per line on stdout and exits 1.
     /discover:resilience [path] [--ref <branch>] [--run <id>]
 
 There is no path flag: every file the skill reads or writes is a file of the
-run, named by its key. The scripts read `synthesis.exposure.json` when the run
-has sealed it (see `exposure`): its `required_for[]` entries name
-`journey:<id>`, and it only fills each finding's `journeys[]` with the journeys
-proven to reach the dependency (a lower bound: unresolved or not-reached links
-may also be exposed). Otherwise they read `synthesis.json`.
+run, named by its key.
 
 ## Procedure
 
@@ -133,7 +129,7 @@ directory holding this SKILL.md, two levels up).
 
 8. Copy `inputs` and `coverage` from the worklist. Each finding copies `id` (the
    worklist item id), `dependency_id`, `dependency_name`, `category`,
-   `failure_mode` and `journeys` from its worklist item, and
+   `failure_mode` from its worklist item, and
    `requirement.source` and `requirement.conditions` too.
    `requirement.description` is required by the schema and is not in the
    worklist: write it from the item's `requirement.baseline` (or from the

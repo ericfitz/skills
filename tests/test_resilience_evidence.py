@@ -14,7 +14,6 @@ import resilience_fixtures as fixtures
 from depscanlib.report import build_scan
 from repobuilder import build_repo
 from resilience_run import world
-from runfiles_fixtures import install
 from resiliencelib.evidence import (
     SWEEP_FILES_PER_DEPENDENCY,
     PLATFORM_KINDS,
@@ -59,8 +58,8 @@ class TestWorklist(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root, self.synth, self.scan = _world(self._tmp.name)
 
-    def worklist(self, synth=None, scan=None, exposure=None):
-        return build_worklist(synth or self.synth, scan or self.scan, MODES, exposure)
+    def worklist(self, synth=None, scan=None):
+        return build_worklist(synth or self.synth, scan or self.scan, MODES)
 
     def test_inputs_carry_no_synthesis_digest(self):
         self.assertNotIn("synthesis_sha256", self.worklist()["inputs"])
@@ -229,7 +228,6 @@ class TestWorklist(unittest.TestCase):
             {
                 "synthesis_contract_version": "1.1.0",
                 "scan": {"scan_version": "1.4.0", "confidence": self.scan["coverage"]["confidence"]},
-                "exposure": False,
             },
         )
         failed = copy.deepcopy(self.synth)
@@ -237,26 +235,6 @@ class TestWorklist(unittest.TestCase):
         w = self.worklist(failed)
         self.assertEqual(w["coverage"]["categories"]["service"]["status"], "failed")
         self.assertEqual({i["dependency_id"] for i in w["items"]}, {"network:postgres-5432"})
-
-    def test_journeys_only_with_exposure(self):
-        self.assertTrue(all(i["journeys"] == [] for i in self.worklist()["items"]))
-        exposure = copy.deepcopy(self.synth)
-        bound = exposure["health"][1]["conditions"][1]
-        bound["required_for"] = ["component:api", "journey:checkout"]
-        w = self.worklist(exposure=exposure)
-        self.assertTrue(w["inputs"]["exposure"])
-        for item in w["items"]:
-            expected = ["journey:checkout"] if item["dependency_id"] == "service:postgres-primary" else []
-            self.assertEqual(item["journeys"], expected, item["id"])
-
-    def test_stale_exposure_is_rejected_but_journey_ids_are_not_a_difference(self):
-        exposure = copy.deepcopy(self.synth)
-        exposure["health"][1]["conditions"][1]["required_for"].append("journey:checkout")
-        self.worklist(exposure=exposure)  # an enriched copy of this very synthesis is accepted
-        stale = copy.deepcopy(exposure)
-        stale["health"][0]["conditions"][0]["evidence"] = ["app/changed_after_enrich.py:1"]
-        with self.assertRaisesRegex(EvidenceError, "stale"):
-            self.worklist(exposure=stale)
 
     def test_output_is_deterministic(self):
         a = json.dumps(self.worklist(), sort_keys=True)
@@ -344,8 +322,7 @@ class TestCli(unittest.TestCase):
         self.assert_error(self.run_cli(), "synthesis." + self.w.run_id, self.w.run_id)
 
     def test_non_utf8_input_exits_2(self):
-        install(self.w.run, "synthesis.exposure.json", self.synth)
-        for key in ("synthesis.json", "depscan.json", "synthesis.exposure.json"):
+        for key in ("synthesis.json", "depscan.json"):
             with self.subTest(key):
                 path = self.w.sealed(key)
                 original = path.read_bytes()
@@ -388,20 +365,6 @@ class TestCli(unittest.TestCase):
                     self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
                     self.assertIn(f"scan findings.{key}[", json.loads(proc.stderr)["error"])
                     self.assertNotIn("Traceback", proc.stderr)
-
-    def test_exposure_health_entry_without_service_id_exits_2_with_a_named_error(self):
-        exposure = copy.deepcopy(self.synth)
-        del exposure["health"][0]["service_id"]
-        install(self.w.run, "synthesis.exposure.json", exposure)
-        proc = self.run_cli()
-        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
-        self.assertEqual(json.loads(proc.stderr)["error"], "exposure health[0]: missing 'service_id'")
-
-    def test_an_exposure_that_is_not_an_enriched_copy_of_the_synthesis_exits_2(self):
-        exposure = copy.deepcopy(self.synth)
-        exposure["health"][0]["conditions"][0]["evidence"] = ["app/changed_after_enrich.py:1"]
-        install(self.w.run, "synthesis.exposure.json", exposure)
-        self.assert_error(self.run_cli(), "stale")
 
 
 class TestUnrecognizedEnums(unittest.TestCase):

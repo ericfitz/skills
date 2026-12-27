@@ -16,7 +16,7 @@ from pipeline_fixtures import script
 from depscanlib.report import build_scan
 from depscanlib.run import prepare
 from resilience_run import World, digest, world
-from runfiles_fixtures import foreign, install, new_run
+from runfiles_fixtures import install, new_run
 
 REPO = Path(__file__).resolve().parents[1]
 EXAMPLES = REPO / "discover" / "references" / "contracts" / "examples"
@@ -107,15 +107,6 @@ def test_a_scan_of_another_run_is_rejected(tmp_path):
     assert w.run_id in message and other.run_id in message
 
 
-def test_an_exposure_synthesis_of_another_run_is_rejected(tmp_path):
-    w = world(tmp_path)
-    other = new_run(w.root, skill="discover:resilience")
-    install(other, "synthesis.exposure.json", fixtures.synthesis(w.root))
-    foreign(w.run, other, "synthesis.exposure.json")
-    message = error_of(w.evidence())
-    assert w.run_id in message and other.run_id in message
-
-
 def test_the_scans_scan_root_is_the_runs_not_a_field_of_the_scan(tmp_path):
     """The checker counts lines under the run's scan root; a scan naming some other root changes nothing."""
     w = world(tmp_path)
@@ -165,20 +156,14 @@ def test_check_rejects_a_draft_of_another_run(tmp_path):
     assert path.is_file()
 
 
-def test_the_enriched_synthesis_is_used_when_sealed(tmp_path):
+def test_a_leftover_synthesis_exposure_file_is_ignored(tmp_path):
     w = world(tmp_path)
-    plain = w.worklist()
-    assert all(i["journeys"] == [] for i in plain["items"])
-    assert plain["inputs"]["exposure"] is False
-    enriched = fixtures.synthesis(w.root)
-    for entry in enriched["health"]:
-        for condition in entry.get("conditions", []):
-            condition["required_for"] = [*condition.get("required_for", []), "journey:J1"]
-    install(w.run, "synthesis.exposure.json", enriched)
-    with_it = w.worklist()
-    assert with_it["inputs"]["exposure"] is True
-    assert any(i["journeys"] == ["journey:J1"] for i in with_it["items"])
-    assert "synthesis_sha256" not in with_it["inputs"]
+    w.sealed("synthesis.exposure.json").write_text('{"not": "a synthesis"}', encoding="utf-8")
+    done = w.evidence()
+    assert done.returncode == 0, done.stderr
+    worklist = json.loads(Path(done.stdout.strip()).read_text(encoding="utf-8"))
+    assert "exposure" not in worklist["inputs"]
+    assert not any("journeys" in i for i in worklist["items"])
 
 
 def test_the_report_prints_the_run_id_and_no_file_digest(tmp_path):

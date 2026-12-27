@@ -47,8 +47,7 @@
       "additionalProperties": false,
       "required": [
         "synthesis_contract_version",
-        "scan",
-        "exposure"
+        "scan"
       ],
       "description": "What the analysis was computed from.",
       "properties": {
@@ -77,10 +76,6 @@
               "description": "The shared scan's confidence; partial or low means a language was skipped."
             }
           }
-        },
-        "exposure": {
-          "type": "boolean",
-          "description": "True when an exposure synthesis supplied journey impact, so findings may carry journeys[]."
         }
       }
     },
@@ -245,13 +240,6 @@
               "low"
             ],
             "description": "`low` when the status rests on handling the scan did not match or on a doubtful citation."
-          },
-          "journeys": {
-            "type": "array",
-            "description": "Journeys proven to reach this dependency (a lower bound: unresolved or not-reached links may also be exposed); present only when an exposure synthesis was supplied.",
-            "items": {
-              "type": "string"
-            }
           },
           "remediation": {
             "type": "array",

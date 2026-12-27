@@ -59,9 +59,9 @@ def main(argv: list[str] | None = None) -> int:
         artifact = Artifact(path.name, path, hashlib.sha256(raw).hexdigest(), "application/json", text, data)
         require_valid("resilience", data)
         modes = load_modes()
-        synthesis, scan, exposure = load_run_inputs(run)
+        synthesis, scan = load_run_inputs(run)
         try:
-            problems = check_documents(data, synthesis, scan, modes, exposure, scan_root=run.scan_root)
+            problems = check_documents(data, synthesis, scan, modes, scan_root=run.scan_root)
         except (ScanRootMissing, EvidenceError) as exc:
             raise ReportInputError(f"{CONTRACT_KEY}: cannot be checked: {exc}") from exc
         except (KeyError, TypeError, AttributeError) as exc:

@@ -223,10 +223,6 @@ class TestRules(Base):
         self.w.finding(f"{PG}/unavailable")["handling"][2]["kind"] = "timeout"
         self.assert_rule(self.w.check(), "scan-source", "pool.go:47")
 
-    def test_journeys_must_match(self):
-        self.w.finding(f"{PG}/unavailable")["journeys"] = ["journey:checkout"]
-        self.assert_rule(self.w.check(), "journeys", f"{PG}/unavailable")
-
     def test_coverage_must_match_the_scan(self):
         self.w.contract["coverage"]["alarm_formats"] = ["terraform"]
         self.w.contract["inputs"]["scan"]["confidence"] = "high"

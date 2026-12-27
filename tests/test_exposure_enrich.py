@@ -2,8 +2,6 @@
 import copy
 import hashlib
 import json
-import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -277,71 +275,9 @@ def test_review_is_refused_once_the_enriched_synthesis_exists(paths, capsys):
     assert exposure.read_bytes() == before
 
 
-def test_required_for_description_admits_journey_ids():
-    schema = json.loads((CONTRACTS / "synthesis.schema.json").read_text(encoding="utf-8"))
-    cond = schema["properties"]["health"]["items"]["properties"]["conditions"]["items"]
-    description = cond["properties"]["required_for"]["description"]
-    assert "journey:<id>" in description and ENRICHED in description
-    assert "call-graph" in description and "reachable" not in description.lower()
-
-
 def test_synthesis_example_still_validates():
     example = load(CONTRACTS / "examples" / "synthesis.example.json")
     assert validate(example, SYNTHESIS_SCHEMA, base_dir=CONTRACTS) == []
-
-
-def reader_inputs(tmp_path, paths):
-    """Scan root plus synthesis and exposure documents the resilience reader accepts.
-
-    The reader needs inventory.provenance (fixture_synthesis() omits it) and a target equal to the scan root.
-    """
-    exposure, synthesis = paths
-    root = tmp_path / "scan-root"
-    for rel, text in FIXTURE_FILES.items():
-        (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_text(text, encoding="utf-8")
-    doc = load(synthesis)
-    doc["target"] = str(root.resolve())
-    doc["inventory"]["provenance"] = {name: {"confidence": "high"} for name in doc["inventory"]["categories"]}
-    synthesis.write_text(json.dumps(doc), encoding="utf-8")
-    contract = load(exposure)
-    contract["target"] = doc["target"]
-    exposure.write_text(json.dumps(contract), encoding="utf-8")
-    return root, doc
-
-
-def test_resilience_reader_accepts_the_enriched_copy(tmp_path, paths):
-    from depscanlib.report import build_scan
-    from resiliencelib.evidence import build_worklist
-    from resiliencelib.modes import load_modes
-
-    exposure, synthesis = paths
-    root, original = reader_inputs(tmp_path, paths)
-    assert cli(enrich_args(exposure)) == 0
-    enriched = load(enriched_of(synthesis))
-    scan = build_scan(root)
-    plain = build_worklist(original, scan, load_modes())
-    with_exposure = build_worklist(original, scan, load_modes(), enriched)
-    assert all(i["journeys"] == [] for i in plain["items"])
-    by_dependency = {i["dependency_id"]: i["journeys"] for i in with_exposure["items"]}
-    assert by_dependency["service:postgres"] == ["journey:J1", "journey:J2", "journey:J4", "journey:J5"]
-
-
-def test_resilience_cli_accepts_the_enriched_copy(tmp_path, paths):
-    from depscanlib.report import build_scan
-
-    exposure, _ = paths
-    root, _ = reader_inputs(tmp_path, paths)
-    assert cli(enrich_args(exposure)) == 0
-    scan = runfiles.sealed_path(runfiles.load_run(exposure.parent.name), "depscan.json")
-    scan.chmod(0o600)  # the stub scan make_run sealed has no findings: put the scan of the fixture files in its place
-    scan.write_text(json.dumps({**build_scan(root), "run_id": exposure.parent.name}), encoding="utf-8")
-    script = REPO / "discover" / "scripts" / "resilience_evidence.py"
-    cmd = [sys.executable, str(script), "--run", exposure.parent.name]
-    proc = subprocess.run(cmd, capture_output=True, text=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
-    assert proc.returncode == 0, proc.stderr
-    items = {i["dependency_id"]: i["journeys"] for i in load(proc.stdout.strip())["items"]}
-    assert items["service:postgres"] == ["journey:J1", "journey:J2", "journey:J4", "journey:J5"]
 
 
 def test_errors_name_the_document_at_fault(tmp_path, paths, capsys):

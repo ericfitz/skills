@@ -695,7 +695,7 @@ def test_the_chain_runs_with_only_target_and_run(tmp_path, monkeypatch):
 
 
 ENVELOPE_KEYS = tuple(f"{stem}.json" for stem in ("service", "package", "config", "security", "platform", "network"))
-SYNTH = ("synthesis.json", "depscan.json", "synthesis.exposure.json")
+SYNTH = ("synthesis.json", "depscan.json")
 
 # Every reader of a run_id-bearing file: (plugin, script and arguments, the keys it reads). RUN and TARGET are
 # filled in. A key only has to appear in the readers' source or the table below; the completeness tests keep the

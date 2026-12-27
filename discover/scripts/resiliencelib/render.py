@@ -150,17 +150,11 @@ def _finding(f: dict) -> str:
             )
             + "</p>"
         )
-    journeys = (
-        f'<p class="muted">Journeys proven to reach it (a lower bound; unresolved or not-reached links '
-        f"may also be exposed): {e(', '.join(f['journeys']))}</p>"
-        if f.get("journeys")
-        else ""
-    )
     return (
         f'<div class="finding"><h4>{_badge(f["status"])} {e(f["failure_mode"])} '
         f'<span class="muted">confidence {e(f["confidence"])}</span></h4>'
         f"<p><strong>Requirement ({e(f['requirement']['source'])}):</strong> {e(f['requirement']['description'])}</p>"
-        f"{conditions}{journeys}{handling}</div>"
+        f"{conditions}{handling}</div>"
     )
 
 

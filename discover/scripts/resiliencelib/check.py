@@ -327,9 +327,6 @@ def check_contract(contract: dict, worklist: dict, scan: dict, scan_root: Path, 
         pool = [item] if item else siblings
         correlated = {(r["file"], r["line"], r["kind"]) for i in pool for r in i["scanned"]} if pool else None
         _sources(f, index, assumed, correlated, errors)
-        want_journeys = item["journeys"] if item else (siblings[0]["journeys"] if siblings else [])
-        if sorted(f.get("journeys", [])) != sorted(want_journeys):
-            errors.append(f"{f['id']}: journeys: differ from the worklist's {want_journeys!r}")
     _coverage(contract, worklist, scan_root, errors)
     return errors
 
@@ -343,7 +340,6 @@ def check_documents(
     synthesis: dict,
     scan: dict,
     modes: list[dict],
-    exposure: dict | None = None,
     *,
     scan_root: Path,
 ) -> list[str]:
@@ -352,7 +348,7 @@ def check_documents(
     ``scan_root`` is the run's (the manifest's), never a field of the scan. Raises EvidenceError (stale or
     malformed input) or ScanRootMissing.
     """
-    worklist = build_worklist(synthesis, scan, modes, exposure)
+    worklist = build_worklist(synthesis, scan, modes)
     scan_root = Path(scan_root)
     if not scan_root.is_dir():
         raise ScanRootMissing(

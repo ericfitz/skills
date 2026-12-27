@@ -7,8 +7,7 @@
     "scan": {
       "scan_version": "1.4.0",
       "confidence": "partial"
-    },
-    "exposure": false
+    }
   },
   "findings": [
     {

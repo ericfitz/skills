@@ -218,7 +218,7 @@ class TestArchitectureAndRequirements(unittest.TestCase):
 
     def test_catalog_row(self):
         row = next(line for line in self.arch.splitlines() if line.startswith("| `resilience` |"))
-        for token in ("`resilience` contract", "`synthesis`", "`depscan.py` index", "synthesis.exposure.json"):
+        for token in ("`resilience` contract", "`synthesis`", "`depscan.py` index"):
             self.assertIn(token, row)
 
     def test_entry_point_row(self):

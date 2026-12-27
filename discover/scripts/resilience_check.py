@@ -15,8 +15,7 @@ Usage:
 
 A draft resilience.json (claimed with `runfiles.py draft`) that passes is sealed (validated by this script) and
 its path printed; one that fails stays a draft. A sealed contract is re-checked in place and never changed. The
-inputs are the run's sealed synthesis.json and depscan.json, and synthesis.exposure.json when sealed; a file of
-another run is refused.
+inputs are the run's sealed synthesis.json and depscan.json; a file of another run is refused.
 
 Exit codes:
     0  valid (sealed, path printed; nothing printed for a re-check)
@@ -68,10 +67,10 @@ def main(argv=None):
     try:
         run = runfiles.load_run(args.run, script=__file__)
         contract, sealed, text = _contract(run)
-        synthesis, scan, exposure = load_run_inputs(run)
+        synthesis, scan = load_run_inputs(run)
         if not sealed and run.scan_root.is_dir():  # check_documents reports a missing root
             refuse_changed_tree(run)
-        errors = check_documents(contract, synthesis, scan, load_modes(), exposure, scan_root=run.scan_root)
+        errors = check_documents(contract, synthesis, scan, load_modes(), scan_root=run.scan_root)
         if not errors and not sealed:
             print(runfiles.seal(run, KEY, validated_by=VALIDATOR, text=text))
     except (runfiles.RunFilesError, ScanRootMissing, EvidenceError) as exc:
