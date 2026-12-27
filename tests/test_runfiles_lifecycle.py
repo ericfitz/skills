@@ -212,6 +212,12 @@ def test_latest_with_ref_matches_on_the_commit(repo):
         runfiles.join_run(repo, "latest", need=[NEED])  # a ref run is not a run of the working tree
 
 
+def test_the_same_commit_under_another_ref_name_joins_the_run(repo):
+    run = new_run(repo, ref="main")
+    install(run, NEED, {})
+    assert runfiles.join_run(repo, "latest", ref="HEAD").run_id == run.run_id
+
+
 def test_latest_with_none_exits_2_naming_what_is_missing(repo):
     new_run(repo)
     message = error_of(cli("join", repo, "--run", "latest", "--need", NEED, "--need", "depscan.json", "--lacks", OWN))

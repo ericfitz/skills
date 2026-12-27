@@ -108,7 +108,7 @@
     {
       "kind": "gap",
       "title": "Settlement has no test and no workflow",
-      "body": "J4 reaches no dependency and no scenario covers it.",
+      "body": "No scenario covers J4.",
       "cites": [
         "journey:J4",
         "cluster:C2",

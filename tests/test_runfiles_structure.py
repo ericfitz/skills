@@ -406,7 +406,7 @@ def test_no_old_name_is_left_in_prose():
         raw = (ROOT / path).read_text(encoding="utf-8")
         text = " ".join(raw.split())
         problems += [f"{path}: {token}" for token in banned if token in text]
-        # `<run_dir>` is the defined term; only a path built under it other than the graph's own directory is stale
+        # `<run_dir>` is the defined term; a path built under it is stale
         problems += [f"{path}: {hit}" for hit in re.findall(r"<run_dir>/\S*", text)]
         problems += [f"{path}: depscan.json without a run-id form" for _ in bare_depscan_mentions(raw)]
     assert not problems, problems
