@@ -2,6 +2,9 @@
 
 A run without a ref scans the live tree and its skills go on reading that tree, so a later edit would mix two states
 in one contract. The scan carries a digest of every listed file; whatever builds on the scan compares it first.
+
+shortcut: a contract sealed before the run's first scan is not compared; record the digest when the run opens if a
+real run ever mixes two states that way (#208).
 """
 
 import contextlib

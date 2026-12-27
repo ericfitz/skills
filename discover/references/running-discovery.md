@@ -143,6 +143,10 @@ file already sealed is not refused for the change, but `resilience.json` still f
 a line it cites is gone. `docs/dependencies.md`, `docs/journeys.md` and `.local/`, which the skills
 write, do not count. Use `--ref` when the tree will change while the skills run.
 
+Known limit (decided by Eric, 2026-12-26, #208): the digest is taken when the run is scanned, not when it
+is opened. `stack.json`, `topology.json` or `journeys.json` sealed before that first scan is not compared,
+so an edit made between the two goes unnoticed. `--ref` avoids it.
+
 A skill stopped by this exit 2 reports it and stops: editing the draft cannot fix it, and a skill
 handed `--run` never opens another run in its place. Whoever opened the run starts the new one.
 
