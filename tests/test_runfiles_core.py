@@ -373,7 +373,7 @@ def test_plugin_of_is_none_without_a_manifest(tmp_path):
 def test_key_of_splits_the_name_from_the_run_id():
     assert runfiles.key_of("synthesis.20261206T141503Z-3fa9c1.json") == ("synthesis.json", "20261206T141503Z-3fa9c1")
     assert runfiles.key_of("synthesis.json") == ("synthesis.json", None)
-    assert runfiles.key_of("exposure.resolution.20261206T141503Z-3fa9c1.json")[0] == "exposure.resolution.json"
+    assert runfiles.key_of("arazzo.vacuum.20261206T141503Z-3fa9c1.json")[0] == "arazzo.vacuum.json"
     draft = "synthesis.20261206T141503Z-3fa9c1.draft.json"
     assert runfiles.key_of(draft) == (draft, None)
 

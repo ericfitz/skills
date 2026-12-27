@@ -64,12 +64,8 @@ scripts, drafts, intermediates) to its own directory, the one `runfiles.py scrat
 the contracts and shared inputs, among them: `depscan.<run_id>.json`, `topology.json` and
 `ids.json` (steps 2 and 3), `stack.json` (on the `synthesize` path), the six envelopes
 `<category>.json` (each saved by its own skill), `synthesis.json` (sealed by `synthesize`),
-`exposure.json` and `resilience.json` (sealed by `discover:exposure` and, through
-`resilience_check.py`, by `discover:resilience` when they run), `syft.json` (written by `package`, read-only for
-everyone else), `journeys.json` (saved by `discover:journeys`), the files
-`discover:exposure` writes (`exposure.resolution.json`,
-`graphify-out/`, `exposure.review.json`, `exposure.html`, `synthesis.exposure.json`; `exposure.py`
-and `exposure_report.py` take `--run` and no file path, and read and write all of them through the run),
+`resilience.json` (sealed through `resilience_check.py` by `discover:resilience` when it runs), `syft.json`
+(written by `package`, read-only for everyone else), `journeys.json` (saved by `discover:journeys`),
 `dependencies.md` (sealed by `dependency-report`, which publishes it to `docs/dependencies.md` unless the run is a `--ref` run), `dependencies.html` (`dependency-report --html`, always in the run, never in the target), `resilience.html`
 (`discover:resilience`, always in the run, never in the target) and `profile.json`
 (`test-integration:chaos-plan`). The chaos plan itself, `chaos-plan.<run_id>.json` and its `.html`, lives in
@@ -136,9 +132,8 @@ caches do not reach the package inventory.
 
 The scan of a working-tree run carries `tree_digest`, a digest of the names and contents of the
 files it listed. When those files have changed since (an edit, a new or deleted file, another
-branch checked out), `validate.py` does not seal an envelope or `synthesis.json`, `exposure.py`
-(`resolve`, `link` and `review`) and `resilience_evidence.py` do not start, and
-`resilience_check.py` does not seal `resilience.json`: each exits 2 and says to start a new run. A
+branch checked out), `validate.py` does not seal an envelope or `synthesis.json`, `resilience_evidence.py` does not
+start, and `resilience_check.py` does not seal `resilience.json`: each exits 2 and says to start a new run. A
 file already sealed is not refused for the change, but `resilience.json` still fails its check when
 a line it cites is gone. `docs/dependencies.md`, `docs/journeys.md` and `.local/`, which the skills
 write, do not count. Use `--ref` when the tree will change while the skills run.
@@ -152,7 +147,7 @@ handed `--run` never opens another run in its place. Whoever opened the run star
 
 **Order.** `test-api-workflows:arazzo` writes the Arazzo document into the repository, and
 `test-api-workflows:init` may add `.local/` to `.gitignore` and write `apis.yaml`. These count as
-changes. In a working-tree run, finish `synthesize`, `exposure` and `resilience` before either of
+changes. In a working-tree run, finish `synthesize` and `resilience` before either of
 them, or open the run with `--ref`.
 
 With `runfiles.py open --ref <branch> --skill <plugin:skill>`, `depscan.py --run` extracts a `git archive`

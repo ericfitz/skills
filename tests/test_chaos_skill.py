@@ -508,7 +508,6 @@ def test_docs_mention_the_skill():
     for edge in (
         'x_res -- "resilience" --> i_chaos',
         'x_synth -- "synthesis" --> i_chaos',
-        'x_expo -. "exposure, optional" .-> i_chaos',
     ):
         assert edge in architecture, edge
     assert len(rows) == 1 and len(entry) == 1
@@ -529,7 +528,7 @@ def test_docs_claims_match_source():
     accepted |= parser_flags(PLAN_SCRIPT, "check")
     for flag in set(FLAG.findall(claimed)):
         assert flag in accepted, flag
-    produced = {"chaos-plan.json", "chaos-plan.html", "resilience.json", "exposure.json", "synthesis.json"}
+    produced = {"chaos-plan.json", "chaos-plan.html", "resilience.json", "synthesis.json"}
     for token in re.findall(r"`([\w./-]+\.(?:json|py|html|md))`", claimed):
         if token in produced:
             continue
@@ -538,7 +537,6 @@ def test_docs_claims_match_source():
     # consumption is by saved contract file or skill name, never a reach into another plugin's directory
     for line in (bullet, *rows, *entry):
         assert re.search(r"discover/(scripts|references|skills)", line) is None, line
-    assert "synthesis.exposure.json" not in "".join(rows)
     assert ".local/chaos/" in claimed
     assert "beside the resilience file" not in squash(architecture)
 

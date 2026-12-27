@@ -20,7 +20,7 @@ from test_local_dir_rule import SNIPPET
 
 PROJECT = REPO / "report" / "skills" / "project" / "SKILL.md"
 PROFILE = REPO / "report" / "skills" / "profile" / "SKILL.md"
-NINE = [
+EIGHT = [
     ("stack", "stack"),
     ("docs", "docs"),
     ("personas", "personas"),
@@ -28,7 +28,6 @@ NINE = [
     ("access-matrix", "access-matrix"),
     ("topology", "topology"),
     ("synthesize", "synthesis"),
-    ("exposure", "exposure"),
     ("resilience", "resilience"),
 ]
 
@@ -218,7 +217,7 @@ def test_profile_preflights_discover_and_hands_only_the_run():
     assert text.index("Install the discover plugin") < text.index("`discover:stack` with")
 
 
-@pytest.mark.parametrize("skill,schema", NINE)
+@pytest.mark.parametrize("skill,schema", EIGHT)
 def test_discover_skills_offer_their_schema_path(skill, schema):
     sentence = (
         "When the invoking skill asks for this contract's schema, also reply with the absolute path of "

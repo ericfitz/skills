@@ -16,21 +16,6 @@
       }
     },
     {
-      "name": "graphify",
-      "required": true,
-      "why": "exposure builds the code graph and answers every journey-to-dependency path query with graphify; there is no fallback engine",
-      "probe": [
-        "graphify",
-        "--version"
-      ],
-      "version_pattern": "graphify (\\d+\\.\\d+\\.\\d+)",
-      "min_version": "0.9.123",
-      "install": {
-        "macos": "uv tool install graphifyy",
-        "docs": "https://docs.graphify.com"
-      }
-    },
-    {
       "name": "jq",
       "required": false,
       "why": "dependency-report reads the synthesis contract without its large package_graph section through jq; a short python3 script does the same when jq is unavailable",
@@ -46,7 +31,7 @@
     {
       "name": "uv",
       "required": false,
-      "why": "stack runs dependency-free bundled scripts via uv run --script, docs runs docs_fanout.py and personas, journeys and access-matrix run validate.py the same way with the same python3 fallback, and the five file-scanning dependency skills run the bundled depscan.py the same way, and the resilience and exposure scripts run the same way with the same python3 fallback; each skill documents a python3 fallback when uv is unavailable",
+      "why": "stack runs dependency-free bundled scripts via uv run --script, docs runs docs_fanout.py and personas, journeys and access-matrix run validate.py the same way with the same python3 fallback, and the five file-scanning dependency skills run the bundled depscan.py the same way, and the resilience scripts run the same way with the same python3 fallback; each skill documents a python3 fallback when uv is unavailable",
       "probe": [
         "uv",
         "--version"

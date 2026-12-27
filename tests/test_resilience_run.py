@@ -158,7 +158,7 @@ def test_check_rejects_a_draft_of_another_run(tmp_path):
 
 def test_a_leftover_synthesis_exposure_file_is_ignored(tmp_path):
     w = world(tmp_path)
-    w.sealed("synthesis.exposure.json").write_text('{"not": "a synthesis"}', encoding="utf-8")
+    (w.run.directory / f"synthesis.exposure.{w.run_id}.json").write_text('{"not": "a synthesis"}', encoding="utf-8")
     done = w.evidence()
     assert done.returncode == 0, done.stderr
     worklist = json.loads(Path(done.stdout.strip()).read_text(encoding="utf-8"))

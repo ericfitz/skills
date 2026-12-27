@@ -311,7 +311,7 @@ class TestRegistration(unittest.TestCase):
     def test_verify_script_declares_the_plugin_with_its_full_skill_list(self):
         text = (REPO / "scripts" / "verify-marketplace.sh").read_text(encoding="utf-8")
         self.assertIn(
-            '"discover:development:access-matrix,config,dependency-model,dependency-report,docs,exposure,journeys,network,package,personas,platform,'
+            '"discover:development:access-matrix,config,dependency-model,dependency-report,docs,journeys,network,package,personas,platform,'
             'resilience,security,service,stack,synthesize,topology"',
             text,
         )
@@ -319,7 +319,7 @@ class TestRegistration(unittest.TestCase):
         self.assertIn("discover/scripts/depgraph.py", text)
         self.assertIn("discover/scripts/health.py", text)
         self.assertIn("discover/scripts/pkglifecycle.py", text)
-        for name in ("resilience_evidence", "resilience_check", "resilience_report", "exposure", "exposure_report"):
+        for name in ("resilience_evidence", "resilience_check", "resilience_report"):
             self.assertIn(f"discover/scripts/{name}.py", text)
 
     def test_requirements_declare_syft_as_required(self):
@@ -619,11 +619,6 @@ class TestFinalReviewWording(unittest.TestCase):
         text = collapse_ws(body(skill_path("dependency-report")))
         assert_phrase_not_in(self, "`synthesize` saved its envelopes in", text)
         assert_phrase_in(self, "`runfiles.py path [path] --run <run_id> synthesis.json`", text)
-
-    def test_exposure_docstring_says_a_refused_run_writes_nothing_separately(self):
-        text = " ".join((REPO / "discover" / "scripts" / "exposure.py").read_text(encoding="utf-8").split())
-        assert_phrase_not_in(self, "and then writes nothing", text)
-        assert_phrase_in(self, "A refused run writes nothing.", text)
 
 
 if __name__ == "__main__":

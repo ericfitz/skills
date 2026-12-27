@@ -253,73 +253,6 @@ def test_a_foreign_envelope_stops_the_chain_at_depgraph(tmp_path):
     assert mine["run_id"] in message and theirs["run_id"] in message
 
 
-def _exposure_inputs(repo, cwd, run):
-    """A synthesized run that also holds the journeys contract `exposure.py resolve` reads."""
-    directory = _synthesize(repo, cwd, run)
-    for stem in ("personas", "journeys"):  # the journeys contract names personas, which must be sealed first
-        draft_as(repo, cwd, run["run_id"], f"{stem}.json", example(stem))
-        done = script("discover", "validate.py", stem, "--run", run["run_id"], cwd=cwd)
-        assert done.returncode == 0, done.stderr
-    return directory
-
-
-def test_stage_exposure(tmp_path, monkeypatch):
-    import sys
-
-    sys.path.insert(0, str(REPO / "discover" / "scripts"))
-    import exposure
-    from exposure_fixture import bfs_runner, fake_build
-
-    repo, cwd = target(tmp_path), elsewhere(tmp_path)
-    before = listing(repo)
-    run = open_run(repo, cwd, skill="discover:exposure")
-    run_id = run["run_id"]
-    directory = _exposure_inputs(repo, cwd, run)
-    monkeypatch.chdir(cwd)
-    code = exposure.main(["resolve", "--run", run_id], build=fake_build, runner=bfs_runner, version=lambda: "0.9.123")
-    assert code == 0
-    link = script("discover", "exposure.py", "link", "--run", run_id, cwd=cwd)
-    assert link.returncode == 0, link.stderr
-    assert link.stdout.strip() == f"{directory}/exposure.{run_id}.json"
-    draft_as(repo, cwd, run_id, "exposure.review.json", {"reviews": []})
-    seal(repo, cwd, run_id, "exposure.review.json")
-    for stage in ("review", "enrich"):
-        done = script("discover", "exposure.py", stage, "--run", run_id, cwd=cwd)
-        assert done.returncode == 0, done.stderr
-    done = script("discover", "validate.py", "exposure", "--run", run_id, cwd=cwd)
-    assert done.returncode == 0, done.stderr
-    report = script("discover", "exposure_report.py", "--run", run_id, cwd=cwd)
-    assert report.returncode == 0, report.stderr
-    names = sorted(p.name for p in directory.iterdir())
-    for stem, ext in (
-        ("exposure.resolution", "json"),
-        ("exposure", "json"),
-        ("exposure.review", "json"),
-        ("synthesis.exposure", "json"),
-        ("exposure", "html"),
-    ):
-        assert f"{stem}.{run_id}.{ext}" in names, stem
-    assert run_id in (directory / f"exposure.{run_id}.html").read_text(encoding="utf-8")
-    assert not [n for n in names if ".draft." in n or n.endswith(".tmp")]
-    assert listing(cwd) == []
-    assert listing(repo) == before
-
-
-def test_a_synthesis_of_another_run_stops_the_chain_at_exposure(tmp_path):
-    repo, cwd = target(tmp_path), elsewhere(tmp_path)
-    mine, theirs = open_run(repo, cwd, skill="discover:exposure"), open_run(repo, cwd, skill="discover:exposure")
-    _exposure_inputs(repo, cwd, theirs)
-    _exposure_inputs(repo, cwd, mine)
-    planted = Path(mine["directory"]) / f"synthesis.{mine['run_id']}.json"
-    planted.chmod(0o600)
-    shutil.copyfile(Path(theirs["directory"]) / f"synthesis.{theirs['run_id']}.json", planted)
-    done = script("discover", "exposure.py", "resolve", "--run", mine["run_id"], cwd=cwd)
-    assert done.returncode == 2, done.stderr
-    message = json.loads(done.stderr)["error"]
-    assert mine["run_id"] in message and theirs["run_id"] in message
-    assert not (Path(mine["directory"]) / f"exposure.resolution.{mine['run_id']}.json").exists()
-
-
 def _resilience_inputs(repo, cwd, run):
     """A synthesized run: resilience reads its synthesis and scan, nothing else."""
     return _synthesize(repo, cwd, run)
@@ -606,19 +539,7 @@ def test_stage_arazzo_lint(tmp_path):
 # ---------- the whole chain ----------
 
 
-def _exposure_resolve(monkeypatch, cwd, run_id):
-    """``exposure.py resolve`` in process (its code graph is a fake), from the unrelated working directory."""
-    import sys
-
-    sys.path.insert(0, str(REPO / "discover" / "scripts"))
-    import exposure
-    from exposure_fixture import bfs_runner, fake_build
-
-    monkeypatch.chdir(cwd)
-    return exposure.main(["resolve", "--run", run_id], build=fake_build, runner=bfs_runner, version=lambda: "0.9.123")
-
-
-def _run_whole_chain(repo, cwd, run, monkeypatch, *, publish=True):
+def _run_whole_chain(repo, cwd, run, *, publish=True):
     """Every stage in skill order for one run, each with only the target, ``--run`` and value flags; returns stages."""
     run_id, directory = run["run_id"], Path(run["directory"])
     stages = []
@@ -634,15 +555,6 @@ def _run_whole_chain(repo, cwd, run, monkeypatch, *, publish=True):
         stage(stem, script("discover", "validate.py", stem, "--run", run_id, cwd=cwd))
     draft_as(repo, cwd, run_id, "access-matrix.json", example("access-matrix"))
     stage("access-matrix", script("discover", "validate.py", "access-matrix", "--run", run_id, cwd=cwd))
-    assert _exposure_resolve(monkeypatch, cwd, run_id) == 0
-    stages.append("exposure resolve")
-    stage("exposure link", script("discover", "exposure.py", "link", "--run", run_id, cwd=cwd))
-    draft_as(repo, cwd, run_id, "exposure.review.json", {"reviews": []})
-    seal(repo, cwd, run_id, "exposure.review.json")
-    for name in ("review", "enrich"):
-        stage(f"exposure {name}", script("discover", "exposure.py", name, "--run", run_id, cwd=cwd))
-    stage("exposure validate", script("discover", "validate.py", "exposure", "--run", run_id, cwd=cwd))
-    stage("exposure report", script("discover", "exposure_report.py", "--run", run_id, cwd=cwd))
     _, worklist = _worklist(repo, cwd, run_id)
     stages.append("resilience evidence")
     recorded = {**example("resilience"), "target": worklist["target"], "ref": worklist["ref"]}
@@ -674,12 +586,12 @@ def _run_whole_chain(repo, cwd, run, monkeypatch, *, publish=True):
     return stages
 
 
-def test_the_chain_runs_with_only_target_and_run(tmp_path, monkeypatch):
+def test_the_chain_runs_with_only_target_and_run(tmp_path):
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
     before = listing(repo)
     run = open_run(repo, cwd)
-    stages = _run_whole_chain(repo, cwd, run, monkeypatch)
-    assert len(stages) >= 20
+    stages = _run_whole_chain(repo, cwd, run)
+    assert len(stages) >= 17
     assert listing(cwd) == []
     gained = sorted(set(listing(repo)) - set(before))
     run_id = run["run_id"]
@@ -709,7 +621,6 @@ CONSUMERS = [
         ("personas.json", "journeys.json", "access-matrix.json"),
     ),
     ("discover", ["validate.py", "synthesis", "--run", "RUN"], ("synthesis.json",)),
-    ("discover", ["validate.py", "exposure", "--run", "RUN"], ("exposure.json",)),
     ("discover", ["validate.py", "stack", "--run", "RUN"], ("stack.json",)),
     ("discover", ["validate.py", "topology", "--run", "RUN"], ("topology.json",)),
     ("discover", ["validate.py", "docs", "--run", "RUN"], ("docs.json",)),
@@ -717,19 +628,6 @@ CONSUMERS = [
     ("discover", ["depgraph.py", "--run", "RUN"], (*ENVELOPE_KEYS, "topology.json", "ids.json")),
     ("discover", ["idmap.py", "--run", "RUN", "--force"], ("topology.json",)),
     ("discover", ["pkggraph.py", "--run", "RUN"], ("topology.json", "ids.json", "syft-image.json")),
-    (
-        "discover",
-        ["exposure.py", "resolve", "--run", "RUN", "--force"],
-        ("synthesis.json", "depscan.json", "journeys.json"),
-    ),
-    ("discover", ["exposure.py", "link", "--run", "RUN"], ("exposure.resolution.json",)),
-    ("discover", ["exposure.py", "review", "--run", "RUN"], ("exposure.json", "exposure.review.json")),
-    (
-        "discover",
-        ["exposure.py", "enrich", "--run", "RUN"],
-        ("exposure.json", "synthesis.json"),
-    ),
-    ("discover", ["exposure_report.py", "--run", "RUN"], ("exposure.json",)),
     ("discover", ["resilience_evidence.py", "--run", "RUN"], SYNTH),
     ("discover", ["resilience_check.py", "--run", "RUN"], ("resilience.json", *SYNTH)),
     ("discover", ["resilience_report.py", "--run", "RUN"], ("resilience.json",)),
@@ -768,7 +666,6 @@ NOT_READ_BY_A_SCRIPT = {
     "critique.json": "read by the agent through `runfiles.py path`, never by a script",
     "state.json": "read by the agent through `runfiles.py path`, never by a script",
     "arazzo.lint.json": "written by arazzo_lint.py and read by the agent only",
-    "synthesis.exposure.json": "written by exposure enrich and read by no script",
 }
 # Keys that appear as a literal in a script's source without the script reading that run file (it writes it).
 NOT_A_READ = {
@@ -778,7 +675,6 @@ NOT_A_READ = {
     ("discover/scripts/pkggraph.py", "synthesis.json"): "the draft it edits; the sealed file is never read",
     ("discover/scripts/docs_fanout.py", "docs.json"): "docs_fanout.py writes it",
     ("test-api-workflows/scripts/arazzo_lint.py", "arazzo.lint.json"): "arazzo_lint.py writes it",
-    ("discover/scripts/exposure.py", "synthesis.exposure.json"): "enrich writes it",
     ("discover/scripts/validate.py", "depscan.json"): "names a derivation; depscanlib/tree.py reads it, only to seal",
 }
 READER_SOURCES = {
@@ -786,8 +682,6 @@ READER_SOURCES = {
     "discover/scripts/depgraph.py": ["discover/scripts/depgraph.py", "discover/scripts/depgraphlib"],
     "discover/scripts/idmap.py": ["discover/scripts/idmap.py"],
     "discover/scripts/pkggraph.py": ["discover/scripts/pkggraph.py", "discover/scripts/pkggraphlib"],
-    "discover/scripts/exposure.py": ["discover/scripts/exposure.py", "discover/scripts/exposurelib"],
-    "discover/scripts/exposure_report.py": ["discover/scripts/exposure_report.py"],
     "discover/scripts/resilience_evidence.py": [
         "discover/scripts/resilience_evidence.py",
         "discover/scripts/resiliencelib",
@@ -887,9 +781,6 @@ LIBRARY_MODULES = {
     "discover/scripts/depscanlib/report.py": "discover/scripts/depscan.py: reaches the resolver through a sibling module",
     "discover/scripts/depscanlib/run.py": "discover/scripts/depscan.py: uses the resolver directly",
     "discover/scripts/depscanlib/tree.py": "discover/scripts/validate.py: uses the resolver directly",
-    "discover/scripts/exposurelib/contract.py": "discover/scripts/exposure.py: reaches the resolver through a sibling module",
-    "discover/scripts/exposurelib/enrich.py": "discover/scripts/exposure.py: reaches the resolver through a sibling module",
-    "discover/scripts/exposurelib/journeys.py": "discover/scripts/exposure.py: uses the resolver directly",
     "discover/scripts/reportlib/inputs.py": "discover/scripts/dependency_report.py: reaches the resolver through a sibling module (import validate)",
     "discover/scripts/resiliencelib/check.py": "discover/scripts/resilience_check.py: reaches the resolver through a sibling module (import validate)",
     "discover/scripts/resiliencelib/evidence.py": "discover/scripts/resilience_evidence.py: uses the resolver directly",
@@ -1016,11 +907,11 @@ def _file_of(repo, run, key):
     return Path(run["directory"]) / f"{stem}.{run['run_id']}.{ext}"
 
 
-def test_each_consumer_rejects_a_file_of_a_second_run(tmp_path, monkeypatch):
+def test_each_consumer_rejects_a_file_of_a_second_run(tmp_path):
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
     mine, theirs = open_run(repo, cwd), open_run(repo, cwd)
-    _run_whole_chain(repo, cwd, mine, monkeypatch, publish=False)
-    _run_whole_chain(repo, cwd, theirs, monkeypatch, publish=False)
+    _run_whole_chain(repo, cwd, mine, publish=False)
+    _run_whole_chain(repo, cwd, theirs, publish=False)
     wrong = []
     for plugin, args, key in PAIRS:
         planted = _file_of(repo, mine, key)
@@ -1041,10 +932,10 @@ def test_each_consumer_rejects_a_file_of_a_second_run(tmp_path, monkeypatch):
     assert not wrong, wrong
 
 
-def test_validate_rejects_a_draft_of_a_second_run(tmp_path, monkeypatch):
+def test_validate_rejects_a_draft_of_a_second_run(tmp_path):
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
     mine, theirs = open_run(repo, cwd), open_run(repo, cwd)
-    _run_whole_chain(repo, cwd, theirs, monkeypatch, publish=False)
+    _run_whole_chain(repo, cwd, theirs, publish=False)
     wrong = []
     for contract, key in (
         ("personas", "personas.json"),
@@ -1061,13 +952,13 @@ def test_validate_rejects_a_draft_of_a_second_run(tmp_path, monkeypatch):
     assert not wrong, wrong
 
 
-def test_a_failed_runs_leftovers_are_never_picked_up(tmp_path, monkeypatch):
+def test_a_failed_runs_leftovers_are_never_picked_up(tmp_path):
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
     good = open_run(repo, cwd)
-    _run_whole_chain(repo, cwd, good, monkeypatch, publish=False)
+    _run_whole_chain(repo, cwd, good, publish=False)
     bad = open_run(repo, cwd)  # newer than the good run, and it failed
     bad_id = bad["run_id"]
-    for key in ("synthesis.json", "resilience.json", "exposure.json"):
+    for key in ("synthesis.json", "resilience.json"):
         stale = script("discover", "runfiles.py", "draft", repo, "--run", bad_id, key, cwd=cwd)
         assert stale.returncode == 0, stale.stderr
         Path(stale.stdout.strip()).write_text('{"run_id": "' + bad_id + '", "targ', encoding="utf-8")
@@ -1080,21 +971,21 @@ def test_a_failed_runs_leftovers_are_never_picked_up(tmp_path, monkeypatch):
     assert json.loads(byid.stdout)["run_id"] == bad_id
     for argv in (
         ["validate.py", "synthesis", "--run", "RUN"],
-        ["runfiles.py", "seal", "TARGET", "--run", "RUN", "exposure.json"],
+        ["runfiles.py", "seal", "TARGET", "--run", "RUN", "resilience.json"],
         ["resilience_check.py", "--run", "RUN"],
     ):
         done = script("discover", *_argv(argv, repo, bad_id), cwd=cwd)
         assert done.returncode == 2, (argv, done.stderr)
         error = json.loads(done.stderr)["error"]  # one JSON object, nothing else on stderr
         assert bad_id in error, (argv, error)
-    for key in ("synthesis", "resilience", "exposure"):
+    for key in ("synthesis", "resilience"):
         assert not (Path(bad["directory"]) / f"{key}.{bad_id}.json").exists()
 
 
-def test_a_truncated_sealed_file_is_refused_by_its_reader_with_one_json_error(tmp_path, monkeypatch):
+def test_a_truncated_sealed_file_is_refused_by_its_reader_with_one_json_error(tmp_path):
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
     run = open_run(repo, cwd)
-    _run_whole_chain(repo, cwd, run, monkeypatch, publish=False)
+    _run_whole_chain(repo, cwd, run, publish=False)
     wrong = []
     for plugin, args, key in PAIRS:
         torn = _file_of(repo, run, key)

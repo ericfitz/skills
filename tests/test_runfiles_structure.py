@@ -399,7 +399,7 @@ def test_a_bullet_that_carries_its_own_run_id_form_passes():
 def test_no_old_name_is_left_in_prose():
     files = [p for p in skill_files() if _plugin_of(p) in LANDING_1]
     files.append("discover/references/running-discovery.md")
-    assert len(files) == 28
+    assert len(files) == 27
     banned = ("synthesis_sha256", "--synthesis", "--resilience", "--exposure", "--input")
     problems = []
     for path in files:
@@ -407,7 +407,7 @@ def test_no_old_name_is_left_in_prose():
         text = " ".join(raw.split())
         problems += [f"{path}: {token}" for token in banned if token in text]
         # `<run_dir>` is the defined term; only a path built under it other than the graph's own directory is stale
-        problems += [f"{path}: {hit}" for hit in re.findall(r"<run_dir>/(?!graphify-out/)\S*", text)]
+        problems += [f"{path}: {hit}" for hit in re.findall(r"<run_dir>/\S*", text)]
         problems += [f"{path}: depscan.json without a run-id form" for _ in bare_depscan_mentions(raw)]
     assert not problems, problems
 

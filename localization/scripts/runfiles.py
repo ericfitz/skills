@@ -118,30 +118,13 @@ def _build_table() -> dict[str, Row]:
     for stem in ("personas", "journeys", "access-matrix"):
         rows.append(_row(f"{stem}.json", "run", "contract", f"discover:{stem}", schema=stem, sealed="validate.py"))
     rows += [
-        _row("exposure.resolution.json", "run", "index", "discover:exposure", derived=["synthesis.json"]),
-        _row(
-            "exposure.json",
-            "run",
-            "contract",
-            "discover:exposure",
-            schema="exposure",
-            derived=["exposure.resolution.json"],
-        ),
-        _row("exposure.review.json", "run", "index", "discover:exposure", sealed="cli"),
-        _row(
-            "synthesis.exposure.json",
-            "run",
-            "index",
-            "discover:exposure",
-            derived=["synthesis.json", "exposure.json"],
-        ),
         _row(
             "resilience.json",
             "run",
             "contract",
             "discover:resilience",
             schema="resilience",
-            derived=["synthesis.json", "synthesis.exposure.json", "depscan.json"],
+            derived=["synthesis.json", "depscan.json"],
             sealed="resilience_check.py",
         ),
     ]
@@ -167,7 +150,6 @@ def _build_table() -> dict[str, Row]:
         ),
         _row("arazzo.vacuum.json", "run", "tool", "test-api-workflows:arazzo", sealed="cli"),
         _row("arazzo.lint.json", "run", "index", "test-api-workflows:arazzo"),
-        _row("exposure.html", "run", "rendering", "discover:exposure"),
         _row("resilience.html", "run", "rendering", "discover:resilience"),
         _row("run-report.html", "run", "rendering", "report:project"),
         _row(
@@ -193,7 +175,7 @@ def _build_table() -> dict[str, Row]:
             "contract",
             "test-integration:chaos-plan",
             schema="chaos-plan",
-            derived=["resilience.json", "synthesis.json", "exposure.json", "profile.json"],
+            derived=["resilience.json", "synthesis.json", "profile.json"],
             pairing="provenance",
         ),
         _row("chaos-plan.html", "project:chaos", "rendering", "test-integration:chaos-plan", pairing="provenance"),

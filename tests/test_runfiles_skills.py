@@ -22,7 +22,6 @@ SKILLS = [
             "synthesize",
             "dependency-model",
             "dependency-report",
-            "exposure",
             "resilience",
             "stack",
             "topology",
@@ -66,8 +65,8 @@ def usage_line(rel: str) -> str:
     raise AssertionError(f"{rel}: no usage line starting {prefix!r}")
 
 
-def test_there_are_24_skills():
-    assert len(SKILLS) == 24 == len(set(SKILLS))
+def test_there_are_23_skills():
+    assert len(SKILLS) == 23 == len(set(SKILLS))
     for rel in SKILLS:
         assert (ROOT / rel).is_file(), rel
 
@@ -124,7 +123,6 @@ def test_profile_skills_do_not_learn_who_calls_them():
             "integration-test-plan",
             "chaos-plan",
             "report:",
-            "exposure",
             "resilience",
         ):
             assert caller not in text, f"{rel} names {caller!r}"

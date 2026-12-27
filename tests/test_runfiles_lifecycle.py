@@ -297,9 +297,9 @@ def test_the_freeze_names_every_derived_file(repo):
 
 def test_renderings_freeze_nothing(repo):
     run = new_run(repo)
-    runfiles.write_text(run, "exposure.html", "<html></html>")
-    runfiles.write_json(run, "exposure.json", {"first": True})
-    runfiles.write_json(run, "exposure.json", {"second": True}, force=True)
+    runfiles.write_text(run, "resilience.html", "<html></html>")
+    runfiles.write_json(run, "resilience.json", {"first": True})
+    runfiles.write_json(run, "resilience.json", {"second": True}, force=True)
     # a rendering may always be rewritten, even with a derived contract present
     runfiles.write_json(run, "summaries.json", {"a": 1})
     runfiles.write_json(run, "summaries.json", {"a": 2})
