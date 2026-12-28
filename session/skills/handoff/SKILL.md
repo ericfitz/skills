@@ -53,10 +53,11 @@ linked worktree, else the top level), so worktree sessions share one handoff. Sa
      |---|---|
      | applies to every session in this repo | project CLAUDE.md |
      | situational fact, tool quirk, benign noise | the project's memory store in an inter-agent communication mechanism (such as agentbus or agentmesh), when one is connected; otherwise the project CLAUDE.md (the closest row), and the report says so |
-     | human decision | ADR in `docs/adr/`, plus a one-line "see ADR-NNNN" in the project CLAUDE.md if it keeps coming up |
+     | `DEFAULTS I CHOSE` line from an earlier session, not ruled on by the user | appended to `docs/DECISIONS-UNRATIFIED.md` (create it if missing; skip a line already there) |
+     | human decision, including a default the user confirmed or overruled (delete its line from `docs/DECISIONS-UNRATIFIED.md`) | ADR in `docs/adr/`, plus a one-line "see ADR-NNNN" in the project CLAUDE.md if it keeps coming up |
 
 3. **Route.** Make every move on the routing list. The moves are easy to undo:
-   - Tracked files (CLAUDE.md, ADRs) are edited but **not committed**.
+   - Tracked files (CLAUDE.md, ADRs, `docs/DECISIONS-UNRATIFIED.md`) are edited but **not committed**.
    - Memories go to the mechanism's project memory store, following that mechanism's usage
      skill (using-agentbus or using-agentmesh).
    Nothing is moved silently: every move appears in the "routed" table in step 7.
@@ -84,11 +85,10 @@ linked worktree, else the top level), so worktree sessions share one handoff. Sa
    `Approve: terraform apply in infra/environments/prod for #123`. An approval
    recorded in an earlier HANDOFF does not count; it has to be sent in the session that acts.
    DEPLOYED values not re-verified this session are marked `carried over, unverified`.
-   DEFAULTS I CHOSE lists each conservative default or limit a session chose instead of asking
+   DEFAULTS I CHOSE lists each conservative default or limit this session chose instead of asking
    the user, one line each with its reason and the date it was chosen; process steps and things
-   the user already decided do not go in. Carry unruled lines over from the old file. Once the
-   user confirms or overrules a line, route it as a human decision (step 2) and drop it. With no
-   lines, write `DEFAULTS I CHOSE: none`.
+   the user already decided do not go in. Never carry over a line an earlier session wrote:
+   route it (step 2). With no lines, write `DEFAULTS I CHOSE: none`.
 
 5. **Keep it untracked:** if `git -C <dir containing HANDOFF.md> check-ignore -q HANDOFF.md` fails
    (use the directory where the file lives, not the cwd, which may be a worktree), append
