@@ -12,6 +12,7 @@ from cats_fixtures import CONFIG, ONE_RULE, cats_json, finished_wal_db
 from catslib import parse, results, runner
 from journal_fixture import plant_journal
 from planted_fixture import plant_bare_shape
+from repobuilder import moved_submodule
 
 TOOL = Path(__file__).resolve().parent.parent / "test-api-fuzzing" / "scripts" / "cats_tool.py"
 OLDER, NEWER = "20261201T000000Z-aaaaaa", "20261202T000000Z-bbbbbb"
@@ -217,10 +218,18 @@ def test_control_characters_in_a_tracked_name_are_shown_not_printed(repo):
         "a rules file it names in .local/",
         "a link to .local/",
         "a link to .local/cats/",
+        "a moved submodule",
+        "a moved, then removed submodule",
+        "a moved, returned, then removed submodule",
     ],
 )
 def test_a_configuration_git_tracks_is_refused(repo, how):
     config = repo / ".local" / "cats" / "config.yaml"
+    left = {
+        "a moved submodule": None,
+        "a moved, then removed submodule": "removed",
+        "a moved, returned, then removed submodule": "returned and removed",
+    }
     if how == "the configuration":
         tracked = config
     elif how == "a link to a tracked file":
@@ -231,13 +240,20 @@ def test_a_configuration_git_tracks_is_refused(repo, how):
         tracked = config.parent if how.endswith("cats/") else config.parent.parent
         tracked.rename(repo.with_name("elsewhere"))
         tracked.symlink_to(repo.with_name("elsewhere"))
+    elif how in left:
+        tracked = None
     else:
         tracked = config.with_name("fp.yaml")
         tracked.write_text(ONE_RULE)
         config.write_text(CONFIG.replace("fp.yaml", ".local/cats/fp.yaml"))
-    git(repo, "add", "-f", str(tracked))
+    if tracked is None:
+        moved_submodule(repo, left[how])
+        said = "git cannot say whether"
+    else:
+        git(repo, "add", "-f", str(tracked))
+        said = f"git tracks {tracked.relative_to(repo)}"
     done = cats(repo, "prune", "--dry-run")
-    assert done.returncode == 2 and f"git tracks {tracked.relative_to(repo)}" in done.stderr, done.stderr
+    assert done.returncode == 2 and said in done.stderr, done.stderr
 
 
 @pytest.mark.parametrize("tracked", [OLDER, NEWER])

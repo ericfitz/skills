@@ -13,7 +13,7 @@ import unittest
 from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
-from repobuilder import QUIET_GIT
+from repobuilder import moved_submodule, QUIET_GIT
 
 sys.dont_write_bytecode = True
 
@@ -260,6 +260,9 @@ class TestSessionScripts(unittest.TestCase):
             "a link to a tracked directory",
             "a tracked link",
             "git cannot say",
+            "a moved submodule",
+            "a moved, then removed submodule",
+            "a moved, returned, then removed submodule",
         ):
             with self.subTest(how=how), tempfile.TemporaryDirectory() as d:
                 repo = self._repo_with_checks(Path(d) / "repo", "echo RAN >&2\ntouch ran\n")
@@ -278,14 +281,34 @@ class TestSessionScripts(unittest.TestCase):
                     add = ".local"
                 else:
                     add = ".local/state-checks.sh"
-                subprocess.run(["git", "-C", str(repo), "add", "-f", add], check=True)
+                left = {
+                    "a moved submodule": None,
+                    "a moved, then removed submodule": "removed",
+                    "a moved, returned, then removed submodule": "returned and removed",
+                }
+                if how in left:
+                    moved_submodule(repo, left[how])
+                else:
+                    subprocess.run(["git", "-C", str(repo), "add", "-f", add], check=True)
                 if how == "git cannot say":
                     (repo / ".git" / "index").write_bytes(b"not an index")
                 result = self._repo_state(repo, Path(d) / "home")
                 self.assertEqual(result.returncode, 0, result.stderr)
-                reason = "git cannot say whether" if how == "git cannot say" else "git tracks"
+                reason = "git cannot say whether" if how in ("git cannot say", *left) else "git tracks"
                 self.assertRegex(result.stdout, rf"STATE-CHECKS: FAILED \({reason} .*; not run\)")
                 self.assertFalse((repo / "ran").exists())
+
+    def test_state_checks_run_in_a_linked_worktree_that_lies_under_a_directory_called_local(self):
+        with tempfile.TemporaryDirectory() as d:
+            main, wt = Path(d) / "main", Path(d) / ".local" / "src" / "wt"
+            git = ["git", "-C", str(main), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+            subprocess.run(["git", "init", "-q", str(main)], check=True)
+            subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "base"], check=True)
+            subprocess.run([*git, "worktree", "add", "-q", str(wt)], check=True)
+            (wt / ".local").mkdir()
+            (wt / ".local" / "state-checks.sh").write_text("echo RAN\n")
+            result = self._repo_state(wt, Path(d) / "home")
+            self.assertIn("STATE-CHECKS: exit 0", result.stdout, result.stderr)
 
     def test_state_checks_leave_no_scratch_behind(self):
         cases = [

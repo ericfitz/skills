@@ -233,12 +233,23 @@ state_scratch() {
 # tracked_checks LOCAL_DIR LIST: 0 when git tracks LOCAL_DIR/state-checks.sh, under any name or through a link, or tracks
 # LOCAL_DIR itself (a link, which chooses what script is found), so it came with the repository; 2 when git cannot say; 1 when it is not tracked. Asked from the repository that holds LOCAL_DIR
 # and, when .local/ is a link or its own repository, from the one that holds its real location. Every tracked name is
-# compared by identity (-ef): narrowing by name could miss another spelling of it.
+# compared by identity (-ef): narrowing by name could miss another spelling of it. A repository's index is asked only
+# when git says that directory is the top of its work tree: the .git file of a submodule that moved names another one.
+# A bare repository (the directory's .git may be one) has no work tree and passes. At or below .local/, a .git that is a
+# file is refused: a removed submodule leaves one that can still call that directory its own work tree.
 tracked_checks() {
-  local script=$1/state-checks.sh list=$2 top entry
-  for top in "${1%/*}" "$(cd -P "$1" && pwd -P)"; do
+  local script=$1/state-checks.sh list=$2 top own entry real base
+  real=$(cd -P "$1" && pwd -P) || return 2
+  base=$real/
+  for top in "${1%/*}" "$real"; do
     while [[ -n $top && ! -e $top/.git ]]; do top=${top%/*}; done
     [[ -n $top ]] || continue
+    # ${base%/.local/*} cuts at the last .local of the real location
+    [[ -f $top/.git && $base == */.local/* && $top/ == "${base%/.local/*}/.local/"* ]] && return 2
+    if own=$(git -c safe.bareRepository=explicit -C "$top" rev-parse --is-bare-repository --show-toplevel 2>/dev/null)
+    then [[ ${own#false$'\n'} -ef $top ]] || return 2
+    else [[ $own == true* ]] || return 2   # in a bare repository --show-toplevel fails
+    fi
     git -c safe.bareRepository=explicit -C "$top" ls-files -z >"$list" 2>/dev/null || return 2
     while IFS= read -r -d '' entry; do
       [[ $script -ef $top/$entry || $1 -ef $top/$entry ]] && return 0

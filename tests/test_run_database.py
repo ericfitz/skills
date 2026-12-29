@@ -16,6 +16,7 @@ import pytest
 import runfiles
 from journal_fixture import plant_journal
 from planted_fixture import plant_bare_shape
+from repobuilder import moved_submodule
 from runfiles_fixtures import install, new_run, plant
 
 
@@ -708,6 +709,37 @@ def test_join_does_not_adopt_a_database_git_tracks(tmp_path, monkeypatch, suffix
     if suffix:
         tracked.unlink()
     assert runfiles.join_run(tmp_path, "latest").run_id == newer.run_id
+
+
+def test_join_does_not_adopt_a_database_a_moved_submodule_left(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init", "-q")
+    run = stored_run(root)
+    moved_submodule(root)
+    shutil.rmtree(run.directory)
+    assert "git cannot say whether" in refusal(runfiles.join_run, root, run.run_id)
+    assert not run.directory.exists()
+
+
+def test_nothing_is_tracked_beside_a_git_directory_that_is_bare(tmp_path):
+    git(tmp_path, "init", "-q", "--bare", ".git")
+    database = tmp_path / ".local" / "run.db"
+    database.parent.mkdir()
+    database.touch()
+    assert runfiles.tracked_file(database) is None
+
+
+def test_a_linked_worktree_under_a_directory_called_local_is_not_refused(tmp_path):
+    main, wt = tmp_path / "main", tmp_path / ".local" / "src" / "wt"
+    main.mkdir()
+    git(main, "init", "-q")
+    git(main, "commit", "-q", "--allow-empty", "-m", "base")
+    git(main, "worktree", "add", "-q", str(wt))
+    database = wt / ".local" / "run.db"
+    database.parent.mkdir()
+    database.touch()
+    assert runfiles.tracked_file(database) is None and runfiles.tracked_file(database.parent) is None
 
 
 def test_a_runs_directory_shaped_like_a_repository_changes_nothing(tmp_path, tmp_path_factory):
