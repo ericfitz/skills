@@ -49,6 +49,7 @@ _RECORD_PAUSE = 0.02
 _REMOVE_ATTEMPTS = 5  # walks of a tree another prune keeps deleting under
 _LOCK_WAIT = 10  # seconds a writer waits for another's transaction on a run's database
 _MANIFEST_KEY = "run.json"  # the run's manifest, as a document of its database
+_JOURNAL_MAGIC = bytes.fromhex("d9d505f920a163d7")  # how a SQLite rollback journal's records start and end
 KEEP_RUNS = 5  # runs of one target that retention keeps, newest first
 KEEP_SECONDS = 24 * 60 * 60  # nothing modified within this long is deleted
 GIT_TIMEOUT = 10  # seconds per git call, the bound ``env_check.py`` uses
@@ -878,6 +879,29 @@ def _database_name(run_id: str) -> str:
     return f"run.{run_id}.db"
 
 
+def _check_journal(database: Path, where: str) -> None:
+    """Refuse a ``-journal`` beside ``database`` that would have SQLite delete a file.
+
+    A journal that ends with the magic names a "super-journal", a path SQLite deletes after playing the journal back,
+    whatever file it is. No second database is ever attached here, so SQLite writes no such journal for this resolver.
+    Any other journal is left to SQLite, which rolls back a crashed writer's.
+    """
+    journal = database.with_name(f"{database.name}-journal")
+    try:
+        with os.fdopen(_open_regular(journal), "rb") as handle:
+            handle.seek(max(0, os.fstat(handle.fileno()).st_size - len(_JOURNAL_MAGIC)))
+            tail = handle.read(len(_JOURNAL_MAGIC))
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise RunFilesError(f"{where}: its journal {journal} cannot be checked ({exc}); remove it") from exc
+    if tail == _JOURNAL_MAGIC:
+        raise RunFilesError(
+            f"{where}: its journal {journal} names a file for SQLite to delete, which no run here writes; "
+            "remove the database and the journal, and do not trust the checkout they came with"
+        )
+
+
 @contextlib.contextmanager
 def _database(run: Run, *, create: bool = False, path: Path | None = None):
     """A connection to the run's database, closed on exit; None without ``create`` when the file is missing or empty.
@@ -901,6 +925,7 @@ def _database(run: Run, *, create: bool = False, path: Path | None = None):
     if info is None or (not create and info.st_size == 0):
         yield None
         return
+    _check_journal(path, where)  # before SQLite reads the database, which plays a journal back
     try:
         # never read-only: a read-only connection cannot roll back a crashed writer's journal
         db = sqlite3.connect(str(path), timeout=_LOCK_WAIT, isolation_level=None)
@@ -910,7 +935,7 @@ def _database(run: Run, *, create: bool = False, path: Path | None = None):
         finally:
             db.close()  # ``with db`` would not; closing rolls back what was not committed
     except sqlite3.Error as exc:
-        if "locked" in str(exc):
+        if str(exc) == "database is locked":  # SQLite's whole message: others quote names
             remedy = f"another process held it for over {_LOCK_WAIT} seconds; retry when it is done"
             raise _Locked(f"{where} cannot be used ({exc}); {remedy}") from exc
         raise RunFilesError(f"{where} cannot be used ({exc}); move it aside or start a new run") from exc
@@ -1425,6 +1450,26 @@ def _database_ids(databases: Path) -> set[str]:
     return {run_id for stem, run_id in map(key_of, names) if stem == "run.db" and run_id is not None}
 
 
+def _refuse_tracked(run_id: str, base: Path, path: Path) -> None:
+    """Refuse to take run ``run_id`` from the database at ``path`` when git tracks it or a file SQLite reads with it.
+
+    A tracked file came with the repository, not from a run here. A run whose directory holds its manifest is already
+    running with its database and is not asked about. Outside git, or when git answers with an error, nothing is
+    tracked; a git call that does not finish is an error (``_git``).
+    """
+    if not os.path.lexists(path) or os.path.lexists(base / "runs" / run_id / _manifest_name(run_id)):
+        return
+    # ignoring case: on a file system that does, a differently cased name is this file
+    names = [f":(icase){path.name}{suffix}" for suffix in ("", "-journal", "-wal", "-shm")]
+    tracked = _git(path.parent, "ls-files", "--", *names)
+    if tracked is not None:
+        raise RunFilesError(
+            f"run {run_id}: database {path} is not from a run here: git tracks {tracked.splitlines()[0]}, "
+            "so it came with the repository; for a run of your own, `git rm --cached` that file and ignore `.local/`, "
+            "else start a new run"
+        )
+
+
 def _find_run(run_id: str, base: Path, target: Path, path: Path) -> Run | None:
     """The run ``run_id`` from the manifest in its directory, else from its database at ``path``; None for neither.
 
@@ -1469,7 +1514,8 @@ def join_run(
     ignores ``need``.
 
     A run is in the temp directory, in the target's ``.local/runs/``, or both. Joining makes again whatever its
-    directory lacks of the manifest and the copies, from the database.
+    directory lacks of the manifest and the copies, from the database. A run whose directory has no manifest is not
+    taken from a database git tracks (``_refuse_tracked``).
     """
     need = tuple(need)
     for key in need:
@@ -1496,6 +1542,7 @@ def join_run(
     databases = local_dir(resolved, "runs")
     if run != "latest":
         path = databases / _database_name(run)
+        _refuse_tracked(run, base_path, path)
         found = _find_run(run, base_path, resolved, path)
         if found is None and os.path.lexists(path):
             raise RunFilesError(f"run {run}: database {path} holds nothing; start a new run")
@@ -1516,6 +1563,7 @@ def join_run(
     for name in sorted(names | _database_ids(databases), reverse=True):
         path = databases / _database_name(name)
         try:
+            _refuse_tracked(name, base_path, path)
             candidate = _find_run(name, base_path, resolved, path)
             if candidate is None or candidate.target != resolved or not _same_ref(candidate, ref_record):
                 continue

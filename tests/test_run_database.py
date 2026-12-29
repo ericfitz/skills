@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sqlite3
 import stat
+import struct
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -460,3 +462,85 @@ def test_a_dropped_revision_can_be_revised_again(tmp_path):
     assert runfiles.read_json(run, "topology.json")["k"] == "revised"
     hand_write(run, "topology.json", k="again")  # a sealed revision leaves no marker
     assert "already sealed" in refusal(runfiles.seal, run, "topology.json")
+
+
+# ---------- a database that came with the repository ----------
+
+JOURNAL_MAGIC = bytes.fromhex("d9d505f920a163d7")
+
+
+def plant_journal(database, victim):
+    """A hot journal for ``database`` with no page records that names ``victim`` as its super-journal."""
+    page = 4096
+    name = str(victim).encode()
+    header = JOURNAL_MAGIC + struct.pack(">IIIII", 0, 0x1234, database.stat().st_size // page, 512, page)
+    record = struct.pack(">I", 0x40000000 // page + 1) + name + struct.pack(">II", len(name), sum(name)) + JOURNAL_MAGIC
+    database.with_name(database.name + "-journal").write_bytes(header.ljust(512, b"\0") + record)
+
+
+def test_a_journal_that_names_a_file_to_delete_is_refused(tmp_path):
+    run = stored_run(tmp_path)
+    shutil.rmtree(run.directory)
+    victim = tmp_path / "precious.txt"
+    victim.write_text("the user's data", encoding="utf-8")
+    plant_journal(runfiles.database_path(run), victim)
+    command = [sys.executable, runfiles.__file__, "join", str(tmp_path), "--run", "latest"]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    assert victim.exists(), done.stderr
+    assert done.returncode == 2, done.stderr
+    assert "-journal" in refusal(runfiles.join_run, tmp_path, run.run_id)
+
+
+def test_the_journal_a_crashed_writer_left_is_rolled_back(tmp_path):
+    run = new_run(tmp_path)
+    runfiles.write_json(run, "ids.json", {"a": 1})
+    path = runfiles.database_path(run)
+    crash = """
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1], isolation_level=None)
+db.execute("PRAGMA cache_size = 1")
+db.execute("BEGIN")
+db.execute("UPDATE documents SET body = 'half written'")
+db.execute("INSERT INTO documents VALUES ('big', ?)", ("x" * 1000000,))
+os._exit(0)
+"""
+    size = path.stat().st_size
+    subprocess.run([sys.executable, "-c", crash, str(path)], check=True, timeout=60)
+    journal = path.with_name(path.name + "-journal")
+    assert journal.is_file() and path.stat().st_size > size  # pages reached the file: the journal is hot
+    assert runfiles.read_json(run, "ids.json")["a"] == 1
+    assert not journal.exists()
+
+
+@pytest.mark.parametrize("suffix", ["", "-journal", "-wal", "-shm"])
+def test_join_does_not_adopt_a_database_git_tracks(tmp_path, monkeypatch, suffix):
+    git(tmp_path, "init", "-q")
+    clock(monkeypatch, 1, 2)
+    older, newer = stored_run(tmp_path), stored_run(tmp_path)
+    path = runfiles.database_path(newer)
+    tracked = path.with_name(path.name + suffix)
+    tracked.touch()
+    git(tmp_path, "add", "-f", str(tracked))
+    assert runfiles.join_run(tmp_path, newer.run_id) == newer  # its directory is there: already running
+    shutil.rmtree(newer.directory)
+    said = refusal(runfiles.join_run, tmp_path, newer.run_id)
+    assert os.path.basename(tracked) in said and "git rm --cached" in said
+    assert runfiles.join_run(tmp_path, "latest", need=["stack.json"]).run_id == older.run_id
+    assert not newer.directory.exists()
+    git(tmp_path, "rm", "-q", "--cached", str(tracked))
+    if suffix:
+        tracked.unlink()
+    assert runfiles.join_run(tmp_path, "latest").run_id == newer.run_id
+
+
+def test_a_schema_error_that_says_locked_is_not_taken_for_a_lock(tmp_path, monkeypatch):
+    clock(monkeypatch, 1, 2)
+    older, newer = stored_run(tmp_path), stored_run(tmp_path)
+    shutil.rmtree(newer.directory)
+    db = sqlite3.connect(str(runfiles.database_path(newer)), isolation_level=None)
+    db.execute("PRAGMA writable_schema = ON")
+    db.execute("INSERT INTO sqlite_master VALUES ('view', 'locked', 'locked', 0, 'CREATE VIEW locked AS nonsense')")
+    db.close()
+    said = refusal(runfiles.join_run, tmp_path, newer.run_id)
+    assert "locked" in said and "move it aside" in said
+    assert runfiles.join_run(tmp_path, "latest").run_id == older.run_id

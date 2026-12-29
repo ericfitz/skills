@@ -35,10 +35,17 @@ None of these is Eric's wording; each is a design call he can overrule.
   Drafts, reports, raw tool output and `--ref` snapshots are not restored.
 - **The freeze rule** is checked in the storing transaction for stored documents. An existing chaos plan is a file,
   so its part of the check is not.
-- **Trust.** A database may be planted by a cloned repository: the database file is opened only when it is a regular
-  file, never a symlink (the directories above it are not checked, see below), `trusted_schema` is off, the resolver
-  queries only the `documents` table and SQLite's schema, never a view, and it refuses a file whose manifest names
-  another run or target.
+- **Trust.** `.local/runs/` can come with a cloned repository or an unpacked archive. Refused: a database that is not
+  a regular file; one whose `-journal` is not a regular file, or ends with SQLite's journal magic (such a journal names
+  a file that SQLite deletes on playback, and no run here writes one; any other journal is rolled back); at `join`,
+  when the run directory has no manifest, one that git tracks, or whose `-journal`, `-wal` or `-shm` git tracks; one
+  of another layout, with a schema refused below, or whose manifest names another run or target. `trusted_schema` is
+  off, and the resolver queries only the `documents` table and SQLite's schema, never a view.
+  Not refused: an untracked database, such as one from an unpacked archive, whose manifest names the run and this
+  checkout's path is taken as a run; outside git, or when git cannot run or answers with an error, nothing counts as
+  tracked (a git call that does not finish is refused); a run whose directory
+  has its manifest is already running with its database, tracked or not. The directories above the database are not
+  checked (see below).
 
 ## Calls made during the build
 - A second `seal` replaces a stored contract only when `revise` left its marker file beside the draft; sealing
@@ -49,8 +56,8 @@ None of these is Eric's wording; each is a design call he can overrule.
   view that is not the one this plugin makes. Extra tables and views are allowed.
 - `join` refuses inside `.git/` or a bare repository, as ADR-0004 decision 5 (#179) already does for `.local/`.
 - The repository walk skips `.local/runs/`, so a scan does not count the run databases.
-- Accepted: only the database file is refused when it is a symlink. A symlinked `.local/runs` directory is
-  followed, so a cloned repository that carries such a link decides which directory the database is written to.
+- Accepted: a `.local/runs` symlink that resolves is followed, so a cloned repository that carries one decides which
+  directory the database is written to. One that does not resolve is refused when something is stored.
 - `join --run latest` stops with an error on a locked database instead of using an older run.
 
 ## What this replaces in ADR-0004
