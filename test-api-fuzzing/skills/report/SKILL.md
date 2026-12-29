@@ -43,10 +43,9 @@ Pass `--run <id>` to target a specific run's database instead. The id is the
 this change (`20260727T204514Z`, in `cats-results-<id>.db`) still works.
 
 A database that git tracks (or whose `-journal`, `-wal` or `-shm` it tracks)
-came with the repository and is never taken: `--run <id>` refuses it. When
-`latest.db` points at one, `latest` takes the newest other finished, untracked
-run and says so on stderr; relay that note, because that run may be one the
-validity checks rejected.
+came with the repository and is never taken: `--run <id>` refuses it, and so
+does `latest` when `latest.db` points at one. No other run is picked in its
+place; pass `--run <id>` to name a run of your own.
 
 ## Re-parsing a retained report directory
 

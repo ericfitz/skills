@@ -13,7 +13,6 @@ import re
 import secrets
 import sqlite3
 import stat
-import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -326,31 +325,6 @@ def _check_run_meta(path: Path, run_id: str) -> None:
         )
 
 
-def _came_with_checkout(path: Path, tracked: str) -> str:
-    return (
-        f"{path} is not from a run here: git tracks {tracked}, so it came with the repository; "
-        "for a run of your own, `git rm --cached` that file and ignore `.local/`"
-    )
-
-
-def _latest_own(directory: Path) -> Path:
-    """The database ``latest`` takes: ``latest.db``'s, unless git tracks it, then the newest other finished one."""
-    target = _latest_target(directory)
-    tracked = runfiles.tracked_file(target)
-    if tracked is None:
-        return target
-    others = [(run_id, path) for path in directory.iterdir() if (run_id := run_id_of(path.name)) is not None]
-    for _run_id, path in sorted(others, reverse=True):
-        if not path.is_symlink() and path.is_file() and finished(path) and runfiles.tracked_file(path) is None:
-            print(
-                f"note: {_came_with_checkout(target, tracked)}. Taking {path.name}, the newest other finished run, "
-                "which may be one the validity checks rejected.",
-                file=sys.stderr,
-            )
-            return path
-    raise ResultsError(f"{_came_with_checkout(target, tracked)}. There is no other finished run; start a new one.")
-
-
 def resolve(repo_root: Path, value: str | None) -> tuple[str, Path]:
     """The (run id, database) a ``--run`` value names: ``latest``/None is ``latest.db``, else the id's own file.
 
@@ -358,9 +332,9 @@ def resolve(repo_root: Path, value: str | None) -> tuple[str, Path]:
     """
     checked = check_run_arg(value)
     if checked == "latest":
-        path = _latest_own(results_dir(repo_root))
+        path = _latest_target(results_dir(repo_root))
         run_id = run_id_of(path.name)
-        assert run_id is not None  # _latest_own took a database name
+        assert run_id is not None  # _latest_target vetted the name
     else:
         run_id = checked
         path = db_path(repo_root, run_id)
@@ -369,9 +343,13 @@ def resolve(repo_root: Path, value: str | None) -> tuple[str, Path]:
                 f"No database for run {run_id}: {path} does not exist (or is not a regular file). "
                 "The ids are in the file names under .local/cats/results/."
             )
-        tracked = runfiles.tracked_file(path)
-        if tracked is not None:
-            raise ResultsError(_came_with_checkout(path, tracked))
+    tracked = runfiles.tracked_file(path)
+    if tracked is not None:
+        raise ResultsError(
+            f"{path} is not from a run here: git tracks {tracked}, so it came with the repository. "
+            "`--run <id>` takes a run of your own; if this one is yours, `git rm --cached` that file and ignore "
+            "`.local/`."
+        )
     _check_run_meta(path, run_id)
     return run_id, path
 

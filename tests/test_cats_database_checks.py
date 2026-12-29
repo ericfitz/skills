@@ -71,24 +71,15 @@ def test_parse_uses_nothing_planted_beside_the_database_it_makes(tmp_path):
 
 @pytest.mark.parametrize("suffix", ["", "-journal"])
 def test_a_tracked_database_is_not_taken(repo, suffix):
-    database(repo, OLDER)
+    database(repo, OLDER)  # an untracked run of the user's, which `latest` must not fall back to
     newer = database(repo, NEWER)
     results.point_latest(newer.parent, newer)
     tracked = newer.with_name(newer.name + suffix)
     tracked.touch()
     git(repo, "add", "-f", str(tracked))
-    for command in ("classify", "query", "report"):
-        done = cats(repo, command, "--run", NEWER)
-        assert done.returncode == 2, done.stdout
-        assert tracked.name in done.stderr and "git rm --cached" in done.stderr, done.stderr
-    done = cats(repo, "classify")
-    assert done.returncode == 0, done.stderr
-    assert done.stderr.count("\n") == 1 and tracked.name in done.stderr and OLDER in done.stderr, done.stderr
-
-
-def test_latest_is_refused_when_only_tracked_databases_exist(repo):
-    newer = database(repo, NEWER)
-    results.point_latest(newer.parent, newer)
-    git(repo, "add", "-f", str(newer))
-    done = cats(repo, "query")
-    assert done.returncode == 2 and "git rm --cached" in done.stderr, done.stderr
+    for args in (("--run", NEWER), ()):
+        for command in ("classify", "query", "report"):
+            done = cats(repo, command, *args)
+            assert done.returncode == 2 and not done.stdout, done.stdout
+            assert tracked.name in done.stderr and "git rm --cached" in done.stderr, done.stderr
+            assert "--run <id>" in done.stderr, done.stderr
