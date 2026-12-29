@@ -102,6 +102,24 @@ def test_stages_decide_the_lifecycle(tmp_path):
     ]
 
 
+@pytest.mark.parametrize(
+    "args, base",
+    [
+        ("ARG BASE=base\n", "${BASE}"),
+        ('ARG A=x BASE="base"\n', "$BASE"),
+        ("ARG OTHER\n", "${BASE:-base}"),
+    ],
+)
+def test_a_stage_named_through_a_global_arg_ships(tmp_path, args, base):
+    found = scan(tmp_path, f"{args}FROM debian AS base\nRUN apt-get install -y tar\nFROM {base}\n")
+    assert [p["lifecycle"] for p in found["os_packages"]] == ["run"]
+
+
+def test_an_onbuild_install_is_a_gap(tmp_path):
+    found = scan(tmp_path, "FROM debian\nONBUILD RUN apt-get install -y tar\nONBUILD COPY . .\n")
+    assert found["os_packages"] == [] and gaps(found) == [2]
+
+
 def test_what_is_not_a_plain_name_is_a_gap(tmp_path):
     found = scan(
         tmp_path,
@@ -141,8 +159,17 @@ def test_commands_that_install_nothing(tmp_path, line):
     assert found == {"os_packages": [], "os_package_gaps": []}
 
 
-def test_a_redirection_ends_the_list(tmp_path):
-    found = scan(tmp_path, "FROM debian\nRUN apt-get install -y curl >out 2>&1 && apk add jq 2>/dev/null\n")
+@pytest.mark.parametrize(
+    "line",
+    [
+        "apt-get install -y curl >out 2>&1 jq && echo done",
+        "apt-get install -y >> /var/log/x curl 2>/dev/null jq",
+        "apt-get install -y curl &> out jq",
+        ">out apt-get install -y curl <in jq >|out",
+    ],
+)
+def test_the_words_after_a_redirection_are_read(tmp_path, line):
+    found = scan(tmp_path, f"FROM debian\nRUN {line}\n")
     assert [p["name"] for p in found["os_packages"]] == ["curl", "jq"]
     assert found["os_package_gaps"] == []
 

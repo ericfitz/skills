@@ -13,7 +13,8 @@ Usage:
 
 The file holds the reference, the image's digest and its apk, deb and rpm packages with the links between them. A
 run holds one; a second image needs a new run. syft runs in the run's scratch directory, so it reads no `.syft.yaml`
-of the repository, and is killed after 15 minutes.
+of the repository, and in a process group of its own, which is killed after 15 minutes and when the script is
+interrupted or terminated. A script killed with SIGKILL leaves syft running.
 The summary printed is {"path", "ref", "digest", "packages"}.
 
 Exit codes:
@@ -27,6 +28,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import subprocess
 import sys
 
@@ -51,7 +53,16 @@ MAX_BYTES = 100_000_000
 MAX_PACKAGES = 20_000
 MAX_TEXT = 1000
 TIMEOUT = 15 * 60  # seconds for one syft scan, the pull included
-STDERR_TAIL = 4096  # bytes of syft's stderr read for the error line
+STDERR_TAIL = 64 * 1024  # bytes of syft's stderr read for the error
+MAX_REASON = 1000  # characters of it that are repeated
+# The characters of a package URL: no quote, bracket, backslash or anything outside ASCII.
+PURL = re.compile(r"[A-Za-z0-9._~%+$:/@?=&,#-]*")
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# A name of a secret with its ":", a scheme, or any "="; the word that follows goes.
+SECRET = re.compile(
+    r"(?i)((?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|authorization|credential|cookie)"
+    r"""[\w-]*["']?\s*:\s*|\b(?:bearer|basic)\s+|=\s*)(?:(?:bearer|basic|token)\s+)?("[^"]*"?|'[^']*'?|[^\s&"']+)"""
+)
 
 
 class ScanError(Exception):
@@ -65,11 +76,43 @@ def _fail(message):
 
 
 def _redacted(line):
-    """`line` without the user and password of its URLs."""
+    """`line` without what may be a password or a token. It removes too much rather than too little."""
     line = re.sub(r"(?<=://)[^/\s@]*@", "", line)
-    start = line.find("://")
-    # An "@" still there may end a password that holds "/", a space or another "@".
-    return line[: start + 3] if start >= 0 and "@" in line[start:] else line
+    # An "@" still there, other than a digest's, may end a user and password, and where they start cannot be told.
+    ends = [m.start() for m in re.finditer(r"@(?!sha256:[0-9a-f]{64})", line)]
+    if ends:
+        line = "[redacted]" + line[ends[-1] :]
+    return SECRET.sub(r"\1[redacted]", line)
+
+
+def _reason(lines):
+    """syft's error, from its last ERROR line on (else its last line), as one redacted line."""
+    lines = [line for line in (ANSI.sub("", line).strip() for line in lines) if line]
+    first = next((i for i in reversed(range(len(lines))) if "ERROR" in lines[i]), len(lines) - 1)
+    return " ".join(map(_redacted, lines[max(first, 0) :]))[:MAX_REASON] or "it printed no error"
+
+
+def _run(command, **kwargs):
+    """The exit status of `command`, run in a process group of its own that does not outlive this call."""
+
+    def stop(number, _frame):
+        raise SystemExit(128 + number)
+
+    previous = {
+        n: signal.signal(n, stop) for n in (signal.SIGTERM, signal.SIGHUP) if signal.getsignal(n) != signal.SIG_IGN
+    }
+    process = None
+    try:
+        process = subprocess.Popen(command, start_new_session=True, **kwargs)
+        return process.wait(timeout=TIMEOUT)
+    finally:
+        if process:
+            # the group has gone, or only a process not yet reaped is left in it
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+        for number, handler in previous.items():
+            signal.signal(number, handler)
 
 
 @contextlib.contextmanager
@@ -85,23 +128,24 @@ def _syft(run, ref):
     """syft's JSON for `ref`. Its output goes to files in the run's scratch, so no more than the limits is read."""
     scratch = runfiles.scratch(run, "package")
     # --from keeps syft from reading a reference such as `dir:x` as a folder.
-    command = ["syft", "scan", "--from", "docker,podman,registry", "--quiet", "--output", "syft-json", ref]
+    command = ["syft", "scan", "--from", "docker,podman,registry", "--output", "syft-json", ref]
     try:
         with _unnamed(scratch) as out, _unnamed(scratch) as err:
             # syft loads .syft.yaml and .syft/config.yaml from where it starts, which may be the scanned repository.
-            done = subprocess.run(command, stdout=out, stderr=err, check=False, timeout=TIMEOUT, cwd=scratch)
+            status = _run(command, stdout=out, stderr=err, cwd=scratch)
             out.seek(0)
             data = out.read(MAX_BYTES + 1)
-            err.seek(max(0, err.seek(0, os.SEEK_END) - STDERR_TAIL))
+            size = err.seek(0, os.SEEK_END)
+            err.seek(max(0, size - STDERR_TAIL))
             tail = err.read()
     except FileNotFoundError:
         raise ScanError("syft is not on PATH") from None
     except subprocess.TimeoutExpired:
         raise ScanError(f"syft did not finish in {TIMEOUT} seconds and was stopped") from None
-    lines = tail.decode(errors="replace").strip().splitlines()
-    said = _redacted(lines[-1])[:500] if lines else "it printed no error"
-    if done.returncode:
-        raise ScanError(f"syft exited {done.returncode}: {said}")
+    # The first line of a cut file may be the end of a secret whose name was cut off.
+    said = _reason(tail.decode(errors="replace").splitlines()[size > STDERR_TAIL :])
+    if status:
+        raise ScanError(f"syft exited {status}: {said}")
     if len(data) > MAX_BYTES:
         raise ScanError(f"syft printed more than {MAX_BYTES} bytes")
     try:
@@ -130,6 +174,8 @@ def _package(artifact):
         raise ScanError("syft output: a package name is not an OS package name")
     if not VERSION.fullmatch(version):
         raise ScanError("syft output: a package version is not a version")
+    if not PURL.fullmatch(purl):
+        raise ScanError("syft output: a package URL holds a character no package URL has")
     if not purl.startswith(f"pkg:{kind}/"):
         raise ScanError(f"syft output: the package URL of a {kind} package is not pkg:{kind}/")
     return {"name": name, "version": version, "ecosystem": kind, "purl": purl, "depends_on": set()}

@@ -364,6 +364,22 @@ def test_an_unpinned_package_takes_its_links_from_the_graph():
     assert result["part_needs"] == {API: [pinned["id"], curl["id"], other["id"]], WEB: []}
 
 
+def test_an_unpinned_library_behind_a_pinned_one_is_the_parts_too():
+    graph = package_graph((API, "file:a.js", "contains", ""), ("file:a.js", "pkg:npm/a@1.0.0", "imports", "one.lock"))
+    pinned, loose = library("a"), dep("package:loose")
+    edges = [edge(pinned["id"], loose["id"])]
+    got = items(model(synthesis(pinned, loose, edges=edges, package_graph=graph)))
+    assert got[loose["id"]]["parts"] == [API]
+    assert got[loose["id"]]["route"] == [API, pinned["id"], loose["id"]]
+
+
+@pytest.mark.parametrize(("ecosystem", "state"), [("apk", "discovered"), ("npm", "failed")])
+def test_a_failed_library_scan_does_not_fail_the_listed_os_packages(ecosystem, state):
+    document = synthesis(dep("package:x", details={"ecosystem": ecosystem}))
+    document["inventory"]["categories"]["package"]["status"] = "failed"
+    assert [t["state"] for t in model(document)["types"][:3]] == ["failed", state, "failed"]
+
+
 @pytest.mark.parametrize(
     ("item", "relationships", "expected"),
     [

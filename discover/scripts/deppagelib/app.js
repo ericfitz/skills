@@ -178,8 +178,6 @@ function setFilter(patch, jump) {
   Object.assign(F, patch);
   if (jump && patch.cat) { if (G !== "type") { G = "type"; open.groups.clear(); } open.groups.add(patch.cat); }
   sync(); renderList(); drawGraph();
-  // The open inspector's T button follows the filters; the reader's place in the panel stays.
-  if (current) { const at = $("detail").scrollTop; renderDetail(); $("detail").scrollTop = at; }
   if (jump) { $("explore").scrollIntoView(); $("fGroup").focus({ preventScroll: true }); }
 }
 
@@ -425,8 +423,9 @@ function place() {
     cols.forEach((n, i) => { pos.set(n.id(), { x: PAD + 8 + Math.floor(i / rows) * CW, y: y + PAD + 8 + high + (i % rows) * RH }); });
     y += Math.max(high + rows * RH, box.data("h")) + PAD * 2 + 22;
   });
-  const gap = Math.max(110, Math.min(260, y / (D.parts.length + 1)));
-  D.parts.forEach((p, i) => pos.set(p.id, { x: -300, y: y / 2 + (i - (D.parts.length - 1) / 2) * gap }));
+  // The parts are centered on the stack, or on its first screenful when it is too tall to be fitted whole.
+  const high = Math.min(y, cy.height() / MIN_ZOOM), gap = Math.max(110, Math.min(260, high / (D.parts.length + 1)));
+  D.parts.forEach((p, i) => pos.set(p.id, { x: -300, y: high / 2 + (i - (D.parts.length - 1) / 2) * gap }));
   cy.nodes().filter(n => !n.isParent()).positions(n => pos.get(n.id()));
 }
 /* One counted arrow from each part to every box that holds something it relies on, open or closed. Each ends at its
@@ -478,6 +477,8 @@ function drawGraph() {
   $("cy").title = "";
   $("openNote").hidden = !cy.nodes('[t="box"]').length;
   mark();
+  // The open inspector's T button follows what is drawn; the reader's place in the panel stays.
+  if (current) { const at = $("detail").scrollTop; renderDetail(); $("detail").scrollTop = at; }
   return whole;  // all of the graph is in view
 }
 // Where an item, or a box that grows as it opens, is held on screen.
@@ -510,7 +511,6 @@ function toggleLib(id) {
     if (cy.zoom() > 1.1) { cy.zoom(1.1); cy.center(seen); }
     if (cy.zoom() < MIN_ZOOM) { cy.zoom(.8); const p = n.renderedPosition(); cy.panBy({ x: 80 - p.x, y: cy.height() / 2 - p.y }); }
   } else back();
-  if (current === id) renderDetail();
 }
 function toggleGroup(g) {
   const back = hold("grp:" + g, corner);
@@ -805,7 +805,9 @@ $("fComp").addEventListener("change", e => setFilter({ comp: e.target.value }));
 $("fParts").addEventListener("change", e => setFilter({ parts: e.target.value }));
 $("fProt").addEventListener("change", e => setFilter({ prot: e.target.value }));
 $("fWatch").addEventListener("change", e => setFilter({ watch: e.target.checked }));
-$("fGroup").addEventListener("change", e => { G = e.target.value; open.groups.clear(); open.libs.clear(); renderList(); drawGraph(); });
+$("fGroup").addEventListener("change", e => { G = e.target.value; open.groups.clear(); open.libs.clear(); renderList(); drawGraph();
+  if (!current) { $("detail").hidden = true; dock(false); }  // a box's or an arrow's panel is of the old grouping
+});
 $("fQ").addEventListener("input", e => { F.q = e.target.value; renderList(); });
 $("detail").addEventListener("keydown", e => { if (e.key === "Escape") closePanel(); });
 sync(); renderList(); renderProtect(); renderChecks(); renderGaps();

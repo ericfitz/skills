@@ -87,7 +87,11 @@ def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
         for item, route in _walk(part, lambda n, p=part: others(p, n)).items():
             offer(part, item, route)
         for profile in sorted(arrows):
-            leads_to = {**arrows[profile], part: roots.get((profile, part), {})}
+            # The links no lockfile holds, in the unnamed profile, go on from a pinned library too.
+            leads_to = {
+                a: arrows[""].get(a, set()) | arrows[profile].get(a, set()) for a in {*arrows[""], *arrows[profile]}
+            }
+            leads_to[part] = roots.get((profile, part), {})
             for item, route in _walk(part, lambda n, to=leads_to: to.get(n, ())).items():
                 offer(part, item, route, profile)
 
@@ -150,7 +154,7 @@ def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
             "summary": (synthesis.get("system_summary") or {}).get("paragraphs", []),
             "image": synthesis.get("scanned_image"),
         },
-        "types": _types(synthesis),
+        "types": _types(synthesis, set(type_of.values())),
         "parts": [{k: p[k] for k in ("id", "name", "role", "evidence")} for p in parts],
         "items": items,
         "part_needs": part_needs,
@@ -358,14 +362,20 @@ def _checks(synthesis, deps, category_of, type_of):
     return checks, left_out
 
 
-def _types(synthesis):
+def _types(synthesis, listed):
+    """One state per page type; `listed` holds the types that have items."""
     categories = synthesis["inventory"]["categories"]
     provenance = synthesis["inventory"].get("provenance") or {}
     scanned_as = dict.fromkeys(PACKAGE_TYPES.values(), "package")
     return [
         {
             "id": t,
-            "state": categories[c]["status"] if c in categories else "missing",
+            # OS packages also come from Dockerfiles and an image, so a failed library scan does not say they failed.
+            "state": "discovered"
+            if t == "ospkg" and t in listed and categories[c]["status"] == "failed"
+            else categories[c]["status"]
+            if c in categories
+            else "missing",
             "confidence": (provenance.get(c) or {}).get("confidence"),
         }
         for t in TYPES

@@ -2,6 +2,7 @@
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -74,7 +75,7 @@ def test_the_image_is_one_argument_and_its_packages_are_listed(syft):
     run, (code, out, err) = scan(REF)
     assert code == 0, err
     args = argv.read_text(encoding="utf-8").splitlines()
-    assert args == ["scan", "--from", "docker,podman,registry", "--quiet", "--output", "syft-json", REF]
+    assert args == ["scan", "--from", "docker,podman,registry", "--output", "syft-json", REF]
     path = str(runfiles.sealed_path(run, "syft-image.json"))
     assert json.loads(out) == {"path": path, "ref": REF, "digest": DIGEST, "packages": 2}
     document = runfiles.read_json(run, "syft-image.json")
@@ -100,11 +101,20 @@ def test_syft_runs_in_the_runs_scratch_not_where_the_script_was_started(syft):
             "GET https://bob:hunter@reg.example/v2/ and http://hunter@b.example/: denied",
             "GET https://reg.example/v2/ and http://b.example/: denied",
         ),
-        ("GET https://bob:hun/ter@reg.example/v2/: denied", "GET https://"),
-        ("GET https://bob:hun@ter@reg.example/v2/: denied", "GET https://"),
+        ("GET https://bob:hun/ter@reg.example/v2/: denied", "[redacted]@reg.example/v2/: denied"),
+        ("GET https://bob:hun@ter@reg.example/v2/: denied", "[redacted]@reg.example/v2/: denied"),
+        ("pull bob:hun ter@reg.example/x: denied", "[redacted]@reg.example/x: denied"),
+        ("Get //bob:hunter@reg.example/v2/: EOF", "[redacted]@reg.example/v2/: EOF"),
+        (
+            "Get http://r.example/t?token=hunter&sig=hunter: 401",
+            "Get http://r.example/t?token=[redacted]&sig=[redacted] 401",
+        ),
+        ('got {"access_token": "hunter two"}', 'got {"access_token": [redacted]}'),
+        ("Authorization: Bearer hunter.x; password : hunter", "Authorization: [redacted] password : [redacted]"),
+        (f"no base/shop@{DIGEST} here", f"no base/shop@{DIGEST} here"),
     ],
 )
-def test_no_url_password_is_repeated(syft, line, shown):
+def test_no_password_or_token_is_repeated(syft, line, shown):
     syft(code=1, error=line)
     _, (code, _, err) = scan(REF)
     assert code == 2 and json.loads(err)["error"] == f"syft exited 1: {shown}"
@@ -136,6 +146,7 @@ def test_real_name_and_version_forms_are_listed(syft, kind, name, version):
         ("name", ".hidden-deb"),
         ("version", "1.0,--x"),
         ("purl", ""),
+        ("purl", 'pkg:apk/demo/libdemo@1.0"><b>'),
         ("purl", "pkg:deb/demo/libdemo@1.0"),
     ],
 )
@@ -244,6 +255,61 @@ else:
     assert not list(runfiles.scratch(run, "package").iterdir())
 
 
+@pytest.mark.parametrize(
+    ("error", "shown"),
+    [
+        (
+            "WARN old\\n[0001] ERROR \\033[31mcould not determine source:\\n  - docker: not found\\033[0m\\n",
+            "[0001] ERROR could not determine source: - docker: not found",
+        ),
+        ("token=" + "h" * imagescan.STDERR_TAIL, "it printed no error"),  # the cut removed the secret's name
+    ],
+)
+def test_the_reason_syft_gives_is_shown(syft, error, shown):
+    syft(code=1, error=error)
+    _, (code, _, err) = scan(REF)
+    assert code == 2 and json.loads(err)["error"] == f"syft exited 1: {shown}"
+
+
+def gone(pid):
+    for _ in range(500):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.01)
+    return False
+
+
+@pytest.mark.parametrize("stopped_by", ["timeout", signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
+def test_what_syft_started_does_not_outlive_the_scan(syft, tmp_path, monkeypatch, stopped_by):
+    syft()
+    child = tmp_path / "child"
+    (tmp_path / "bin" / "syft").write_text(
+        f"#!/bin/sh\nsleep 60 &\necho $! > '{child}.new'\nmv '{child}.new' '{child}'\nwait\n", encoding="utf-8"
+    )
+    if stopped_by == "timeout":
+        monkeypatch.setattr(imagescan, "TIMEOUT", 2)
+        _, (code, _, err) = scan(REF)
+        assert code == 2 and "did not finish" in json.loads(err)["error"]
+    else:
+        command = [sys.executable, str(SCRIPT), "--run", build_run().run_id, f"--image={REF}"]
+        script = subprocess.Popen(
+            command,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            # a shell's background job ignores SIGINT, and a child would inherit that
+            preexec_fn=lambda: signal.signal(stopped_by, signal.SIG_DFL),
+        )
+        for _ in range(1000):
+            if child.exists():
+                break
+            time.sleep(0.01)
+        script.send_signal(stopped_by)
+        assert script.wait(timeout=30) != 0
+    assert gone(int(child.read_text(encoding="utf-8")))
+
+
 def test_a_syft_that_does_not_finish_is_killed_and_nothing_is_written(syft, tmp_path, monkeypatch):
     syft()
     (tmp_path / "bin" / "syft").write_text("#!/bin/sh\nexec sleep 5\n", encoding="utf-8")
@@ -270,7 +336,7 @@ def test_what_is_not_an_image_reference_is_refused(syft, ref):
 @pytest.mark.parametrize(
     "answer",
     [
-        {"code": 1, "error": "first\\n" + "a" * 5000 + "x" * 5000},
+        {"code": 1, "error": "x" * 5000},
         {"output": "not json"},
         {"output": {**SCAN, "source": {"metadata": {"manifestDigest": "sha256:short"}}}},
         {"output": {**SCAN, "artifacts": [artifact("1", "n" * 1001)]}},
@@ -282,4 +348,4 @@ def test_a_failing_syft_writes_nothing(syft, answer):
     assert (code, out) == (2, "") and not written(run)
     message = json.loads(err)["error"]
     if "error" in answer:
-        assert message.endswith(" " + "x" * 500) and "first" not in message
+        assert message == "syft exited 1: " + "x" * imagescan.MAX_REASON
