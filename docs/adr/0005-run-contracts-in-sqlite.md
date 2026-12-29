@@ -42,8 +42,10 @@ None of these is Eric's wording; each is a design call he can overrule.
   of another layout, with a schema refused below, or whose manifest names another run or target. `trusted_schema` is
   off, and the resolver queries only the `documents` table and SQLite's schema, never a view.
   Not refused: an untracked database, such as one from an unpacked archive, whose manifest names the run and this
-  checkout's path is taken as a run; outside git, or when git cannot run or answers with an error, nothing counts as
-  tracked (a git call that does not finish is refused); a run whose directory
+  checkout's path is taken as a run; outside a repository (no
+  directory at or above the database's real one has a `.git`) nothing counts as tracked, and inside one a git that
+  cannot run, answers with an error or does not finish is refused. Git is asked from that top, never from inside
+  `.local/`, and tracked entries are matched to the files by device and inode; a run whose directory
   has its manifest is already running with its database, tracked or not. The directories above the database are not
   checked (see below).
 

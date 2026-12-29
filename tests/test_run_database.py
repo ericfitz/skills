@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 import pytest
 import runfiles
 from journal_fixture import plant_journal
+from planted_fixture import plant_bare_shape
 from runfiles_fixtures import install, new_run, plant
 
 
@@ -520,6 +521,21 @@ def test_join_does_not_adopt_a_database_git_tracks(tmp_path, monkeypatch, suffix
     if suffix:
         tracked.unlink()
     assert runfiles.join_run(tmp_path, "latest").run_id == newer.run_id
+
+
+def test_a_runs_directory_shaped_like_a_repository_changes_nothing(tmp_path, tmp_path_factory):
+    git(tmp_path, "init", "-q")
+    run = new_run(tmp_path)
+    directory = runfiles.database_path(run).parent
+    ran = plant_bare_shape(directory, tmp_path_factory.mktemp("outside"))
+    runfiles.write_json(run, "ids.json", {"a": 1})  # the first store asks git whether the database is ignored
+    assert not ran.exists()
+    git(tmp_path, "add", "-f", ".local")
+    shutil.rmtree(run.directory)
+    command = [sys.executable, runfiles.__file__, "join", str(tmp_path), "--run", run.run_id]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    assert not ran.exists(), done.stderr
+    assert done.returncode == 2 and "git rm --cached" in done.stderr, done.stderr
 
 
 def test_a_schema_error_that_says_locked_is_not_taken_for_a_lock(tmp_path, monkeypatch):

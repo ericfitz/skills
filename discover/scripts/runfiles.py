@@ -804,10 +804,29 @@ def is_stored(row: Row) -> bool:
     return _is_json(row) and _homes(row)[0] == "run" and row.kind != "tool"
 
 
+def _work_tree(directory: Path) -> Path | None:
+    """The nearest directory at or above the real location of ``directory`` that has a ``.git`` entry, else None.
+
+    Found without asking git: what is under ``.local/`` can come with a clone, and git takes settings from the
+    repository it finds from where it is asked. A clone cannot carry a ``.git``.
+    """
+    real = Path(os.path.realpath(directory))
+    return next((top for top in (real, *real.parents) if os.path.lexists(top / ".git")), None)
+
+
+def _git_at(top: Path, *args: str) -> list[str]:
+    """The git command for a question about files under ``.local/``, asked from ``top``."""
+    return ["git", "-c", "safe.bareRepository=explicit", "-C", str(top), *args]
+
+
 def not_ignored(path: Path) -> bool:
     """True when git says ``path`` is in a repository and not ignored; false when it is ignored or git cannot say."""
+    top = _work_tree(path.parent)
+    if top is None:
+        return False
+    real = os.path.join(os.path.realpath(path.parent), path.name)
     try:
-        done = subprocess.run(["git", "-C", str(path.parent), "check-ignore", "-q", str(path)], capture_output=True)
+        done = subprocess.run(_git_at(top, "check-ignore", "-q", real), capture_output=True)
     except OSError:
         return False
     return done.returncode == 1
@@ -1454,15 +1473,38 @@ def _database_ids(databases: Path) -> set[str]:
 
 
 def tracked_file(database: Path) -> str | None:
-    """The first of ``database`` and its ``-journal``, ``-wal`` and ``-shm`` that git tracks, else None.
+    """The tracked path that is ``database`` or its ``-journal``, ``-wal`` or ``-shm``, else None.
 
-    Outside git, or when git answers with an error, nothing is tracked; a git call that does not finish is an error
-    (``_git``).
+    Files are compared by device and inode, not by name: a file system can take differently written names for one
+    file. Outside a repository nothing is tracked. Inside one, git not answering is an error.
     """
-    # ignoring case: on a file system that does, a differently cased name is this file
-    names = [f":(icase){database.name}{suffix}" for suffix in ("", "-journal", "-wal", "-shm")]
-    tracked = _git(database.parent, "ls-files", "--", *names)
-    return None if tracked is None else tracked.splitlines()[0]
+    top = _work_tree(database.parent)
+    if top is None:
+        return None
+    wanted = set()
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        with contextlib.suppress(FileNotFoundError):
+            info = os.lstat(database.with_name(database.name + suffix))
+            wanted.add((info.st_dev, info.st_ino))
+    # shortcut: the whole index is listed and looked up for each database; keep the listing if a large one is slow
+    try:
+        done = subprocess.run(_git_at(top, "ls-files", "-z"), capture_output=True, check=False, timeout=GIT_TIMEOUT)
+        failure = None if done.returncode == 0 else os.fsdecode(done.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        failure = str(exc)
+    if failure is not None:
+        raise RunFilesError(f"git cannot say whether {database} is tracked in {top} ({failure}); fix that, then retry")
+    for name in done.stdout.split(b"\0"):
+        if not name:
+            continue
+        entry = os.fsdecode(name)
+        try:
+            info = os.lstat(os.path.join(top, entry))
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        if (info.st_dev, info.st_ino) in wanted:
+            return entry
+    return None
 
 
 def _refuse_tracked(run_id: str, base: Path, path: Path) -> None:

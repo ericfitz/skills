@@ -8,6 +8,7 @@ import pytest
 from cats_fixtures import CONFIG, ONE_RULE, finished_wal_db
 from catslib import parse, results
 from journal_fixture import plant_journal
+from planted_fixture import plant_bare_shape
 
 TOOL = Path(__file__).resolve().parent.parent / "test-api-fuzzing" / "scripts" / "cats_tool.py"
 OLDER, NEWER = "20261201T000000Z-aaaaaa", "20261202T000000Z-bbbbbb"
@@ -83,3 +84,40 @@ def test_a_tracked_database_is_not_taken(repo, suffix):
             assert done.returncode == 2 and not done.stdout, done.stdout
             assert tracked.name in done.stderr and "git rm --cached" in done.stderr, done.stderr
             assert "--run <id>" in done.stderr, done.stderr
+
+
+@pytest.mark.parametrize("where", [".local/cats/results", ".local"])
+def test_a_directory_shaped_like_a_repository_changes_nothing(repo, tmp_path, where):
+    db = database(repo, OLDER)
+    ran = plant_bare_shape(repo / where, tmp_path)
+    git(repo, "add", "-f", ".local")
+    assert db.name in subprocess.run(["git", "-C", str(repo), "ls-files"], capture_output=True, text=True).stdout
+    done = cats(repo, "query", "--run", OLDER)
+    assert not ran.exists(), done.stderr
+    assert done.returncode == 2 and "git rm --cached" in done.stderr, done.stderr
+
+
+def test_a_tracked_name_the_file_system_folds_is_refused(repo):
+    db = database(repo, OLDER)
+    folded = db.with_name(db.name.replace("s", "\u017f"))
+    db.rename(folded)
+    if not db.exists():
+        pytest.skip("this file system keeps the two spellings apart")
+    git(repo, "add", "-f", ".local")
+    done = cats(repo, "query", "--run", OLDER)
+    assert done.returncode == 2 and "git rm --cached" in done.stderr, done.stderr
+
+
+def test_git_failing_inside_a_repository_is_refused(repo):
+    database(repo, OLDER)
+    (repo / ".git" / "index").write_bytes(b"not an index")
+    done = cats(repo, "query", "--run", OLDER)
+    assert done.returncode == 2 and "cannot say" in done.stderr and "Traceback" not in done.stderr, done.stderr
+
+
+def test_a_link_is_not_opened_read_write(repo):
+    db = database(repo, OLDER)
+    link = db.with_name("link.db")
+    link.symlink_to(db)
+    with pytest.raises(results.ResultsError, match="not a regular file"):
+        results.open_read_write(link)
