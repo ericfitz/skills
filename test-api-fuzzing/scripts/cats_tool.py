@@ -12,7 +12,6 @@ import contextlib
 import json
 import os
 import sqlite3
-import subprocess
 import sys
 import time
 import webbrowser
@@ -115,17 +114,8 @@ def _config_path(root: Path) -> Path:
     return runfiles.local_dir(root, "cats") / "config.yaml"
 
 
-def _not_ignored(path: Path) -> bool:
-    """True when git says ``path`` is in a repository and not ignored; false when it is ignored or git cannot say."""
-    try:
-        done = subprocess.run(["git", "-C", str(path.parent), "check-ignore", "-q", str(path)], capture_output=True)
-    except OSError:
-        return False
-    return done.returncode == 1
-
-
 def _note_unignored(directory: Path) -> None:
-    if _not_ignored(directory):
+    if runfiles.not_ignored(directory):
         print(
             f"note: {directory} is not ignored by git, so results show as untracked files; "
             "add `.local/` to .gitignore if that is not wanted (this tool never edits it)",

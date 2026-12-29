@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 import runfiles
 import yaml
-from runfiles_fixtures import new_run
+from runfiles_fixtures import foreign, new_run
 
 sys.dont_write_bytecode = True
 
@@ -703,9 +703,7 @@ def test_a_findings_file_of_another_run_under_this_runs_name_is_not_trusted(proj
     other = Project(other_root)
     other.seal_report(MIXED_REPORT)
     assert other.lint().returncode == 1
-    planted = project.findings_file()
-    planted.parent.mkdir(parents=True, exist_ok=True)
-    planted.write_bytes(other.findings_file().read_bytes())
+    foreign(project.run, other.run, "arazzo.lint.json")
     with pytest.raises(runfiles.RunFilesError, match=rf"{project.run_id}.*{other.run_id}"):
         runfiles.read_json(project.run, "arazzo.lint.json")
 

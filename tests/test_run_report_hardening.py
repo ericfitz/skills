@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import project_report as cli
 import runfiles
-from run_report_fixtures import FULL, Document, copy_full, new_run, where
+from run_report_fixtures import FULL, Document, copy_full, new_run, put, where
 from runreport.model import build_model
 from runreport.render import render_report
 from runreport.runinputs import load_run_bundle
@@ -34,7 +34,7 @@ def _render_unvalidated(tmp_path, name, edit, names=None):
     path = where(run, name)
     data = json.loads(path.read_text(encoding="utf-8"))
     edit(data)
-    path.write_text(json.dumps(data), encoding="utf-8")
+    put(run, name, json.dumps(data))
     model = build_model(load_run_bundle(run))
     return render_report(model, load_summaries(None, model))
 

@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import project_report as cli
 from run_report_fixtures import FULL, SUMMARIES, Document, copy_full, new_run, write_config
-from runfiles_fixtures import foreign, install
+from runfiles_fixtures import foreign, install, plant
 
 
 @pytest.fixture(autouse=True)
@@ -118,7 +118,7 @@ def test_a_contract_of_another_run_is_rejected(target, capsys):
 
 def test_a_contract_with_no_run_id_is_rejected(target, capsys):
     run = new_run(target)
-    runfiles.sealed_path(run, "stack.json").write_text((FULL / "stack.json").read_text(), encoding="utf-8")
+    plant(run, "stack.json", (FULL / "stack.json").read_text(encoding="utf-8"))
     assert report(run) == 2
     assert "no run_id" in error_of(capsys)
 
@@ -141,7 +141,7 @@ def test_a_schema_violation_is_exit_2_and_keeps_the_old_report(target, capsys):
     before = page_of(run).read_bytes()
     document = json.loads(runfiles.sealed_path(run, "stack.json").read_text())
     document["primary_language"] = 5
-    runfiles.sealed_path(run, "stack.json").write_text(json.dumps(document), encoding="utf-8")
+    plant(run, "stack.json", json.dumps(document))
     assert report(run) == 2
     assert "primary_language" in error_of(capsys)
     assert page_of(run).read_bytes() == before
@@ -149,7 +149,7 @@ def test_a_schema_violation_is_exit_2_and_keeps_the_old_report(target, capsys):
 
 def test_a_malformed_contract_is_exit_2(target, capsys):
     run = copy_full(new_run(target), ["stack.json"])
-    runfiles.sealed_path(run, "stack.json").write_text("{", encoding="utf-8")
+    plant(run, "stack.json", "{")
     assert report(run) == 2
     assert "not valid JSON" in error_of(capsys)
 
@@ -198,6 +198,7 @@ def test_a_spec_leaving_the_top_level_of_a_subdirectory_target_is_refused(tmp_pa
     shutil.copyfile(FULL / "openapi.json", tmp_path / "outside.json")
     run = copy_full(new_run(service), ["stack.json"])
     write_config(repo, openapi_spec=value)
+    capsys.readouterr()  # the note about the run database, which this repository does not ignore
     assert report(run) == 2
     assert "outside the repository" in error_of(capsys)
 
@@ -419,7 +420,7 @@ def test_a_failed_render_never_opens_the_browser(target, monkeypatch, capsys):
     opener = Mock()
     monkeypatch.setattr(cli.webbrowser, "open", opener)
     run = copy_full(new_run(target), ["stack.json"])
-    runfiles.sealed_path(run, "stack.json").write_text("{", encoding="utf-8")
+    plant(run, "stack.json", "{")
     assert report(run, "--open") == 2
     opener.assert_not_called()
 

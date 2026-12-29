@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,9 +20,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import resilience_fixtures as fixtures
 import runfiles
 from depscanlib.report import build_scan
+from depscanlib.run import prepare
 from pipeline_fixtures import elsewhere, script
 from repobuilder import git_commit_all, git_init
-from runfiles_fixtures import foreign, install, new_run
+from runfiles_fixtures import foreign, install, new_run, plant
 
 
 @dataclass
@@ -40,16 +42,12 @@ class World:
     def draft(self, key: str) -> Path:
         return runfiles.draft_path(self.run, key)
 
-    def replace(self, key: str, document: dict) -> Path:
-        """Overwrite the sealed ``key`` in place with ``document`` stamped with the run's id (a tamper, for tests)."""
-        path = self.sealed(key)
-        path.chmod(0o600)
-        path.write_text(json.dumps({**document, "run_id": self.run_id}), encoding="utf-8")
-        return path
+    def replace(self, key: str, document: dict) -> None:
+        """Overwrite the stored ``key`` with ``document`` stamped with the run's id (a tamper, for tests)."""
+        plant(self.run, key, json.dumps({**document, "run_id": self.run_id}))
 
     def plant(self, other: runfiles.Run, key: str) -> Path:
         """Copy ``other``'s sealed ``key`` over this run's, under this run's name, content untouched."""
-        self.sealed(key).chmod(0o600)
         return foreign(self.run, other, key)
 
     def call(self, name: str, *args):
@@ -90,6 +88,22 @@ def world(tmp_path, *, synthesis=None, scan=None) -> World:
     install(run, "depscan.json", scan if scan is not None else build_scan(run.scan_root, target=run.target))
     install(run, "synthesis.json", synthesis if synthesis is not None else fixtures.synthesis(root))
     return World(run, root, elsewhere(tmp_path))
+
+
+def ref_world(w: World) -> World:
+    """A ``--ref`` run of ``w``'s target with the same inputs and its snapshot extracted.
+
+    Only such a run can lose its scan root and keep its contracts: the database is in the target.
+    """
+    run = new_run(w.root, skill="discover:resilience", ref="HEAD")
+    install(run, "depscan.json", build_scan(prepare(run).scan_root, target=run.target, ref=run.ref))
+    install(run, "synthesis.json", fixtures.synthesis(w.root))
+    return World(run, w.root, w.cwd)
+
+
+def remove_scan_root(w: World) -> None:
+    runfiles._make_writable(w.run.scan_root)  # a snapshot is read-only
+    shutil.rmtree(w.run.scan_root)
 
 
 def digest(path: Path) -> str:

@@ -4,6 +4,7 @@ Each stage runs from a working directory that is neither the target nor the run 
 been written under either. Stages are added as the conversion proceeds; the second-run pass comes last.
 """
 
+import contextlib
 import json
 import shutil
 from pathlib import Path
@@ -11,10 +12,13 @@ from pathlib import Path
 from pipeline_fixtures import REPO, elsewhere, open_run, script, target
 
 import runfiles
+from runfiles_fixtures import foreign, plant
 
 
 def listing(path):
-    return sorted(str(p.relative_to(path)) for p in path.rglob("*"))
+    """Every path under ``path`` except the run database's, which the first stored document adds."""
+    found = (p.relative_to(path) for p in path.rglob("*"))
+    return sorted(str(p) for p in found if str(p) != ".local" and p.parts[:2] != (".local", "runs"))
 
 
 def test_stage_scan(tmp_path):
@@ -92,8 +96,7 @@ def test_an_envelope_of_another_run_is_rejected(tmp_path):
         script("discover", "validate.py", "discovery", "--run", theirs["run_id"], "service.json", cwd=cwd).returncode
         == 0
     )
-    planted = Path(mine["directory"]) / f"service.{mine['run_id']}.json"
-    shutil.copyfile(Path(theirs["directory"]) / f"service.{theirs['run_id']}.json", planted)
+    foreign(runfiles.load_run(mine["run_id"]), runfiles.load_run(theirs["run_id"]), "service.json")
     done = script("discover", "validate.py", "discovery", "--run", mine["run_id"], "service.json", cwd=cwd)
     assert done.returncode == 2, done.stderr
     message = json.loads(done.stderr)["error"]
@@ -156,8 +159,7 @@ def test_a_companion_of_another_run_is_rejected_in_the_chain(tmp_path):
         draft_as(repo, cwd, mine["run_id"], f"{stem}.json", example(stem))
         done = script("discover", "validate.py", stem, "--run", mine["run_id"], cwd=cwd)
         assert done.returncode == 0, done.stderr
-    planted = Path(mine["directory"]) / f"personas.{mine['run_id']}.json"
-    shutil.copyfile(Path(theirs["directory"]) / f"personas.{theirs['run_id']}.json", planted)
+    foreign(runfiles.load_run(mine["run_id"]), runfiles.load_run(theirs["run_id"]), "personas.json")
     draft_as(repo, cwd, mine["run_id"], "access-matrix.json", example("access-matrix"))
     done = script("discover", "validate.py", "access-matrix", "--run", mine["run_id"], cwd=cwd)
     assert done.returncode == 2, done.stderr
@@ -245,8 +247,7 @@ def test_a_foreign_envelope_stops_the_chain_at_depgraph(tmp_path):
     mine, theirs = open_run(repo, cwd), open_run(repo, cwd)
     _inventory(repo, cwd, theirs["run_id"])
     _inventory(repo, cwd, mine["run_id"])
-    planted = Path(mine["directory"]) / f"service.{mine['run_id']}.json"
-    shutil.copyfile(Path(theirs["directory"]) / f"service.{theirs['run_id']}.json", planted)
+    foreign(runfiles.load_run(mine["run_id"]), runfiles.load_run(theirs["run_id"]), "service.json")
     done = script("discover", "depgraph.py", "--run", mine["run_id"], cwd=cwd)
     assert done.returncode == 2, done.stderr
     message = json.loads(done.stderr)["error"]
@@ -297,9 +298,7 @@ def test_a_synthesis_of_another_run_stops_the_chain_at_resilience(tmp_path):
     theirs = open_run(repo, cwd, skill="discover:resilience")
     _resilience_inputs(repo, cwd, theirs)
     _resilience_inputs(repo, cwd, mine)
-    planted = Path(mine["directory"]) / f"synthesis.{mine['run_id']}.json"
-    planted.chmod(0o600)
-    shutil.copyfile(Path(theirs["directory"]) / f"synthesis.{theirs['run_id']}.json", planted)
+    foreign(runfiles.load_run(mine["run_id"]), runfiles.load_run(theirs["run_id"]), "synthesis.json")
     done = script("discover", "resilience_evidence.py", "--run", mine["run_id"], cwd=cwd)
     assert done.returncode == 2, done.stderr
     message = json.loads(done.stderr)["error"]
@@ -339,7 +338,6 @@ def test_stage_chaos(tmp_path):
     assert page.read_text(encoding="utf-8").startswith("<!doctype html>")
     assert listing(cwd) == []
     assert sorted(set(listing(repo)) - set(before)) == [
-        ".local",
         ".local/chaos",
         f".local/chaos/chaos-plan.{run_id}.html",
         f".local/chaos/chaos-plan.{run_id}.json",
@@ -352,14 +350,12 @@ def test_a_resilience_of_another_run_stops_the_chain_at_chaos_plan(tmp_path):
     theirs = open_run(repo, cwd, skill="test-integration:chaos-plan")
     _chaos_inputs(repo, cwd, theirs)
     _chaos_inputs(repo, cwd, mine)
-    planted = Path(mine["directory"]) / f"resilience.{mine['run_id']}.json"
-    planted.chmod(0o600)
-    shutil.copyfile(Path(theirs["directory"]) / f"resilience.{theirs['run_id']}.json", planted)
+    foreign(runfiles.load_run(mine["run_id"]), runfiles.load_run(theirs["run_id"]), "resilience.json")
     done = script("test-integration", "chaos_plan.py", "generate", repo, "--run", mine["run_id"], cwd=cwd)
     assert done.returncode == 2, done.stderr
     message = json.loads(done.stderr)["error"]
     assert mine["run_id"] in message and theirs["run_id"] in message
-    assert not (repo / ".local").exists()
+    assert not (repo / ".local" / "chaos").exists()
 
 
 ITEST_EXAMPLES = REPO / "test-integration" / "references" / "contracts" / "examples"
@@ -493,9 +489,7 @@ def test_a_contract_of_another_run_stops_the_chain_at_the_report(tmp_path):
     theirs = open_run(repo, cwd, skill="report:project")
     _report_inputs(repo, cwd, theirs["run_id"])
     _report_inputs(repo, cwd, mine["run_id"])
-    planted = Path(mine["directory"]) / f"stack.{mine['run_id']}.json"
-    planted.chmod(0o600)
-    shutil.copyfile(Path(theirs["directory"]) / f"stack.{theirs['run_id']}.json", planted)
+    foreign(runfiles.load_run(mine["run_id"]), runfiles.load_run(theirs["run_id"]), "stack.json")
     done = script("report", "project_report.py", repo, "--run", mine["run_id"], cwd=cwd)
     assert done.returncode == 2, done.stderr
     message = json.loads(done.stderr)["error"]
@@ -596,7 +590,6 @@ def test_the_chain_runs_with_only_target_and_run(tmp_path):
     gained = sorted(set(listing(repo)) - set(before))
     run_id = run["run_id"]
     assert gained == [
-        ".local",
         ".local/chaos",
         f".local/chaos/chaos-plan.{run_id}.html",
         f".local/chaos/chaos-plan.{run_id}.json",
@@ -890,7 +883,6 @@ def test_the_syft_gap_is_pinned(tmp_path):
         draft_as(repo, cwd, run["run_id"], "syft.json", SYFT)
         seal(repo, cwd, run["run_id"], "syft.json")
     planted = Path(mine["directory"]) / f"syft.{mine['run_id']}.json"
-    planted.chmod(0o600)
     shutil.copyfile(Path(theirs["directory"]) / f"syft.{theirs['run_id']}.json", planted)
     done = script("discover", "pkglifecycle.py", "--run", mine["run_id"], cwd=cwd)
     assert done.returncode == 0, done.stderr  # a gap, by design: tool-format files pair by name only
@@ -907,6 +899,30 @@ def _file_of(repo, run, key):
     return Path(run["directory"]) / f"{stem}.{run['run_id']}.{ext}"
 
 
+@contextlib.contextmanager
+def _overwritten(repo, run, key, change):
+    """``change(bytes)`` of the input ``key`` of ``run`` in place of it: in the database for a stored key."""
+    row = runfiles.TABLE[key]
+    if runfiles.is_stored(row):
+        loaded = runfiles.load_run(run["run_id"])
+        kept = runfiles.read_sealed_bytes(loaded, key)
+        plant(loaded, key, change(kept).decode())
+        try:
+            yield
+        finally:
+            plant(loaded, key, kept.decode())
+        return
+    path = _file_of(repo, run, key)
+    kept, mode = path.read_bytes(), path.stat().st_mode & 0o777
+    path.chmod(0o600)
+    path.write_bytes(change(kept))
+    try:
+        yield
+    finally:
+        path.write_bytes(kept)
+        path.chmod(mode)
+
+
 def test_each_consumer_rejects_a_file_of_a_second_run(tmp_path):
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
     mine, theirs = open_run(repo, cwd), open_run(repo, cwd)
@@ -914,11 +930,7 @@ def test_each_consumer_rejects_a_file_of_a_second_run(tmp_path):
     _run_whole_chain(repo, cwd, theirs, publish=False)
     wrong = []
     for plugin, args, key in PAIRS:
-        planted = _file_of(repo, mine, key)
-        kept, mode = planted.read_bytes(), planted.stat().st_mode & 0o777
-        planted.chmod(0o600)
-        planted.write_bytes(_file_of(repo, theirs, key).read_bytes())
-        try:
+        with _overwritten(repo, mine, key, lambda _kept, key=key: _file_of(repo, theirs, key).read_bytes()):
             done = script(plugin, *_argv(args, repo, mine["run_id"]), cwd=cwd)
             try:
                 message = json.loads(done.stderr)["error"]
@@ -926,9 +938,6 @@ def test_each_consumer_rejects_a_file_of_a_second_run(tmp_path):
                 message = done.stderr
             if done.returncode not in (1, 2) or mine["run_id"] not in message or theirs["run_id"] not in message:
                 wrong.append((args[0], key, done.returncode, message[:200]))
-        finally:
-            planted.write_bytes(kept)
-            planted.chmod(mode)
     assert not wrong, wrong
 
 
@@ -989,10 +998,7 @@ def test_a_truncated_sealed_file_is_refused_by_its_reader_with_one_json_error(tm
     wrong = []
     for plugin, args, key in PAIRS:
         torn = _file_of(repo, run, key)
-        kept, mode = torn.read_bytes(), torn.stat().st_mode & 0o777
-        torn.chmod(0o600)
-        torn.write_bytes(kept[: len(kept) // 2])
-        try:
+        with _overwritten(repo, run, key, lambda kept: kept[: len(kept) // 2]):
             done = script(plugin, *_argv(args, repo, run["run_id"]), cwd=cwd)
             try:
                 error = json.loads(done.stderr)["error"]
@@ -1000,9 +1006,6 @@ def test_a_truncated_sealed_file_is_refused_by_its_reader_with_one_json_error(tm
                 error = None
             if done.returncode not in (1, 2) or error is None or torn.name not in error:
                 wrong.append((args[0], key, done.returncode, (error or done.stderr)[:160]))
-        finally:
-            torn.write_bytes(kept)
-            torn.chmod(mode)
     assert not wrong, wrong
 
 

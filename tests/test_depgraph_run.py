@@ -9,7 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from depgraph_fixtures import build_run, call, graph_path, run_depgraph, run_health
-from runfiles_fixtures import foreign, install, new_run
+from runfiles_fixtures import foreign, install, new_run, plant
 
 import depgraph
 import health
@@ -102,7 +102,7 @@ def test_an_envelope_without_a_run_id_is_rejected():
     path = runfiles.sealed_path(run, "config.json")
     document = json.loads(path.read_text(encoding="utf-8"))
     del document["run_id"]
-    path.write_text(json.dumps(document), encoding="utf-8")
+    plant(run, "config.json", json.dumps(document))
     code, _, err = run_depgraph(run)
     assert code == 2 and "config" in json.loads(err)["error"] and "run_id" in json.loads(err)["error"]
 
@@ -110,7 +110,7 @@ def test_an_envelope_without_a_run_id_is_rejected():
 @pytest.mark.parametrize("key", ["topology.json", "ids.json"])
 def test_a_missing_required_file_is_named(key):
     run = build_run(six(), example("topology"))
-    runfiles.sealed_path(run, key).unlink()
+    plant(run, key, None)
     code, _, err = run_depgraph(run)
     assert code == 2
     message = json.loads(err)["error"]
@@ -190,7 +190,7 @@ def test_a_failed_rerun_removes_the_previous_graph_and_health():
     path = runfiles.sealed_path(run, "service.json")
     document = json.loads(path.read_text(encoding="utf-8"))
     document["categories"]["service"]["dependencies"] = ["just-a-string"]
-    path.write_text(json.dumps(document), encoding="utf-8")
+    plant(run, "service.json", json.dumps(document))
     assert run_depgraph(run)[0] == 2
     assert not graph_path(run).exists()
     assert not (graph_path(run).parent / "health.json").exists()

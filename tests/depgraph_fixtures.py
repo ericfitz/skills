@@ -17,7 +17,7 @@ import depgraph
 import health
 import idmap
 import runfiles
-from runfiles_fixtures import install, new_run
+from runfiles_fixtures import install, new_run, plant
 
 NO_COMPONENTS = {"components": []}
 
@@ -47,7 +47,7 @@ def build_run(envelopes=(), topology=NO_COMPONENTS, ids=None, target=None):
     if isinstance(topology, dict):
         install(run, "topology.json", topology)
     else:  # a document the writer refuses, planted raw
-        runfiles.sealed_path(run, "topology.json").write_text(json.dumps(topology), encoding="utf-8")
+        plant(run, "topology.json", json.dumps(topology))
     if ids is None:
         try:
             ids = (

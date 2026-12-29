@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 import runfiles
-from runfiles_fixtures import install, new_run
+from runfiles_fixtures import install, new_run, plant
 
 NEED = "synthesis.json"
 OWN = "resilience.json"
@@ -242,8 +242,8 @@ def _unparseable(run):
     manifest_path(run).write_text("{", encoding="utf-8")
 
 
-def _layout_2(run):
-    manifest_path(run).write_text(json.dumps({"layout": 2, "run_id": run.run_id}), encoding="utf-8")
+def _foreign_layout(run):
+    manifest_path(run).write_text(json.dumps({"layout": 99, "run_id": run.run_id}), encoding="utf-8")
 
 
 def _other_run_id(run):
@@ -252,7 +252,7 @@ def _other_run_id(run):
     manifest_path(run).write_text(json.dumps(body), encoding="utf-8")
 
 
-@pytest.mark.parametrize("damage", [_no_manifest, _unparseable, _layout_2, _other_run_id])
+@pytest.mark.parametrize("damage", [_no_manifest, _unparseable, _foreign_layout, _other_run_id])
 def test_latest_passes_over_a_run_that_is_not_ours(repo, damage):
     older = new_run(repo)
     newer = new_run(repo)
@@ -263,7 +263,7 @@ def test_latest_passes_over_a_run_that_is_not_ours(repo, damage):
 
 def test_naming_a_foreign_layout_is_an_error_with_a_remedy(repo):
     run = new_run(repo)
-    _layout_2(run)
+    _foreign_layout(run)
     message = error_of(cli("join", repo, "--run", run.run_id))
     assert run.run_id in message and "update the plugin or start a new run" in message
 
@@ -353,7 +353,7 @@ def test_a_directory_without_a_manifest_is_pruned_and_a_foreign_layout_never(rep
     (bare / "half.json").write_text("{}", encoding="utf-8")
     foreign = runs / "20200101T000001Z-bbbbbb"
     foreign.mkdir(mode=0o700)
-    (foreign / "run.20200101T000001Z-bbbbbb.json").write_text(json.dumps({"layout": 2}), encoding="utf-8")
+    (foreign / "run.20200101T000001Z-bbbbbb.json").write_text(json.dumps({"layout": 99}), encoding="utf-8")
     garbage = runs / "20200101T000002Z-cccccc"
     garbage.mkdir(mode=0o700)
     (garbage / "run.20200101T000002Z-cccccc.json").write_text("{", encoding="utf-8")
@@ -373,9 +373,13 @@ def _planted_run(root: Path, name: str, body: dict) -> Path:
 
 def test_a_manifest_naming_another_run_is_pruned_when_old_and_kept_when_recent(repo):
     first = new_run(repo)
-    old = _planted_run(first.root, "20200101T000000Z-aaaaaa", {"layout": 1, "run_id": "20200101T000009Z-zzzzzz"})
-    recent = _planted_run(first.root, "20200101T000001Z-bbbbbb", {"layout": 1, "run_id": "20200101T000009Z-zzzzzz"})
-    foreign = _planted_run(first.root, "20200101T000002Z-cccccc", {"layout": 2, "run_id": "20200101T000009Z-zzzzzz"})
+    old = _planted_run(
+        first.root, "20200101T000000Z-aaaaaa", {"layout": runfiles.LAYOUT, "run_id": "20200101T000009Z-zzzzzz"}
+    )
+    recent = _planted_run(
+        first.root, "20200101T000001Z-bbbbbb", {"layout": runfiles.LAYOUT, "run_id": "20200101T000009Z-zzzzzz"}
+    )
+    foreign = _planted_run(first.root, "20200101T000002Z-cccccc", {"layout": 99, "run_id": "20200101T000009Z-zzzzzz"})
     age(old)
     age(foreign)
     age(recent, seconds=3600)
@@ -952,7 +956,7 @@ def test_read_project_json_rejects_non_finite_numbers(repo, constant):
 def test_a_sealed_read_and_a_seal_reject_non_finite_numbers(repo, constant):
     run = new_run(repo)
     body = f'{{"run_id": "{run.run_id}", "x": {constant}}}'
-    runfiles.sealed_path(run, "stack.json").write_text(body, encoding="utf-8")
+    plant(run, "stack.json", body)
     with pytest.raises(runfiles.RunFilesError, match="not valid JSON"):
         runfiles.read_json(run, "stack.json")
     draft = runfiles.claim_draft(run, "conventions.json")
@@ -1015,7 +1019,7 @@ def _guarded(call, message):
         signal.signal(signal.SIGALRM, previous)
 
 
-@pytest.mark.parametrize("key", ["stack.json", "dependencies.md"])
+@pytest.mark.parametrize("key", ["syft.json", "dependencies.md"])
 def test_a_sealed_read_refuses_a_fifo_without_blocking(repo, key):
     run = new_run(repo)
     os.mkfifo(runfiles.sealed_path(run, key))
@@ -1090,7 +1094,7 @@ def test_sibling_scratch_leaves_out_what_is_not_a_sibling_of_this_target(tmp_pat
     linked_scratch = new_run(repo)
     for run in (elsewhere, foreign):
         runfiles.scratch(run, "run")
-    _layout_2(foreign)
+    _foreign_layout(foreign)
     (bare.directory / "work").mkdir(exist_ok=True)
     real = tmp_path / "real-scratch"
     real.mkdir()
@@ -1189,12 +1193,12 @@ def _swap(kind: str, path: Path, tmp_path: Path) -> None:
 @pytest.mark.parametrize("kind", ["fifo", "symlink"])
 def test_a_sealed_read_checks_the_descriptor_it_reads(repo, tmp_path, monkeypatch, kind):
     run = new_run(repo)
-    path = runfiles.sealed_path(run, "stack.json")
+    path = runfiles.sealed_path(run, "syft.json")
     _swap(kind, path, tmp_path)
     plain = tmp_path / "plain"
     plain.write_text("x", encoding="utf-8")
     _lstat_says_regular(monkeypatch, path, plain)
-    _guarded(lambda: runfiles.read_json(run, "stack.json"), "not a regular file")
+    _guarded(lambda: runfiles.read_json(run, "syft.json"), "not a regular file")
 
 
 @pytest.mark.parametrize("kind", ["fifo", "symlink"])
@@ -1435,7 +1439,7 @@ def test_a_project_text_write_names_a_leftover_claim(repo, monkeypatch):
     assert claim.exists() and not path.exists()
 
 
-@pytest.mark.parametrize("layout", [True, 1.0])
+@pytest.mark.parametrize("layout", [True, float(runfiles.LAYOUT)])
 def test_a_manifest_whose_layout_is_not_the_integer_one_is_never_pruned(repo, layout):
     first = new_run(repo)
     odd = _planted_run(first.root, "20200101T000003Z-dddddd", {"layout": layout, "run_id": "20200101T000009Z-zzzzzz"})
@@ -1509,7 +1513,9 @@ def test_load_run_refuses_a_root_that_is_a_link_into_the_target(repo, tmp_path):
 
 def test_prune_reports_a_delete_that_fails_for_another_reason_without_retrying(repo, monkeypatch):
     first = new_run(repo)
-    junk = _planted_run(first.root, "20200101T000000Z-aaaaaa", {"layout": 1, "run_id": "20200101T000009Z-zzzzzz"})
+    junk = _planted_run(
+        first.root, "20200101T000000Z-aaaaaa", {"layout": runfiles.LAYOUT, "run_id": "20200101T000009Z-zzzzzz"}
+    )
     age(junk)
     calls = []
 

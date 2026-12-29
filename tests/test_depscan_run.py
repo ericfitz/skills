@@ -303,6 +303,7 @@ def test_refused_links_are_in_the_scans_unsafe_links(tmp_path):
 
 def test_a_second_depscan_in_one_run_needs_force(repo, tmp_path):
     cwd = elsewhere(tmp_path)
+    (repo / ".git" / "info" / "exclude").write_text(".local/\n", encoding="utf-8")  # the run database is not scanned
     run = open_run(repo, cwd)
     assert depscan(run["run_id"], cwd=cwd).returncode == 0
     first = scan_of(run)["coverage"]["files_scanned"]

@@ -12,7 +12,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "report" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from run_report_fixtures import copy_full, load_fixtures, new_run, where
+from run_report_fixtures import copy_full, load_fixtures, new_run, put, where
 
 from runreport.inputs import load_bundle
 from runreport.model import ANCHOR_KINDS, anchor, build_model, resolve_cite
@@ -83,7 +83,7 @@ def test_other_cross_references_are_diagnosed(tmp_path):
     scen["scenarios"][0]["journey_id"] = "J77"
     scen["scenarios"][0]["requirement_ids"] = ["R77"]
     scen["coverage_gaps"][1]["id"] = "R78"
-    (where(run, "scenarios.json")).write_text(json.dumps(scen))
+    put(run, "scenarios.json", json.dumps(scen))
     text = "\n".join(build_model(load_run_bundle(run)).diagnostics)
     assert "scenarios.json:$.scenarios[0].journey_id: unresolved journey identifier 'J77'" in text
     assert "scenarios.json:$.scenarios[0].requirement_ids[0]: unresolved requirement identifier 'R77'" in text
@@ -189,7 +189,7 @@ def test_every_dangling_reference_kind_is_diagnosed(tmp_path, name, edit, expect
     path = where(run, name)
     data = json.loads(path.read_text())
     edit(data)
-    path.write_text(json.dumps(data))
+    put(run, name, json.dumps(data))
     assert expected in build_model(load_run_bundle(run)).diagnostics
 
 

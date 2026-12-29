@@ -14,7 +14,7 @@ sys.path.insert(0, str(REPO / "tests"))
 
 import pytest
 import runfiles
-from runfiles_fixtures import foreign, install, new_run
+from runfiles_fixtures import foreign, install, new_run, plant
 import validate as validate_module
 from validate import validate as validate_instance
 
@@ -205,7 +205,7 @@ def test_validate_revalidates_a_sealed_file_in_place(tmp_path):
     assert vrun("discovery", "--run", run.run_id, "service.json").returncode == 0
     broken = json.loads(sealed.read_text())
     broken["categories"]["service"]["dependencies"][0].pop("name")
-    sealed.write_text(json.dumps(broken), encoding="utf-8")
+    plant(run, "service.json", json.dumps(broken))
     before = sealed.read_bytes()
     done = vrun("discovery", "--run", run.run_id, "service.json")
     assert done.returncode == 1, done.stderr

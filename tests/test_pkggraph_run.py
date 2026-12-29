@@ -12,7 +12,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from depgraph_fixtures import build_run, call
-from runfiles_fixtures import install
+from runfiles_fixtures import install, plant
 
 import pkggraph
 import runfiles
@@ -180,7 +180,7 @@ def test_the_scanned_image_follows_syft_image_json(tmp_path, syft):
     install(run, "syft-image.json", {**image, "packages": []})
     assert call(pkggraph, run.run_id)[0] == 0
     assert json.loads(draft.read_text(encoding="utf-8"))["scanned_image"] == image
-    runfiles.sealed_path(run, "syft-image.json").unlink()  # a rerun without it removes the field
+    plant(run, "syft-image.json", None)  # a rerun without it removes the field
     assert call(pkggraph, run.run_id)[0] == 0
     assert "scanned_image" not in json.loads(draft.read_text(encoding="utf-8"))
     install(run, "syft-image.json", {**image, "packages": []})

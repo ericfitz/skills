@@ -19,7 +19,7 @@ import runfiles
 from chaos_fixtures import EXAMPLES, PROFILE
 from pipeline_fixtures import elsewhere, script
 from repobuilder import git_commit_all, git_init
-from runfiles_fixtures import foreign, install, new_run
+from runfiles_fixtures import foreign, install, new_run, plant
 
 SKILL = "test-integration:chaos-plan"
 INPUTS = (  # in freeze order: resilience.json is derived from synthesis.json, so it is sealed last
@@ -56,29 +56,24 @@ class World:
     def chaos_dir(self) -> Path:
         return self.root / ".local" / "chaos"
 
-    def install(self, key: str, document: dict) -> Path:
-        """Overwrite the sealed ``key`` in place, stamped with the run's id (a tamper: the freeze rule is bypassed)."""
-        path = self.sealed(key)
-        if path.exists():
-            path.chmod(0o600)
-        path.write_text(json.dumps({**document, "run_id": self.run_id}), encoding="utf-8")
-        return path
+    def install(self, key: str, document: dict) -> None:
+        """Overwrite the stored ``key``, stamped with the run's id (a tamper: the freeze rule is bypassed)."""
+        plant(self.run, key, json.dumps({**document, "run_id": self.run_id}))
 
-    def replace_bytes(self, key: str, content: bytes) -> Path:
-        """Overwrite the sealed ``key`` with raw bytes (a tamper, for tests)."""
-        path = self.sealed(key)
-        path.chmod(0o600)
-        path.write_bytes(content)
-        return path
+    def replace_bytes(self, key: str, content: bytes) -> None:
+        """Overwrite the stored ``key`` with raw bytes (a tamper, for tests); bytes that are not text stay bytes."""
+        try:
+            plant(self.run, key, content.decode())
+        except UnicodeDecodeError:
+            plant(self.run, key, content)
 
-    def edit(self, key: str, mutate) -> Path:
-        document = json.loads(self.sealed(key).read_text(encoding="utf-8"))
+    def edit(self, key: str, mutate) -> None:
+        document = runfiles.read_json(self.run, key)
         mutate(document)
-        return self.install(key, document)
+        self.install(key, document)
 
     def plant(self, other: runfiles.Run, key: str) -> Path:
         """Copy ``other``'s sealed ``key`` over this run's, under this run's name, content untouched."""
-        self.sealed(key).chmod(0o600)
         return foreign(self.run, other, key)
 
     def write_profile(self, name: str = "staging", document: dict | None = None) -> Path:

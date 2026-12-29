@@ -9,7 +9,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import runfiles
-from runfiles_fixtures import install
+from runfiles_fixtures import install, plant
 
 REPO = Path(__file__).resolve().parents[1]
 FULL = REPO / "tests" / "fixtures" / "run_report" / "full"
@@ -112,6 +112,15 @@ def where(run: runfiles.Run, name: str) -> Path:
     if name == "chaos-plan.json":
         return runfiles.project_path(run.target, name, run.run_id)
     return runfiles.sealed_path(run, name)
+
+
+def put(run: runfiles.Run, name: str, text: str) -> None:
+    """Overwrite the input ``name`` of ``run`` with ``text`` (a tamper: a stored one is changed in the database)."""
+    row = runfiles.TABLE.get(name)
+    if row is not None and runfiles.is_stored(row):
+        plant(run, name, text)
+    else:
+        where(run, name).write_text(text, encoding="utf-8")
 
 
 def contract_names() -> list[str]:
@@ -227,6 +236,6 @@ def render_edited(tmp_path, edit, names, *, openapi=None, summaries=None, valida
     files = {n: json.loads(where(run, n).read_text()) for n in names if n.endswith(".json")}
     edit(files)
     for name, data in files.items():
-        where(run, name).write_text(json.dumps(data), encoding="utf-8")
+        put(run, name, json.dumps(data))
     model = build_model(load_run_bundle(run))
     return render_report(model, load_summaries(summaries, model))

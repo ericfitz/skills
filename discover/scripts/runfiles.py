@@ -8,6 +8,9 @@ plugin script passes ``script=__file__``; only ``main()`` (the module run as a s
 A run lives in ``<tempfile.gettempdir()>/estack-<uid>/runs/<run_id>/``. A path can be obtained only for a row of
 ``TABLE``. A file under its final name is complete; the draft name marks a producer still writing it. A consumer in
 run R reads input X only from the path derived for (R, X) and rejects it unless the content's ``run_id`` is R.
+
+A run's JSON contracts and indexes (``is_stored``) are documents in one SQLite file in the target's ``.local/runs/``,
+the only source of them; the run directory holds a read-only copy of each, which no script reads back.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ import os
 import re
 import secrets
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -29,7 +33,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
 
-LAYOUT = 1
+LAYOUT = 2
 EXAMPLE_RUN_ID = "20261206T141503Z-3fa9c1"
 
 RUN_ID_PATTERN = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}"
@@ -42,6 +46,8 @@ _MAX_ID_CANDIDATES = 64  # distinct run ids ``publish`` tries as the one that is
 _RECORD_WAITS = 5  # pauses for a plugin record another session is writing
 _RECORD_PAUSE = 0.02
 _REMOVE_ATTEMPTS = 5  # walks of a tree another prune keeps deleting under
+_LOCK_WAIT = 10  # seconds a writer waits for another's transaction on a run's database
+_MANIFEST_KEY = "run.json"  # the run's manifest, as a document of its database
 KEEP_RUNS = 5  # runs of one target that retention keeps, newest first
 KEEP_SECONDS = 24 * 60 * 60  # nothing modified within this long is deleted
 GIT_TIMEOUT = 10  # seconds per git call, the bound ``env_check.py`` uses
@@ -523,7 +529,7 @@ def _dumps(document: dict, what: str) -> bytes:
 
 
 def _is_layout(value: object) -> bool:
-    """True for this layout's number only: ``True`` and ``1.0`` equal 1 in Python but are not a layout number."""
+    """True for this layout's number only: a float equal to it (``2.0``) is not a layout number."""
     return type(value) is int and value == LAYOUT
 
 
@@ -744,7 +750,7 @@ def _mode_for(row: Row) -> int:
 
 
 def sealed_path(run: Run, key: str) -> Path:
-    """The final path of ``key`` in ``run``; nothing is checked or created."""
+    """The final path of ``key`` in ``run`` (for a stored key, of its copy); nothing is checked or created."""
     row = _lookup(key)
     return _directory_for(run, row) / _sealed_name(key, run.run_id)
 
@@ -758,6 +764,167 @@ def _is_json(row: Row) -> bool:
     return row.key.endswith(".json")
 
 
+def is_stored(row: Row) -> bool:
+    """True when ``row`` is kept in the run's database: a JSON file of the run that is not a tool's output."""
+    return _is_json(row) and _homes(row)[0] == "run" and row.kind != "tool"
+
+
+def not_ignored(path: Path) -> bool:
+    """True when git says ``path`` is in a repository and not ignored; false when it is ignored or git cannot say."""
+    try:
+        done = subprocess.run(["git", "-C", str(path.parent), "check-ignore", "-q", str(path)], capture_output=True)
+    except OSError:
+        return False
+    return done.returncode == 1
+
+
+# ---------- the run database ----------
+
+
+def database_path(run: Run) -> Path:
+    """``<target's .local/runs>/run.<run_id>.db``; nothing is checked or created."""
+    return local_dir(run.target, "runs") / f"run.{run.run_id}.db"
+
+
+@contextlib.contextmanager
+def _database(run: Run, *, create: bool = False):
+    """A connection to the run's database, closed on exit; None without ``create`` when the file is missing or empty.
+
+    Only a regular file is opened, never a symlink. No ``sqlite3.Error`` leaves this function.
+    """
+    path = database_path(run)
+    where = f"run {run.run_id}: database {path}"
+    try:
+        if create:
+            _mkdirs(path.parent)
+            os.close(os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600))
+        info = os.lstat(path)
+    except OSError as exc:
+        if create or not isinstance(exc, FileNotFoundError):
+            raise RunFilesError(f"{where} cannot be opened ({exc}); move it aside or start a new run") from exc
+        info = None
+    if info is not None and not stat.S_ISREG(info.st_mode):
+        raise RunFilesError(f"{where} is not a regular file; remove it or start a new run")
+    if info is None or (not create and info.st_size == 0):
+        yield None
+        return
+    try:
+        # never read-only: a read-only connection cannot roll back a crashed writer's journal
+        db = sqlite3.connect(str(path), timeout=_LOCK_WAIT, isolation_level=None)
+        try:
+            db.execute("PRAGMA trusted_schema = OFF")
+            yield db
+        finally:
+            db.close()  # ``with db`` would not; closing rolls back what was not committed
+    except sqlite3.Error as exc:
+        remedy = (
+            f"another process held it for over {_LOCK_WAIT} seconds; retry when it is done"
+            if "locked" in str(exc)
+            else "move it aside or start a new run"
+        )
+        raise RunFilesError(f"{where} cannot be used ({exc}); {remedy}") from exc
+
+
+def _has_tables(db: sqlite3.Connection) -> bool:
+    """False for a database nothing was stored in yet, such as the empty file a crash leaves."""
+    return db.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] > 0
+
+
+def _body(run: Run, db: sqlite3.Connection, key: str) -> str | None:
+    found = db.execute("SELECT body FROM documents WHERE key = ?", (key,)).fetchone()
+    if found is None:
+        return None
+    if not isinstance(found[0], str):
+        raise RunFilesError(
+            f"run {run.run_id}: {key} in {database_path(run)} is unreadable (not text); start a new run"
+        )
+    return found[0]
+
+
+def _check_database(run: Run, db: sqlite3.Connection) -> None:
+    """Refuse a database of another layout, without the ``documents`` table, or of another run or target."""
+    where = f"run {run.run_id}: database {database_path(run)}"
+    remedy = "update the plugin or start a new run"
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version != LAYOUT:
+        raise RunFilesError(f"{where} is layout {version}, not {LAYOUT}; {remedy}")
+    # a planted view of that name must not be queried
+    if db.execute("SELECT type FROM sqlite_master WHERE name = 'documents'").fetchone() != ("table",):
+        raise RunFilesError(f"{where} has no documents table; {remedy}")
+    try:
+        manifest = parse_json(_body(run, db, _MANIFEST_KEY) or "null")
+    except (ValueError, RecursionError):
+        manifest = None
+    expected = (LAYOUT, run.run_id, str(run.target))
+    if not isinstance(manifest, dict) or tuple(map(manifest.get, ("layout", "run_id", "target"))) != expected:
+        raise RunFilesError(f"{where} has a manifest that is unreadable or names another run or target; {remedy}")
+
+
+def _create_tables(run: Run, db: sqlite3.Connection) -> None:
+    """The table and the run's manifest, inside the open transaction of the first document."""
+    # shortcut: databases are never deleted; add retention when .local/runs grows too large
+    manifest = run.directory / _manifest_name(run.run_id)
+    try:
+        text = _read_regular(manifest)
+    except (OSError, UnicodeDecodeError) as exc:
+        raise RunFilesError(f"run {run.run_id}: manifest {manifest} is unreadable ({exc}); start a new run") from exc
+    db.execute("CREATE TABLE documents (key TEXT PRIMARY KEY, body TEXT NOT NULL)")
+    db.execute("INSERT INTO documents (key, body) VALUES (?, ?)", (_MANIFEST_KEY, text))
+    db.execute(f"PRAGMA user_version = {LAYOUT}")
+
+
+def _stored_body(run: Run, key: str) -> str | None:
+    """The stored document ``key`` of ``run``, or None when the run does not hold it."""
+    with _database(run) as db:
+        if db is None or not _has_tables(db):
+            return None
+        _check_database(run, db)
+        return _body(run, db, key)
+
+
+def _store(run: Run, row: Row, data: bytes, *, replace: bool, freeze: bool, taken: str) -> Path:
+    """Store ``data`` as ``row``'s document in one transaction, then write its copy and return the copy's path.
+
+    Without ``replace`` a stored key is refused with ``taken``; with ``freeze``, so is a document another was derived
+    from.
+    """
+    final = sealed_path(run, row.key)
+    with _database(run, create=True) as db:
+        db.execute("BEGIN IMMEDIATE")
+        created = not _has_tables(db)
+        if created:
+            _create_tables(run, db)
+        _check_database(run, db)
+        if freeze:
+            _check_unfrozen(run, row, db)
+        if not replace and _body(run, db, row.key) is not None:
+            raise RunFilesError(taken)
+        db.execute("INSERT OR REPLACE INTO documents (key, body) VALUES (?, ?)", (row.key, data.decode()))
+        db.execute("COMMIT")
+    path = database_path(run)
+    if created and not_ignored(path):
+        note = (
+            f"{path.parent} is not ignored by git, so the run database shows as an untracked file; "
+            "add `.local/` to .gitignore if that is not wanted (this tool never edits it)"
+        )
+        _emit({"note": note}, sys.stderr)
+    try:
+        _write_atomic(final, data, mode=0o400)
+    except OSError as exc:
+        raise RunFilesError(
+            f"run {run.run_id}: {row.key} is stored in {path}, but its copy {final} could not be written ({exc}); "
+            "fix that directory"
+        ) from exc
+    return final
+
+
+def is_sealed(run: Run, key: str) -> bool:
+    """True when ``run`` holds ``key``: in its database for a stored key, else as a file under the final name."""
+    if is_stored(_lookup(key)):
+        return _stored_body(run, key) is not None
+    return sealed_path(run, key).exists()
+
+
 def claim_draft(run: Run, key: str) -> Path:
     """Create the draft of ``key`` exclusively and return its path; a second claim in this run is refused.
 
@@ -766,7 +933,7 @@ def claim_draft(run: Run, key: str) -> Path:
     row = _lookup(key)
     final = sealed_path(run, key)
     draft = draft_path(run, key)
-    if final.exists() and row.kind != "rendering":
+    if row.kind != "rendering" and is_sealed(run, key):
         raise RunFilesError(f"run {run.run_id}: {final.name} is already sealed; start a new run")
     _mkdirs(draft.parent)
     try:
@@ -828,6 +995,7 @@ def seal(run: Run, key: str, *, validated_by: str | None = None, text: str | Non
     here and checked, so the final file holds exactly the text that was checked, whatever the draft has become since,
     and the draft is removed. That text is what a UTF-8 read with universal newlines returns, so a CRLF draft is sealed
     with LF. A draft that is a symlink or not a regular file is refused. ``text`` for a row that is not JSON is refused.
+    A stored key (``is_stored``) is sealed into the run's database, and the path returned is its copy's.
     """
     row = _lookup(key)
     if row.sealed_by == "script":
@@ -853,12 +1021,15 @@ def seal(run: Run, key: str, *, validated_by: str | None = None, text: str | Non
         if text is None:
             text = read_draft(run, key)
         check_document(run, row, draft, text)
-        try:
-            _write_atomic(final, text.encode(), mode=_mode_for(row), replace=row.kind == "rendering")
-        except FileExistsError as exc:
-            raise RunFilesError(
-                f"run {run.run_id}: " + (_claim_text(exc, final) or f"{final.name} is already sealed; start a new run")
-            ) from None
+        taken = f"{final.name} is already sealed; start a new run"
+        if is_stored(row):
+            replace = row.kind == "rendering"
+            _store(run, row, text.encode(), replace=replace, freeze=False, taken=f"run {run.run_id}: {taken}")
+        else:
+            try:
+                _write_atomic(final, text.encode(), mode=_mode_for(row), replace=False)
+            except FileExistsError as exc:
+                raise RunFilesError(f"run {run.run_id}: {_claim_text(exc, final) or taken}") from None
         with contextlib.suppress(FileNotFoundError):
             os.unlink(draft)
         return final
@@ -882,7 +1053,12 @@ def _read_sealed(run: Run, key: str, *, binary: bool = False) -> tuple[Row, Path
     row = _lookup(key)
     path = sealed_path(run, key)
     try:
-        return row, path, _read_regular(path, binary=binary)
+        if not is_stored(row):
+            return row, path, _read_regular(path, binary=binary)
+        body = _stored_body(run, key)
+        if body is None:
+            raise FileNotFoundError(key)
+        return row, path, body.encode() if binary else body
     except FileNotFoundError:
         raise RunFilesError(
             f"run {run.run_id}: {path.name} is not sealed in this run; produce it or start a new run"
@@ -912,14 +1088,19 @@ def read_text(run: Run, key: str) -> str:
     return _read_sealed(run, key)[2]
 
 
-def _check_unfrozen(run: Run, row: Row) -> None:
-    """Refuse a script write to a file a sealed contract of this run was derived from; renderings freeze nothing."""
+def _check_unfrozen(run: Run, row: Row, db: sqlite3.Connection) -> None:
+    """Refuse a script write to a file a sealed contract of this run was derived from; renderings freeze nothing.
+
+    ``db`` is the writer's open transaction, asked about stored keys; the file system is asked about the others.
+    """
     if row.kind == "rendering":
         return
     frozen = sorted(
         other.key
         for other in TABLE.values()
-        if row.key in other.derived_from and other.kind != "rendering" and sealed_path(run, other.key).exists()
+        if row.key in other.derived_from
+        and other.kind != "rendering"
+        and (_body(run, db, other.key) is not None if is_stored(other) else sealed_path(run, other.key).exists())
     )
     if frozen:
         raise RunFilesError(
@@ -929,20 +1110,16 @@ def _check_unfrozen(run: Run, row: Row) -> None:
 
 
 def _write(run: Run, row: Row, data: bytes, force: bool) -> Path:
-    _check_unfrozen(run, row)
     final = sealed_path(run, row.key)
-    _mkdirs(final.parent)
     replace = force or row.kind == "rendering"
+    exists = f"{final.name} already exists; start a new run (force replaces it in a fix loop)"
+    if is_stored(row):  # only stored keys have anything derived from them
+        return _store(run, row, data, replace=replace, freeze=True, taken=f"run {run.run_id}: {exists}")
+    _mkdirs(final.parent)
     try:
         _write_atomic(final, data, mode=_mode_for(row), replace=replace)
     except FileExistsError as exc:
-        raise RunFilesError(
-            f"run {run.run_id}: "
-            + (
-                _claim_text(exc, final)
-                or f"{final.name} already exists; start a new run (force replaces it in a fix loop)"
-            )
-        ) from None
+        raise RunFilesError(f"run {run.run_id}: {_claim_text(exc, final) or exists}") from None
     return final
 
 
@@ -1095,12 +1272,12 @@ def join_run(
             continue  # not this resolver's run: skipped
         if candidate.target != resolved or not _same_ref(candidate, ref_record):
             continue
-        if any(not sealed_path(candidate, key).exists() for key in need):
+        if any(not is_sealed(candidate, key) for key in need):
             continue
-        if kind_rows and not any(sealed_path(candidate, row.key).exists() for row in kind_rows):
+        if kind_rows and not any(is_sealed(candidate, row.key) for row in kind_rows):
             continue
         holds_own = own is not None and own.kind != "rendering"
-        if holds_own and (sealed_path(candidate, own.key).exists() or draft_path(candidate, own.key).exists()):
+        if holds_own and (is_sealed(candidate, own.key) or draft_path(candidate, own.key).exists()):
             continue
         _record_plugin(candidate, script)
         return candidate

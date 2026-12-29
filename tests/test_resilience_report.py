@@ -6,7 +6,6 @@ import importlib
 import inspect
 import json
 import re
-import shutil
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
@@ -20,9 +19,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import resilience_fixtures as fixtures
 import runfiles
 from reportlib.inputs import Artifact
-from resilience_run import world
+from resilience_run import ref_world, remove_scan_root, world
 from resiliencelib.modes import load_modes
 from resiliencelib.render import CHECKED_LINE, UNCHECKED_LINE
+from runfiles_fixtures import plant
 from stderr_json import last_error
 
 
@@ -342,9 +342,10 @@ def test_schema_invalid_contract_exits_2_and_preserves_the_report(cli, run, caps
 
 @pytest.mark.parametrize("damage", [b"{", b"\xff\xfe\x00", b"[]"])
 def test_a_damaged_contract_exits_2_and_writes_no_report(cli, run, capsys, damage):
-    path = run.sealed("resilience.json")
-    path.chmod(0o600)
-    path.write_bytes(damage)
+    try:
+        plant(run.run, "resilience.json", damage.decode())
+    except UnicodeDecodeError:
+        plant(run.run, "resilience.json", damage)
     assert main(cli, run) == 2
     last_error(capsys.readouterr().err, only=True)
     assert not page(run).exists()
@@ -382,19 +383,30 @@ def _stale_index(run):
     run.replace("depscan.json", scan)
 
 
-def _scan_root_gone(run):
-    shutil.rmtree(run.root)
+def _sealed_world(make, tmp_path):
+    w = make(world(tmp_path))
+    w.claim(w.contract() if w.run.ref is None else {**w.contract(), "ref": w.run.ref})
+    done = w.check()
+    assert done.returncode == 0, done.stderr
+    return w
 
 
 @pytest.mark.parametrize(
-    ("break_input", "expected"),
-    [(_stale_index, "predates the resilience scans"), (_scan_root_gone, "no longer exists")],
+    ("make", "break_input", "expected"),
+    [
+        (lambda w: w, _stale_index, "predates the resilience scans"),
+        (ref_world, remove_scan_root, "no longer exists"),
+    ],
 )
-def test_refused_checked_input_keeps_the_previous_report_and_writes_nothing(break_input, expected, cli, run, capsys):
+def test_refused_checked_input_keeps_the_previous_report_and_writes_nothing(
+    make, break_input, expected, cli, tmp_path, capsys
+):
+    run = _sealed_world(make, tmp_path)
     assert main(cli, run) == 0
     before = page(run).read_bytes()
     listing = sorted(p.name for p in run.run.directory.iterdir())
     break_input(run)
+    capsys.readouterr()  # the note about the run database, printed while the world was built
     assert main(cli, run) == 2
     assert expected in json.loads(capsys.readouterr().err)["error"]
     assert page(run).read_bytes() == before
@@ -406,14 +418,7 @@ def test_refused_checked_input_keeps_the_previous_report_and_writes_nothing(brea
 def test_unreadable_checker_inputs_exit_2_and_keep_the_previous_report(key, damage, cli, run, capsys):
     assert main(cli, run) == 0
     before = page(run).read_bytes()
-    target = run.sealed(key)
-    target.chmod(0o600)
-    if damage == "missing":
-        target.unlink()
-    elif damage == "not_json":
-        target.write_text("{not json", encoding="utf-8")
-    else:
-        target.write_bytes(b"\xff\xfe\x00")
+    plant(run.run, key, {"missing": None, "not_json": "{not json", "not_utf8": b"\xff\xfe\x00"}[damage])
     assert main(cli, run) == 2
     assert run.run_id in json.loads(capsys.readouterr().err)["error"]
     assert page(run).read_bytes() == before

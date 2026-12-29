@@ -19,7 +19,7 @@ import dependency_report
 import resilience_fixtures
 import runfiles
 from run_report_fixtures import Document
-from runfiles_fixtures import install, new_run
+from runfiles_fixtures import install, new_run, plant
 from test_dependency_page_model import API, WEB, dep, edge, finding, model, synthesis
 
 HOSTILE = '</script><img src=x onerror="window.pwned=1"><!--\u2028&'
@@ -135,8 +135,7 @@ def rewrite(run, key, change):
     path = runfiles.sealed_path(run, key)
     data = json.loads(path.read_text(encoding="utf-8"))
     change(data)
-    path.chmod(0o600)
-    path.write_text(json.dumps(data), encoding="utf-8")
+    plant(run, key, json.dumps(data))
 
 
 def invalid(run, key):
@@ -162,7 +161,7 @@ def other_run(run, key):
 
 
 def missing(run, key):
-    runfiles.sealed_path(run, key).unlink()
+    plant(run, key, None)
 
 
 @pytest.mark.parametrize("key", ["synthesis.json", "resilience.json"])

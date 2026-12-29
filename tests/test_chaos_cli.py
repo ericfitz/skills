@@ -13,6 +13,7 @@ import chaos_run
 import runfiles
 from chaos_fixtures import EXAMPLES, PROFILE
 from chaos_run import example, sibling, target_repo, world
+from runfiles_fixtures import plant
 from pipeline_fixtures import elsewhere, script
 
 REPO = Path(__file__).resolve().parents[1]
@@ -180,12 +181,12 @@ def test_a_byte_identical_synthesis_from_another_run_is_rejected(tmp_path):
     w = world(tmp_path)
     other = sibling(w)
 
-    def without_id(path):
-        return {k: v for k, v in json.loads(path.read_text(encoding="utf-8")).items() if k != "run_id"}
+    def stored(run):
+        return json.loads(runfiles.read_sealed_bytes(run, "synthesis.json"))
 
     w.plant(other, "synthesis.json")
-    assert without_id(w.sealed("synthesis.json")) == without_id(runfiles.sealed_path(w.run, "synthesis.json"))
-    assert json.loads(w.sealed("synthesis.json").read_text(encoding="utf-8"))["run_id"] == other.run_id
+    assert stored(w.run) == stored(other)
+    assert stored(w.run)["run_id"] == other.run_id
     message = assert_json_error(w.generate())
     assert w.run_id in message and other.run_id in message
 
@@ -201,7 +202,7 @@ def test_a_file_without_a_run_id_is_rejected(tmp_path):
 
 def test_a_missing_input_is_named(tmp_path):
     w = world(tmp_path)
-    w.sealed("resilience.json").unlink()
+    plant(w.run, "resilience.json", None)
     message = assert_json_error(w.generate())
     assert "resilience" in message and w.run_id in message
 
@@ -212,7 +213,9 @@ def test_the_plan_is_written_under_dot_local_chaos(tmp_path):
     proc = w.generate()
     assert proc.returncode == 0, proc.stderr
     added = listing(w.root) - before
-    assert added == {".local", ".local/chaos", f".local/chaos/chaos-plan.{w.run_id}.json"}
+    runs = {".local/runs", f".local/runs/run.{w.run_id}.db"}
+    assert added == {".local/chaos", f".local/chaos/chaos-plan.{w.run_id}.json"}
+    assert runs <= before
     assert before <= listing(w.root)
     assert json.loads(w.plan.read_text(encoding="utf-8"))["run_id"] == w.run_id
     assert listing(w.cwd) == set()
@@ -516,7 +519,7 @@ def _bad_convention_evidence(doc):
 def test_contract_violations_in_inputs_are_input_errors(tmp_path, mutate):
     w = world(tmp_path)
     w.edit("resilience.json", mutate)
-    document = json.loads(w.sealed("resilience.json").read_text(encoding="utf-8"))
+    document = runfiles.read_json(w.run, "resilience.json")
     finding_id = document["findings"][1 if mutate is _bad_convention_evidence else 0]["id"]
     message = assert_json_error(w.generate())
     assert message.startswith("resilience: ")
@@ -666,61 +669,16 @@ def _generate_with_failing_plan_write(w, monkeypatch, *extra) -> int:
         return run_guarded(chaos_plan.main, ["generate", str(w.root), "--run", w.run_id, *extra])
 
 
-def test_a_failed_plan_write_unseals_the_profile_this_invocation_sealed(tmp_path, monkeypatch, capsys):
+def test_a_failed_plan_write_keeps_the_profile(tmp_path, monkeypatch, capsys):
     w = world(tmp_path)
     w.write_profile("staging")
     assert _generate_with_failing_plan_write(w, monkeypatch, "--profile", "staging") == 2
     assert "internal error: OSError" in capsys.readouterr().err
-    assert not w.sealed("profile.json").exists() and not w.plan.exists()
-    again = w.generate("--profile", "staging")  # nothing was left behind: the same command now succeeds
+    assert runfiles.is_sealed(w.run, "profile.json") and not w.plan.exists()
+    assert "omit --profile" in assert_json_error(w.generate("--profile", "staging"))
+    again = w.generate()
     assert again.returncode == 0, again.stderr
-    assert w.sealed("profile.json").exists() and w.plan.exists()
-
-
-def test_a_failed_plan_write_keeps_the_profile_when_a_plan_already_exists(tmp_path, monkeypatch, capsys):
-    # an overlapping invocation wrote the plan from the profile this one sealed: the plan embeds it, so it stays
-    sys.path.insert(0, str(SCRIPT.parent))
-    import chaos_plan
-    from chaoslib.cli import run_guarded
-
-    w = world(tmp_path)
-    w.write_profile("staging")
-
-    def other_wrote_the_plan(*args, **kwargs):
-        w.plan.parent.mkdir(parents=True, exist_ok=True)
-        w.plan.write_text("{}\n", encoding="utf-8")
-        raise OSError("exists")
-
-    with monkeypatch.context() as patched:
-        patched.setattr(runfiles, "write_project_json", other_wrote_the_plan)
-        argv = ["generate", str(w.root), "--run", w.run_id, "--profile", "staging"]
-        assert run_guarded(chaos_plan.main, argv) == 2
-    assert w.sealed("profile.json").exists()
-
-
-def test_a_failing_unseal_does_not_replace_the_plan_write_error(tmp_path, monkeypatch, capsys):
-    sys.path.insert(0, str(SCRIPT.parent))
-    import chaos_plan
-    from chaoslib.cli import run_guarded
-
-    w = world(tmp_path)
-    w.write_profile("staging")
-    real_unlink = Path.unlink
-
-    def refuse_profile(self, *args, **kwargs):
-        if self.name.startswith("profile."):
-            raise PermissionError("read-only")
-        return real_unlink(self, *args, **kwargs)
-
-    def refuse(*args, **kwargs):
-        raise OSError("disk full")
-
-    with monkeypatch.context() as patched:
-        patched.setattr(runfiles, "write_project_json", refuse)
-        patched.setattr(Path, "unlink", refuse_profile)
-        assert run_guarded(chaos_plan.main, ["generate", str(w.root), "--run", w.run_id, "--profile", "staging"]) == 2
-    error = capsys.readouterr().err
-    assert "disk full" in error and "read-only" not in error, error
+    assert w.plan.exists()
 
 
 def test_a_failed_plan_write_keeps_a_profile_sealed_before_this_invocation(tmp_path, monkeypatch):

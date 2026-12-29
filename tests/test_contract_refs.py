@@ -436,7 +436,7 @@ def usage_error(result):
 
 
 import runfiles
-from runfiles_fixtures import foreign, install, new_run
+from runfiles_fixtures import foreign, install, new_run, plant
 
 
 def run_validate(run_, contract, *flags):
@@ -554,7 +554,7 @@ def test_access_matrix_reads_its_companions_from_the_run(tmp_path, M):
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip() == str(runfiles.sealed_path(run_, "access-matrix.json"))
     assert run_validate(run_, "access-matrix").returncode == 0  # re-validated in place
-    runfiles.sealed_path(run_, "journeys.json").unlink()
+    plant(run_, "journeys.json", None)
     message = usage_error(run_validate(run_, "access-matrix"))
     assert "journeys.json" in message and run_.run_id in message
 

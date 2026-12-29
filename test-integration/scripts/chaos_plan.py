@@ -28,12 +28,9 @@ Exit codes:
 """
 
 import argparse
-import contextlib
 import json
 import re
-import subprocess
 import sys
-from pathlib import Path
 
 import runfiles
 from chaoslib.check import check_plan
@@ -101,7 +98,7 @@ def _table() -> dict:
 
 def _profile(run, name: str | None) -> tuple[dict | None, dict | None]:
     """(profile, the named profile's document to seal): the run's sealed profile.json, or the named one."""
-    sealed = runfiles.sealed_path(run, PROFILE_KEY).exists()
+    sealed = runfiles.is_sealed(run, PROFILE_KEY)
     if name is not None and sealed:
         raise ChaosError(
             f"run {run.run_id} already holds a sealed {PROFILE_KEY}, so --profile {name} cannot replace it; "
@@ -113,15 +110,6 @@ def _profile(run, name: str | None) -> tuple[dict | None, dict | None]:
     if sealed:
         return read_profile(runfiles.read_json(run, PROFILE_KEY), stamped=True), None
     return None, None
-
-
-def _not_ignored(path: Path) -> bool:
-    """True when git says ``path`` is in a repository and not ignored; false when it is ignored or git cannot say."""
-    try:
-        done = subprocess.run(["git", "-C", str(path.parent), "check-ignore", "-q", str(path)], capture_output=True)
-    except OSError:
-        return False
-    return done.returncode == 1
 
 
 def _generate(args, parser: JsonErrorParser) -> int:
@@ -143,19 +131,10 @@ def _generate(args, parser: JsonErrorParser) -> int:
     if errors:
         shown = "; ".join(errors[:3]) + (f" (+{len(errors) - 3} more)" if len(errors) > 3 else "")
         raise ChaosError(f"internal error: the generated plan failed its own check: {shown}")
-    sealed_here = named is not None
-    if sealed_here:
+    if named is not None:
         runfiles.write_json(run, PROFILE_KEY, named)
-    try:
-        out = runfiles.write_project_json(run, PLAN_KEY, plan, force=args.force)
-    except BaseException:
-        # Leave no profile this invocation sealed, so the same command can run again, unless a plan now exists: an
-        # overlapping invocation derived it from that profile. A failed unlink never replaces the original error.
-        if sealed_here and not out.exists():
-            with contextlib.suppress(OSError):
-                runfiles.sealed_path(run, PROFILE_KEY).unlink(missing_ok=True)
-        raise
-    if _not_ignored(out):
+    out = runfiles.write_project_json(run, PLAN_KEY, plan, force=args.force)
+    if runfiles.not_ignored(out):
         print(
             f"note: {out.parent} is not ignored by git, so the plan shows as an untracked file; "
             "add `.local/` to .gitignore if that is not wanted (this tool never edits it)",

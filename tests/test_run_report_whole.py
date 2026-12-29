@@ -18,7 +18,7 @@ sys.path.insert(0, str(REPO / "report" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import project_report as cli
-from run_report_fixtures import FULL, SUMMARIES, Document, copy_full, new_run, render_edited, where, write_config
+from run_report_fixtures import FULL, SUMMARIES, Document, copy_full, new_run, put, render_edited, where, write_config
 from runfiles_fixtures import install
 
 from runreport import render as render_module
@@ -245,10 +245,10 @@ def test_hostile_strings_are_inert(tmp_path):
     journeys = json.loads(where(run, "journeys.json").read_text())
     journeys["candidates"][0]["name"] = HOSTILE[0]
     journeys["candidates"][0]["evidence"] = [HOSTILE[1]]
-    where(run, "journeys.json").write_text(json.dumps(journeys), encoding="utf-8")
+    put(run, "journeys.json", json.dumps(journeys))
     personas = json.loads(where(run, "personas.json").read_text())
     personas["personas"][0]["description"] = HOSTILE[2]
-    where(run, "personas.json").write_text(json.dumps(personas), encoding="utf-8")
+    put(run, "personas.json", json.dumps(personas))
     arazzo = where(run, "shop.arazzo.yaml")
     arazzo.write_text(arazzo.read_text().replace("workflowId: health-probe", f"workflowId: '{HOSTILE[1]}'"))
     summaries = json.loads((FULL / "summaries.json").read_text())
@@ -269,7 +269,7 @@ def _unvalidated_resilience(tmp_path):
     run = copy_full(new_run(target, records=()))  # no plugin record: nothing is validated against its schema
     resilience = json.loads(where(run, "resilience.json").read_text())
     resilience["findings"] = [{}]
-    where(run, "resilience.json").write_text(json.dumps(resilience), encoding="utf-8")
+    put(run, "resilience.json", json.dumps(resilience))
     return [str(target), "--run", run.run_id], runfiles.sealed_path(run, "run-report.html")
 
 

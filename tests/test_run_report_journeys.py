@@ -12,7 +12,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "report" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from run_report_fixtures import FULL, Document, copy_full, new_run, render, where
+from run_report_fixtures import FULL, Document, copy_full, new_run, put, render, where
 from run_report_fixtures import render_edited as shared_render_edited
 
 from runreport.layout import LABEL_MAX_PX, layered, track_path
@@ -321,7 +321,7 @@ def test_out_of_enum_access_value_is_colored_as_other(tmp_path):
     data = json.loads(path.read_text())
     cell = next(c for c in data["cells"] if (c["persona_id"], c["journey_id"]) == ("P2", "J2"))
     cell["access"] = "partial"
-    path.write_text(json.dumps(data), encoding="utf-8")
+    put(run, "access-matrix.json", json.dumps(data))
     model = build_model(load_run_bundle(run))
     html = render_report(model, load_summaries(None, model))
     td = Document(html).by_id("matrix-P2").all("td")[1]

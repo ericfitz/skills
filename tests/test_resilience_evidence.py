@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
 import resilience_fixtures as fixtures
+import runfiles
 from depscanlib.report import build_scan
 from repobuilder import build_repo
 from resilience_run import world
@@ -23,6 +24,7 @@ from resiliencelib.evidence import (
     call_site_files,
 )
 from resiliencelib.modes import load_modes
+from runfiles_fixtures import plant
 
 REPO = Path(__file__).resolve().parents[1]
 MODES = load_modes()
@@ -305,9 +307,7 @@ class TestCli(unittest.TestCase):
         self.assertEqual(text, self.written(self.run_cli()))
 
     def test_cli_worklist_carries_no_digest_however_the_synthesis_file_is_written(self):
-        path = self.w.sealed("synthesis.json")
-        path.chmod(0o600)
-        path.write_bytes(json.dumps({**self.synth, "run_id": self.w.run_id}, indent=3).encode() + b"\r\n")
+        plant(self.w.run, "synthesis.json", json.dumps({**self.synth, "run_id": self.w.run_id}, indent=3) + "\r\n")
         first = self.written(self.run_cli())
         self.assertNotIn("synthesis_sha256", json.loads(first)["inputs"])
         self.assertEqual(first, self.written(self.run_cli()))
@@ -318,18 +318,16 @@ class TestCli(unittest.TestCase):
         self.assert_error(self.run_cli(scan=scan), "predates", "depscan.py")
 
     def test_a_missing_input_exits_2_naming_the_file_and_the_run(self):
-        self.w.sealed("synthesis.json").unlink()
+        plant(self.w.run, "synthesis.json", None)
         self.assert_error(self.run_cli(), "synthesis." + self.w.run_id, self.w.run_id)
 
     def test_non_utf8_input_exits_2(self):
         for key in ("synthesis.json", "depscan.json"):
             with self.subTest(key):
-                path = self.w.sealed(key)
-                original = path.read_bytes()
-                path.chmod(0o600)
-                path.write_bytes(b"\xff\xfe\x00")
+                original = runfiles.read_sealed_bytes(self.w.run, key).decode()
+                plant(self.w.run, key, b"\xff\xfe\x00")
                 self.assert_error(self.run_cli(), key.removesuffix(".json"), "unreadable")
-                path.write_bytes(original)
+                plant(self.w.run, key, original)
 
     def test_malformed_synthesis_exits_2(self):
         self.assert_error(self.run_cli({"target": self.synth["target"]}), "synthesis")

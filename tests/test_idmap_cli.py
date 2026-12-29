@@ -1,6 +1,5 @@
 # tests/test_idmap_cli.py
 import json
-import shutil
 import stat
 import subprocess
 import sys
@@ -13,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(REPO / "discover" / "scripts"))
 
 import runfiles
-from runfiles_fixtures import install, new_run
+from runfiles_fixtures import foreign, install, new_run, plant
 from stderr_json import last_error
 
 SCRIPT = REPO / "discover" / "scripts" / "idmap.py"
@@ -42,11 +41,11 @@ def run_doc(doc, *flags):
     target = Path(tempfile.mkdtemp(prefix="idmap-target-"))
     run = new_run(target)
     if isinstance(doc, str):
-        runfiles.sealed_path(run, "topology.json").write_text(doc)
+        plant(run, "topology.json", doc)
     elif isinstance(doc, dict):
         install(run, "topology.json", doc)
     else:
-        runfiles.sealed_path(run, "topology.json").write_text(json.dumps(doc))
+        plant(run, "topology.json", json.dumps(doc))
     result = run_idmap(run, *flags)
     return result, sorted(p.name for p in run.directory.iterdir() if p.name.startswith(("ids", "topology")))
 
@@ -204,7 +203,7 @@ class IdmapCliTest(unittest.TestCase):
         self.assertEqual(result.process.stdout.strip(), str(written))
         self.assertEqual(files, [f"ids.{result.run.run_id}.json", f"topology.{result.run.run_id}.json"])
         self.assertEqual(json.loads(written.read_text())["run_id"], result.run.run_id)
-        self.assertEqual(stat.S_IMODE(written.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(written.stat().st_mode), 0o400)
 
     def test_a_second_run_needs_force_and_is_deterministic(self):
         result, _ = run_doc(topo(components=["api"], real=["redis"]))
@@ -229,8 +228,7 @@ class IdmapCliTest(unittest.TestCase):
     def test_a_topology_of_another_run_is_rejected(self):
         result, _ = run_doc(topo(components=["api"]))
         other = new_run(result.run.target)
-        planted = runfiles.sealed_path(other, "topology.json")
-        shutil.copyfile(runfiles.sealed_path(result.run, "topology.json"), planted)
+        foreign(other, result.run, "topology.json")
         done = run_idmap(other)
         self.assertEqual(done.returncode, 2)
         self.assertIn(other.run_id, done.stderr)

@@ -2,7 +2,6 @@
 import copy
 import json
 import os
-import shutil
 import sys
 import tempfile
 import unittest
@@ -17,11 +16,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scrip
 import resilience_fixtures as fixtures
 import runfiles
 from depscanlib.report import build_scan
+from resilience_run import ref_world, remove_scan_root
 from resilience_run import world as run_world
 from resiliencelib.check import ScanRootMissing, check_contract, check_documents, resolve_citation
 from resiliencelib.evidence import _split as evidence_split
 from resiliencelib.evidence import build_worklist
 from resiliencelib.modes import load_modes
+from runfiles_fixtures import plant
 
 REPO = Path(__file__).resolve().parents[1]
 MODES = load_modes()
@@ -542,7 +543,7 @@ class TestCli(unittest.TestCase):
 
         self.run_cli()
         sealed = self.run.sealed("resilience.json")
-        sealed.unlink()
+        plant(self.run.run, "resilience.json", None)
         draft = runfiles.claim_draft(self.run.run, "resilience.json")
         validated = json.dumps({**self.contract, "run_id": self.run.run_id})
         draft.write_text(validated, encoding="utf-8")
@@ -581,8 +582,9 @@ class TestCli(unittest.TestCase):
         self.assertIn("$: schema:", proc.stdout)
 
     def test_missing_scan_root_exits_2(self):
-        shutil.rmtree(self.run.root)
-        proc = self.run_cli()
+        self.run = ref_world(self.run)
+        remove_scan_root(self.run)
+        proc = self.run_cli(contract={**self.run.contract(), "ref": self.run.run.ref})
         self.assertEqual(proc.returncode, 2, proc.stdout)
         self.assertIn("depscan.py --run", json.loads(proc.stderr)["error"])
 

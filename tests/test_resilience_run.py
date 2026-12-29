@@ -16,7 +16,7 @@ from pipeline_fixtures import script
 from depscanlib.report import build_scan
 from depscanlib.run import prepare
 from resilience_run import World, digest, world
-from runfiles_fixtures import install, new_run
+from runfiles_fixtures import install, new_run, plant
 
 REPO = Path(__file__).resolve().parents[1]
 EXAMPLES = REPO / "discover" / "references" / "contracts" / "examples"
@@ -192,8 +192,7 @@ def test_the_report_refuses_a_contract_that_fails_the_checker_and_keeps_the_old_
     broken = json.loads(sealed.read_text(encoding="utf-8"))
     covered = next(f for f in broken["findings"] if f["status"] == "covered")
     covered["status"] = "gap"
-    sealed.chmod(0o600)
-    sealed.write_text(json.dumps(broken), encoding="utf-8")
+    plant(w.run, "resilience.json", json.dumps(broken))
     message = error_of(w.report())
     assert "fails resilience_check.py" in message
     assert page.read_bytes() == before

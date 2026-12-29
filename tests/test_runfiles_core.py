@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 import runfiles
-from runfiles_fixtures import foreign, install, new_run
+from runfiles_fixtures import foreign, install, new_run, plant
 
 RUN_ID = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$")
 FIXED = datetime(2026, 12, 6, 14, 15, 3, tzinfo=UTC)
@@ -216,7 +216,7 @@ def test_seal_with_text_writes_exactly_that_text_even_if_the_draft_changed(targe
     final = runfiles.seal(run, "stack.json", text=text)
     assert final.read_text(encoding="utf-8") == validated
     assert not draft.exists()
-    assert stat.S_IMODE(final.stat().st_mode) == 0o600
+    assert stat.S_IMODE(final.stat().st_mode) == 0o400
     draft.write_text(text, encoding="utf-8")  # a draft reappears beside the final
     with pytest.raises(runfiles.RunFilesError, match="already sealed"):
         runfiles.seal(run, "stack.json", text=text)
@@ -268,7 +268,7 @@ def test_write_json_stamps_the_id_and_leaves_no_temporary_file(target, monkeypat
         raise OSError("disk full")
 
     monkeypatch.setattr(os, "replace", fail)
-    with pytest.raises(OSError, match="disk full"):
+    with pytest.raises(runfiles.RunFilesError, match="disk full"):
         runfiles.write_json(run, "stack.json", {"a": 2}, force=True)
     assert path.read_text(encoding="utf-8") == content
     assert files_in(run.directory) == before
@@ -296,7 +296,7 @@ def test_read_rejects_another_runs_file(target):
 def test_read_rejects_a_file_without_run_id(target):
     run = new_run(target)
     path = runfiles.sealed_path(run, "synthesis.json")
-    path.write_text('{"x": 1}', encoding="utf-8")
+    plant(run, "synthesis.json", '{"x": 1}')
     with pytest.raises(runfiles.RunFilesError, match=re.escape(path.name)):
         runfiles.read_json(run, "synthesis.json")
 
@@ -304,7 +304,7 @@ def test_read_rejects_a_file_without_run_id(target):
 def test_read_of_a_file_nested_too_deep_is_a_resolver_error(target):
     run = new_run(target)
     path = runfiles.sealed_path(run, "synthesis.json")
-    path.write_text("[" * 100000 + "]" * 100000, encoding="utf-8")
+    plant(run, "synthesis.json", "[" * 100000 + "]" * 100000)
     with pytest.raises(runfiles.RunFilesError, match=re.escape(path.name)):
         runfiles.read_json(run, "synthesis.json")
 
@@ -594,11 +594,11 @@ def _no_hard_links(monkeypatch, code=errno.EPERM):
 def test_a_write_without_hard_links_still_creates_exclusively(target, monkeypatch, code):
     run = new_run(target)
     _no_hard_links(monkeypatch, code)
-    path = runfiles.write_json(run, "stack.json", {"a": 1})
+    path = runfiles.write_json(run, "syft.json", {"a": 1})
     assert json.loads(path.read_text(encoding="utf-8"))["a"] == 1
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     with pytest.raises(runfiles.RunFilesError, match="already exists"):
-        runfiles.write_json(run, "stack.json", {"a": 2})
+        runfiles.write_json(run, "syft.json", {"a": 2})
     assert json.loads(path.read_text(encoding="utf-8"))["a"] == 1
     assert not [p for p in run.directory.iterdir() if p.name.startswith(".tmp-")]
 
@@ -606,17 +606,17 @@ def test_a_write_without_hard_links_still_creates_exclusively(target, monkeypatc
 def test_a_seal_without_hard_links_still_refuses_an_existing_final(target, monkeypatch):
     run = new_run(target)
     _no_hard_links(monkeypatch)
-    draft = runfiles.claim_draft(run, "stack.json")
+    draft = runfiles.claim_draft(run, "syft.json")
     draft.write_text(json.dumps({"run_id": run.run_id}), encoding="utf-8")
-    sealed = runfiles.seal(run, "stack.json")
+    sealed = runfiles.seal(run, "syft.json")
     assert sealed.is_file() and not draft.exists()
-    runfiles.sealed_path(run, "stack.json").unlink()
-    again = runfiles.claim_draft(run, "stack.json")
+    runfiles.sealed_path(run, "syft.json").unlink()
+    again = runfiles.claim_draft(run, "syft.json")
     again.write_text(json.dumps({"run_id": run.run_id}), encoding="utf-8")
-    runfiles.sealed_path(run, "stack.json").write_text("{}", encoding="utf-8")  # a final appears first
+    runfiles.sealed_path(run, "syft.json").write_text("{}", encoding="utf-8")  # a final appears first
     with pytest.raises(runfiles.RunFilesError, match="already sealed"):
-        runfiles.seal(run, "stack.json")
-    assert runfiles.sealed_path(run, "stack.json").read_text(encoding="utf-8") == "{}"
+        runfiles.seal(run, "syft.json")
+    assert runfiles.sealed_path(run, "syft.json").read_text(encoding="utf-8") == "{}"
 
 
 def test_a_failed_copy_without_hard_links_leaves_no_partial_final(target, monkeypatch):
@@ -628,14 +628,14 @@ def test_a_failed_copy_without_hard_links_leaves_no_partial_final(target, monkey
 
     monkeypatch.setattr(os, "fsync", die)
     with pytest.raises(OSError, match="disk"):
-        runfiles.write_json(run, "stack.json", {"a": 1})
-    assert not runfiles.sealed_path(run, "stack.json").exists()
+        runfiles.write_json(run, "syft.json", {"a": 1})
+    assert not runfiles.sealed_path(run, "syft.json").exists()
 
 
 def test_a_reader_never_sees_the_final_name_before_the_copy_completes(target, monkeypatch):
     run = new_run(target)
     _no_hard_links(monkeypatch)
-    final = runfiles.sealed_path(run, "stack.json")
+    final = runfiles.sealed_path(run, "syft.json")
     in_fsync, release = threading.Event(), threading.Event()
     real_fsync = os.fsync
 
@@ -649,7 +649,7 @@ def test_a_reader_never_sees_the_final_name_before_the_copy_completes(target, mo
 
     def write():
         try:
-            runfiles.write_json(run, "stack.json", {"a": 1})
+            runfiles.write_json(run, "syft.json", {"a": 1})
         except BaseException as exc:  # reported below
             errors.append(exc)
 
@@ -677,8 +677,8 @@ def test_a_copy_killed_midway_leaves_no_final_and_no_temporary_file(target, monk
 
     monkeypatch.setattr(os, "fsync", die)
     with pytest.raises(KeyboardInterrupt):
-        runfiles.write_json(run, "stack.json", {"a": 1})
-    assert not runfiles.sealed_path(run, "stack.json").exists()
+        runfiles.write_json(run, "syft.json", {"a": 1})
+    assert not runfiles.sealed_path(run, "syft.json").exists()
     assert not [p for p in run.directory.iterdir() if p.name.startswith((".tmp-", ".claim-"))]
 
 
@@ -688,12 +688,12 @@ CLAIMED = r"claimed by another writer or left by a killed one: "
 def test_a_leftover_claim_without_a_final_refuses_every_write_and_is_named(target, monkeypatch):
     run = new_run(target)
     _no_hard_links(monkeypatch)
-    final = runfiles.sealed_path(run, "stack.json")
+    final = runfiles.sealed_path(run, "syft.json")
     claim = final.parent / f".claim-{final.name}"
     claim.write_bytes(b"")
     for _ in range(2):  # a refused writer leaves the claim, so the next write is refused too
         with pytest.raises(runfiles.RunFilesError, match=CLAIMED + re.escape(str(claim))) as caught:
-            runfiles.write_json(run, "stack.json", {"a": 1})
+            runfiles.write_json(run, "syft.json", {"a": 1})
         assert "already exists" not in str(caught.value)
         assert claim.exists()
         assert not final.exists()
@@ -702,13 +702,13 @@ def test_a_leftover_claim_without_a_final_refuses_every_write_and_is_named(targe
 def test_a_leftover_claim_is_named_by_seal_not_called_already_sealed(target, monkeypatch):
     run = new_run(target)
     _no_hard_links(monkeypatch)
-    final = runfiles.sealed_path(run, "stack.json")
+    final = runfiles.sealed_path(run, "syft.json")
     claim = final.parent / f".claim-{final.name}"
-    draft = runfiles.claim_draft(run, "stack.json")
+    draft = runfiles.claim_draft(run, "syft.json")
     draft.write_text(json.dumps({"run_id": run.run_id}), encoding="utf-8")
     claim.write_bytes(b"")
-    text = runfiles.read_draft(run, "stack.json")
-    for attempt in (lambda: runfiles.seal(run, "stack.json"), lambda: runfiles.seal(run, "stack.json", text=text)):
+    text = runfiles.read_draft(run, "syft.json")
+    for attempt in (lambda: runfiles.seal(run, "syft.json"), lambda: runfiles.seal(run, "syft.json", text=text)):
         with pytest.raises(runfiles.RunFilesError, match=CLAIMED + re.escape(str(claim))) as caught:
             attempt()
         assert "already sealed" not in str(caught.value)
@@ -718,21 +718,21 @@ def test_a_leftover_claim_is_named_by_seal_not_called_already_sealed(target, mon
 def test_a_leftover_claim_still_gives_way_to_force_and_leaves_the_claim(target, monkeypatch):
     run = new_run(target)
     _no_hard_links(monkeypatch)
-    final = runfiles.sealed_path(run, "stack.json")
+    final = runfiles.sealed_path(run, "syft.json")
     claim = final.parent / f".claim-{final.name}"
     claim.write_bytes(b"")
-    runfiles.write_json(run, "stack.json", {"a": 1}, force=True)
+    runfiles.write_json(run, "syft.json", {"a": 1}, force=True)
     assert final.is_file() and claim.exists()
 
 
 def test_a_claim_with_a_final_beside_it_is_still_reported_as_existing(target, monkeypatch):
     run = new_run(target)
     _no_hard_links(monkeypatch)
-    runfiles.write_json(run, "stack.json", {"a": 1})
-    final = runfiles.sealed_path(run, "stack.json")
+    runfiles.write_json(run, "syft.json", {"a": 1})
+    final = runfiles.sealed_path(run, "syft.json")
     (final.parent / f".claim-{final.name}").write_bytes(b"")  # the other writer is between rename and unlink
     with pytest.raises(runfiles.RunFilesError, match="already exists"):
-        runfiles.write_json(run, "stack.json", {"a": 2})
+        runfiles.write_json(run, "syft.json", {"a": 2})
 
 
 def test_a_leftover_plugin_record_claim_is_not_swallowed(target, monkeypatch):
@@ -796,7 +796,7 @@ def test_another_link_error_is_not_swallowed(target, monkeypatch):
     run = new_run(target)
     _no_hard_links(monkeypatch, errno.EACCES)
     with pytest.raises(PermissionError):
-        runfiles.write_json(run, "stack.json", {"a": 1})
+        runfiles.write_json(run, "syft.json", {"a": 1})
 
 
 def test_cli_seal_refuses_a_script_row_and_docs_json_is_cli_sealed(target):
@@ -833,7 +833,7 @@ def test_seal_without_text_seals_the_text_it_checked_not_a_swapped_draft(target,
     final = runfiles.seal(run, "stack.json")
     assert json.loads(final.read_text(encoding="utf-8"))["which"] == "checked"
     assert not draft.exists()
-    assert stat.S_IMODE(final.stat().st_mode) == 0o600
+    assert stat.S_IMODE(final.stat().st_mode) == 0o400
 
 
 def test_seal_without_text_seals_a_json_rendering_in_place(target):
@@ -886,7 +886,7 @@ def test_join_run_refuses_kinds_given_as_a_bare_string(target, kinds):
         runfiles.join_run(target, "latest", kinds=kinds)
 
 
-@pytest.mark.parametrize("layout", [True, 1.0, "1", [1]])
+@pytest.mark.parametrize("layout", [True, float(runfiles.LAYOUT), str(runfiles.LAYOUT), [runfiles.LAYOUT]])
 def test_a_layout_that_is_not_the_integer_one_is_another_layout(target, layout):
     run = new_run(target)
     manifest = run.directory / f"run.{run.run_id}.json"
