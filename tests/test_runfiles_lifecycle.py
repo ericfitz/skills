@@ -960,11 +960,11 @@ def test_a_sealed_read_and_a_seal_reject_non_finite_numbers(repo, constant):
     plant(run, "stack.json", body)
     with pytest.raises(runfiles.RunFilesError, match="not valid JSON"):
         runfiles.read_json(run, "stack.json")
-    draft = runfiles.claim_draft(run, "conventions.json")
+    draft = runfiles.claim_draft(run, "profile.json")
     draft.write_text(body, encoding="utf-8")
     with pytest.raises(runfiles.RunFilesError, match="not valid JSON"):
-        runfiles.seal(run, "conventions.json")
-    assert draft.exists() and not runfiles.sealed_path(run, "conventions.json").exists()
+        runfiles.seal(run, "profile.json")
+    assert draft.exists() and not runfiles.sealed_path(run, "profile.json").exists()
 
 
 def test_publish_refuses_a_non_regular_sealed_file_without_blocking(repo):
@@ -1001,7 +1001,7 @@ def test_sealing_a_planning_contract_of_another_run_is_refused(repo, key):
     mine, other = new_run(repo), new_run(repo)
     runfiles.claim_draft(mine, key).write_text(json.dumps({"run_id": other.run_id}), encoding="utf-8")
     with pytest.raises(runfiles.RunFilesError) as raised:
-        runfiles.seal(mine, key)
+        runfiles.seal(mine, key, validated_by="validate_contract.py")
     assert mine.run_id in str(raised.value) and other.run_id in str(raised.value)
     assert not runfiles.sealed_path(mine, key).exists()
 

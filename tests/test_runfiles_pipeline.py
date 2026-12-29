@@ -9,6 +9,7 @@ import json
 import shutil
 from pathlib import Path
 
+import pytest
 from pipeline_fixtures import REPO, elsewhere, open_run, script, target
 
 import runfiles
@@ -57,7 +58,11 @@ def example(name):
 
 
 def seal(repo, cwd, run_id, key):
-    done = script("discover", "runfiles.py", "seal", repo, "--run", run_id, key, cwd=cwd)
+    """Seal the draft of ``key`` with the command its row names."""
+    if runfiles.TABLE[key].sealed_by == "validate.py":
+        done = script("discover", "validate.py", runfiles.TABLE[key].schema, "--run", run_id, cwd=cwd)
+    else:
+        done = script("discover", "runfiles.py", "seal", repo, "--run", run_id, key, cwd=cwd)
     assert done.returncode == 0, done.stderr
     return Path(done.stdout.strip())
 
@@ -397,10 +402,33 @@ def _itest_seal(repo, cwd, run_id, key, text):
     return Path(sealed.stdout.strip())
 
 
+def _itest_validate(repo, cwd, run_id, stem, text=None):
+    """Draft ``stem`` (its schema's example, else ``text``) and seal it with the plugin's checker."""
+    if text is None:
+        name = "scenario" if stem == "scenarios" else stem
+        document = json.loads((ITEST_EXAMPLES / f"{name}.example.json").read_text(encoding="utf-8"))
+        text = json.dumps({**document, "run_id": run_id})
+    done = script("test-integration", "runfiles.py", "draft", repo, "--run", run_id, f"{stem}.json", cwd=cwd)
+    assert done.returncode == 0, done.stderr
+    Path(done.stdout.strip()).write_text(text, encoding="utf-8")
+    return script("test-integration", "validate_contract.py", f"{stem}.json", "--run", run_id, cwd=cwd)
+
+
 def _itest_contract(repo, cwd, run_id, stem):
-    name = "scenario" if stem == "scenarios" else stem
-    document = json.loads((ITEST_EXAMPLES / f"{name}.example.json").read_text(encoding="utf-8"))
-    return _itest_seal(repo, cwd, run_id, f"{stem}.json", json.dumps({**document, "run_id": run_id}))
+    done = _itest_validate(repo, cwd, run_id, stem)
+    assert done.returncode == 0, done.stderr
+    return Path(done.stdout.strip())
+
+
+@pytest.mark.parametrize("stem", ["conventions", "critique", "state", "scenarios"])
+def test_a_test_integration_contract_that_breaks_its_schema_stays_a_draft(tmp_path, stem):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    run_id = open_run(repo, cwd, skill="test-integration:integration-test-plan")["run_id"]
+    done = _itest_validate(repo, cwd, run_id, stem, json.dumps({"run_id": run_id}))
+    assert done.returncode == 1 and not done.stdout, done.stderr
+    assert "$: missing required property 'contract_version'" in json.loads(done.stderr)["errors"]
+    run = runfiles.load_run(run_id)
+    assert runfiles.draft_path(run, f"{stem}.json").exists() and not runfiles.is_sealed(run, f"{stem}.json")
 
 
 def _journeys_document(run_id):
@@ -776,6 +804,7 @@ def test_the_consumer_table_is_complete():
 # Scripts that import runfiles yet read no run_id-bearing JSON file, each with what it does instead (checked by
 # reading the script). A script that reads one belongs in CONSUMERS.
 NO_RUN_FILE_READS = {
+    "test-integration/scripts/validate_contract.py": "reads only the draft it seals; check_document refuses one of another run",
     "discover/scripts/depscan.py": "writes depscan.json and scans the target; reads no run file",
     "discover/scripts/profile_inventory.py": "scans the target (runfiles.cli_target) and prints; opens no run",
     "test-api-workflows/scripts/find_specs.py": "scans the target for OpenAPI documents; opens no run",

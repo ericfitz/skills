@@ -103,8 +103,8 @@ def _build_table() -> dict[str, Row]:
         _row("depscan.json", "run", "index", "discover"),
         _row("syft.json", "run", "tool", "discover:package", sealed="cli"),
         _row("syft-image.json", "run", "index", "discover:package"),
-        _row("stack.json", "run", "contract", "discover:stack", schema="stack", sealed="cli"),
-        _row("topology.json", "run", "contract", "discover:topology", schema="topology", sealed="cli"),
+        _row("stack.json", "run", "contract", "discover:stack", schema="stack", sealed="validate.py"),
+        _row("topology.json", "run", "contract", "discover:topology", schema="topology", sealed="validate.py"),
         _row("ids.json", "run", "index", "discover", derived=["topology.json"]),
     ]
     for stem in _ENVELOPES:
@@ -129,7 +129,7 @@ def _build_table() -> dict[str, Row]:
             derived=[*_ENVELOPE_FILES, "topology.json", "ids.json", "depscan.json"],
             sealed="validate.py",
         ),
-        _row("docs.json", "run", "contract", "discover:docs", schema="docs", sealed="cli"),
+        _row("docs.json", "run", "contract", "discover:docs", schema="docs", sealed="validate.py"),
         _row("call-graph.json", "run", "index", "discover:call-graph", schema="call-graph"),
     ]
     for stem in ("personas", "journeys", "access-matrix"):
@@ -146,7 +146,16 @@ def _build_table() -> dict[str, Row]:
         ),
     ]
     for stem in ("conventions", "critique", "state"):
-        rows.append(_row(f"{stem}.json", "run", "contract", f"test-integration:{stem}", schema=stem, sealed="cli"))
+        rows.append(
+            _row(
+                f"{stem}.json",
+                "run",
+                "contract",
+                f"test-integration:{stem}",
+                schema=stem,
+                sealed="validate_contract.py",
+            )
+        )
     rows += [
         _row(
             "scenarios.json",
@@ -154,7 +163,7 @@ def _build_table() -> dict[str, Row]:
             "contract",
             "test-integration:integration-test-plan",
             schema="scenario",
-            sealed="cli",
+            sealed="validate_contract.py",
         ),
         _row("profile.json", "run", "index", "test-integration:chaos-plan", sealed="cli"),
         _row(
@@ -1345,9 +1354,11 @@ def seal(run: Run, key: str, *, validated_by: str | None = None, text: str | Non
             f"{key} is written by a script of {row.owner}, not sealed by seal; run that skill with --run {run.run_id}"
         )
     if row.sealed_by != "cli" and validated_by != row.sealed_by:
-        raise RunFilesError(
-            f"{key} is sealed by {row.sealed_by}, not by seal; run {row.sealed_by} with --run {run.run_id}"
-        )
+        args = {
+            "validate.py": f"{row.schema} --run {run.run_id} {key}",
+            "validate_contract.py": f"--run {run.run_id} {key}",
+        }.get(row.sealed_by, f"--run {run.run_id}")
+        raise RunFilesError(f"{key} is sealed by {row.sealed_by}, not by seal; run `{row.sealed_by} {args}`")
     draft, final = draft_path(run, key), sealed_path(run, key)
     try:
         draft_mode = os.lstat(draft).st_mode

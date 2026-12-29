@@ -86,8 +86,6 @@ def test_open_draft_seal_and_validate_run_under_the_old_python(tmp_path):
     example = json.loads((ROOT / "discover/references/contracts/examples/stack.example.json").read_text())
     example["run_id"] = run_id
     Path(drafted.stdout.strip()).write_text(json.dumps(example), encoding="utf-8")
-    sealed = run_old(resolver, "seal", "--run", run_id, "stack.json", tmp=tmp_path, cwd=target)
-    assert sealed.returncode == 0, sealed.stderr
     checked = run_old(validator, "stack", "--run", run_id, tmp=tmp_path, cwd=target)
     assert checked.returncode == 0, checked.stderr
     database = target / ".local" / "runs" / f"run.{run_id}.db"

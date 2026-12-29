@@ -397,4 +397,8 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
         ("--title", "value"),
         ("--force", "value"),
     ],
+    "test-integration/scripts/validate_contract.py": [
+        ("key", "value"),
+        ("--run", "run"),
+    ],
 }

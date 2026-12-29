@@ -45,8 +45,9 @@ tables in `${CLAUDE_PLUGIN_ROOT}/references/state-and-fixtures.md`.
 ## Output location
 
 Claim the draft with `runfiles.py draft [path] --run <run_id> state.json`, which prints its path, and write
-the contract there with `run_id` set to the run's id. Then seal it with `runfiles.py seal [path] --run
-<run_id> state.json`, which prints the sealed path. Reply with the run id, the sealed path and the
+the contract there with `run_id` set to the run's id. Then check and seal it with `python3
+${CLAUDE_PLUGIN_ROOT}/scripts/validate_contract.py --run <run_id> state.json`, which prints the sealed path; on exit 1,
+fix what it names in the draft and run it again. Reply with the run id, the sealed path and the
 summary, not the JSON. Never write into the target repo yourself; storing the contract writes only the run
 database. A run holds one `state.json`; a second run needs a new run.
 

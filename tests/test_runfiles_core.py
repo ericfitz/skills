@@ -193,32 +193,32 @@ def test_draft_claim_is_exclusive(target):
 @pytest.mark.parametrize("content", ["{", '{"a": 1}', '{"run_id": "20200101T000000Z-000000"}', None])
 def test_seal_checks_parse_and_this_runs_id(content, target):
     run = new_run(target)
-    draft = runfiles.claim_draft(run, "stack.json")
-    final = runfiles.sealed_path(run, "stack.json")
+    draft = runfiles.claim_draft(run, "profile.json")
+    final = runfiles.sealed_path(run, "profile.json")
     text = json.dumps({"run_id": run.run_id}) if content is None else content
     draft.write_text(text, encoding="utf-8")
     if content is None:
-        assert runfiles.seal(run, "stack.json") == final
+        assert runfiles.seal(run, "profile.json") == final
         assert final.is_file() and not draft.exists()
         return
     with pytest.raises(runfiles.RunFilesError, match=re.escape(draft.name)):
-        runfiles.seal(run, "stack.json")
+        runfiles.seal(run, "profile.json")
     assert draft.exists() and not final.exists()
 
 
 def test_seal_with_text_writes_exactly_that_text_even_if_the_draft_changed(target):
     run = new_run(target)
-    draft = runfiles.claim_draft(run, "stack.json")
+    draft = runfiles.claim_draft(run, "profile.json")
     validated = json.dumps({"run_id": run.run_id, "which": "validated"})
     draft.write_text(validated, encoding="utf-8")
-    text = runfiles.read_draft(run, "stack.json")
+    text = runfiles.read_draft(run, "profile.json")
     draft.write_text(json.dumps({"run_id": run.run_id, "which": "swapped"}), encoding="utf-8")
-    final = runfiles.seal(run, "stack.json", text=text)
+    final = runfiles.seal(run, "profile.json", text=text)
     assert final.read_text(encoding="utf-8") == validated
     assert not draft.exists()
     assert stat.S_IMODE(final.stat().st_mode) == 0o400
     draft.write_text(text, encoding="utf-8")  # a crash after storing leaves the draft beside the final
-    assert runfiles.seal(run, "stack.json", text=text) == final
+    assert runfiles.seal(run, "profile.json", text=text) == final
     assert final.read_text(encoding="utf-8") == validated
     assert not draft.exists()
 
@@ -226,29 +226,43 @@ def test_seal_with_text_writes_exactly_that_text_even_if_the_draft_changed(targe
 @pytest.mark.parametrize("bad", ["{", '{"a": 1}', '{"run_id": "20200101T000000Z-000000"}'])
 def test_seal_with_text_that_fails_the_document_check_writes_nothing(bad, target):
     run = new_run(target)
-    draft = runfiles.claim_draft(run, "stack.json")
+    draft = runfiles.claim_draft(run, "profile.json")
     draft.write_text(json.dumps({"run_id": run.run_id}), encoding="utf-8")
     with pytest.raises(runfiles.RunFilesError, match=re.escape(draft.name)):
-        runfiles.seal(run, "stack.json", text=bad)
-    assert draft.exists() and not runfiles.sealed_path(run, "stack.json").exists()
+        runfiles.seal(run, "profile.json", text=bad)
+    assert draft.exists() and not runfiles.sealed_path(run, "profile.json").exists()
     assert not [p for p in run.directory.iterdir() if p.name.startswith(".tmp-")]
 
 
 def test_seal_needs_a_draft(target):
     run = new_run(target)
     with pytest.raises(runfiles.RunFilesError, match="no draft"):
-        runfiles.seal(run, "stack.json")
+        runfiles.seal(run, "profile.json")
 
 
-def test_cli_seal_refuses_a_validator_row(target):
+@pytest.mark.parametrize(
+    "key, validator, command",
+    [
+        ("synthesis.json", "validate.py", "validate.py synthesis --run {} synthesis.json"),
+        ("stack.json", "validate.py", "validate.py stack --run {} stack.json"),
+        ("topology.json", "validate.py", "validate.py topology --run {} topology.json"),
+        ("docs.json", "validate.py", "validate.py docs --run {} docs.json"),
+        ("conventions.json", "validate_contract.py", "validate_contract.py --run {} conventions.json"),
+        ("critique.json", "validate_contract.py", "validate_contract.py --run {} critique.json"),
+        ("state.json", "validate_contract.py", "validate_contract.py --run {} state.json"),
+        ("scenarios.json", "validate_contract.py", "validate_contract.py --run {} scenarios.json"),
+        ("resilience.json", "resilience_check.py", "resilience_check.py --run {}"),
+    ],
+)
+def test_cli_seal_refuses_a_validator_row_and_names_the_command(target, key, validator, command):
     run = new_run(target)
-    draft = runfiles.claim_draft(run, "synthesis.json")
+    draft = runfiles.claim_draft(run, key)
     draft.write_text(json.dumps({"run_id": run.run_id}), encoding="utf-8")
-    done = cli("seal", target, "--run", run.run_id, "synthesis.json")
+    done = cli("seal", target, "--run", run.run_id, key)
     assert done.returncode == 2
-    assert "validate.py" in json.loads(done.stderr)["error"]
+    assert command.format(run.run_id) in json.loads(done.stderr)["error"]
     assert draft.exists()
-    assert runfiles.seal(run, "synthesis.json", validated_by="validate.py").is_file()
+    assert runfiles.seal(run, key, validated_by=validator).is_file()
 
 
 def test_a_rendering_is_replaced_in_place(target):
@@ -411,19 +425,19 @@ def test_cli_verbs_round_trip_and_check_the_target(target, tmp_path):
     info = json.loads(opened.stdout)
     assert set(info) == {"run_id", "directory", "target", "ref", "scan_root"} and info["ref"] is None
     run_id = info["run_id"]
-    unsealed = cli("path", target, "--run", run_id, "stack.json")
+    unsealed = cli("path", target, "--run", run_id, "profile.json")
     assert unsealed.returncode == 2 and "not sealed" in json.loads(unsealed.stderr)["error"]
-    drafted = cli("draft", target, "--run", run_id, "stack.json")
+    drafted = cli("draft", target, "--run", run_id, "profile.json")
     draft = Path(drafted.stdout.strip())
-    assert drafted.returncode == 0 and draft.name == f"stack.{run_id}.draft.json"
-    assert cli("draft", target, "--run", run_id, "stack.json").returncode == 2
+    assert drafted.returncode == 0 and draft.name == f"profile.{run_id}.draft.json"
+    assert cli("draft", target, "--run", run_id, "profile.json").returncode == 2
     draft.write_text(json.dumps({"run_id": run_id}), encoding="utf-8")
-    sealed = cli("seal", target, "--run", run_id, "stack.json")
+    sealed = cli("seal", target, "--run", run_id, "profile.json")
     assert sealed.returncode == 0, sealed.stderr
-    assert cli("path", target, "--run", run_id, "stack.json").stdout.strip() == sealed.stdout.strip()
+    assert cli("path", target, "--run", run_id, "profile.json").stdout.strip() == sealed.stdout.strip()
     other = tmp_path / "other"
     other.mkdir()
-    wrong = cli("path", other, "--run", run_id, "stack.json")
+    wrong = cli("path", other, "--run", run_id, "profile.json")
     assert wrong.returncode == 2 and "belongs to target" in json.loads(wrong.stderr)["error"]
     work = cli("scratch", target, "--run", run_id, "--skill", "discover:stack")
     assert work.returncode == 0 and Path(work.stdout.strip()).is_dir()
@@ -567,9 +581,9 @@ def test_a_tool_format_file_may_be_a_json_array_and_a_contract_may_not(target):
     assert json.loads(runfiles.read_text(run, "arazzo.vacuum.json")) == [{"code": "x"}]
     assert sealed.name == f"arazzo.vacuum.{run.run_id}.json"
     other = new_run(target)
-    runfiles.claim_draft(other, "stack.json").write_text("[]", encoding="utf-8")
+    runfiles.claim_draft(other, "profile.json").write_text("[]", encoding="utf-8")
     with pytest.raises(runfiles.RunFilesError, match="not a JSON object"):
-        runfiles.seal(other, "stack.json")
+        runfiles.seal(other, "profile.json")
 
 
 @pytest.mark.parametrize("text", ["5", "null", '"x"', "true"])
@@ -799,7 +813,7 @@ def test_another_link_error_is_not_swallowed(target, monkeypatch):
         runfiles.write_json(run, "syft.json", {"a": 1})
 
 
-def test_cli_seal_refuses_a_script_row_and_docs_json_is_cli_sealed(target):
+def test_cli_seal_refuses_a_script_row(target):
     run = new_run(target)
     draft = runfiles.claim_draft(run, "depscan.json")
     draft.write_text(json.dumps({"run_id": run.run_id}), encoding="utf-8")
@@ -807,11 +821,6 @@ def test_cli_seal_refuses_a_script_row_and_docs_json_is_cli_sealed(target):
     assert done.returncode == 2
     assert "script" in json.loads(done.stderr)["error"] and "depscan.json" in json.loads(done.stderr)["error"]
     assert draft.exists() and not runfiles.sealed_path(run, "depscan.json").exists()
-    docs = runfiles.claim_draft(run, "docs.json")
-    docs.write_text(json.dumps({"run_id": run.run_id}), encoding="utf-8")
-    sealed = cli("seal", target, "--run", run.run_id, "docs.json")
-    assert sealed.returncode == 0, sealed.stderr
-    assert runfiles.sealed_path(run, "docs.json").is_file()
 
 
 # ---------- seal: what is sealed is what was checked (#158) ----------
@@ -819,7 +828,7 @@ def test_cli_seal_refuses_a_script_row_and_docs_json_is_cli_sealed(target):
 
 def test_seal_without_text_seals_the_text_it_checked_not_a_swapped_draft(target, monkeypatch):
     run = new_run(target)
-    draft = runfiles.claim_draft(run, "stack.json")
+    draft = runfiles.claim_draft(run, "profile.json")
     checked = json.dumps({"run_id": run.run_id, "which": "checked"})
     draft.write_text(checked, encoding="utf-8")
     real_read = runfiles.read_draft
@@ -830,7 +839,7 @@ def test_seal_without_text_seals_the_text_it_checked_not_a_swapped_draft(target,
         return text
 
     monkeypatch.setattr(runfiles, "read_draft", read_then_swap)
-    final = runfiles.seal(run, "stack.json")
+    final = runfiles.seal(run, "profile.json")
     assert json.loads(final.read_text(encoding="utf-8"))["which"] == "checked"
     assert not draft.exists()
     assert stat.S_IMODE(final.stat().st_mode) == 0o400
@@ -847,9 +856,9 @@ def test_seal_without_text_seals_a_json_rendering_in_place(target):
 
 def test_seal_writes_a_crlf_draft_as_lf(target):
     run = new_run(target)
-    draft = runfiles.claim_draft(run, "stack.json")
+    draft = runfiles.claim_draft(run, "profile.json")
     draft.write_bytes(b'{\r\n"run_id": "' + run.run_id.encode() + b'"\r\n}')
-    final = runfiles.seal(run, "stack.json")
+    final = runfiles.seal(run, "profile.json")
     assert b"\r" not in final.read_bytes()
     assert "CRLF" in (runfiles.seal.__doc__ or "")
 
@@ -859,13 +868,13 @@ def test_seal_refuses_a_symlink_draft_and_leaves_both_files(target, tmp_path, wi
     run = new_run(target)
     outside = tmp_path / "outside.json"
     outside.write_text(json.dumps({"run_id": run.run_id}), encoding="utf-8")
-    draft = runfiles.draft_path(run, "stack.json")
+    draft = runfiles.draft_path(run, "profile.json")
     draft.symlink_to(outside)
     kwargs = {"text": outside.read_text(encoding="utf-8")} if with_text else {}
     with pytest.raises(runfiles.RunFilesError, match=rf"{re.escape(draft.name)} is not a regular file"):
-        runfiles.seal(run, "stack.json", **kwargs)
+        runfiles.seal(run, "profile.json", **kwargs)
     assert draft.is_symlink() and outside.is_file()
-    assert not runfiles.sealed_path(run, "stack.json").exists()
+    assert not runfiles.sealed_path(run, "profile.json").exists()
 
 
 def test_seal_with_text_refuses_a_row_that_is_not_json(target):

@@ -336,7 +336,7 @@ def _check_run(args):
         if args.contract == "discovery":
             _tied(key, instance)
         return _check(args.contract, instance, companions), None
-    if row.sealed_by not in ("validate.py", "cli"):
+    if row.sealed_by != "validate.py":
         raise _Usage(f"{key} is sealed by {row.sealed_by}, not by validate.py; run it with --run {run.run_id}")
     text = runfiles.read_draft(run, key)
     runfiles.check_document(run, row, draft, text)
