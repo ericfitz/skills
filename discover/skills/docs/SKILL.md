@@ -48,8 +48,9 @@ contract writes only the run database. A run holds one `docs.json`: a second `me
 the same run is refused (`--force` replaces it in a fix loop), so a second pass needs a
 new run. In the no-subagent fallback, claim the draft with
 `runfiles.py draft [path] --run <run_id> docs.json`, which prints its path; write the
-contract there with `run_id` set to the run's id, then seal it with
-`runfiles.py seal [path] --run <run_id> docs.json`, which prints the sealed path.
+contract there with `run_id` set to the run's id, then check and seal it with
+`uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py docs --run <run_id>`
+(`python3` when uv is unavailable), which prints the sealed path.
 
 ## Procedure
 
