@@ -12,6 +12,9 @@ from dataclasses import dataclass, field, replace
 import tree_sitter_go
 
 from callgraphlib import model
+from callgraphlib.walker import Walker, text
+from callgraphlib.walker import end as _end
+from callgraphlib.walker import named as _named
 
 SUFFIXES = {".go": ("go", tree_sitter_go.language())}
 FAMILY = "go"
@@ -192,10 +195,6 @@ def find_module(program, name: str, module):
     return found[0] if len(found) == 1 else model.Mark.MISSING
 
 
-def submodule(program, module, name: str):
-    return None
-
-
 def _guesses(path: str) -> list[str]:
     """The names an outside package at `path` probably has: the source does not say."""
     parts = path.split("/")
@@ -324,17 +323,7 @@ def holds_variable(program, call) -> bool:
 
 
 def _text(node) -> str:
-    text = node.text.decode("utf-8", "replace")
-    return "new" if node.text == _NEW else text
-
-
-def _end(node) -> int:
-    row, column = node.end_point
-    return max(row + (column > 0), node.start_point[0] + 1)
-
-
-def _named(node) -> list:
-    return [child for child in node.named_children if child.type != "comment"] if node else []
+    return "new" if node.text == _NEW else text(node)
 
 
 @dataclass
@@ -366,33 +355,20 @@ def extract(program, path: str, tree):
     cache.defined += walker.defined
 
 
-class _Walker:
-    """Walks with a stack of its own, so a deep tree cannot run out of Python's."""
-
+class _Walker(Walker):
     def __init__(self, program, path, module):
-        self.program, self.path, self.module = program, path, module
+        super().__init__(program, path, module)
         self.file = model.Scope(module, module.top)
         self.imports: list[tuple[str | None, str]] = []  # alias, import path
         self.declarations: list[tuple[str, model.Binding]] = []  # of the package
         self.methods: list[tuple[str, str, model.Function]] = []  # receiver type, name, function
         self.constants: set = set()
         self.defined: list[tuple[model.Class, model.Binding]] = []
-        self.stack: list = []
 
     def walk(self, root):
         definition = self.program.define("module", "<module>", self.path, 1, _end(root))
         self.stack.append((root, _Block(self.file, definition, "", set(), top=True)))
-        while self.stack:
-            node, block = self.stack.pop()
-            handler = getattr(self, f"_on_{node.type}", None)
-            if handler:
-                handler(node, block)
-            else:
-                self._push(node.named_children, block)
-
-    def _push(self, nodes, block):
-        """Visit `nodes` next, in source order."""
-        self.stack += [(node, block) for node in reversed(nodes) if node is not None]
+        self._walk_stack()
 
     def _member(self, name: str) -> str:
         """The name a field or method goes by: unexported, it is its package's alone."""

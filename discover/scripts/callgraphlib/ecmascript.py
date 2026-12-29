@@ -14,6 +14,10 @@ import tree_sitter_javascript
 import tree_sitter_typescript
 
 from callgraphlib import model
+from callgraphlib.walker import Walker
+from callgraphlib.walker import end as _end
+from callgraphlib.walker import named as _named
+from callgraphlib.walker import text as _text
 
 _JS = tree_sitter_javascript.language()
 SUFFIXES = {
@@ -47,10 +51,6 @@ _MOCKS = ("Mock", "Mocked", "MockedObject", "SpyObj", "Spy")  # a test double: t
 
 def is_global(name: str) -> bool:
     return True  # an undeclared name is a global
-
-
-def submodule(program, module, name: str):
-    return None
 
 
 # Imports
@@ -108,68 +108,13 @@ def _config(program, directory: str):
     return found[directory]
 
 
-def _manifest(program, directory: str) -> dict:
-    """The `package.json` of a directory; empty when there is none or it cannot be read."""
-    found = program.cache.setdefault("manifests", {})
-    if directory not in found:
-        path = posixpath.join(directory, "package.json")
-        found[directory] = (_json(program, path) if path in program.files else None) or {}
-    return found[directory]
-
-
-def _packages(program) -> dict:
-    """The names the repository's own packages go by, each with the directories that go by it."""
+def _packages(program) -> set:
+    """The names the repository's own packages go by."""
     if "packages" not in program.cache:
-        found = program.cache["packages"] = {}
-        for path in sorted(program.files):
-            if posixpath.basename(path) == "package.json":
-                name = _manifest(program, posixpath.dirname(path)).get("name")
-                if isinstance(name, str):
-                    found.setdefault(name, []).append(posixpath.dirname(path))
+        manifests = [path for path in program.files if posixpath.basename(path) == "package.json"]
+        names = [(_json(program, path) or {}).get("name") for path in manifests]
+        program.cache["packages"] = {name for name in names if isinstance(name, str)}
     return program.cache["packages"]
-
-
-def _above(directory: str):
-    """`directory` and those above it, the repository's top last."""
-    while directory:
-        yield directory
-        directory = posixpath.dirname(directory)
-    yield ""
-
-
-def _listed(program, directory: str) -> bool:
-    """Whether a `package.json` above `directory` lists it among its `workspaces`."""
-    for top in list(_above(directory))[1:]:
-        patterns = _manifest(program, top).get("workspaces")
-        patterns = patterns.get("packages") if isinstance(patterns, dict) else patterns
-        inside = posixpath.relpath(directory, top or ".")
-        for pattern in patterns if isinstance(patterns, list) else []:
-            if not isinstance(pattern, str):
-                continue
-            head, _, last = pattern.removeprefix("./").rstrip("/").rpartition("/")
-            if last == "**":
-                if not head or inside.startswith(head + "/"):
-                    return True
-            elif (posixpath.dirname(inside) == head) if last == "*" else inside == posixpath.join(head, last):
-                return True
-    return False
-
-
-def _workspace(program, name: str, importer: str) -> str | None:
-    """The directory of the repository's package `name`, when something says that an import from `importer` means
-    it: only one goes by the name, and it is a workspace or the importer's package asks for it by a local protocol."""
-    directories = _packages(program)[name]
-    if len(directories) != 1:
-        return None
-    if _listed(program, directories[0]):
-        return directories[0]
-    near = next((d for d in _above(importer) if posixpath.join(d, "package.json") in program.files), "")
-    for key in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
-        given = _manifest(program, near).get(key)
-        version = given.get(name) if isinstance(given, dict) else None
-        if isinstance(version, str) and version.startswith(("workspace:", "file:", "link:")):
-            return directories[0]
-    return None
 
 
 def _patterns(program) -> list[str]:
@@ -194,6 +139,16 @@ def _matched(pattern: str, name: str) -> str | None:
     return name[len(head) : len(name) - len(tail)] if fits else None
 
 
+def _names_entry(program, directory: str) -> bool:
+    """Whether a directory's `package.json` says which file the directory is, or cannot be read."""
+    found = program.cache.setdefault("entries", {})
+    if directory not in found:
+        path = posixpath.join(directory, "package.json")
+        config = _json(program, path) if path in program.files else {}
+        found[directory] = config is None or "main" in config
+    return found[directory]
+
+
 def _file(program, stem: str) -> str | None:
     """The walked file a path without `package.json` reaches: itself, with a suffix, or its `index`."""
     root, suffix = posixpath.splitext(stem)
@@ -201,21 +156,9 @@ def _file(program, stem: str) -> str | None:
     if suffix in (".js", ".jsx", ".mjs", ".cjs"):  # written for what the build makes of a .ts file
         tried += [root + each for each in (".ts", ".tsx", ".mts", ".cts", ".d.ts")]
     tried += [stem + each for each in _CODE]
-    if posixpath.join(stem, "package.json") not in program.files:
+    if not _names_entry(program, stem):
         tried += [posixpath.join(stem, "index" + each) for each in _CODE]
     return next((path for path in tried if path in program.files), None)
-
-
-def _main(program, directory: str) -> str | None:
-    """The file a directory's `package.json` names; its `index` when it names none; None when it cannot be told."""
-    config = _json(program, posixpath.join(directory, "package.json"))
-    if config is None:
-        return None
-    if "main" not in config:
-        index = (posixpath.join(directory, "index" + each) for each in _CODE)
-        return next((path for path in index if path in program.files), None)
-    entry = config["main"]
-    return _file(program, posixpath.normpath(posixpath.join(directory, entry))) if isinstance(entry, str) else None
 
 
 def _at(program, stem: str):
@@ -225,25 +168,10 @@ def _at(program, stem: str):
     stem = "" if stem == "." else stem
     path = _file(program, stem)
     if path is None and posixpath.join(stem, "package.json") in program.files:
-        path = _main(program, stem) or posixpath.join(stem, "package.json")
+        return model.Mark.MISSING
     if path is not None:
         return program.modules.get(path) or model.Mark.MISSING
     return model.Mark.MISSING if stem in program.files else None
-
-
-def _package(program, directory: str):
-    """A package of the repository imported by its name: its `exports` when it has them, else its `source` or
-    `main`; MISSING when that names no file of the repository."""
-    config = _manifest(program, directory)
-    if "exports" in config:
-        entry = config["exports"]
-        entries = [entry.get(".") if isinstance(entry, dict) else entry]
-    else:
-        entries = [config.get("source"), config.get("main")]
-    for entry in entries:
-        if isinstance(entry, str) and (found := _at(program, posixpath.join(directory, entry))):
-            return found
-    return model.Mark.MISSING
 
 
 def find_module(program, name: str, module):
@@ -276,8 +204,7 @@ def find_module(program, name: str, module):
         return found
     own = "/".join(name.split("/")[: 2 if name.startswith("@") else 1])
     if own in _packages(program):
-        found = _workspace(program, own, directory) if own == name else None
-        return model.Mark.MISSING if found is None else _package(program, found)
+        return model.Mark.MISSING
     # what npm would not take as a package's name is an alias of a build tool (a `:` marks a runtime's own); so
     # is what another configuration of the repository maps
     alias = not (_PACKAGE.match(name) or ":" in name.partition("/")[0])
@@ -312,19 +239,6 @@ def extract(program, path: str, tree):
         program.cache["namespaces"] = {}
     module.top.parent = program.cache["globals"]
     _Walker(program, path, module).walk(tree.root_node)
-
-
-def _text(node) -> str:
-    return node.text.decode("utf-8", "replace") if node is not None else ""
-
-
-def _end(node) -> int:
-    row, column = node.end_point
-    return max(row + (column > 0), node.start_point[0] + 1)
-
-
-def _named(node) -> list:
-    return [child for child in node.named_children if child.type != "comment"] if node is not None else []
 
 
 def _has(node, *types) -> bool:
@@ -377,12 +291,9 @@ def _either(values: list) -> model.Expr:
     return model.Either(tuple(values)) if len(values) != 1 else values[0]
 
 
-class _Walker:
-    """Walks with a stack of its own, so a deep tree cannot run out of Python's."""
-
+class _Walker(Walker):
     def __init__(self, program, path, module):
-        self.program, self.path, self.module = program, path, module
-        self.stack: list = []
+        super().__init__(program, path, module)
         self.made: dict = {}  # node id -> (its value, what is left to walk inside it)
         self.asynchronous: set = set()  # functions whose returns are promises the source does not declare
         self.merged: dict = {}  # (scope, name) -> the class or namespace that further declarations add to
@@ -401,13 +312,7 @@ class _Walker:
         ambient = self.path.endswith((".d.ts", ".d.mts"))
         context = _Context(top, top, definition, self.module, ambient=ambient, strict=esm or _strict(root))
         self._push(root.named_children, context)
-        while self.stack:
-            node, context = self.stack.pop()
-            handler = getattr(self, f"_on_{node.type}", None)
-            if handler:
-                handler(node, context)
-            else:
-                self._push(node.named_children, context)
+        self._walk_stack()
         self._place()
 
     def _place(self):
@@ -433,14 +338,6 @@ class _Walker:
                         cls = getattr(binding.expr, "cls", None)
                         if cls and cls.interface and not cls.bases:
                             cls.bases.append(model.Literal())
-
-    def _push(self, nodes, context):
-        """Visit `nodes` next, in source order."""
-        self._push_pending([(node, context) for node in nodes])
-
-    def _push_pending(self, pending):
-        """Visit each node in its own context next, in order."""
-        self.stack += [(node, context) for node, context in reversed(pending) if node is not None]
 
     def _bind(self, scope, name: str, expr, declared=False, at=None):
         scope.names.setdefault(name, []).append(model.Binding(expr, at or scope, declared))
@@ -722,8 +619,9 @@ class _Walker:
                 binding = model.Binding(expr, body.scope, declared is not None)
                 constructing.fields.setdefault(_text(pattern), []).append(binding)
 
-    def _pattern(self, node, scope, expr, declared=False, at=None, assigning=False):
-        """Bind what is on the left of a declaration, parameter or assignment."""
+    def _pattern(self, node, scope, expr, declared=False, at=None, assigning=None):
+        """Bind what is on the left of a declaration or parameter; with `assigning`, the context of an assignment,
+        whose members are written."""
         stack = [(node, expr, declared, 0)]
         while stack:
             node, expr, declared, depth = stack.pop()
@@ -736,6 +634,8 @@ class _Walker:
                         self.later.append((scope, _text(node), model.Binding(expr, at or scope, declared), False))
                     else:
                         self._bind(scope, _text(node), expr, declared, at)
+                case "member_expression" | "subscript_expression" if assigning:
+                    self._write(node, model.Unknown(), assigning)
                 case "object_pattern":
                     for each in _named(node):
                         if each.type == "shorthand_property_identifier_pattern":
@@ -1040,20 +940,6 @@ class _Walker:
 
     _on_lexical_declaration = _on_variable_declaration = _declaration
 
-    def _names(self, pattern) -> list[str]:
-        found, stack = [], [pattern]
-        while stack:
-            node = stack.pop()
-            if node.type in ("identifier", "shorthand_property_identifier_pattern"):
-                found.append(_text(node))
-            elif node.type == "pair_pattern":
-                stack.append(node.child_by_field_name("value"))
-            elif node.type in ("assignment_pattern", "object_assignment_pattern"):
-                stack.append(node.child_by_field_name("left"))
-            else:
-                stack += _named(node)
-        return found
-
     # Statements
 
     def _block(self, node, context):
@@ -1087,8 +973,7 @@ class _Walker:
         elif left.type in ("member_expression", "subscript_expression"):
             self._write(left, model.Unknown(), context)
         else:
-            self._pattern(left, context.scope, value, assigning=True)
-            self._writes(left, context)
+            self._pattern(left, context.scope, value, assigning=context)
         self._push([right], context)
         self._push([left, node.child_by_field_name("body")], inner)
 
@@ -1140,23 +1025,8 @@ class _Walker:
             else:
                 self._write(left, expr, context)
         else:
-            self._pattern(left, context.scope, self._expr(right, context, name=text), assigning=True)
-            self._writes(left, context)
+            self._pattern(left, context.scope, self._expr(right, context, name=text), assigning=context)
         self._push(node.named_children, context)
-
-    def _writes(self, pattern, context):
-        """The members a destructuring assignment writes."""
-        stack = [pattern]
-        while stack:
-            node = stack.pop()
-            if node.type in ("member_expression", "subscript_expression"):
-                self._write(node, model.Unknown(), context)
-            elif node.type == "pair_pattern":
-                stack.append(node.child_by_field_name("value"))
-            elif node.type in ("assignment_pattern", "object_assignment_pattern"):
-                stack.append(node.child_by_field_name("left"))
-            elif node.type in ("object_pattern", "array_pattern", "rest_pattern"):
-                stack += _named(node)
 
     def _commonjs(self):
         """`module` and `exports` are this file's own, not globals."""
@@ -1172,7 +1042,7 @@ class _Walker:
         if left.type in ("member_expression", "subscript_expression"):
             self._write(left, expr, context)
         elif left.type == "identifier":
-            self._pattern(left, context.scope, expr, assigning=True)
+            self._pattern(left, context.scope, expr, assigning=context)
         self._push(node.named_children, context)
 
     def _on_call_expression(self, node, context):
@@ -1276,7 +1146,9 @@ class _Walker:
             node = _named(node)[0]
         if node.type in ("lexical_declaration", "variable_declaration"):
             for each in _named(node):
-                for name in self._names(each.child_by_field_name("name") or each):
+                declared = model.Scope(self.module)
+                self._pattern(each.child_by_field_name("name") or each, declared, model.Unknown())
+                for name in declared.names:
                     self._export(context, name, model.Name(name))
             return
         named = node.child_by_field_name("name")

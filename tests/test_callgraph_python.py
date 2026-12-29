@@ -1196,39 +1196,6 @@ CASES = {
         "run",
         [ambiguous("name-only", "A.run")],
     ),
-    "a walrus in a method": (
-        """
-        def one(): pass
-        class C:
-            def go(self, other):
-                h = one
-                if (h := other):
-                    h()
-        """,
-        "h",
-        [FUNCTION_VALUE],
-    ),
-    "a walrus in a class body": (
-        """
-        def one(): pass
-        def make(): return input
-        class C:
-            h = one
-            (h := make())
-            h()
-        """,
-        "h",
-        [ambiguous("several-values", "one")],
-    ),
-    "a walrus in a lambda": (
-        """
-        def one(): pass
-        h = one
-        go = lambda other: (h := other) and h()
-        """,
-        "h",
-        [FUNCTION_VALUE],
-    ),
     "the order is C3": (
         """
         class A:

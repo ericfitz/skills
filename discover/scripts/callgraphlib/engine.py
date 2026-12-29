@@ -5,7 +5,7 @@ Nothing is guessed: a value that cannot be known is unknown, and unknown absorbs
 
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from tree_sitter import Language, Parser
@@ -14,12 +14,13 @@ from callgraphlib import ecmascript, golang, model, python
 from callgraphlib.model import Mark
 
 # An extractor module has SUFFIXES {suffix: (language, grammar)}, FAMILY, extract(program, path, tree),
-# find_module(program, name, module), submodule(program, module, name), is_global(name) and TYPES_ENFORCED, whether
+# find_module(program, name, module), is_global(name) and TYPES_ENFORCED, whether
 # the language holds a name to its declared type; it may have finish(program) for what needs every file, and
 # holds_variable(program, call) for a callee whose value is not to be followed; rewrite(content) giving content of the
 # same length that the grammar parses where it does not parse the source; and OPEN_OBJECTS where any object's property
 # may be given anything: an outside object's too, and a field may stand in for a method. It may have lose(program, path)
-# for a file that is left out, where other files' answers may rest on what that one declares.
+# for a file that is left out, where other files' answers may rest on what that one declares, and
+# submodule(program, module, name) where a package has modules under it.
 EXTRACTORS = (python, golang, ecmascript)
 
 OUTCOMES = ("resolved", "ambiguous", "external", "unresolved")
@@ -81,16 +82,9 @@ def merge(values) -> object:
                 return Mark.UNKNOWN
             if option is Mark.MEMBER:
                 option = Mark.RESULT
-            if isinstance(option, Instance) and (twin := replace(option, open=not option.open)) in found:
-                del found[twin]  # the same class, known exactly in one place only
-                option = replace(option, open=True)
             if option is not Mark.NOTHING:
                 found[option] = None
     found = list(found)
-    collections = [value for value in found if isinstance(value, Collection)]
-    if len(collections) > 1:
-        found = [value for value in found if not isinstance(value, Collection)]
-        found.append(Collection(merge(c.item for c in collections), merge(c.each for c in collections)))
     if not found:
         return Mark.NOTHING
     if len(found) == 1:
@@ -641,12 +635,17 @@ class Program:
         offered = module.top if module.exports is None else module.exports
         if name in offered.names:
             return self._named(offered, name)
-        found = module.extractor.submodule(self, module, name)
+        found = self._submodule(module, name)
         if found is None and module.partial:
             return Mark.UNKNOWN
         if found is not None or (name == "default" and module.exports is not None):  # no star gives a default
             return found
         return self._starred(module, name)
+
+    def _submodule(self, module, name) -> object:
+        """The module `name` under the package `module`, in a language that has such; else None."""
+        submodule = getattr(module.extractor, "submodule", None)
+        return submodule(self, module, name) if submodule else None
 
     def _import(self, name, member, importer) -> object:
         target = importer.extractor.find_module(self, name, importer)
@@ -657,10 +656,8 @@ class Program:
             return value if member in (None, "default") else self.member(value, member)
         if target is Mark.MISSING or member is None:
             return target
-        if target is importer:  # `from . import x` in the package itself: asking it again would go round
-            value = target.extractor.submodule(self, target, member)
-        else:
-            value = self._exported(target, member)
+        # `from . import x` in the package itself: asking the module again would go round
+        value = self._submodule(target, member) if target is importer else self._exported(target, member)
         return Mark.MISSING if value is None else value
 
     def _typed(self, value) -> object:

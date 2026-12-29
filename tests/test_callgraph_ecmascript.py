@@ -697,20 +697,18 @@ def test_script_files_share_globals_types_and_namespaces():
 @pytest.mark.parametrize(
     "config, expected",
     [
-        ('{"main": "main.js"}', resolved("f")),
-        ('{"exports": "./index.js", "main": "./main"}', resolved("f")),
-        ('{"exports": "./main.js"}', MODULE_NOT_FOUND),
-        ('{"main": "dist/gone.js"}', MODULE_NOT_FOUND),
+        ('{"main": "main.js"}', MODULE_NOT_FOUND),
         ("{broken", MODULE_NOT_FOUND),
+        ('{"exports": "./main.js"}', resolved("g")),  # a directory import does not read `exports`
         ('{"name": "x"}', resolved("g")),
     ],
 )
-def test_a_directory_is_what_its_package_json_names(config, expected):
+def test_a_directory_with_a_package_json(config, expected):
     check(
-        "import a from './a'; import { f, g } from './a'; " + ("g();" if "name" in config else "f();"),
-        {"g" if "name" in config else "f": expected},
+        "import { g } from './a'; g();",
+        {"g": expected},
         path="m.js",
-        a__main_js="export function f() {}",
+        a__main_js="export function g() {}",
         a__index_js="export function g() {}",
         a__package_json=config,
     )
@@ -725,14 +723,13 @@ def test_aliases_and_workspace_packages():
         import { d } from "@org/u/sub";
         a(); b(); c(); d();
         """,
-        {"a": MODULE_NOT_FOUND, "b": resolved("b"), "c": MODULE_NOT_FOUND, "d": MODULE_NOT_FOUND},
+        {"a": MODULE_NOT_FOUND, "b": MODULE_NOT_FOUND, "c": MODULE_NOT_FOUND, "d": MODULE_NOT_FOUND},
         tsconfig_json='{"files": []}',
         tsconfig__app_json="{}",
         web__jsconfig_json='{"compilerOptions": {"paths": {"@app/*": ["app/*"]}}}',
         u__package_json='{"name": "@org/u", "source": "src/index.ts", "main": "dist/index.js"}',
         u__src__index_ts="export function b() {}",
         v__package_json='{"name": "@org/v"}',
-        package_json='{"workspaces": ["u", "v"]}',
     )
 
 
@@ -860,49 +857,6 @@ def test_what_a_file_that_does_not_parse_may_have_declared():
     )
     assert found["m.ts", "own"] == resolved("Sub.own")
     assert found["m.ts", "run"] == ambiguous("name-only", "Base.run")
-
-
-@pytest.mark.parametrize(
-    ("manifest", "expected"),
-    [
-        ('{"exports": "./neu.js", "main": "./old.js"}', resolved("neu")),
-        ('{"exports": {".": "./neu"}, "source": "old.js"}', resolved("neu")),
-        ('{"exports": {".": {"import": "./neu.js"}}, "main": "old.js"}', MODULE_NOT_FOUND),
-        ('{"main": "./old.js"}', resolved("old")),
-    ],
-)
-def test_a_package_imported_by_name_uses_exports_first(manifest, expected):
-    callee = expected[2][0] if expected[2] else "neu"
-    check(
-        f"import {{ {callee} }} from 'u'; {callee}();",
-        {callee: expected},
-        path="m.js",
-        p__neu_js="export function neu() {}",
-        p__old_js="export function old() {}",
-        p__package_json='{"name": "u", ' + manifest[1:],
-        package_json='{"workspaces": ["p"]}',
-    )
-
-
-@pytest.mark.parametrize(
-    ("root", "copies", "expected"),
-    [
-        ('{"workspaces": ["pkgs/a"]}', 1, resolved("f")),
-        ('{"workspaces": {"packages": ["./pkgs/*"]}}', 1, resolved("f")),
-        ('{"workspaces": ["**"]}', 1, resolved("f")),
-        ('{"dependencies": {"u": "workspace:*"}}', 1, resolved("f")),
-        ('{"devDependencies": {"u": "file:./pkgs/a"}}', 1, resolved("f")),
-        ('{"dependencies": {"u": "link:./pkgs/a"}}', 1, resolved("f")),
-        ('{"dependencies": {"u": "^1.0.0"}}', 1, MODULE_NOT_FOUND),
-        ('{"workspaces": ["other/*"]}', 1, MODULE_NOT_FOUND),
-        ("{}", 1, MODULE_NOT_FOUND),
-        ('{"workspaces": ["pkgs/*"]}', 2, MODULE_NOT_FOUND),
-    ],
-)
-def test_which_package_of_the_repository_a_name_means(root, copies, expected):
-    files = {f"pkgs__{each}__package_json": '{"name": "u", "main": "i.js"}' for each in "ab"[:copies]}
-    files.update({f"pkgs__{each}__i_js": "export function f() {}" for each in "ab"[:copies]})
-    check("import { f } from 'u'; f();", {"f": expected}, path="m.js", package_json=root, **files)
 
 
 @pytest.mark.parametrize("name", ["@/x", "~/x", "#x", "$lib/x", "Components/x", "@App/x", "_x"])
