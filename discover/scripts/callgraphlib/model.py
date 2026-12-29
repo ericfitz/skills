@@ -195,6 +195,8 @@ class Module:
     stars: list[str] = field(default_factory=list)
     public: frozenset[str] | None = None  # the names a star import takes, when the module lists them
     public_unknown: bool = False  # it lists them in a way the source does not give
+    # name bound here -> the index in `stars` of the first star import after it, which may bind it again
+    rebound: dict[str, int] = field(default_factory=dict)
     top: "Scope" = field(init=False)
 
     def __post_init__(self):
@@ -208,6 +210,7 @@ class Binding:
     expr: Expr
     scope: "Scope"
     declared: bool = False
+    own: bool = False  # the value written in a declaration itself
 
 
 @dataclass(eq=False)
@@ -244,6 +247,8 @@ class Class:
     defaults_only: bool = False  # the body's values may be replaced on construction
     class_member: str | None = None  # the member of an instance that is its class
     interface: bool = False  # implemented by every class that has all its methods
+    decorators: list[tuple[Expr, Scope]] = field(default_factory=list)  # those that may not keep the class
+    wrapped: bool = False  # set by the engine: what the name reaches may not be this class
     constructor: str | None = None  # the method that constructing runs
     call: str | None = None  # the method that calling an instance runs
     builtins: frozenset[str] = frozenset()  # members every class of the language has
