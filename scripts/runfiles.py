@@ -130,6 +130,7 @@ def _build_table() -> dict[str, Row]:
             sealed="validate.py",
         ),
         _row("docs.json", "run", "contract", "discover:docs", schema="docs", sealed="cli"),
+        _row("call-graph.json", "run", "index", "discover:call-graph", schema="call-graph"),
     ]
     for stem in ("personas", "journeys", "access-matrix"):
         rows.append(_row(f"{stem}.json", "run", "contract", f"discover:{stem}", schema=stem, sealed="validate.py"))
@@ -905,6 +906,31 @@ _VIEWS = {
     ),
 }
 
+# The call graph's tables, made only with its document; the contract and the rules for changing them are the views'.
+_TABLES = {
+    "definitions": (
+        "CREATE TABLE definitions(id INTEGER PRIMARY KEY, language TEXT NOT NULL, kind TEXT NOT NULL, "
+        "name TEXT NOT NULL, file TEXT NOT NULL, line INTEGER NOT NULL, end_line INTEGER NOT NULL)"
+    ),
+    "calls": (
+        "CREATE TABLE calls(id INTEGER PRIMARY KEY, caller_id INTEGER NOT NULL, file TEXT NOT NULL, "
+        'line INTEGER NOT NULL, "column" INTEGER NOT NULL, callee TEXT, outcome TEXT NOT NULL, reason TEXT)'
+    ),
+    "call_targets": (
+        "CREATE TABLE call_targets(call_id INTEGER NOT NULL, target_id INTEGER NOT NULL, "
+        "PRIMARY KEY (call_id, target_id)) WITHOUT ROWID"
+    ),
+}
+_TABLE_INDEXES = (
+    "CREATE INDEX calls_caller ON calls(caller_id)",
+    "CREATE INDEX call_targets_target ON call_targets(target_id)",
+)
+# name -> what the schema must hold under that name
+_DOCUMENTED = {
+    **{name: ("view", sql) for name, sql in _VIEWS.items()},
+    **{name: ("table", sql) for name, sql in _TABLES.items()},
+}
+
 
 def _database_in(places: list[Path], run_id: str) -> Path:
     """``run_id``'s database in ``places``, an empty one last; else where it goes. Two non-empty ones are refused."""
@@ -1015,8 +1041,8 @@ def _body(run: Run, db: sqlite3.Connection, key: str) -> str | None:
 
 def _check_database(run: Run, db: sqlite3.Connection) -> None:
     """Refuse a database of another layout, whose ``documents`` table is not ``_DOCUMENTS``, with a schema entry other
-    than a table, index or view (a trigger), with one of ``_VIEWS``'s names on anything but that view, or of another run
-    or target. A database without the views is accepted."""
+    than a table, index or view (a trigger), with one of ``_DOCUMENTED``'s names on anything but that view or table,
+    or of another run or target. A database without the views or tables is accepted."""
     remedy = "update the plugin or start a new run"
 
     def refuse(reason: str) -> RunFilesError:  # the path is asked of git only when something is wrong
@@ -1034,9 +1060,9 @@ def _check_database(run: Run, db: sqlite3.Connection) -> None:
     for name, kind, sql in db.execute("SELECT name, type, sql FROM sqlite_master"):
         if kind not in ("table", "index", "view") or not isinstance(name, str) or "\0" in name:
             raise refuse(f"holds a schema entry this plugin never makes ({kind!r} {name!r})")
-        view = _VIEWS.get(name.lower())
-        if view is not None and (kind, sql) != ("view", view):
-            raise refuse(f"has a {kind} named {name} that is not the view this plugin makes")
+        made = _DOCUMENTED.get(name.lower())
+        if made is not None and (kind, sql) != made:
+            raise refuse(f"has a {kind} named {name} that is not the {made[0]} this plugin makes")
     try:
         manifest = parse_json(_body(run, db, _MANIFEST_KEY) or "null")
     except (ValueError, RecursionError):
@@ -1087,12 +1113,15 @@ def _stored_body(run: Run, key: str) -> str | None:
         return None if db is None else _body(run, db, key)
 
 
-def _store(run: Run, row: Row, data: bytes, *, strict: bool, taken: str | None = None) -> Path:
+def _store(
+    run: Run, row: Row, data: bytes, *, strict: bool, taken: str | None = None, tables: dict | None = None
+) -> Path:
     """Store ``data`` as ``row``'s document and write its copy, both or neither; return the copy's path.
 
     The copy is written under the write lock, so overlapping stores leave the copy of the document that stays. A stored
     key is replaced, or refused with ``taken`` when that is given. A document another was derived from is not changed.
-    ``strict`` (a script's write) makes both refusals even when nothing would change.
+    ``strict`` (a script's write) makes both refusals even when nothing would change. ``tables`` (the rows of each of
+    ``_TABLES``) are created and filled in the same transaction, so a database that has them refuses a second set.
     """
     final = sealed_path(run, row.key)
     with _database(run, create=True) as db:
@@ -1107,6 +1136,13 @@ def _store(run: Run, row: Row, data: bytes, *, strict: bool, taken: str | None =
         if taken is not None and (changes or (strict and old is not None)):
             raise RunFilesError(taken)
         db.execute("INSERT OR REPLACE INTO documents (key, body) VALUES (?, ?)", (row.key, data.decode()))
+        if tables is not None:
+            for name, create in _TABLES.items():
+                db.execute(create)
+                if rows := tables[name]:
+                    db.executemany(f"INSERT INTO {name} VALUES ({', '.join('?' * len(rows[0]))})", rows)
+            for create in _TABLE_INDEXES:
+                db.execute(create)
         try:
             _write_atomic(final, data, mode=0o400)
             db.execute("COMMIT")
@@ -1365,13 +1401,14 @@ def _check_unfrozen(run: Run, row: Row, db: sqlite3.Connection) -> None:
         )
 
 
-def _write(run: Run, row: Row, data: bytes, force: bool) -> Path:
+def _write(run: Run, row: Row, data: bytes, force: bool, tables: dict | None = None) -> Path:
     final = sealed_path(run, row.key)
     replace = force or row.kind == "rendering"
-    exists = f"{final.name} already exists; start a new run (force replaces it in a fix loop)"
+    hint = "" if tables is not None else " (force replaces it in a fix loop)"  # no script replaces a graph
+    exists = f"{final.name} already exists; start a new run{hint}"
     if is_stored(row):  # only stored keys have anything derived from them
         taken = None if replace else f"run {run.run_id}: {exists}"
-        return _store(run, row, data, strict=True, taken=taken)
+        return _store(run, row, data, strict=True, taken=taken, tables=tables)
     _mkdirs(final.parent)
     try:
         _write_atomic(final, data, mode=_mode_for(row), replace=replace)
@@ -1380,8 +1417,11 @@ def _write(run: Run, row: Row, data: bytes, force: bool) -> Path:
     return final
 
 
-def write_json(run: Run, key: str, document: dict, *, force: bool = False) -> Path:
-    """Write ``document`` as ``key`` atomically, stamping ``run_id`` (tool formats keep their own content)."""
+def write_json(run: Run, key: str, document: dict, *, force: bool = False, tables: dict | None = None) -> Path:
+    """Write ``document`` as ``key`` atomically, stamping ``run_id`` (tool formats keep their own content).
+
+    ``tables`` goes with ``call-graph.json``: the rows of each call graph table, stored with it or not at all.
+    """
     row = _lookup(key)
     if not _is_json(row):
         raise RunFilesError(f"{key} is not a JSON file; use write_text")
@@ -1390,7 +1430,7 @@ def write_json(run: Run, key: str, document: dict, *, force: bool = False) -> Pa
     body = dict(document)
     if row.kind != "tool":
         body["run_id"] = run.run_id
-    return _write(run, row, _dumps(body, key), force)
+    return _write(run, row, _dumps(body, key), force, tables)
 
 
 def write_text(run: Run, key: str, text: str, *, force: bool = False) -> Path:

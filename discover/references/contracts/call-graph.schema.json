@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "discover:call-graph contract",
+  "description": "What `call-graph` built: counts per language, the files it did not read and the files whose syntax it could not fully parse. The graph itself is in the run database's `definitions`, `calls` and `call_targets` tables (run-database.md), stored in the same transaction as this document.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "target", "ref", "languages", "left_out", "syntax_errors"],
+  "properties": {
+    "run_id": { "type": "string" },
+    "schema_version": { "type": "string", "description": "1.0.0" },
+    "target": { "type": "string", "description": "Absolute path of the repository the graph was built from." },
+    "ref": {
+      "type": ["object", "null"],
+      "description": "The git ref the graph was built from, as the run's manifest recorded it (the `ref` that `runfiles.py open --ref` was given). Null means the working tree, uncommitted edits included.",
+      "required": ["name", "commit"],
+      "properties": {
+        "name": { "type": "string", "description": "The ref as given, e.g. main." },
+        "commit": { "type": "string", "description": "The commit SHA it resolved to." }
+      }
+    },
+    "languages": {
+      "type": "object",
+      "description": "One entry per language (go, javascript, python, typescript) with at least one file read; empty when there is none.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["files", "definitions", "calls"],
+        "properties": {
+          "files": { "type": "integer" },
+          "definitions": { "type": "integer" },
+          "calls": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["resolved", "ambiguous", "external", "unresolved"],
+            "properties": {
+              "resolved": { "type": "integer" },
+              "ambiguous": { "type": "integer" },
+              "external": { "type": "integer" },
+              "unresolved": { "type": "integer" }
+            }
+          }
+        }
+      }
+    },
+    "left_out": {
+      "type": "array",
+      "description": "Source and configuration files that were not read; what they call and declare is not in the graph.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "reason"],
+        "properties": {
+          "file": { "type": "string" },
+          "reason": { "enum": ["too-large", "unreadable", "minified", "too-deep"] }
+        }
+      }
+    },
+    "syntax_errors": {
+      "type": "array",
+      "description": "Files with syntax errors; their calls may be incomplete.",
+      "items": { "type": "string" }
+    }
+  }
+}

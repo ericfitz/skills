@@ -632,6 +632,7 @@ SYNTH = ("synthesis.json", "depscan.json")
 # filled in. A key only has to appear in the readers' source or the table below; the completeness tests keep the
 # declaration and the code from drifting apart.
 CONSUMERS = [
+    ("discover", ["callgraph.py", "--run", "RUN"], ("depscan.json",)),
     ("discover", ["validate.py", "personas", "--run", "RUN"], ("personas.json",)),
     ("discover", ["validate.py", "journeys", "--run", "RUN"], ("personas.json", "journeys.json")),
     (
@@ -681,6 +682,7 @@ PAIRS = [(plugin, args, key) for plugin, args, keys in CONSUMERS for key in keys
 
 # Run-scoped JSON keys no script reads, each with the reason; the rest must be read by a declared consumer.
 NOT_READ_BY_A_SCRIPT = {
+    "call-graph.json": "written by callgraph.py; the agent reads the copy and queries the database",
     "conventions.json": "read by the agent through `runfiles.py path`, never by a script",
     "critique.json": "read by the agent through `runfiles.py path`, never by a script",
     "state.json": "read by the agent through `runfiles.py path`, never by a script",
@@ -688,6 +690,8 @@ NOT_READ_BY_A_SCRIPT = {
 }
 # Keys that appear as a literal in a script's source without the script reading that run file (it writes it).
 NOT_A_READ = {
+    ("discover/scripts/callgraph.py", "call-graph.json"): "callgraph.py writes it",
+    ("discover/scripts/callgraph.py", "package.json"): "the npm manifest name, not the run's envelope",
     ("discover/scripts/pkglifecycle.py", "package.json"): "the npm manifest name, not the run's envelope",
     ("discover/scripts/idmap.py", "ids.json"): "idmap.py writes it",
     ("discover/scripts/pkggraph.py", "package.json"): "the npm manifest name, not the run's envelope",
@@ -697,6 +701,7 @@ NOT_A_READ = {
     ("discover/scripts/validate.py", "depscan.json"): "names a derivation; depscanlib/tree.py reads it, only to seal",
 }
 READER_SOURCES = {
+    "discover/scripts/callgraph.py": ["discover/scripts/callgraph.py"],
     "discover/scripts/validate.py": ["discover/scripts/validate.py"],
     "discover/scripts/depgraph.py": ["discover/scripts/depgraph.py", "discover/scripts/depgraphlib"],
     "discover/scripts/idmap.py": ["discover/scripts/idmap.py"],

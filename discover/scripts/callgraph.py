@@ -1,0 +1,136 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = [
+#     "tree-sitter==0.27.0",
+#     "tree-sitter-go==0.25.0",
+#     "tree-sitter-javascript==0.25.0",
+#     "tree-sitter-python==0.25.0",
+#     "tree-sitter-typescript==0.23.2",
+# ]
+# ///
+"""Store every call of a repository's Go, Python and JavaScript/TypeScript source in the run's database.
+
+Read-only in the target: it lists the files with the shared walk and reads them; nothing is executed or imported.
+
+Usage:
+    uv run --script callgraph.py --run RUN_ID
+
+RUN_ID is from `runfiles.py open` or `join`; the run names the target and, with --ref, the commit whose snapshot is
+read. It writes the run's call-graph.json and the tables `definitions`, `calls` and `call_targets` in one
+transaction, and prints {"document": path, "database": path}. A run holds one call graph.
+
+Exit codes:
+    0  stored (files left out are listed in the document)
+    2  the run cannot be used, or already holds a call graph
+"""
+
+import json
+import sys
+from pathlib import Path, PurePosixPath
+
+from repowalk import walk_repo_and_links
+
+import runfiles
+from callgraphlib.engine import EXTRACTORS, Program
+from depscanlib.run import RefError, prepare
+from depscanlib.tree import refuse_changed_tree
+from jsonargs import JsonErrorParser
+
+_MAX_BYTES = 2_000_000
+_SOURCES = frozenset(suffix for extractor in EXTRACTORS for suffix in extractor.SUFFIXES)
+_CONFIGS = frozenset(["go.mod", "go.work", "package.json", "jsconfig.json"])
+
+
+def _shown(name):
+    """``name`` with what cannot be printed escaped, so it is safe to show and to store."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in name)
+
+
+def _storable(name):
+    try:
+        name.encode()
+    except UnicodeEncodeError:  # a name that is not UTF-8, which the database cannot hold
+        return False
+    return True
+
+
+def _read(root, path):
+    """(content, None) of the file, or (None, why it is left out)."""
+    if ".min." in PurePosixPath(path).name:
+        return None, "minified"
+    file = Path(root) / path
+    try:
+        if not file.is_file():  # deleted, a directory, or a FIFO that would block the read
+            return None, "unreadable"
+        with file.open("rb") as handle:
+            content = handle.read(_MAX_BYTES + 1)
+    except OSError:
+        return None, "unreadable"
+    return (None, "too-large") if len(content) > _MAX_BYTES else (content, None)
+
+
+def gather(root, refused=()):
+    """What the engine is given: (content by path, the paths left out, [(path, reason)] to report).
+
+    A file the engine does not read as source or configuration is only named to it, so that an import of it is not
+    taken for something outside the repository. ``tsconfig`` files may extend any ``.json`` file.
+    """
+    paths, _method, unsafe = walk_repo_and_links(root)
+    refused = {*unsafe, *refused}
+    files, left_out, reported = {}, set(), []
+    for path in sorted({*paths, *refused}):
+        name = PurePosixPath(path)
+        source = name.suffix in _SOURCES
+        if not (source or name.suffix == ".json" or name.name in _CONFIGS):
+            left_out.add(path)
+            continue
+        content, reason = (None, "unreadable") if path in refused or not _storable(path) else _read(root, path)
+        if reason is None:
+            files[path] = content
+            continue
+        left_out.add(path)
+        if source or name.name in _CONFIGS or name.name.startswith("tsconfig"):
+            reported.append((path, reason))
+    return files, left_out, reported
+
+
+def build(run):
+    """Build ``run``'s call graph and store it."""
+    refuse_changed_tree(run)
+    prepared = prepare(run)
+    files, left_out, reported = gather(prepared.scan_root, prepared.refused)
+    graph = Program(files, left_out=left_out).build()
+    reported = sorted([*reported, *graph.skipped])
+    document = {
+        "schema_version": "1.0.0",
+        "target": str(run.target),
+        "ref": run.ref,
+        "languages": graph.languages,
+        "left_out": [{"file": path if _storable(path) else _shown(path), "reason": why} for path, why in reported],
+        "syntax_errors": graph.syntax_errors,
+    }
+    tables = {"definitions": graph.definitions, "calls": graph.calls, "call_targets": graph.targets}
+    return runfiles.write_json(run, "call-graph.json", document, tables=tables)
+
+
+def main(argv=None):
+    parser = JsonErrorParser(prog="callgraph.py", description="Store a repository's call graph in a run.")
+    parser.add_argument("--run", required=True, help="run id from `runfiles.py open`")
+    args = parser.parse_args(argv)
+    try:
+        run = runfiles.load_run(args.run, script=__file__)
+        document = build(run)
+        print(json.dumps({"document": str(document), "database": str(runfiles.database_path(run))}))
+        return 0
+    except (runfiles.RunFilesError, RefError) as exc:
+        message = str(exc)
+    except OSError as exc:
+        message = f"file system error: {exc}"
+    json.dump({"error": _shown(message)}, sys.stderr)
+    sys.stderr.write("\n")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

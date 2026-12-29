@@ -33,6 +33,7 @@ EXPECTED = [
         "validate.py",
     ),
     row("docs.json", "run", "contract", "discover:docs", "docs", sealed="cli"),
+    row("call-graph.json", "run", "index", "discover:call-graph", "call-graph"),
     row("personas.json", "run", "contract", "discover:personas", "personas", sealed="validate.py"),
     row("journeys.json", "run", "contract", "discover:journeys", "journeys", sealed="validate.py"),
     row("access-matrix.json", "run", "contract", "discover:access-matrix", "access-matrix", sealed="validate.py"),

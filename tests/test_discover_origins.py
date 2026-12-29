@@ -10,6 +10,7 @@ from discover_origins import (
     ANALYSIS_SCHEMAS,
     DEPENDENCY_SCHEMAS,
     ANALYSIS_SKILLS,
+    CODE_SCHEMAS,
     DEPENDENCY_SKILLS,
     PROFILE_SCHEMAS,
     PROFILE_SKILLS,
@@ -45,7 +46,7 @@ class TestDiscoverOrigins(unittest.TestCase):
         self.assertEqual(
             schema_drift(
                 REPO / "discover" / "references" / "contracts",
-                PROFILE_SCHEMAS + DEPENDENCY_SCHEMAS + ANALYSIS_SCHEMAS,
+                PROFILE_SCHEMAS + DEPENDENCY_SCHEMAS + ANALYSIS_SCHEMAS + CODE_SCHEMAS,
             ),
             ([], []),
         )

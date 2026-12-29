@@ -5,14 +5,40 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import shutil
 import sqlite3
+import sys
 from pathlib import Path
 
 import pytest
 import runfiles
 from runfiles_fixtures import install, new_run
 
-CONTRACTS = Path(__file__).resolve().parents[1] / "discover" / "references" / "contracts"
+ROOT = Path(__file__).resolve().parents[1]
+CONTRACTS = ROOT / "discover" / "references" / "contracts"
+FIXTURE = ROOT / "tests" / "fixtures" / "callgraph"
+sys.path.insert(0, str(ROOT / "discover" / "scripts"))
+
+import callgraph
+
+# what each of the call graph's three queries in run-database.md gives on the fixture
+CALL_GRAPH_ROWS = [
+    [
+        ("module", "<module>", 1, None, None, None, None),
+        ("class", "Store", 1, None, None, None, None),
+        ("method", "Store.save", 2, None, None, None, None),
+        ("call", "check", 3, 14, "resolved", None, "Store.check"),
+    ],
+    [
+        ("main", "py/app.py", 6, "Store.save", "resolved", None),
+        ("Store.save", "py/store.py", 3, "Store.check", "resolved", None),
+        ("Store.check", "py/store.py", 7, "Store.save", "resolved", None),
+    ],
+    [
+        ("send", "go/main.go", 12, "Mail.Notify", "ambiguous", "dispatch"),
+        ("main", "go/main.go", 16, "send", "resolved", None),
+    ],
+]
 
 # view: (columns, rows the example contracts give, one of those rows)
 VIEWS = {
@@ -92,7 +118,7 @@ def test_every_view_is_empty_without_its_document(run):
     assert {view: query(run, f"SELECT * FROM {view}") for view in VIEWS} == {view: [] for view in VIEWS}
 
 
-def test_every_query_in_the_document_finds_rows_in_the_examples(run):
+def test_every_query_in_the_document_finds_rows_in_the_examples(run, capsys):
     install_examples(run)
     # in the examples every dependency with a health condition handles timeouts, so take one's away
     resilience = runfiles.read_json(run, "resilience.json")
@@ -101,9 +127,13 @@ def test_every_query_in_the_document_finds_rows_in_the_examples(run):
     install(run, "resilience.json", resilience)
     text = (CONTRACTS / "run-database.md").read_text(encoding="utf-8")
     blocks = re.findall(r"^```sql\n(.*?)^```$", text, re.M | re.S)
-    assert len(blocks) == 3
-    for block in blocks:
+    assert len(blocks) == 6
+    for block in blocks[:3]:
         assert query(run, block), block
+    # the call graph's queries, on the graph of the three-language fixture, give exactly these rows
+    shutil.copytree(FIXTURE, run.target, dirs_exist_ok=True)
+    assert callgraph.main(["--run", run.run_id]) == 0, capsys.readouterr().err
+    assert [query(run, block) for block in blocks[3:]] == CALL_GRAPH_ROWS
 
 
 @pytest.mark.parametrize(

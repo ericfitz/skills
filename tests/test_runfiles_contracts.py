@@ -21,7 +21,7 @@ from schema_check import validate
 DIRS = [REPO / p / "references" / "contracts" for p in ("discover", "test-integration", "report")]
 
 # schema stem -> example stem (discovery has no example of its own: its examples are the category documents)
-FIFTEEN = [
+RUN_ID_SCHEMAS = [
     "stack",
     "docs",
     "topology",
@@ -37,6 +37,7 @@ FIFTEEN = [
     "scenario",
     "chaos-plan",
     "summaries",
+    "call-graph",
 ]
 NO_EXAMPLE = {"discovery"}
 
@@ -57,20 +58,20 @@ def _load(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-EXAMPLED = [s for s in FIFTEEN if s not in NO_EXAMPLE]
+EXAMPLED = [s for s in RUN_ID_SCHEMAS if s not in NO_EXAMPLE]
 
 
-def test_fifteen_schemas_declare_an_optional_run_id():
-    assert len(FIFTEEN) == 15
-    for stem in FIFTEEN:
+def test_sixteen_schemas_declare_an_optional_run_id():
+    assert len(RUN_ID_SCHEMAS) == 16
+    for stem in RUN_ID_SCHEMAS:
         schema = _load(_schema_path(stem))
         assert schema["properties"]["run_id"] == {"type": "string"}, stem
         assert "run_id" not in schema.get("required", []), stem
 
 
 def test_no_other_schema_gains_it():
-    fifteen = {_schema_path(s) for s in FIFTEEN}
-    others = [p for d in DIRS for p in d.glob("*.schema.json") if p not in fifteen]
+    with_run_id = {_schema_path(s) for s in RUN_ID_SCHEMAS}
+    others = [p for d in DIRS for p in d.glob("*.schema.json") if p not in with_run_id]
     assert others
     for path in others:
         assert "run_id" not in _load(path).get("properties", {}), path.name

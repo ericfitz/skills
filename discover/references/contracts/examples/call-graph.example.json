@@ -1,0 +1,45 @@
+{
+  "schema_version": "1.0.0",
+  "target": "/abs/path/to/repo",
+  "ref": null,
+  "languages": {
+    "go": {
+      "files": 2,
+      "definitions": 9,
+      "calls": {
+        "resolved": 2,
+        "ambiguous": 1,
+        "external": 1,
+        "unresolved": 0
+      }
+    },
+    "python": {
+      "files": 2,
+      "definitions": 6,
+      "calls": {
+        "resolved": 4,
+        "ambiguous": 0,
+        "external": 1,
+        "unresolved": 0
+      }
+    },
+    "typescript": {
+      "files": 2,
+      "definitions": 5,
+      "calls": {
+        "resolved": 1,
+        "ambiguous": 0,
+        "external": 2,
+        "unresolved": 1
+      }
+    }
+  },
+  "left_out": [
+    {
+      "file": "web/bundle.min.js",
+      "reason": "minified"
+    }
+  ],
+  "syntax_errors": [],
+  "run_id": "20261206T141503Z-3fa9c1"
+}

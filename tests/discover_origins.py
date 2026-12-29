@@ -46,6 +46,9 @@ DEPENDENCY_SCHEMAS = (
 ANALYSIS_SCHEMAS = ("resilience",)
 ANALYSIS_SKILLS = ("resilience",)
 
+# The call graph records what the code calls; it is neither the project nor the dependency profile.
+CODE_SCHEMAS = ("call-graph",)
+
 _SUFFIX = ".schema.json"
 
 
