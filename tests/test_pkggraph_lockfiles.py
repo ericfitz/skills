@@ -152,6 +152,44 @@ def test_poetry_extras_are_not_links():
     assert lock.direct == {}
 
 
+OPTIONAL = """\
+[[package]]
+name = "client"
+version = "1.0"
+
+[package.dependencies]
+socks = {version = "*", optional = true}
+tls = {version = "*", optional = true}
+
+[package.extras]
+Proxy = ["Socks (>=1)"]
+secure = ["tls"]
+
+[[package]]
+name = "socks"
+version = "1.0"
+
+[[package]]
+name = "tls"
+version = "1.0"
+
+[metadata]
+"""
+
+
+@pytest.mark.parametrize(
+    ("project", "asked"),
+    [
+        ("", []),
+        ('[project]\ndependencies = ["client[proxy]>=1"]\n', ["socks"]),
+        ('[tool.poetry.dependencies]\nclient = {version = "*", extras = ["secure"]}\n', ["tls"]),
+    ],
+)
+def test_poetry_optional_dependencies_are_links_only_when_an_extra_is_asked_for(project, asked):
+    lock = parse_lock("poetry.lock", OPTIONAL, project)
+    assert lock.links == {(("client", "1.0"), (name, "1.0")) for name in asked}
+
+
 @pytest.mark.parametrize(
     ("path", "text"),
     [

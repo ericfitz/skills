@@ -213,7 +213,9 @@ def read_profiles(syft: dict, root: Path, paths: list[str]) -> tuple[dict[str, P
                 lock = None
                 if PurePosixPath(path).name in READS:
                     text = read_capped(root, path)
-                    lock = None if text is None else parse_lock(path, text)
+                    project = str(PurePosixPath(path).parent / "pyproject.toml")
+                    beside = read_capped(root, project) if project in listed else None
+                    lock = None if text is None else parse_lock(path, text, beside or "")
                 names = [*([named] if named else []), *(lock.own if lock else ())]
                 if PurePosixPath(path).name == "uv.lock":
                     names += _uv_members(read_capped(root, path) or "")

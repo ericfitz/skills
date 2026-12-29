@@ -1,6 +1,7 @@
 """Exact package-to-package links, read from a lockfile itself: syft's are wrong for pnpm and npm, and count
 Poetry's extras. Nothing is resolved or installed."""
 
+import functools
 import json
 import posixpath
 import re
@@ -12,6 +13,8 @@ Pin = tuple[str, str]  # (name, version), as the lockfile writes them
 
 # A `key:` or `key: value` line of pnpm's regular YAML layout.
 _YAML_KEY = re.compile(r"""( *)('[^']*'|"[^"]*"|[^\s'"].*?):(?: +(.*))?$""")
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_WITH_EXTRAS = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*\[([^\]]*)\]")
 _DIRECT = ("dependencies", "devDependencies", "optionalDependencies")
 _LINKED = ("dependencies", "optionalDependencies")
 
@@ -57,7 +60,7 @@ def _pnpm_pin(name: str, value: str) -> Pin:
     return pin
 
 
-def _pnpm(path: str, text: str) -> Lock | None:
+def _pnpm(path: str, text: str, project: str) -> Lock | None:
     links, direct, own = set(), {}, set()
     collected = count()
     keys = []  # the keys down to the current line; a snapshot's is its pin
@@ -105,7 +108,7 @@ def _pnpm(path: str, text: str) -> Lock | None:
     return Lock(frozenset(links), direct, frozenset(own))
 
 
-def _npm(path: str, text: str) -> Lock | None:
+def _npm(path: str, text: str, project: str) -> Lock | None:
     data = json.loads(text)
     if data["lockfileVersion"] not in (2, 3):
         return None
@@ -150,7 +153,22 @@ def _npm(path: str, text: str) -> Lock | None:
     return Lock(frozenset(links), direct, frozenset(own))
 
 
-def _poetry(path: str, text: str) -> Lock:
+def _asked_extras(node):
+    """Yield (name, extra) for every `name[extra]` requirement and `name = {extras = [...]}` entry under `node`."""
+    if isinstance(node, dict):
+        for name, spec in node.items():
+            for entry in spec if isinstance(spec, list) else [spec]:
+                if isinstance(entry, dict):
+                    yield from ((name, extra) for extra in entry.get("extras") or [] if isinstance(extra, str))
+            yield from _asked_extras(spec)
+    elif isinstance(node, list):
+        for entry in node:
+            yield from _asked_extras(entry)
+    elif isinstance(node, str) and len(node) <= _MAX_LENGTH and (found := _WITH_EXTRAS.match(node)):
+        yield from ((found.group(1), extra.strip()) for extra in found.group(2).split(","))
+
+
+def _poetry(path: str, text: str, project: str) -> Lock:
     data = tomllib.loads(text)
     data["metadata"]  # every poetry.lock has it
     packages = data.get("package", [])
@@ -158,11 +176,28 @@ def _poetry(path: str, text: str) -> Lock:
     for package in packages:
         _bounded(package["name"], package["version"])
         pins.setdefault(match_key("python", package["name"]), []).append((package["name"], package["version"]))
+    # An optional dependency is needed only when the project or a package asks for an extra that names it.
+    key = functools.partial(match_key, "python")
+    try:
+        asked = tomllib.loads(project)
+    except (ValueError, RecursionError):
+        asked = {}
+    wanted = {(key(n), key(e)) for n, e in _asked_extras([asked, *(p.get("dependencies", {}) for p in packages)])}
     links = set()
     collected = count()
     for package in packages:
-        for name in package.get("dependencies", {}):  # `extras` names what a package may need, not what it does
-            for pin in pins.get(match_key("python", name), []):
+        extras = {
+            key(found.group())
+            for extra, names in package.get("extras", {}).items()
+            if (key(package["name"]), key(extra)) in wanted
+            for requirement in names
+            if (found := _NAME.match(requirement))
+        }
+        for name, spec in package.get("dependencies", {}).items():
+            entries = spec if isinstance(spec, list) else [spec]
+            if all(isinstance(e, dict) and e.get("optional") for e in entries) and key(name) not in extras:
+                continue
+            for pin in pins.get(key(name), []):
                 _tally(collected)
                 links.add(((package["name"], package["version"]), pin))
     return Lock(frozenset(links), {}, frozenset())
@@ -172,9 +207,11 @@ _READERS = {"pnpm-lock.yaml": _pnpm, "package-lock.json": _npm, "poetry.lock": _
 READS = frozenset(_READERS)
 
 
-def parse_lock(path: str, text: str) -> Lock | None:
-    """What the lockfile at `path` records, or None when its version is unsupported or it does not parse."""
+def parse_lock(path: str, text: str, project: str = "") -> Lock | None:
+    """What the lockfile at `path` records, or None when its version is unsupported or it does not parse.
+
+    `project` is the text of the pyproject.toml beside it, which says the extras a poetry.lock was asked for."""
     try:
-        return _READERS[posixpath.basename(path)](path, text)
+        return _READERS[posixpath.basename(path)](path, text, project)
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
         return None
