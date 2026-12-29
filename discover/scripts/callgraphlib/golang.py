@@ -145,7 +145,7 @@ def _read_modules(program, cache):
             continue
         directory = posixpath.dirname(path)
         text = re.sub(r"//[^\n]*", "", content.decode("utf-8", "replace"))
-        if kind == "go.mod" and (named := re.search(r'^\s*module\s+"?([^\s"]+)', text, re.M)):
+        if kind == "go.mod" and (named := re.search(r'^[^\S\n]*module\s+"?([^\s"]+)', text, re.M)):
             cache.modules.setdefault(named[1], []).append(directory)
         for old, new in re.findall(
             r"^[ \t]*(?:replace[ \t]+)?([^\s()]+)(?:[ \t]+v\S+)?[ \t]*=>[ \t]*(\S+)", text, re.M

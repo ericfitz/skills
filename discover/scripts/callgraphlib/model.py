@@ -324,6 +324,7 @@ class Class:
     statics: "Class | None" = None  # the members of the class value, where they are apart from an instance's
     static: bool = False  # this is such a `statics`
     computed: bool = False  # a member's name is computed, so it may replace any that a base gives
+    spreads: list[Expr] = field(default_factory=list)  # an object literal's: their members are its own too
 
 
 @dataclass(frozen=True)

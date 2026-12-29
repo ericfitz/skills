@@ -285,18 +285,23 @@ ORDER BY c.file, c.line, c."column", callee.file, callee.line, callee.name;
   attribute of an object that was given a base (`db = SQLAlchemy(model_class=Base)`, `class User(db.Model)`), a made
   base assigned as part of a tuple (`A, B = 1, mix(X)`), a class inside an object or list argument
   (`mix({'base': X})`, `mix([X])`), a list of bases built at run time, and a factory in the repository that returns a
-  class from its argument through a variable that is not followed. A call in the base may then be `resolved` although
+  class from its argument through a variable that is not followed, or that names the class itself and is called
+  without it (`def make(): return mix(X)`, then `M = make()`). A call in the base may then be `resolved` although
   the subclass overrides it; on the subclass, an inherited call is `external inherited` and its construction
   `resolved` to it, unless the graph has another reason to be uncertain of them.
+- A name that a starred module's `__all__` leaves out is still followed to what that module gives it, so a call may
+  be `ambiguous` that could have been `resolved`.
 - An import of one of the repository's own packages by its name, or of a directory whose `package.json` names an entry
   file, is `module-not-found`.
 - Only the files of the repository walk are read: not what git ignores, a submodule's files, or a directory such as
   `vendor`, `node_modules`, `dist`, `build`, `out`, `target`, `env` or `venv`. A call into one of them may show as
   `external`.
 - Left out, and listed in the document: a source or configuration file over 2 MB (`too-large`), with `.min.` in its
-  name (`minified`), with a syntax tree nested more than 1,000 levels deep (`too-deep`), or that cannot be read,
+  name (`minified`), with a syntax tree nested more than 1,000 levels deep or more than 10,000 brackets open at once
+  (`too-deep`; such a source file is not parsed, and brackets in strings and comments count), or that cannot be read,
   such as a link that leads outside the repository (`unreadable`).
 - A build over 5,000,000 target rows, 300 seconds or 2 GiB of memory is refused, and a graph that would take the
   database over 512 MiB is not stored; in each case nothing is stored. Time and memory are checked once a second, so
-  the peak can pass 2 GiB before the refusal.
+  the peak can pass 2 GiB, by 1.3 GiB in the measured cases, before the refusal. The parser may also finish its work
+  at the end of a file before the refusal is reported (3 seconds measured, 7 at worst).
 - Only Go, Python, JavaScript and TypeScript are read.

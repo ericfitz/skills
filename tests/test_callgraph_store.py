@@ -13,6 +13,7 @@ import sys
 import time
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import runfiles
@@ -308,6 +309,13 @@ def test_a_build_over_the_watchdogs_limits_is_stopped(tmp_path, capsys, monkeypa
     assert message in build(run, capsys, expected=2)
     assert not runfiles.database_path(run).exists()
     assert signal.getitimer(signal.ITIMER_REAL) == (0, 0) and signal.getsignal(signal.SIGALRM) == before
+
+
+def test_linux_counts_the_peak_memory_in_kib(monkeypatch):
+    monkeypatch.setattr(callgraph.sys, "platform", "linux")
+    monkeypatch.setattr(callgraph.resource, "getrusage", lambda _who: SimpleNamespace(ru_maxrss=3 * 1024**2))
+    with pytest.raises(engine.TooLarge, match="memory"), callgraph._watched():
+        time.sleep(3)
 
 
 def test_the_watchdog_stops_a_parse(tmp_path, capsys, monkeypatch):

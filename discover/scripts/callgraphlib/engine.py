@@ -25,6 +25,12 @@ EXTRACTORS = (python, golang, ecmascript)
 
 OUTCOMES = ("resolved", "ambiguous", "external", "unresolved")
 _NESTING = 1000  # syntax tree levels; a deeper file is left out
+# tree-sitter's parser recurses on some nestings, as `{x:{x:` in JavaScript, and crashes at about 87,000 of them on an
+# 8 MiB stack, so a file with more brackets open than this is left out unparsed.
+# shortcut: every bracket counts, a closing one in a string or comment too, which can hide real depth; read the tokens
+# if a file made to hide it matters
+_BRACKETS = 10_000
+_NOT_BRACKETS = bytes(set(range(256)).difference(b"()[]{}"))
 # shortcut: an answer that needs a longer chain of inferences is unknown; raise it when a real repository needs
 # that, keeping it well inside Python's recursion limit (each inference takes about eight frames)
 _DEPTH = 64
@@ -142,6 +148,15 @@ def _too_deep(tree) -> bool:
             depth -= 1
 
 
+def _too_nested(content) -> bool:
+    depth = 0
+    for bracket in content.translate(None, _NOT_BRACKETS):
+        depth = depth + 1 if bracket in b"([{" else max(depth - 1, 0)
+        if depth > _BRACKETS:
+            return True
+    return False
+
+
 def _parse(parser, content):
     """`parser.parse(content)` that a signal stops: a handler runs only when the parser calls back into Python, and
     a parse of bytes calls no progress callback. A node's text is read through the same callback, so it gives little
@@ -202,6 +217,10 @@ class Program:
             extractor, self.language, grammar = found
             lose = getattr(extractor, "lose", lambda program, path: None)
             if path in self.left_out:
+                lose(self, path)
+                continue
+            if _too_nested(self.files[path]):  # before the parser, which it can crash
+                skipped.append((path, "too-deep"))
                 lose(self, path)
                 continue
             parser = Parser(Language(grammar))
@@ -862,7 +881,7 @@ class Program:
                     return self._offered(module, name)
                 return scope.names[name] if scope else []
             case model.Attribute(value, name):
-                return self._held_as(self.evaluate(value, scope), name)
+                return self._held_as(self.evaluate(value, scope), name) + self._beside(value, scope, name)
             case model.Import(module, member):
                 target = scope.module.extractor.find_module(self, module, scope.module)
                 if isinstance(target, model.Module) and target.value:
@@ -873,15 +892,34 @@ class Program:
         return []
 
     def _held_as(self, owner, name) -> list[model.Binding]:
-        """What the member `name` of the value `owner` was given."""
-        found = []
-        for option in owner.options if isinstance(owner, Several) else (owner,):
-            if isinstance(option, ClassValue):
-                found += option.cls.attributes.get(name, [])
-            elif isinstance(option, Instance):  # an object literal among them
-                found += option.cls.fields.get(name, [])
+        """What the member `name` of the value `owner` was given, through what is spread into it."""
+        found, pending, seen = [], [owner], set()
+        for option in pending:  # which grows as it goes
+            if isinstance(option, Several):
+                pending += option.options
+            elif isinstance(option, ClassValue | Instance):  # an object literal is an instance
+                cls = option.cls
+                if isinstance(option, ClassValue):
+                    cls = cls.statics or cls
+                if cls not in seen:
+                    seen.add(cls)
+                    found += [*cls.attributes.get(name, []), *cls.fields.get(name, [])]
+                    pending += [self.evaluate(spread, cls.scope) for spread in cls.spreads]
             else:
                 found += self._offered(option, name)
+        return found
+
+    def _beside(self, value, scope, name) -> list[model.Binding]:
+        """What a module that is one value offers by `name` beside it (`module.exports.name = ...`), where `value`
+        is that module or a name it was imported as."""
+        found = []
+        imports = [model.Binding(value, scope)] if isinstance(value, model.Import) else self._bindings(value, scope)
+        for binding in imports:
+            expr, module = binding.expr, binding.scope.module
+            if isinstance(expr, model.Import) and expr.member in (None, "default"):
+                target = module.extractor.find_module(self, expr.module, module)
+                if isinstance(target, model.Module) and target.value:
+                    found += self._offered(target, name)
         return found
 
     def _offered(self, module, name) -> list[model.Binding]:
