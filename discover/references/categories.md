@@ -101,6 +101,8 @@ same moment, so the slug has to be derivable from the evidence alone:
   wholly a parenthesized group keeps its text (`(JetStream)` is `jetstream`):
   any name that slugs to empty falls back to the rule without group removal,
   and if that is still empty it is an error; an unbalanced `(` or `)` is punctuation.
+- **OS packages** (`package:<apk|deb|rpm>-<name>`): `+` is also kept, so
+  `libstdc++` is `package:deb-libstdc++` and stays apart from `libstdc`.
 - **`service:`** the name the service already has, in this order: its
   `name` in the topology contract's `real_dependencies[]` or
   `external_third_parties[]`, then its compose or Kubernetes service name,
