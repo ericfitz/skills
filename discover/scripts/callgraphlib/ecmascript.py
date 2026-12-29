@@ -1,0 +1,1089 @@
+"""JavaScript and TypeScript: fill the model from a syntax tree, and find what an import names.
+
+The engine knows one namespace, TypeScript has two: a type is bound as `~Name`, a value as `Name`, and a class, an
+import or a namespace as both.
+"""
+
+import json
+import posixpath
+import re
+import sys
+from dataclasses import dataclass, replace
+
+import tree_sitter_javascript
+import tree_sitter_typescript
+
+from callgraphlib import model
+
+_JS = tree_sitter_javascript.language()
+SUFFIXES = {
+    **dict.fromkeys([".js", ".mjs", ".cjs", ".jsx"], ("javascript", _JS)),
+    **dict.fromkeys([".ts", ".mts", ".cts"], ("typescript", tree_sitter_typescript.language_typescript())),
+    ".tsx": ("typescript", tree_sitter_typescript.language_tsx()),
+}
+FAMILY = "ecmascript"
+
+# shortcut: an expression or type nested deeper than this is unknown, which keeps every walk of it shallow
+_EXPRESSION = 32
+_CODE = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".d.ts")  # in the order an import tries them
+_OBJECT = frozenset(
+    ["hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "toString", "valueOf"]
+)
+_FUNCTIONS = frozenset(["arrow_function", "function_expression", "generator_function"])
+_DECLARED_FUNCTIONS = frozenset(["function_declaration", "generator_function_declaration"])
+_CLASSES = frozenset(["class_declaration", "abstract_class_declaration", "class"])
+_TRANSPARENT = frozenset(["parenthesized_expression", "non_null_expression"])
+_LITERALS = frozenset(["string", "template_string", "number", "array", "regex", "true", "false", "unary_expression"])
+_SEQUENCES = frozenset(["Array", "ReadonlyArray", "Set", "ReadonlySet"])
+_SAME = frozenset(["Partial", "Readonly", "Required", "NonNullable"])  # the members are the argument's
+_MEMBERS_OF_FIRST = _SAME | {"Omit", "Pick"}  # as a base, the members come from the first argument
+# types that say nothing of what a value's members are
+_UNTYPED = frozenset(["any", "unknown", "object", "never", "Object", "Function", "Record"])
+_MOCKS = ("Mock", "Mocked", "MockedObject", "SpyObj", "Spy")  # a test double: the calls do not reach the type
+
+
+def is_global(name: str) -> bool:
+    return True  # an undeclared name is a global
+
+
+def submodule(program, module, name: str):
+    return None
+
+
+# Imports
+
+
+def _json(program, path: str) -> dict:
+    """`path` read as JSON with comments and trailing commas; empty when it is neither."""
+    text = program.files[path].decode("utf-8-sig", "replace")
+    string = r'("(?:\\.|[^"\\\n])*"?)'  # an unclosed string or comment runs on, so no text is scanned twice
+    text = re.sub(string + r"|//[^\n]*|/\*.*?(?:\*/|\Z)", lambda m: m[1] or " ", text, flags=re.S)
+    text = re.sub(string + r"|,(?=\s*[}\]])", lambda m: m[1] or "", text)
+    try:
+        value = json.loads(text)
+    except (ValueError, RecursionError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _options(program, path: str, seen: frozenset) -> tuple[str | None, tuple[dict, str] | None]:
+    """(baseUrl, (paths, the directory they start from)) of a tsconfig and those it extends by a relative path."""
+    config, here = _json(program, path), posixpath.dirname(path)
+    base = paths = None
+    extends = config.get("extends")
+    for each in extends if isinstance(extends, list) else [extends]:
+        if not isinstance(each, str) or not each.startswith("."):
+            continue
+        parent = posixpath.normpath(posixpath.join(here, each))
+        parent = parent if parent in program.files else f"{parent}.json"
+        if parent in program.files and parent not in seen and len(seen) < _EXPRESSION:
+            found_base, found_paths = _options(program, parent, seen | {parent})
+            base, paths = found_base if found_base is not None else base, found_paths or paths
+    options = config.get("compilerOptions")
+    options = options if isinstance(options, dict) else {}
+    if isinstance(options.get("baseUrl"), str):
+        base = posixpath.normpath(posixpath.join(here, options["baseUrl"]))
+    if isinstance(options.get("paths"), dict):
+        paths = options["paths"], here
+    return base, paths
+
+
+def _config(program, directory: str):
+    """The options of the nearest tsconfig.json at or above `directory`."""
+    found = program.cache.setdefault("tsconfig", {})
+    missing = []
+    while directory not in found:
+        path = posixpath.join(directory, "tsconfig.json")
+        if path in program.files:
+            found[directory] = _options(program, path, frozenset([path]))
+        elif not directory:
+            found[directory] = None, None
+        else:
+            missing.append(directory)
+            directory = posixpath.dirname(directory)
+    found.update(dict.fromkeys(missing, found[directory]))
+    return found[directory]
+
+
+def _packages(program) -> set:
+    """The names the repository's own packages go by."""
+    if "packages" not in program.cache:
+        names = (_json(program, p).get("name") for p in program.files if posixpath.basename(p) == "package.json")
+        program.cache["packages"] = {name for name in names if isinstance(name, str)}
+    return program.cache["packages"]
+
+
+def _at(program, stem: str):
+    """The module an import of the path `stem` reaches: None when there is no file, MISSING when the file there
+    was left out or is not code."""
+    stem = posixpath.normpath(stem)
+    stem = "" if stem == "." else stem
+    root, suffix = posixpath.splitext(stem)
+    tried = [stem] if suffix in SUFFIXES else []
+    if suffix in (".js", ".jsx", ".mjs", ".cjs"):  # written for what the build makes of a .ts file
+        tried += [root + each for each in (".ts", ".tsx", ".mts", ".cts", ".d.ts")]
+    tried += [stem + each for each in _CODE] + [posixpath.join(stem, "index" + each) for each in _CODE]
+    for path in tried:
+        if path in program.files:
+            return program.modules.get(path) or model.Mark.MISSING
+    return model.Mark.MISSING if stem in program.files else None
+
+
+def find_module(program, name: str, module):
+    """A relative path is in the repository. Another name is looked for by `paths` and `baseUrl`; None when it is
+    outside."""
+    if name.startswith("\0"):
+        return program.cache["namespaces"].get(name, model.Mark.MISSING)
+    directory = posixpath.dirname(module.path)
+    if name in (".", "..") or name.startswith(("./", "../")):
+        return _at(program, posixpath.join(directory, name)) or model.Mark.MISSING
+    base, paths = _config(program, directory)
+    if paths:
+        table, start = paths
+        matches = []
+        for pattern in table:
+            head, star, tail = pattern.partition("*")
+            if not star and pattern == name:
+                matches.append((len(name) + 1, pattern, ""))
+            elif star and name.startswith(head) and name.endswith(tail) and len(name) >= len(head + tail):
+                matches.append((len(head), pattern, name[len(head) : len(name) - len(tail)]))
+        if matches:
+            length, pattern, middle = max(matches)
+            targets = table[pattern]
+            for target in targets if isinstance(targets, list) else []:
+                if isinstance(target, str):
+                    stem = posixpath.join(start if base is None else base, target.replace("*", middle))
+                    if found := _at(program, stem):
+                        return found
+            if length:  # not for a catch-all, which also matches every package
+                return model.Mark.MISSING
+    if base is not None and (found := _at(program, posixpath.join(base, name))):
+        return found
+    own = "/".join(name.split("/")[: 2 if name.startswith("@") else 1])
+    # `@/`, `~/` and `#` are aliases, never packages
+    return model.Mark.MISSING if own in _packages(program) or name.startswith(("@/", "~/", "#")) else None
+
+
+# Extraction
+
+
+@dataclass(frozen=True)
+class _Context:
+    scope: model.Scope  # where `let`, `const` and functions are bound
+    hoisted: model.Scope  # where `var` is bound
+    caller: model.Definition
+    exports: model.Module  # what `export` adds to
+    prefix: str = ""  # of qualified names
+    this: model.Expr | None = None
+    cls: model.Class | None = None  # whose `super` this is
+    function: model.Function | None = None
+    ambient: bool = False  # `declare`: describes what is made elsewhere
+
+
+def extract(program, path: str, tree):
+    module = model.Module(path, sys.modules[__name__])
+    module.exports = model.Scope(module)
+    program.modules[path] = module
+    if "globals" not in program.cache:  # what every file sees: script files and `declare global` add to it
+        program.cache["globals"] = model.Module("<global>", sys.modules[__name__]).top
+        program.cache["namespaces"] = {}
+    module.top.parent = program.cache["globals"]
+    _Walker(program, path, module).walk(tree.root_node)
+
+
+def _text(node) -> str:
+    return node.text.decode("utf-8", "replace") if node is not None else ""
+
+
+def _end(node) -> int:
+    row, column = node.end_point
+    return max(row + (column > 0), node.start_point[0] + 1)
+
+
+def _named(node) -> list:
+    return [child for child in node.named_children if child.type != "comment"] if node is not None else []
+
+
+def _has(node, *types) -> bool:
+    return any(child.type in types for child in node.children)
+
+
+def _string(node) -> str | None:
+    """The text of a string literal."""
+    return _text(node)[1:-1] if node is not None and node.type == "string" else None
+
+
+def _key(node) -> str | None:
+    """The name of a property, None when it is computed."""
+    if node is None or node.type == "computed_property_name":
+        return None
+    return _string(node) if node.type == "string" else _text(node)
+
+
+def _argument(call) -> object:
+    values = _named(call.child_by_field_name("arguments"))
+    return values[0] if values else None
+
+
+def _either(values: list) -> model.Expr:
+    return model.Either(tuple(values)) if len(values) != 1 else values[0]
+
+
+class _Walker:
+    """Walks with a stack of its own, so a deep tree cannot run out of Python's."""
+
+    def __init__(self, program, path, module):
+        self.program, self.path, self.module = program, path, module
+        self.stack: list = []
+        self.made: dict = {}  # node id -> (its value, what is left to walk inside it)
+        self.asynchronous: set = set()  # functions whose returns are promises the source does not declare
+        self.merged: dict = {}  # (scope, name) -> the class or namespace that further declarations add to
+        self.later: list = []  # assignments and signatures, placed once every scope is filled
+        self.declared: set = set()  # top-level values, global to other files when this one is a script
+        self.angular: dict = {}  # local name -> what `@angular/core` calls it
+        self.modular = False
+
+    def walk(self, root):
+        definition = self.program.define("module", "<module>", self.path, 1, _end(root))
+        top = self.module.top
+        for statement in root.named_children:
+            if statement.type == "import_statement":
+                self._angular(statement)
+        context = _Context(top, top, definition, self.module, ambient=self.path.endswith((".d.ts", ".d.mts")))
+        self._push(root.named_children, context)
+        while self.stack:
+            node, context = self.stack.pop()
+            handler = getattr(self, f"_on_{node.type}", None)
+            if handler:
+                handler(node, context)
+            else:
+                self._push(node.named_children, context)
+        self._place()
+
+    def _place(self):
+        """Give each assignment to the scope that declares the name; a signature counts where nothing else does."""
+        shared = self.program.cache["globals"]
+        for scope, name, binding, signature in self.later:
+            if signature:
+                if name not in scope.names:
+                    scope.names[name] = [binding]
+                continue
+            while scope and name not in scope.names:
+                scope = scope.parent
+            if scope and scope is not shared:
+                scope.names[name].append(binding)
+            else:
+                shared.bind(name, model.Unknown())
+        if not self.modular:  # a script: its names are every file's, but we cannot tell which files load it
+            for name in sorted(self.declared):
+                shared.bind(name, model.Unknown())
+            if self.path.endswith(".d.ts"):
+                for name, bindings in self.module.top.names.items():
+                    if name.startswith("~"):
+                        shared.names.setdefault(name, []).extend(bindings)
+
+    def _push(self, nodes, context):
+        """Visit `nodes` next, in source order."""
+        self._push_pending([(node, context) for node in nodes])
+
+    def _push_pending(self, pending):
+        """Visit each node in its own context next, in order."""
+        self.stack += [(node, context) for node, context in reversed(pending) if node is not None]
+
+    def _bind(self, scope, name: str, expr, declared=False, at=None):
+        scope.names.setdefault(name, []).append(model.Binding(expr, at or scope, declared))
+
+    def _export(self, context, name: str, expr, at=None):
+        self._bind(context.exports.exports, name, expr, at=at or context.scope)
+
+    def _define(self, kind, context, name, node) -> model.Definition:
+        return self.program.define(kind, context.prefix + name, self.path, node.start_point[0] + 1, _end(node))
+
+    def _call(self, scope, callee, name, node, context):
+        row, column = node.start_point
+        self.program.calls.append(model.Call(scope, callee, name, self.path, row + 1, column + 1, context.caller))
+
+    # Expressions
+
+    def _expr(self, node, context, depth=0, name="<anonymous>") -> model.Expr:
+        """What `node` stands for. A function, class or object literal in it is made here, under `name`."""
+        if node is None or depth > _EXPRESSION:
+            return model.Unknown()
+
+        def inner(child):
+            return self._expr(child, context, depth + 1, name)
+
+        match node.type:
+            case "identifier" | "shorthand_property_identifier":
+                return model.Name(_text(node))
+            case "undefined" | "null":
+                return model.Nothing()
+            case "this":
+                return context.this or model.Unknown()
+            case "member_expression":
+                owner = node.child_by_field_name("object")
+                member = _text(node.child_by_field_name("property"))
+                if owner.type == "super":
+                    if not context.cls:
+                        return model.Unknown()
+                    return model.Attribute(model.Super(context.cls, model.ClassRef(context.cls)), member)
+                return model.Attribute(inner(owner), member)
+            case "subscript_expression":
+                return model.Element(inner(node.child_by_field_name("object")))
+            case "call_expression":
+                return self._invoked(node, context, depth)
+            case "new_expression":
+                return model.New(inner(node.child_by_field_name("constructor")))
+            case "await_expression":
+                return model.Awaited(inner(_named(node)[0])) if _named(node) else model.Unknown()
+            case "parenthesized_expression" | "non_null_expression" | "sequence_expression":
+                return inner(_named(node)[-1]) if _named(node) else model.Unknown()
+            case "assignment_expression":
+                return inner(node.child_by_field_name("right"))
+            case "as_expression" | "satisfies_expression" | "type_assertion":
+                parts = _named(node)
+                if node.type == "satisfies_expression" or len(parts) < 2:  # `as const`
+                    return inner(parts[0]) if parts else model.Unknown()
+                if node.type == "type_assertion":  # `<T>x`
+                    return self._type(_named(parts[0])[0], context) if _named(parts[0]) else inner(parts[1])
+                return self._type(parts[1], context)
+            case "binary_expression":
+                if _text(node.child_by_field_name("operator")) in ("||", "&&", "??"):
+                    return _either([inner(node.child_by_field_name("left")), inner(node.child_by_field_name("right"))])
+                return model.Literal()
+            case "ternary_expression":
+                return _either(
+                    [inner(node.child_by_field_name("consequence")), inner(node.child_by_field_name("alternative"))]
+                )
+            case kind if kind in _FUNCTIONS or kind in _CLASSES or kind == "object":
+                return self._make(node, context, name)[0]
+            case kind if kind in _LITERALS:
+                return model.Literal()
+        return model.Unknown()
+
+    def _invoked(self, node, context, depth) -> model.Expr:
+        """What a call gives, with the forms that import or inject."""
+        function = node.child_by_field_name("function")
+        first = _argument(node)
+        if function.type == "identifier" and _text(function) == "require" and _string(first) is not None:
+            return model.Import(_string(first))
+        if function.type == "import":
+            module = _string(first)
+            return model.PromiseOf(model.Import(module)) if module is not None else model.Unknown()
+        if first is not None and first.type in ("identifier", "member_expression"):
+            injects = self.angular.get(_text(function)) == "inject" or (
+                function.type == "member_expression"
+                and self.angular.get(_text(function.child_by_field_name("object"))) == "TestBed"
+                and _text(function.child_by_field_name("property")) == "inject"
+            )
+            if injects:
+                return model.TypeOf(self._expr(first, context, depth + 1))
+        return model.Invoke(self._expr(function, context, depth + 1))
+
+    def _angular(self, node):
+        if _string(node.child_by_field_name("source")) not in ("@angular/core", "@angular/core/testing"):
+            return
+        stack = list(node.named_children)
+        while stack:
+            child = stack.pop()
+            if child.type == "import_specifier":
+                name = child.child_by_field_name("name")
+                self.angular[_text(child.child_by_field_name("alias") or name)] = _text(name)
+            else:
+                stack += child.named_children
+
+    # Types
+
+    def _type_name(self, node, depth=0) -> model.Expr:
+        """What a type's name refers to, in the type namespace."""
+        if node is None or depth > _EXPRESSION:
+            return model.Unknown()
+        match node.type:
+            case "identifier" | "type_identifier" | "property_identifier":
+                return model.Name("~" + _text(node))
+            case "nested_type_identifier" | "member_expression" | "nested_identifier":
+                parts = _named(node)
+                if len(parts) == 2:
+                    return model.Attribute(self._type_name(parts[0], depth + 1), "~" + _text(parts[1]))
+            case "generic_type":
+                head = node.child_by_field_name("name")
+                arguments = _named(node.child_by_field_name("type_arguments"))
+                if _text(head) in _MEMBERS_OF_FIRST and arguments:
+                    return self._type_name(arguments[0], depth + 1)
+                return self._type_name(head, depth + 1)
+        return model.Unknown()
+
+    def _type(self, node, context, depth=0) -> model.Expr:
+        """A value of the declared type; unknown when the type does not say what its members are."""
+        if node is None or depth > _EXPRESSION:
+            return model.Unknown()
+
+        def inner(child):
+            return self._type(child, context, depth + 1)
+
+        parts = _named(node)
+        match node.type:
+            case "type_annotation" | "parenthesized_type" | "readonly_type":
+                return inner(parts[0]) if parts else model.Unknown()
+            case "type_identifier" | "nested_type_identifier":
+                if _text(node) in _UNTYPED or _text(node).endswith(_MOCKS):
+                    return model.Unknown()
+                return model.Shaped(self._type_name(node))
+            case "this_type" | "this":
+                return context.this or model.Unknown()
+            case "predefined_type":
+                return model.Unknown() if _text(node) in _UNTYPED else model.Literal()
+            case "literal_type":
+                return model.Nothing() if _text(node) in ("null", "undefined") else model.Literal()
+            case "template_literal_type" | "type_predicate_annotation":
+                return model.Literal()
+            case "array_type":
+                item = inner(parts[0])
+                return model.CollectionOf(item, item)
+            case "tuple_type":
+                return model.TupleOf(tuple(inner(part) for part in parts))
+            case "union_type":
+                found = [inner(part) for part in parts]
+                return _either(found) if found else model.Unknown()
+            case "type_query":
+                return self._expr(parts[0], context, depth + 1) if parts else model.Unknown()
+            case "generic_type":
+                head = node.child_by_field_name("name")
+                arguments = _named(node.child_by_field_name("type_arguments"))
+                name = _text(head).rpartition(".")[2]
+                if name in _UNTYPED or name.endswith(_MOCKS):
+                    return model.Unknown()
+                first = inner(arguments[0]) if arguments else model.Unknown()
+                if name in _SAME:
+                    return first
+                if name in ("Promise", "PromiseLike"):
+                    return model.PromiseOf(first)
+                if name in _SEQUENCES:
+                    outside = model.CollectionOf(first, first)
+                elif name in ("Map", "ReadonlyMap", "WeakMap"):
+                    second = inner(arguments[1]) if len(arguments) > 1 else model.Unknown()
+                    outside = model.CollectionOf(second, model.Unknown())
+                else:
+                    outside = model.Shaped(self._type_name(head))
+                return model.GenericOf(self._type_name(head), outside)
+        return model.Unknown()
+
+    def _type_parameters(self, node, context) -> _Context:
+        """A scope that has the type parameters of `node`, each standing for its constraint."""
+        parameters = node.child_by_field_name("type_parameters")
+        if parameters is None:
+            return context
+        scope = model.Scope(self.module, context.scope)
+        for each in _named(parameters):
+            constraint = each.child_by_field_name("constraint")
+            named = self._type_name(_named(constraint)[0]) if _named(constraint) else model.Unknown()
+            self._bind(scope, "~" + _text(each.child_by_field_name("name")), named)
+        return replace(context, scope=scope)
+
+    # Functions, classes and object literals
+
+    def _make(self, node, context, name="<anonymous>") -> tuple[model.Expr, list]:
+        """The value of a function, class or object literal, made once, and what is left to walk inside it."""
+        if node.id not in self.made:
+            if node.type == "object":
+                self.made[node.id] = self._object(node, context, name)
+            elif node.type in _CLASSES or node.type == "interface_declaration":
+                self.made[node.id] = self._class(node, context, name)
+            else:
+                own = node.child_by_field_name("name")
+                name = _text(own) if own is not None else name
+                arrow = node.type == "arrow_function"
+                function, pending, body = self._function(
+                    node, context, name, "function", context.this if arrow else None, context.cls if arrow else None
+                )
+                if own is not None and node.type in _FUNCTIONS:  # a named expression knows itself
+                    self._bind(body.scope, name, model.FunctionRef(function))
+                self.made[node.id] = model.FunctionRef(function), pending
+        return self.made[node.id]
+
+    def _visit(self, node, context):
+        self._push_pending(self._make(node, context)[1])
+
+    _on_arrow_function = _on_function_expression = _on_generator_function = _on_object = _on_class = _visit
+
+    def _function(self, node, context, name, kind, this, cls) -> tuple[model.Function, list, _Context]:
+        definition = self._define(kind, context, name, node)
+        function = model.Function(definition)
+        self.program.functions.append(function)
+        outer = self._type_parameters(node, context).scope
+        scope = model.Scope(self.module, outer)
+        body = replace(
+            context,
+            scope=scope,
+            hoisted=scope,
+            caller=definition,
+            prefix=definition.name + ".",
+            this=this,
+            cls=cls,
+            function=function,
+        )
+        asynchronous = _has(node, "async")
+        function.generator = _has(node, "*") or node.type.startswith("generator")
+        return_type = node.child_by_field_name("return_type")
+        if return_type is not None:
+            function.declared = self._type(return_type, replace(body, scope=outer)), outer
+        elif asynchronous:
+            self.asynchronous.add(function)
+        parameters = node.child_by_field_name("parameters")
+        single = node.child_by_field_name("parameter")
+        if single is not None:
+            self._bind(scope, _text(single), model.Unknown())
+        self._parameters(parameters, body, cls if name == "constructor" else None)
+        content = node.child_by_field_name("body")
+        function.abstract = content is None
+        pending = [(each, body) for each in _named(parameters)]
+        if content is not None and content.type != "statement_block":
+            self._returns(function, self._expr(content, body), scope)
+            pending.append((content, body))
+        elif content is not None:
+            pending += [(each, body) for each in content.named_children]
+        return function, pending, body
+
+    def _returns(self, function, expr, scope):
+        if function in self.asynchronous:
+            expr = model.PromiseOf(model.Awaited(expr))
+        function.returns.append((expr, scope))
+
+    def _parameters(self, parameters, body, constructing):
+        for parameter in _named(parameters):
+            pattern = parameter.child_by_field_name("pattern") or parameter
+            annotation = parameter.child_by_field_name("type")
+            declared = self._type(annotation, body) if annotation is not None else None
+            rest = pattern.type == "rest_pattern"
+            if rest:
+                pattern = _named(pattern)[0]
+            elif pattern.type == "assignment_pattern":
+                pattern = pattern.child_by_field_name("left")
+            if pattern.type == "this":
+                continue
+            expr = declared if declared is not None else model.Unknown()
+            if rest and declared is None:
+                expr = model.CollectionOf(model.Unknown(), model.Unknown())
+            self._pattern(pattern, body.scope, expr, declared is not None)
+            if constructing and _has(parameter, "accessibility_modifier", "readonly", "override_modifier"):
+                binding = model.Binding(expr, body.scope, declared is not None)
+                constructing.fields.setdefault(_text(pattern), []).append(binding)
+
+    def _pattern(self, node, scope, expr, declared=False, at=None, assigning=False):
+        """Bind what is on the left of a declaration, parameter or assignment."""
+        stack = [(node, expr, declared, 0)]
+        while stack:
+            node, expr, declared, depth = stack.pop()
+            if depth > _EXPRESSION:
+                expr, declared = model.Unknown(), False
+            parts = []
+            match node.type:
+                case "identifier" | "shorthand_property_identifier_pattern":
+                    if assigning:
+                        self.later.append((scope, _text(node), model.Binding(expr, at or scope, declared), False))
+                    else:
+                        self._bind(scope, _text(node), expr, declared, at)
+                case "object_pattern":
+                    for each in _named(node):
+                        if each.type == "shorthand_property_identifier_pattern":
+                            parts.append((each, model.Attribute(expr, _text(each))))
+                        elif each.type == "pair_pattern":
+                            key = _key(each.child_by_field_name("key"))
+                            value = model.Attribute(expr, key) if key is not None else model.Unknown()
+                            parts.append((each.child_by_field_name("value"), value))
+                        elif each.type == "object_assignment_pattern":
+                            left = each.child_by_field_name("left")
+                            default = model.Unknown()  # it applies when the member is missing
+                            parts.append((left, _either([model.Attribute(expr, _text(left)), default])))
+                        elif each.type == "rest_pattern":
+                            parts.append((_named(each)[0], model.Unknown()))
+                case "array_pattern":
+                    index = 0
+                    for each in node.children:
+                        if each.type == ",":
+                            index += 1
+                        elif each.is_named and each.type != "comment":
+                            parts.append((each, model.Item(expr, index)))
+                case "rest_pattern":
+                    parts.append((_named(node)[0], model.Unknown()))
+                case "assignment_pattern":
+                    parts.append((node.child_by_field_name("left"), model.Unknown()))
+            stack += [(part, value, declared, depth + 1) for part, value in reversed(parts)]
+
+    def _class(self, node, context, name) -> tuple[model.Expr, list]:
+        """A class or an interface. Declarations of one name in one scope add to the same one."""
+        own = node.child_by_field_name("name")
+        name = _text(own) if own is not None else name
+        interface = node.type == "interface_declaration"
+        cls = self.merged.get((context.scope, name)) if node.type != "class" else None
+        if not isinstance(cls, model.Class):
+            definition = self._define("class", context, name, node)
+            cls = model.Class(definition, context.scope, interface=interface, builtins=_OBJECT)
+            cls.constructor, cls.class_member = "constructor", "constructor"
+            self.program.classes.append(cls)
+            if own is not None and node.type != "class":
+                self.merged[context.scope, name] = cls
+                for each in ("~" + name,) if interface else (name, "~" + name):
+                    self._bind(context.scope, each, model.ClassRef(cls))
+        elif not interface:
+            cls.interface = False
+            self._bind(context.scope, name, model.ClassRef(cls))
+        outer = self._type_parameters(node, context)
+        cls.scope = outer.scope
+        if node.type == "class" and own is not None:  # a class expression's name is its own
+            outer = replace(outer, scope=model.Scope(self.module, outer.scope))
+            self._bind(outer.scope, name, model.ClassRef(cls))
+            self._bind(outer.scope, "~" + name, model.ClassRef(cls))
+        pending = [(each, context) for each in _named(node) if each.type == "decorator"]
+        for child in _named(node):
+            if child.type == "extends_type_clause":  # of an interface
+                cls.bases += [self._type_name(each) for each in _named(child)]
+            elif child.type == "class_heritage":
+                for clause in _named(child):
+                    if clause.type == "implements_clause":
+                        cls.implements += [self._type_name(each) for each in _named(clause)]
+                        continue
+                    value = clause.child_by_field_name("value") if clause.type == "extends_clause" else clause
+                    cls.bases.append(self._expr(value, outer))
+                    pending.append((value, outer))
+        inside = replace(outer, prefix=cls.definition.name + ".", this=model.InstanceRef(cls), cls=cls)
+        pending += self._members(node.child_by_field_name("body"), inside, cls)
+        return model.ClassRef(cls), pending
+
+    def _members(self, body, inside, cls) -> list:
+        """Fill `cls` from the body of a class, interface or object type."""
+        members = _named(body)
+        implemented = {_key(m.child_by_field_name("name")) for m in members if m.type == "method_definition"}
+        pending, decorators = [], []
+        for member in members:
+            if member.type == "decorator":
+                decorators.append(member)
+                continue
+            static = _has(member, "static")
+            context = replace(inside, this=model.ClassRef(cls, True)) if static else inside
+            key = _key(member.child_by_field_name("name") or member.child_by_field_name("property"))
+            own = [*decorators, *(each for each in member.named_children if each.type == "decorator")]
+            decorators = []
+            pending += [(each, replace(inside, cls=None, this=None)) for each in own]
+            match member.type:
+                case "method_definition" | "method_signature" | "abstract_method_signature":
+                    signature = member.type != "method_definition"
+                    if signature and (key == "constructor" or key in implemented):
+                        continue  # an overload's signature is not what runs
+                    function, inner, _ = self._function(
+                        member, context, key or "<anonymous>", "method", context.this, cls
+                    )
+                    pending += inner
+                    function.decorators = [(self._decorator(each, inside), inside.scope) for each in own]
+                    function.accessor = _has(member, "get")
+                    if key is not None and not _has(member, "set"):
+                        cls.methods.setdefault(key, []).append(function)
+                case "public_field_definition" | "field_definition" | "property_signature":
+                    value = member.child_by_field_name("value")
+                    annotation = member.child_by_field_name("type")
+                    pending.append((value, context))
+                    if key is None:
+                        continue
+                    if value is not None and value.type in _FUNCTIONS:
+                        self._method(value, context, key, context.this, cls)
+                        continue
+                    given = cls.fields.setdefault(key, [])
+                    if annotation is not None:
+                        given.append(model.Binding(self._type(annotation, context), context.scope, True))
+                    if value is not None:
+                        given.append(model.Binding(self._expr(value, context, name=key), context.scope))
+                    elif annotation is None:
+                        given.append(model.Binding(model.Nothing(), context.scope))
+                case _:
+                    pending.append((member, context))
+        return pending
+
+    def _method(self, value, context, key, this, cls):
+        """A function written as the value of a field or property: a method, made before the walk reaches it."""
+        this = context.this if value.type == "arrow_function" else this
+        function, pending, _ = self._function(value, context, key, "method", this, context.cls)
+        self.made[value.id] = model.FunctionRef(function), pending
+        cls.methods.setdefault(key, []).append(function)
+
+    def _decorator(self, node, context) -> model.Expr:
+        value = _named(node)[0] if _named(node) else None
+        if value is not None and value.type == "call_expression":
+            value = value.child_by_field_name("function")
+        return self._expr(value, context)
+
+    def _object(self, node, context, name) -> tuple[model.Expr, list]:
+        """An object literal is a class of its own, used through its one instance."""
+        line = node.start_point[0] + 1
+        definition = model.Definition(0, self.program.language, "class", "<anonymous>", self.path, line, _end(node))
+        cls = model.Class(definition, context.scope, builtins=_OBJECT)
+        this = model.InstanceRef(cls, open=False)
+        prefix = context.prefix if name == "<anonymous>" else f"{context.prefix}{name}."
+        outside = replace(context, prefix=prefix)
+        inside = replace(outside, this=this, cls=None)
+        pending = []
+        for member in _named(node):
+            match member.type:
+                case "method_definition":
+                    key = _key(member.child_by_field_name("name"))
+                    function, inner, _ = self._function(member, inside, key or "<anonymous>", "method", this, None)
+                    pending += inner
+                    function.accessor = _has(member, "get")
+                    if key is not None and not _has(member, "set"):
+                        cls.methods.setdefault(key, []).append(function)
+                case "pair":
+                    key = _key(member.child_by_field_name("key"))
+                    value = member.child_by_field_name("value")
+                    pending.append((value, outside))
+                    if key is None:
+                        continue
+                    if value.type in _FUNCTIONS:
+                        self._method(value, outside, key, this, cls)
+                    else:
+                        expr = self._expr(value, outside, name=key)
+                        cls.fields.setdefault(key, []).append(model.Binding(expr, context.scope))
+                case "shorthand_property_identifier":
+                    key = _text(member)
+                    cls.fields.setdefault(key, []).append(model.Binding(model.Name(key), context.scope))
+                case "spread_element":  # may replace whatever came before it
+                    for key in [*cls.methods, *cls.fields]:
+                        cls.fields.setdefault(key, []).append(model.Binding(model.Unknown(), context.scope))
+                    pending.append((member, context))
+        if cls.methods:
+            self.program.classes.append(cls)
+        return this, pending
+
+    # Declarations
+
+    def _declares(self, context, *names):
+        if context.scope is self.module.top and not context.ambient:
+            self.declared.update(names)
+
+    def _on_function_declaration(self, node, context):
+        name = _text(node.child_by_field_name("name"))
+        expr, pending = self._make(node, context)
+        self._bind(context.scope, name, model.Unknown() if context.ambient else expr)
+        self._declares(context, name)
+        self._push_pending(pending)
+
+    _on_generator_function_declaration = _on_function_declaration
+
+    def _on_function_signature(self, node, context):
+        """`declare function`, or the signature of an overload: what runs is not here."""
+        name = _text(node.child_by_field_name("name"))
+        self.later.append((context.scope, name, model.Binding(model.Unknown(), context.scope), True))
+
+    def _on_class_declaration(self, node, context):
+        self._declares(context, _text(node.child_by_field_name("name")))
+        self._visit(node, context)
+
+    _on_abstract_class_declaration = _on_class_declaration
+    _on_interface_declaration = _visit
+
+    def _on_type_alias_declaration(self, node, context):
+        name = _text(node.child_by_field_name("name"))
+        value = node.child_by_field_name("value")
+        outer = self._type_parameters(node, context)
+        if value.type == "object_type":
+            definition = self._define("class", context, name, node)
+            cls = model.Class(definition, outer.scope, interface=True, builtins=_OBJECT)
+            self.program.classes.append(cls)
+            inside = replace(outer, prefix=definition.name + ".", this=model.InstanceRef(cls), cls=cls)
+            self._push_pending(self._members(value, inside, cls))
+            named = model.ClassRef(cls)
+        elif value.type == "union_type":
+            named = _either([self._type_name(each) for each in _named(value)] or [model.Unknown()])
+        else:
+            named = self._type_name(value)
+        self._bind(context.scope, "~" + name, named, at=outer.scope)
+
+    def _on_enum_declaration(self, node, context):
+        name = _text(node.child_by_field_name("name"))
+        self._bind(context.scope, name, model.Literal())
+        self._bind(context.scope, "~" + name, model.Unknown())
+        self._declares(context, name)
+        self._push(node.named_children, context)
+
+    def _on_internal_module(self, node, context):
+        """A namespace is a module of its own inside the file."""
+        named = node.child_by_field_name("name")
+        body = node.child_by_field_name("body")
+        if named is None or named.type == "string":  # `declare module 'x'`: seen by no file's names
+            scope = model.Scope(self.module, context.scope)
+            return self._push(_named(body), replace(context, scope=scope, ambient=True))
+        inside = context
+        for name in _text(named).split("."):
+            scope = inside.scope
+            if not isinstance(self.merged.get((scope, name)), tuple):
+                key = f"\0{len(self.program.cache['namespaces'])}"
+                module = model.Module(f"{self.path}{key}", sys.modules[__name__])
+                module.exports = model.Scope(module)
+                self.program.cache["namespaces"][key] = module
+                self.merged[scope, name] = module, model.Scope(self.module, scope)
+                for each in (name, "~" + name):
+                    self._bind(scope, each, model.Import(key))
+                    if inside is not context:  # `A.B`: B is A's
+                        self._export(inside, each, model.Name(each), at=scope)
+            module, block = self.merged[scope, name]
+            inside = replace(
+                inside, scope=block, hoisted=block, exports=module, prefix=f"{inside.prefix}{name}.", this=None
+            )
+        self._push(_named(body), inside)
+
+    _on_module = _on_internal_module
+
+    def _on_ambient_declaration(self, node, context):
+        if not _has(node, "global"):
+            return self._push(node.named_children, replace(context, ambient=True))
+        shared = self.program.cache["globals"]
+        context = replace(context, scope=shared, hoisted=shared, ambient=True)
+        members = [each for block in _named(node) for each in _named(block)]
+        for each in members:
+            if each.type == "interface_declaration":  # it adds members to a type that is mostly outside
+                self._make(each, context)[0].cls.bases.append(model.Literal())
+        self._push(members, context)
+
+    def _declaration(self, node, context):
+        """`const`, `let` and `var`."""
+        scope = context.hoisted if node.type == "variable_declaration" else context.scope
+        for each in _named(node):
+            if each.type != "variable_declarator":
+                continue
+            target = each.child_by_field_name("name")
+            value = each.child_by_field_name("value")
+            annotation = each.child_by_field_name("type")
+            name = _text(target) if target.type == "identifier" else "<anonymous>"
+            # a function, class or object written out says more than the annotated type does
+            written = value is not None and (value.type == "object" or value.type in _FUNCTIONS | _CLASSES)
+            if annotation is not None and not written:
+                self._pattern(target, scope, self._type(annotation, context), True, context.scope)
+            if value is not None:
+                self._pattern(target, scope, self._expr(value, context, name=name), at=context.scope)
+            elif annotation is None:
+                self._pattern(target, scope, model.Nothing(), at=context.scope)
+            if scope is self.module.top:
+                self._declares(context, *self._names(target))
+        self._push(_named(node), context)
+
+    _on_lexical_declaration = _on_variable_declaration = _declaration
+
+    def _names(self, pattern) -> list[str]:
+        found, stack = [], [pattern]
+        while stack:
+            node = stack.pop()
+            if node.type in ("identifier", "shorthand_property_identifier_pattern"):
+                found.append(_text(node))
+            elif node.type == "pair_pattern":
+                stack.append(node.child_by_field_name("value"))
+            elif node.type in ("assignment_pattern", "object_assignment_pattern"):
+                stack.append(node.child_by_field_name("left"))
+            else:
+                stack += _named(node)
+        return found
+
+    # Statements
+
+    def _block(self, node, context):
+        self._push(node.named_children, replace(context, scope=model.Scope(self.module, context.scope)))
+
+    _on_statement_block = _on_switch_body = _on_for_statement = _block
+
+    def _on_class_static_block(self, node, context):
+        scope = model.Scope(self.module, context.scope)
+        this = model.ClassRef(context.cls, True) if context.cls else None
+        self._push(_named(node.child_by_field_name("body")), replace(context, scope=scope, hoisted=scope, this=this))
+
+    def _on_catch_clause(self, node, context):
+        scope = model.Scope(self.module, context.scope)
+        parameter = node.child_by_field_name("parameter")
+        if parameter is not None:
+            self._pattern(parameter, scope, model.Unknown())
+        self._push([node.child_by_field_name("body")], replace(context, scope=scope))
+
+    def _on_for_in_statement(self, node, context):
+        left = node.child_by_field_name("left")
+        right = node.child_by_field_name("right")
+        value = model.Each(self._expr(right, context)) if _has(node, "of") else model.Literal()
+        inner = replace(context, scope=model.Scope(self.module, context.scope))
+        if _has(node, "const", "let"):
+            self._pattern(left, inner.scope, value, at=context.scope)
+        elif _has(node, "var"):
+            self._pattern(left, context.hoisted, value, at=context.scope)
+        elif left.type == "member_expression":
+            self._write(left, model.Unknown(), context)
+        else:
+            self._pattern(left, context.scope, value, assigning=True)
+        self._push([right], context)
+        self._push([left, node.child_by_field_name("body")], inner)
+
+    def _on_return_statement(self, node, context):
+        if context.function:
+            values = _named(node)
+            expr = self._expr(values[0], context) if values else model.Nothing()
+            self._returns(context.function, expr, context.scope)
+        self._push(node.named_children, context)
+
+    def _write(self, target, expr, context):
+        """`x.name = value`: a field of whatever `x` is."""
+        owner = target.child_by_field_name("object")
+        name = _text(target.child_by_field_name("property"))
+        if owner.type == "member_expression" and _text(owner.child_by_field_name("property")) == "prototype":
+            owner = owner.child_by_field_name("object")
+        binding = model.Binding(expr, context.scope)
+        if owner.type != "this":
+            self.program.writes.append((self._expr(owner, context), name, binding))
+        elif isinstance(context.this, model.InstanceRef | model.ClassRef):
+            context.this.cls.fields.setdefault(name, []).append(binding)
+
+    def _on_assignment_expression(self, node, context):
+        left = node.child_by_field_name("left")
+        right = node.child_by_field_name("right")
+        text = _text(left)
+        if left.type == "member_expression":
+            name = _text(left.child_by_field_name("property"))
+            expr = self._expr(right, context, name=name)
+            if text == "module.exports":
+                if self.module.value:
+                    expr = model.Either((self.module.value[0], expr))
+                self.module.value = expr, context.scope
+                self._commonjs()
+            elif text.startswith(("exports.", "module.exports.")):
+                self._export(context, name, expr)
+                self._commonjs()
+            else:
+                self._write(left, expr, context)
+        else:
+            while left.type in _TRANSPARENT:
+                left = _named(left)[0]
+            self._pattern(left, context.scope, self._expr(right, context, name=text), assigning=True)
+        self._push(node.named_children, context)
+
+    def _commonjs(self):
+        """`module` and `exports` are this file's own, not globals."""
+        self.modular = True
+        for name in ("module", "exports"):
+            if name not in self.module.top.names:
+                self._bind(self.module.top, name, model.Unknown())
+
+    def _on_augmented_assignment_expression(self, node, context):
+        left = node.child_by_field_name("left")
+        either = _text(node.child_by_field_name("operator")) in ("||=", "&&=", "??=")
+        expr = self._expr(node.child_by_field_name("right"), context) if either else model.Literal()
+        if left.type == "member_expression":
+            self._write(left, expr, context)
+        elif left.type == "identifier":
+            self._pattern(left, context.scope, expr, assigning=True)
+        self._push(node.named_children, context)
+
+    def _on_call_expression(self, node, context):
+        function = node.child_by_field_name("function")
+        if function.type == "identifier" and _text(function) == "require":
+            self.modular = True
+        if function.type == "super":
+            cls = context.cls
+            base = cls.bases[0] if cls and cls.bases else model.Unknown()
+            self._call(cls.scope if cls else context.scope, base, "super", function, context)
+        else:
+            self._called(function, self._expr(function, context), context)
+        self._push(node.named_children, context)
+
+    def _on_new_expression(self, node, context):
+        constructor = node.child_by_field_name("constructor")
+        self._called(constructor, self._expr(constructor, context), context)
+        self._push(node.named_children, context)
+
+    def _called(self, node, callee, context):
+        while node.type in _TRANSPARENT and _named(node):
+            node = _named(node)[-1]
+        if node.type == "member_expression":
+            node = node.child_by_field_name("property")
+        named = node.type in ("identifier", "property_identifier", "private_property_identifier", "import")
+        if node.type == "import":
+            callee = model.Name("import")
+        self._call(context.scope, callee, _text(node) if named else None, node, context)
+
+    # Imports and exports
+
+    def _on_import_statement(self, node, context):
+        self.modular = True
+        source = _string(node.child_by_field_name("source"))
+
+        def bind(local, expr, typed):
+            self._bind(context.scope, local, expr)
+            self._bind(context.scope, "~" + local, typed)
+
+        for clause in _named(node):
+            if clause.type == "import_require_clause":
+                required = model.Import(_string(clause.child_by_field_name("source")) or "")
+                bind(_text(_named(clause)[0]), required, required)
+            elif clause.type == "import_clause" and source is not None:
+                for each in _named(clause):
+                    if each.type == "identifier":
+                        bind(_text(each), model.Import(source, "default"), model.Import(source, "~default"))
+                    elif each.type == "namespace_import":
+                        bind(_text(_named(each)[0]), model.Import(source), model.Import(source))
+                    elif each.type == "named_imports":
+                        for specifier in _named(each):
+                            name = _key(specifier.child_by_field_name("name"))
+                            if name is None:  # damaged source
+                                continue
+                            local = _text(specifier.child_by_field_name("alias")) or name
+                            bind(local, model.Import(source, name), model.Import(source, "~" + name))
+
+    def _on_import_alias(self, node, context):
+        parts = _named(node)
+        if len(parts) == 2:
+            self._bind(context.scope, _text(parts[0]), self._expr(parts[1], context))
+            self._bind(context.scope, "~" + _text(parts[0]), self._type_name(parts[1]))
+
+    def _on_export_statement(self, node, context):
+        self.modular = self.modular or context.exports is self.module
+        source = _string(node.child_by_field_name("source"))
+        declaration = node.child_by_field_name("declaration")
+        value = node.child_by_field_name("value")
+        clause = next((each for each in _named(node) if each.type == "export_clause"), None)
+        namespace = next((each for each in _named(node) if each.type == "namespace_export"), None)
+        if namespace is not None:
+            name = _key(_named(namespace)[0]) or ""
+            for each in (name, "~" + name):
+                self._export(context, each, model.Import(source))
+        elif clause is not None:
+            for specifier in _named(clause):
+                name = _key(specifier.child_by_field_name("name"))
+                if name is None:  # damaged source
+                    continue
+                alias = _key(specifier.child_by_field_name("alias")) or name
+                for prefix in ("", "~"):
+                    expr = model.Import(source, prefix + name) if source is not None else model.Name(prefix + name)
+                    self._export(context, prefix + alias, expr)
+        elif source is not None:
+            context.exports.stars.append(source)
+        elif declaration is not None:
+            self._export_declaration(declaration, context, _has(node, "default"))
+        elif value is not None:
+            expr = self._expr(value, context, name="default")
+            self._export(context, "default", expr)
+            if value.type == "identifier":
+                self._export(context, "~default", model.Name("~" + _text(value)))
+            elif isinstance(expr, model.ClassRef):
+                self._export(context, "~default", expr)
+        elif _has(node, "=") and _named(node):  # `export = x`
+            self.module.value = self._expr(_named(node)[-1], context), context.scope
+        self._push([each for each in _named(node) if each.type != "export_clause"], context)
+
+    def _export_declaration(self, node, context, default):
+        while node.type == "ambient_declaration" and _named(node):
+            node = _named(node)[0]
+        if node.type in ("lexical_declaration", "variable_declaration"):
+            for each in _named(node):
+                for name in self._names(each.child_by_field_name("name") or each):
+                    self._export(context, name, model.Name(name))
+            return
+        named = node.child_by_field_name("name")
+        if named is None:
+            return
+        name = _text(named).split(".")[0]
+        kind = node.type
+        if kind not in ("interface_declaration", "type_alias_declaration"):
+            self._export(context, "default" if default else name, model.Name(name))
+        if kind not in _DECLARED_FUNCTIONS | {"function_signature"}:
+            self._export(context, "~default" if default else "~" + name, model.Name("~" + name))

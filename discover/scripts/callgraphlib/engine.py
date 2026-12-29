@@ -10,12 +10,12 @@ from pathlib import PurePosixPath
 
 from tree_sitter import Language, Parser
 
-from callgraphlib import model, python
+from callgraphlib import ecmascript, model, python
 from callgraphlib.model import Mark
 
 # An extractor module has SUFFIXES {suffix: (language, grammar)}, FAMILY, extract(program, path, tree),
 # find_module(program, name, module), submodule(program, module, name) and is_global(name).
-EXTRACTORS = (python,)
+EXTRACTORS = (python, ecmascript)
 
 OUTCOMES = ("resolved", "ambiguous", "external", "unresolved")
 _NESTING = 1000  # syntax tree levels; a deeper file is left out
@@ -212,6 +212,10 @@ class Program:
             for parent in [*entries, *maybe]:
                 if isinstance(parent, model.Class):
                     self._subclasses[parent].append(cls)
+            for expr in cls.implements:
+                named = self.evaluate(expr, cls.scope)
+                if isinstance(named, ClassValue):
+                    self._subclasses[named.cls].append(cls)
         self._forget()
         written = []
         for receiver, name, binding in self.writes:
@@ -388,11 +392,21 @@ class Program:
             case model.Super(cls, start):
                 named = self.evaluate(start, scope)
                 return Instance(cls, True, named.cls) if isinstance(named, ClassValue) else Mark.UNKNOWN
+            case model.Shaped(named):
+                value = self._typed(self.evaluate(named, scope))
+                return Collection(Mark.UNKNOWN, Mark.UNKNOWN) if value is Mark.EXTERNAL else value
             case model.GenericOf(head, outside):
                 named = self.evaluate(head, scope)
                 if isinstance(named, ClassValue):
                     return Instance(named.cls, True)
                 return self.evaluate(outside, scope) if _is_outside(named) else Mark.UNKNOWN
+            case model.New(callee):
+                value = self.evaluate(callee, scope)
+                return Mark.EXTERNAL if value is Mark.EXTERNAL else self._result(value)
+            case model.PromiseOf(value):
+                return Collection(Mark.PROMISE, self.evaluate(value, scope))
+            case model.Awaited(value):
+                return self._awaited(self.evaluate(value, scope))
             case model.Caught(kind):
                 return self._caught(self.evaluate(kind, scope))
             case model.Operator(operands):
@@ -452,7 +466,8 @@ class Program:
             if name in each.names:
                 return self._bound(each.names[name])
             each = each.parent
-        value = self._starred(scope.module, name)
+        # a module with `exports` of its own re-exports by its stars, which brings no name into it
+        value = self._starred(scope.module, name) if scope.module.exports is None else None
         if value is not None:
             return value
         return Mark.EXTERNAL if scope.module.extractor.is_global(name) else Mark.UNKNOWN
@@ -486,15 +501,21 @@ class Program:
         return self._infer(("export", module, name), lambda: self._export(module, name))
 
     def _export(self, module, name) -> object:
-        if name in module.top.names:
-            return self._bound(module.top.names[name])
+        names = module.top.names if module.exports is None else module.exports.names
+        if name in names:
+            return self._bound(names[name])
         found = module.extractor.submodule(self, module, name)
-        return found if found is not None else self._starred(module, name)
+        if found is not None or (name == "default" and module.exports is not None):  # no star gives a default
+            return found
+        return self._starred(module, name)
 
     def _import(self, name, member, importer) -> object:
         target = importer.extractor.find_module(self, name, importer)
         if target is None:
             return Mark.EXTERNAL
+        if target is not Mark.MISSING and target.value:
+            value = self.evaluate(*target.value)
+            return value if member in (None, "default") else self.member(value, member)
         if target is Mark.MISSING or member is None:
             return target
         if target is importer:  # `from . import x` in the package itself: asking it again would go round
@@ -525,6 +546,14 @@ class Program:
             case Results(items):
                 return merge([self._caught(item) for item in items])
         return Mark.RESULT if _is_outside(value) else Mark.UNKNOWN
+
+    def _awaited(self, value) -> object:
+        match value:
+            case Collection(Mark.PROMISE, result):
+                return result
+            case Several(options):
+                return merge([self._awaited(option) for option in options])
+        return value
 
     def _item(self, value, index) -> object:
         match value:
