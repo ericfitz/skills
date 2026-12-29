@@ -22,8 +22,9 @@ snapshot of a --ref run, which depscan.py extracts). Prints the result to stdout
 
 It prints eight keys: lifecycle, unresolved, depends_on, direct, declared, declared_left_out, first_party and
 unreached. `direct` lists the artifact ids a manifest or a requirements file asks for (a go.mod `// indirect` line
-asks for nothing). `declared_left_out` counts the declared entries whose name is no package name: none of their text
-is printed, and a count above zero becomes one assumption, with no text from the manifest.
+asks for nothing, nor does a compiled requirements pin whose `# via` names only other pins). `declared_left_out`
+counts the declared entries whose name is no package name: none of their text is printed, and a count above zero
+becomes one assumption, with no text from the manifest.
 
 Exit codes:
     0  emitted
@@ -43,7 +44,7 @@ from repowalk import walk_repo
 import runfiles
 from jsonargs import JsonErrorParser
 from pkggraphlib.manifests import BUILD, MANIFESTS, RUN, _as_dict, unpinned_requirements
-from pkggraphlib.packages import _REQUIREMENTS, match_key, own_name, read_capped, read_profiles
+from pkggraphlib.packages import _REQUIREMENTS, match_key, only_via_pins, own_name, read_capped, read_profiles
 from pkggraphlib.sources import _MANIFESTS, _declarations, governing
 
 # syft artifact types that only CI or provisioning uses: never in the deployed artifact, and in no manifest read here.
@@ -235,13 +236,12 @@ def seed(root, paths, artifacts, nodes, first_party, profiles):
             own.add((ecosystem, _key(ecosystem, name)))
 
     seeds, declared = {BUILD: set(), RUN: set()}, []
-    asked = {  # every pin of a requirements file is one it asks for
-        (i, package.id)
-        for i, profile in profiles.items()
-        if fnmatchcase(posixpath.basename(i), _REQUIREMENTS)
-        for found in profile.packages.values()
-        for package in found
-    }
+    asked = set()  # the pins of a requirements file that it asks for
+    for i, profile in profiles.items():
+        if fnmatchcase(posixpath.basename(i), _REQUIREMENTS):
+            compiled = only_via_pins(profile, read_capped(root, i) or "")
+            asked.update((i, p.id) for found in profile.packages.values() for p in found if p.id not in compiled)
+    version_of = {artifact["id"]: artifact.get("version") for artifact in artifacts}
     for path, names in roots.items():
         ecosystem = _MANIFESTS.get(Path(path).name)  # None for Cargo.toml, which has no profile
         candidates = governing(path, profiles, ecosystem)

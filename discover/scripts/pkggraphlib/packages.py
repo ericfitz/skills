@@ -121,8 +121,8 @@ def own_name(ecosystem: str, profile: str, root: Path, listed: set[str]) -> tupl
     return (name if isinstance(name, str) else None), None
 
 
-def _via_edges(profile: Profile, text: str):
-    """Yield (dependent, dependency, line) from the `# via` annotations of a requirements file."""
+def _via(profile: Profile, text: str):
+    """Yield (the pin, what its `# via` annotation names, line) for a requirements file."""
     pinned = None  # the package of the requirement the current line belongs to
     continued = in_block = False
     for number, line in enumerate(text.splitlines(), 1):
@@ -141,11 +141,33 @@ def _via_edges(profile: Profile, text: str):
         else:
             in_block = False
             continue
-        # `-r file`, `-c file` and anything else that is not a pinned name finds no package.
         for name in names.split(","):
-            dependent = profile.only(name.strip())
-            if pinned and dependent:
-                yield dependent, pinned, number
+            if pinned and name.strip():
+                yield pinned, name.strip(), number
+
+
+def _via_edges(profile: Profile, text: str):
+    """Yield (dependent, dependency, line) from the `# via` annotations of a requirements file."""
+    for pinned, name, number in _via(profile, text):
+        # `-r file`, `-c file` and anything else that is not a pinned name finds no package.
+        dependent = profile.only(name)
+        if dependent:
+            yield dependent, pinned, number
+
+
+def only_via_pins(profile: Profile, text: str) -> set[str]:
+    """The ids of a compiled file's packages that nothing but other pins of it ask for.
+
+    pip-compile and uv name `-r <file>` or `<project> (pyproject.toml)` for a requirement that was asked for. A pin
+    with no annotation, or one that names anything else, counts as asked for. A constraint asks for nothing.
+    """
+    pins = {}
+    for pinned, name, _ in _via(profile, text):
+        if not name.startswith(("-c ", "--override ")):
+            pins[pinned.id] = pins.get(pinned.id, True) and profile.only(name) is not None
+    return {i for i, only_pins in pins.items() if only_pins}
+
+
 
 
 def _lock_edges(profile: Profile, lock: Lock, evidence: dict):

@@ -157,7 +157,8 @@ write into the target repo yourself; storing the contract writes only the run da
    - `declared`: the libraries a manifest or a requirements file declares and no
      lockfile pins, each with `name`, `lifecycle`, `ecosystem` and `evidence`
      (step 4).
-   - `direct`: the artifacts a manifest or a requirements file asks for (step 4).
+   - `direct`: the artifacts a manifest or a requirements file asks for (step 4). A pin of
+     a compiled requirements file whose `# via` names only other pins is not asked for.
    - `declared_left_out`: how many declared entries have no package name (a URL or free
      text). Above zero, record one assumption: "N declared dependencies name no package
      and are left out", with no text from the manifest.

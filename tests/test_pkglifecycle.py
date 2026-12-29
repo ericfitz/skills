@@ -881,5 +881,25 @@ def test_a_requirement_already_listed_elsewhere_is_not_declared_again():
     ]
 
 
+def test_a_compiled_pin_only_other_pins_ask_for_is_not_direct():
+    reqs = "requirements.txt"
+    text = """\
+asked==1.0
+    # via -r requirements.in
+both==1.0
+    # via
+    #   asked
+    #   my-app (pyproject.toml)
+needed==1.0
+    # via
+    #   -c constraints.txt
+    #   asked
+plain==1.0
+"""
+    names = ["asked", "both", "needed", "plain"]
+    out = lifecycle_of({reqs: text}, [py(name, name, reqs) for name in names])
+    assert out["direct"] == ["asked", "both", "plain"]
+
+
 if __name__ == "__main__":
     unittest.main()
