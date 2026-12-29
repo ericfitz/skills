@@ -16,6 +16,10 @@
 set -uo pipefail
 
 TIMEOUT="${REPO_STATE_TIMEOUT:-30}"
+if ! [[ $TIMEOUT =~ ^[1-9][0-9]*$ ]]; then
+  echo "repo-state.sh: REPO_STATE_TIMEOUT must be a positive whole number of seconds, got '$TIMEOUT'" >&2
+  exit 2
+fi
 GH="${REPO_STATE_GH:-gh}"   # the gh command; the self-test points it at a missing name
 ROOT=""
 MAIN_ROOT=""   # the main checkout; differs from ROOT inside a linked worktree

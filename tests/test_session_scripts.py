@@ -244,6 +244,15 @@ class TestSessionScripts(unittest.TestCase):
             self.assertIn("== state-checks", result.stdout)
             self.assertIn("STATE-CHECKS: FAILED (state directory)", result.stdout)
 
+    def test_a_timeout_that_is_not_a_positive_whole_number_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = self._repo_with_checks(Path(d) / "repo", "echo hi\n")
+            for value in ("0", "1.5", "soon"):
+                with self.subTest(value=value):
+                    result = self._repo_state(repo, Path(d) / "home", REPO_STATE_TIMEOUT=value)
+                    self.assertEqual(result.returncode, 2, result.stdout)
+                    self.assertIn("REPO_STATE_TIMEOUT", result.stderr)
+
     def test_state_checks_leave_no_scratch_behind(self):
         cases = [
             ("echo hi\n", {}, "STATE-CHECKS: exit 0"),
