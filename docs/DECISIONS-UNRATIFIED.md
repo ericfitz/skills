@@ -57,3 +57,4 @@ Once Eric rules on a line, it is recorded as a human decision and deleted here.
 - a missing syft or failed image scan with --image stops the skill; it never falls back to Dockerfiles only (#206, 2026-12-26)
 - a T opens any closed box that holds its libraries; opening a box keeps it where it was clicked (#206, 2026-12-26)
 - npm libraries' direct mark comes from exact versions, not names (#206, 2026-12-26)
+- a default Eric confirms or overrules becomes an ADR and its line is deleted here, so that this file holds only open ones (2026-12-28)
