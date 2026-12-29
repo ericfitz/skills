@@ -26,22 +26,20 @@ functions passed as values, other languages, any judgment about errors (#204), a
 
 ## Evidence
 
-A throwaway prototype ran on three repositories on 2026-12-29 and was compared with what the Go and TypeScript
-compilers say about the same calls.
+Measured on 2026-12-29 with the finished script on three repositories (two products and this one):
 
 | Language | Calls | External | Resolved | Ambiguous | Unresolved |
 |---|---|---|---|---|---|
-| Go | 117,523 | 61% | 32% | 6% | 1% |
-| TypeScript | 86,578 | 67% | 24% | 4% | 5% |
-| Python | 56,797 | 50% | 36% | 3% | 11% |
+| Go | 113,766 | 58% | 32% | 6% | 3% |
+| TypeScript | 86,780 | 67% | 23% | 4% | 7% |
+| Python | 48,034 | 49% | 38% | 3% | 10% |
 
-Python was not compared with anything, and the prototype guessed in two places this design does not (a module name that
-matches several files, a name that may come from outside), so its resolved share will be lower.
-
-- A target it named was wrong 3 times in 31,204 (Go) and once in 17,432 (TypeScript).
-- "External" was wrong for 246 of about 62,000 Go calls and 115 of about 53,000 TypeScript calls. The causes: types
-  declared inside a function, and local variables that hold a function. Both can be fixed.
-- Parsing and resolving the largest repository (1,343 files) took under 5 seconds.
+- Go and TypeScript were compared with what their compilers say about the same calls. Go: none of 31,573 named targets
+  was wrong, and 8 of about 60,000 `external` were. TypeScript: none of 17,389 named targets was wrong, and 4 of about
+  54,000 `external` were.
+- Python was compared with the calls observed at run time while this repository's test suite ran: none of 13,767
+  `resolved` calls was wrong.
+- The largest graph took 5 seconds and 19 MB.
 
 ## Outcomes
 
@@ -120,11 +118,11 @@ Three tables in the run database, created only when a graph is stored, in the sa
 - `kind` is `function`, `method`, `class` or `module`. `name` is qualified in its file: `Class.method`,
   `outer.inner`, `<module>` for code outside any function, `<anonymous>` in place of a missing name.
 - A constructor call targets the constructor when the repository defines one, else the class.
-- `line` and `column` are 1-based and point at the called name. `callee` is that name alone, null when the callee is
+- `line` and `column` are 1-based and point at the called name; `column` counts UTF-8 bytes. `callee` is that name alone, null when the callee is
   another expression. No other source text is stored, so no secret is copied.
 - Only `callee` and `reason` may be null. Indexes: `calls(caller_id)`, `call_targets(target_id)`.
 
-`call-graph.json` (new schema `call-graph.schema.json`, `schema_version` `1.0.0`) has the shared header (`run_id`,
+`call-graph.json` (new schema `call-graph.schema.json`, `contract_version` `1.0.0`) has the shared header (`run_id`,
 `target`, `ref`), the counts per language (files, definitions, calls by outcome), every file left out with the reason
 (`too-large`, `unreadable`, `minified`, `too-deep`) and every file with syntax errors, whose calls may be incomplete.
 

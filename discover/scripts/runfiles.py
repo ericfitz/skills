@@ -1143,6 +1143,13 @@ def _store(
                     db.executemany(f"INSERT INTO {name} VALUES ({', '.join('?' * len(rows[0]))})", rows)
             for create in _TABLE_INDEXES:
                 db.execute(create)
+        # one over the limit would be refused by every later use, so it is rolled back and the old contents stay
+        size = db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
+        if size > _MAX_DATABASE_BYTES:
+            raise RunFilesError(
+                f"run {run.run_id}: {row.key} is not stored: the database would be {size} bytes, over the limit of "
+                f"{_MAX_DATABASE_BYTES}"
+            )
         try:
             _write_atomic(final, data, mode=0o400)
             db.execute("COMMIT")

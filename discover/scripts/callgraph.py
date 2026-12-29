@@ -26,10 +26,12 @@ Exit codes:
 """
 
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 
-from repowalk import walk_repo_and_links
+from repowalk import EXCLUDE_DIRS, GIT, walk_repo_and_links
 
 import runfiles
 from callgraphlib.engine import EXTRACTORS, Program
@@ -95,15 +97,41 @@ def gather(root, refused=()):
     return files, left_out, reported
 
 
+def _not_in_snapshot(run, snapshot):
+    """The commit's tracked files that its archive left out of ``snapshot`` (``export-ignore``), but for those in
+    directories the walk skips anyway."""
+    command = [*GIT, "-C", str(run.target), "ls-tree", "-r", "--name-only", "-z", run.ref["commit"]]
+    try:
+        done = subprocess.run(command, capture_output=True, check=False, timeout=runfiles.GIT_TIMEOUT)
+        failure = None if done.returncode == 0 else os.fsdecode(done.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        failure = str(exc)
+    if failure is not None:
+        raise runfiles.RunFilesError(
+            f"run {run.run_id}: git cannot list the files of commit {run.ref['commit']} in {run.target} "
+            f"({failure}); fix that, then retry"
+        )
+    return [
+        path
+        for path in os.fsdecode(done.stdout).split("\0")
+        if path and not EXCLUDE_DIRS.intersection(path.split("/")) and not os.path.lexists(snapshot / path)
+    ]
+
+
 def build(run):
     """Build ``run``'s call graph and store it."""
+    if runfiles.is_sealed(run, "call-graph.json"):  # before the work; the store refuses one that lands meanwhile
+        raise runfiles.RunFilesError(f"run {run.run_id}: call-graph.json is already stored; start a new run")
     refuse_changed_tree(run)
     prepared = prepare(run)
-    files, left_out, reported = gather(prepared.scan_root, prepared.refused)
+    refused = prepared.refused
+    if run.ref is not None:
+        refused = (*refused, *_not_in_snapshot(run, prepared.scan_root))
+    files, left_out, reported = gather(prepared.scan_root, refused)
     graph = Program(files, left_out=left_out).build()
     reported = sorted([*reported, *graph.skipped])
     document = {
-        "schema_version": "1.0.0",
+        "contract_version": "1.0.0",
         "target": str(run.target),
         "ref": run.ref,
         "languages": graph.languages,

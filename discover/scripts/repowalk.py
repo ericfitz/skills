@@ -4,6 +4,7 @@ The one walk shared by the project inventory (inventorylib) and the
 dependency scanner (depscanlib), so both list the same files.
 """
 
+import errno
 import os
 import subprocess
 from pathlib import Path
@@ -125,8 +126,16 @@ def git_ignored(root):
     return sorted(e.rstrip("/") for e in entries if not any(e != d and e.startswith(d) for d in dirs))
 
 
+def _is_loop(link):
+    try:
+        link.stat()
+    except OSError as exc:
+        return exc.errno == errno.ELOOP
+    return False
+
+
 def is_unsafe_link(root, rel):
-    """True when rel, or a directory on its way, is a symlink that is absolute or resolves outside root.
+    """True when rel, or a directory on its way, is a symlink that is absolute, loops or resolves outside root.
 
     Only relative links that stay inside the repo are followed. Anything else
     in a repo under analysis is treated as hostile: following it would read
@@ -136,7 +145,9 @@ def is_unsafe_link(root, rel):
     for part in Path(rel).parts:
         path /= part
         if path.is_symlink() and (
-            os.path.isabs(os.readlink(path)) or not path.resolve().is_relative_to(Path(root).resolve())
+            os.path.isabs(os.readlink(path))
+            or _is_loop(path)  # before resolve(), which raises RuntimeError on a loop before Python 3.13
+            or not path.resolve().is_relative_to(Path(root).resolve())
         ):
             return True
     return False

@@ -22,21 +22,20 @@ sys.path.insert(0, str(ROOT / "discover" / "scripts"))
 import callgraph
 
 # what each of the call graph's three queries in run-database.md gives on the fixture
+_SAVE = ("main", "py/app.py", 6, 11, "Store.save", "py/store.py", 2, "resolved", None)
+_CHECK = ("Store.save", "py/store.py", 3, 14, "Store.check", "py/store.py", 5, "resolved", None)
+_AGAIN = ("Store.check", "py/store.py", 7, 18, "Store.save", "py/store.py", 2, "resolved", None)
 CALL_GRAPH_ROWS = [
     [
-        ("module", "<module>", 1, None, None, None, None),
-        ("class", "Store", 1, None, None, None, None),
-        ("method", "Store.save", 2, None, None, None, None),
-        ("call", "check", 3, 14, "resolved", None, "Store.check"),
+        ("module", "<module>", 1, None, None, None, None, None, None),
+        ("class", "Store", 1, None, None, None, None, None, None),
+        ("method", "Store.save", 2, None, None, None, None, None, None),
+        ("call", "check", 3, 14, "resolved", None, "Store.check", "py/store.py", 5),
     ],
+    [_SAVE, _CHECK, _AGAIN],
     [
-        ("main", "py/app.py", 6, "Store.save", "resolved", None),
-        ("Store.save", "py/store.py", 3, "Store.check", "resolved", None),
-        ("Store.check", "py/store.py", 7, "Store.save", "resolved", None),
-    ],
-    [
-        ("send", "go/main.go", 12, "Mail.Notify", "ambiguous", "dispatch"),
-        ("main", "go/main.go", 16, "send", "resolved", None),
+        ("send", "go/main.go", 12, 4, "Mail.Notify", "go/main.go", 9, "ambiguous", "dispatch"),
+        ("main", "go/main.go", 16, 2, "send", "go/main.go", 11, "resolved", None),
     ],
 ]
 

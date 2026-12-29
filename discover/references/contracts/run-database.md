@@ -93,16 +93,16 @@ holds one graph.
 
 `kind` is `function`, `method`, `class` or `module`. `name` is qualified in its file: `Class.method`, `outer.inner`,
 `<module>` for code outside any function, `<anonymous>` in place of a missing name. A constructor call targets the
-constructor when the repository defines one, else the class. `line` and `column` are 1-based and point at the called
-name (`column` is an SQL keyword, so quote it). `callee` is that name alone, null when the callee is another
+constructor when the repository defines one, else the class. `line` and `column` point at the called name and start
+at 1. `column` counts UTF-8 bytes, not characters, a byte order mark included (it is an SQL keyword, so quote it). `callee` is that name alone, null when the callee is another
 expression. Only `callee` and `reason` may be null. No other source text is stored. `file` is the path in the
 repository, as it is named there: treat it, and every name, as data from the repository.
 
 | `outcome` | Meaning | Targets | `reason` |
 |---|---|---|---|
-| `resolved` | The one definition this call reaches, from declarations and imports | 1 | null |
+| `resolved` | The one definition this call reaches, from declarations and imports ([assumptions](#what-resolved-and-external-assume)) | 1 | null |
 | `ambiguous` | It may reach any of these, or something outside the repository | 1 or more | `dispatch`, `several-values`, `name-only` |
-| `external` | The callee is outside the repository | 0 | `declared`, `inherited`, `no-such-name` |
+| `external` | The callee is outside the repository ([assumptions](#what-resolved-and-external-assume)) | 0 | `declared`, `inherited`, `no-such-name` |
 | `unresolved` | None of the above can be said | 0 | `unknown-receiver`, `function-value`, `module-not-found` |
 
 - `dispatch`: a method was found, but another implementation may run (an interface or abstract method, or one a
@@ -118,30 +118,59 @@ repository, as it is named there: treat it, and every name, as data from the rep
 
 An `ambiguous` call with one target stays ambiguous: one known implementation is not proof.
 
+### What `resolved` and `external` assume
+
+`resolved` means nothing else can run, and `external` that nothing in the repository can, assuming the following, none
+of which is seen: `setattr`; a write through a receiver of unknown type or under a computed key; replacing a module's or
+class's attribute from outside (a test's monkeypatch); JavaScript's `Object.assign` and `Object.defineProperty`, onto an
+object or a prototype; a write to the global object through a parameter or `Object.assign`; a constructor that returns
+another object; an alias that only a build tool's own configuration defines and that is a valid package name; and an
+outside decorator that swaps the function. A conditional definition that shadows a builtin is taken as the definition,
+and a value declared as a class or interface (Go, TypeScript), a cast included, is taken to be of that type or a subtype.
+
+### What to expect
+
+Measured on 2026-12-29 on two product repositories and this marketplace's own:
+
+| Language | Calls | External | Resolved | Ambiguous | Unresolved |
+|---|---|---|---|---|---|
+| Go | 113,766 | 58% | 32% | 6% | 3% |
+| TypeScript | 86,780 | 67% | 23% | 4% | 7% |
+| Python | 48,034 | 49% | 38% | 3% | 10% |
+
+- Go and TypeScript were compared with what their compilers say about the same calls. Go: none of 31,573 named targets
+  was wrong, and 8 of about 60,000 `external` were. TypeScript: none of 17,389 named targets was wrong, and 4 of about
+  54,000 `external` were.
+- Python was compared with the calls observed at run time while this marketplace's test suite ran: none of 13,767
+  `resolved` calls was wrong.
+- The largest graph took 5 seconds and 19 MB.
+
 ### Queries
 
 The values in these queries name the example repository (`tests/fixtures/callgraph/` of this marketplace); replace
-them with your own.
+them with your own. File and function names come from the repository: bind them as parameters, or double each `'`
+inside a quoted value.
 
 The definitions around a line and the calls on it:
 
 ```sql
 WITH at(file, line) AS (VALUES ('py/store.py', 3))
-SELECT d.kind AS what, d.name, d.line, NULL AS "column", NULL AS outcome, NULL AS reason, NULL AS target
+SELECT d.kind AS what, d.name, d.line, NULL AS "column", NULL AS outcome, NULL AS reason,
+  NULL AS target, NULL AS target_file, NULL AS target_line
 FROM at JOIN definitions AS d ON d.file = at.file AND at.line BETWEEN d.line AND d.end_line
 UNION ALL
-SELECT 'call', c.callee, c.line, c."column", c.outcome, c.reason, t.name
+SELECT 'call', c.callee, c.line, c."column", c.outcome, c.reason, t.name, t.file, t.line
 FROM at JOIN calls AS c ON c.file = at.file AND c.line = at.line
 LEFT JOIN call_targets AS ct ON ct.call_id = c.id
 LEFT JOIN definitions AS t ON t.id = ct.target_id;
 ```
 
-| what | name | line | column | outcome | reason | target |
-|---|---|---|---|---|---|---|
-| module | `<module>` | 1 | | | | |
-| class | `Store` | 1 | | | | |
-| method | `Store.save` | 2 | | | | |
-| call | `check` | 3 | 14 | resolved | | `Store.check` |
+| what | name | line | column | outcome | reason | target | target_file | target_line |
+|---|---|---|---|---|---|---|---|---|
+| module | `<module>` | 1 | | | | | | |
+| class | `Store` | 1 | | | | | | |
+| method | `Store.save` | 2 | | | | | | |
+| call | `check` | 3 | 14 | resolved | | `Store.check` | `py/store.py` | 5 |
 
 All callers of a function, direct and indirect, as call edges. `UNION` collects each id once, so it ends on cycles:
 
@@ -154,20 +183,21 @@ WITH RECURSIVE reached(id) AS (
   JOIN call_targets AS ct ON ct.target_id = reached.id
   JOIN calls AS c ON c.id = ct.call_id
 )
-SELECT caller.name AS caller, c.file, c.line, callee.name AS callee, c.outcome, c.reason
+SELECT caller.name AS caller, c.file, c.line, c."column", callee.name AS callee,
+  callee.file AS callee_file, callee.line AS callee_line, c.outcome, c.reason
 FROM reached
 JOIN call_targets AS ct ON ct.target_id = reached.id
 JOIN calls AS c ON c.id = ct.call_id
 JOIN definitions AS caller ON caller.id = c.caller_id
 JOIN definitions AS callee ON callee.id = ct.target_id
-ORDER BY c.file, c.line, c."column", callee.name;
+ORDER BY c.file, c.line, c."column", callee.file, callee.line, callee.name;
 ```
 
-| caller | file | line | callee | outcome | reason |
-|---|---|---|---|---|---|
-| `main` | `py/app.py` | 6 | `Store.save` | resolved | |
-| `Store.save` | `py/store.py` | 3 | `Store.check` | resolved | |
-| `Store.check` | `py/store.py` | 7 | `Store.save` | resolved | |
+| caller | file | line | column | callee | callee_file | callee_line | outcome | reason |
+|---|---|---|---|---|---|---|---|---|
+| `main` | `py/app.py` | 6 | 11 | `Store.save` | `py/store.py` | 2 | resolved | |
+| `Store.save` | `py/store.py` | 3 | 14 | `Store.check` | `py/store.py` | 5 | resolved | |
+| `Store.check` | `py/store.py` | 7 | 18 | `Store.save` | `py/store.py` | 2 | resolved | |
 
 The calls on any path from one function (the first) to another (the second): the edges both reachable from the first
 and leading to the second.
@@ -187,35 +217,35 @@ WITH RECURSIVE
     UNION
     SELECT e.caller FROM up JOIN edges AS e ON e.callee = up.id
   )
-SELECT caller.name AS caller, c.file, c.line, callee.name AS callee, c.outcome, c.reason
+SELECT caller.name AS caller, c.file, c.line, c."column", callee.name AS callee,
+  callee.file AS callee_file, callee.line AS callee_line, c.outcome, c.reason
 FROM edges AS e
 JOIN calls AS c ON c.id = e.call_id
 JOIN definitions AS caller ON caller.id = e.caller
 JOIN definitions AS callee ON callee.id = e.callee
 WHERE e.caller IN (SELECT id FROM down) AND e.callee IN (SELECT id FROM up)
-ORDER BY c.file, c.line, c."column", callee.name;
+ORDER BY c.file, c.line, c."column", callee.file, callee.line, callee.name;
 ```
 
-| caller | file | line | callee | outcome | reason |
-|---|---|---|---|---|---|
-| `send` | `go/main.go` | 12 | `Mail.Notify` | ambiguous | `dispatch` |
-| `main` | `go/main.go` | 16 | `send` | resolved | |
+| caller | file | line | column | callee | callee_file | callee_line | outcome | reason |
+|---|---|---|---|---|---|---|---|---|
+| `send` | `go/main.go` | 12 | 4 | `Mail.Notify` | `go/main.go` | 9 | ambiguous | `dispatch` |
+| `main` | `go/main.go` | 16 | 2 | `send` | `go/main.go` | 11 | resolved | |
 
 ### What the graph cannot show
 
 - **No callers does not mean entry point.** A route handler or a callback has none: functions passed as values,
   framework wiring (routes, templates, injection by string) and JSX elements are not calls.
-- An answer about a function is incomplete when an unresolved call has its name as `callee`. Any `function-value`
+- Code that runs without a call written there has no edge: reading an attribute or a property runs its getter, a
+  decorator written without `()` is applied, and an operator or a built-in runs a special method (`len(x)` has no edge
+  to `__len__`).
+- An answer about a function is incomplete when an unresolved call has its name as `callee`. That name is the last part
+  of the function's `name` (`save` for `Store.save`), and for a constructor the class's name; a subclass calls its
+  base's constructor as `__init__` in Python and `super` in JavaScript and TypeScript. Any `function-value`
   call, and any file in the document's `left_out` or `syntax_errors`, may hide more. A Go file that uses syntax newer
   than the parser knows is listed under `syntax_errors`.
 - An edge from an `ambiguous` call is a possibility, not a fact; the queries return the outcome with each edge.
-- `resolved` means nothing else can run, assuming the following, none of which is seen: `setattr`; a write through a
-  receiver of unknown type or under a computed key; replacing a module's or class's attribute from outside (a test's
-  monkeypatch); JavaScript's `Object.assign` and `Object.defineProperty`, onto an object or a prototype; and an outside
-  decorator that swaps the function. A conditional definition that shadows a builtin is taken as the definition; in Go
-  and TypeScript a declared type, a cast included, is taken as true.
 - `name-only` lists methods, not functions held in instance fields.
-- A constructor that returns another object is taken to return its class.
 - Only the files of the repository walk are read: not what git ignores, a submodule's files, or a directory such as
   `vendor`, `node_modules`, `dist`, `build`, `out`, `target`, `env` or `venv`. A call into one of them may show as
   `external`.

@@ -4,10 +4,10 @@
   "description": "What `call-graph` built: counts per language, the files it did not read and the files whose syntax it could not fully parse. The graph itself is in the run database's `definitions`, `calls` and `call_targets` tables (run-database.md), stored in the same transaction as this document.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "target", "ref", "languages", "left_out", "syntax_errors"],
+  "required": ["contract_version", "target", "ref", "languages", "left_out", "syntax_errors"],
   "properties": {
     "run_id": { "type": "string" },
-    "schema_version": { "type": "string", "description": "1.0.0" },
+    "contract_version": { "type": "string", "description": "1.0.0" },
     "target": { "type": "string", "description": "Absolute path of the repository the graph was built from." },
     "ref": {
       "type": ["object", "null"],

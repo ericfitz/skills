@@ -25,6 +25,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 import callgraph
 import depscan
+import repowalk
 
 TABLES = ("definitions", "calls", "call_targets")
 
@@ -54,6 +55,12 @@ def names(run):
     return {name for (name,) in query(run, "SELECT name FROM sqlite_master")}
 
 
+def commit(target):
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    for command in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "one"]):
+        subprocess.run(["git", "-C", str(target), *identity, *command], check=True)
+
+
 def graph_of(tmp_path, capsys, files):
     run = new_run(repository(tmp_path, files), skill="discover:call-graph")
     build(run, capsys)
@@ -73,6 +80,7 @@ def test_the_fixture_is_stored_and_matches_the_example(tmp_path, capsys):
     schema = json.loads((CONTRACTS / "call-graph.schema.json").read_text(encoding="utf-8"))
     example = json.loads((CONTRACTS / "examples" / "call-graph.example.json").read_text(encoding="utf-8"))
     assert validate(document, schema) == [] == validate(example, schema)
+    assert document["contract_version"] == "1.0.0"
     assert {**document, "run_id": example["run_id"], "target": example["target"]} == example
     counted = dict(query(run, "SELECT outcome, count(*) FROM calls GROUP BY outcome"))
     assert sum(counted.values()) == sum(sum(each["calls"].values()) for each in document["languages"].values())
@@ -84,8 +92,9 @@ def test_the_fixture_is_stored_and_matches_the_example(tmp_path, capsys):
     assert sorted(query(run, resolved)) == [("go/util/util.go",), ("web/format.ts",)]
 
 
-def test_a_second_build_is_refused_and_changes_nothing(tmp_path, capsys):
+def test_a_second_build_is_refused_and_changes_nothing(tmp_path, capsys, monkeypatch):
     run, document = graph_of(tmp_path, capsys, {"a.py": "def f():\n    f()\n"})
+    monkeypatch.setattr(callgraph, "Program", None)  # refused before anything is analyzed
     before = query(run, "SELECT * FROM calls")
     (run.target / "a.py").write_text("def g():\n    g()\n    g()\n", encoding="utf-8")
     refusal = build(run, capsys, expected=2)
@@ -115,6 +124,33 @@ def test_the_tables_and_the_document_appear_together_or_not_at_all(tmp_path, mon
     assert not names(run) & set(TABLES)
     assert not runfiles.is_sealed(run, "call-graph.json")
     assert not runfiles.sealed_path(run, "call-graph.json").exists()
+
+
+def test_a_store_that_would_pass_the_size_limit_changes_nothing(tmp_path, monkeypatch):
+    run = new_run(repository(tmp_path, {}), skill="discover:call-graph")
+    runfiles.write_json(run, "ids.json", {})
+    before = runfiles.sealed_path(run, "ids.json").read_bytes()
+    monkeypatch.setattr(runfiles, "_MAX_DATABASE_BYTES", 200_000)
+    rows = {**ROWS, "definitions": [(i, "python", "module", "x" * 200, "a.py", 1, 1) for i in range(1, 2000)]}
+    for key, kwargs in (("call-graph.json", {"tables": rows}), ("ids.json", {"force": True})):
+        with pytest.raises(runfiles.RunFilesError, match="over the limit"):
+            runfiles.write_json(run, key, {"big": "x" * (300_000 if key == "ids.json" else 0)}, **kwargs)
+    assert runfiles.read_sealed_bytes(run, "ids.json") == before == runfiles.sealed_path(run, "ids.json").read_bytes()
+    assert not names(run) & set(TABLES)
+    assert not runfiles.sealed_path(run, "call-graph.json").exists()
+
+
+def test_a_link_loop_is_an_unsafe_link(tmp_path, capsys):
+    target = repository(tmp_path, {})
+    (target / "a.py").symlink_to("b.py")
+    (target / "b.py").symlink_to("a.py")
+    subprocess.run(["git", "init", "-q", str(target)], check=True)  # the walk without git lists files only
+    assert repowalk.is_unsafe_link(target, "a.py")
+    run = new_run(target, skill="discover:call-graph")
+    build(run, capsys)
+    assert runfiles.read_json(run, "call-graph.json")["left_out"] == [
+        {"file": name, "reason": "unreadable"} for name in ("a.py", "b.py")
+    ]
 
 
 @pytest.mark.parametrize(
@@ -206,14 +242,39 @@ def test_a_joined_run_whose_tree_changed_is_refused(tmp_path, capsys):
 
 def test_a_run_at_a_ref_reads_the_commit(tmp_path, capsys):
     target = repository(tmp_path, {"a.py": "def f():\n    f()\n"})
-    for command in (["init", "-q"], ["add", "a.py"], ["commit", "-qm", "one"]):
-        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
-        subprocess.run(["git", "-C", str(target), *identity, *command], check=True)
+    commit(target)
     (target / "a.py").write_text("def g():\n    g()\n", encoding="utf-8")
     run = new_run(target, skill="discover:call-graph", ref="HEAD")
     build(run, capsys)
     assert query(run, "SELECT callee FROM calls") == [("f",)]
     assert runfiles.read_json(run, "call-graph.json")["ref"] == run.ref
+
+
+def test_a_commits_files_that_its_archive_leaves_out_are_named_and_not_called_external(tmp_path, capsys):
+    target = repository(
+        tmp_path,
+        {
+            "sub/.gitattributes": "gone.py export-ignore\n",
+            "sub/gone.py": "def k():\n    pass\n",
+            "sub/a.py": "from gone import k\nk()\n",
+        },
+    )
+    commit(target)
+    run = new_run(target / "sub", skill="discover:call-graph", ref="HEAD")
+    build(run, capsys)
+    assert runfiles.read_json(run, "call-graph.json")["left_out"] == [{"file": "gone.py", "reason": "unreadable"}]
+    assert query(run, "SELECT outcome, reason FROM calls") == [("unresolved", "module-not-found")]
+
+
+def test_a_ref_run_is_refused_when_git_cannot_list_the_commit(tmp_path, capsys):
+    target = repository(tmp_path, {"a.py": "f()\n"})
+    commit(target)
+    run = new_run(target, skill="discover:call-graph", ref="HEAD")
+    assert depscan.main(["--run", run.run_id]) == 0  # the snapshot is made while git still answers
+    capsys.readouterr()
+    shutil.rmtree(target / ".git")
+    assert "git cannot list" in build(run, capsys, expected=2)
+    assert not runfiles.is_sealed(run, "call-graph.json")
 
 
 def test_the_script_pins_the_parsers_the_tests_use():

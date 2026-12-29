@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0.0",
+  "contract_version": "1.0.0",
   "target": "/abs/path/to/repo",
   "ref": null,
   "languages": {
