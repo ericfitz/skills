@@ -50,7 +50,7 @@ None of these is Eric's wording; each is a design call he can overrule.
   checkout's path is taken as a run, and so is one left by a checkout or pull that git reported as failed; outside a
   repository (no directory at or above the database's real one has a `.git`) nothing counts as tracked,
   and inside one a git that
-  cannot run, answers with an error or does not finish is refused. Git is asked from that top, never from inside
+  cannot run, answers with an error, does not finish or puts that repository's work tree elsewhere is refused. Git is asked from that top, never from inside
   `.local/`, and tracked entries are matched to the files by device and inode; a run whose directory
   has its manifest is already running with its database, tracked or not. The directories above the database are not
   checked (see below).

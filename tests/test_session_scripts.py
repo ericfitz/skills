@@ -13,7 +13,7 @@ import unittest
 from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
-from repobuilder import QUIET_GIT
+from repobuilder import moved_submodule, QUIET_GIT
 
 sys.dont_write_bytecode = True
 
@@ -260,6 +260,7 @@ class TestSessionScripts(unittest.TestCase):
             "a link to a tracked directory",
             "a tracked link",
             "git cannot say",
+            "a moved submodule",
         ):
             with self.subTest(how=how), tempfile.TemporaryDirectory() as d:
                 repo = self._repo_with_checks(Path(d) / "repo", "echo RAN >&2\ntouch ran\n")
@@ -278,12 +279,15 @@ class TestSessionScripts(unittest.TestCase):
                     add = ".local"
                 else:
                     add = ".local/state-checks.sh"
-                subprocess.run(["git", "-C", str(repo), "add", "-f", add], check=True)
+                if how == "a moved submodule":
+                    moved_submodule(repo)
+                else:
+                    subprocess.run(["git", "-C", str(repo), "add", "-f", add], check=True)
                 if how == "git cannot say":
                     (repo / ".git" / "index").write_bytes(b"not an index")
                 result = self._repo_state(repo, Path(d) / "home")
                 self.assertEqual(result.returncode, 0, result.stderr)
-                reason = "git cannot say whether" if how == "git cannot say" else "git tracks"
+                reason = "git cannot say whether" if how in ("git cannot say", "a moved submodule") else "git tracks"
                 self.assertRegex(result.stdout, rf"STATE-CHECKS: FAILED \({reason} .*; not run\)")
                 self.assertFalse((repo / "ran").exists())
 

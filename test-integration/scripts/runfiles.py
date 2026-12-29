@@ -832,6 +832,23 @@ def _git_at(top: Path, *args: str) -> list[str]:
     return ["git", "-c", "safe.bareRepository=explicit", "-C", str(top), *args]
 
 
+def _not_the_top(top: Path) -> str | None:
+    """Why git cannot answer for the files under ``top``, or None when it says ``top`` is the top of its work tree.
+
+    A ``.git`` file can name a repository whose work tree is now elsewhere (a submodule that moved), and whose index
+    then says nothing about the files under ``top``. A bare repository (``top/.git`` may be one) has no work tree and
+    passes.
+    """
+    command = _git_at(top, "rev-parse", "--is-bare-repository", "--show-toplevel")
+    done = subprocess.run(command, capture_output=True, check=False, timeout=GIT_TIMEOUT)
+    if done.stdout.startswith(b"true\n"):  # then --show-toplevel fails
+        return None
+    if done.returncode != 0:
+        return os.fsdecode(done.stderr).strip()
+    own = os.fsdecode(done.stdout.removeprefix(b"false\n").removesuffix(b"\n"))
+    return None if os.path.samefile(own, top) else f"git puts its work tree at {own!r}"
+
+
 def not_ignored(path: Path) -> bool:
     """True when git says ``path`` is in a repository and not ignored; false when it is ignored or git cannot say."""
     top = _work_tree(path.parent)
@@ -840,8 +857,10 @@ def not_ignored(path: Path) -> bool:
     real = os.path.join(os.path.realpath(path.parent), path.name)
     env = {name: value for name, value in os.environ.items() if name != "GIT_LITERAL_PATHSPECS"}
     try:
+        if _not_the_top(top) is not None:
+            return False
         done = subprocess.run(_git_at(top, "check-ignore", "-q", real), capture_output=True, env=env)
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return False
     return done.returncode == 1
 
@@ -1509,8 +1528,11 @@ def tracked_file(database: Path, listings: dict | None = None) -> str | None:
     if top not in listings:
         tracked: dict = {}
         try:
-            done = subprocess.run(_git_at(top, "ls-files", "-z"), capture_output=True, check=False, timeout=GIT_TIMEOUT)
-            failure = None if done.returncode == 0 else os.fsdecode(done.stderr).strip()
+            failure = _not_the_top(top)
+            if failure is None:
+                command = _git_at(top, "ls-files", "-z")
+                done = subprocess.run(command, capture_output=True, check=False, timeout=GIT_TIMEOUT)
+                failure = None if done.returncode == 0 else os.fsdecode(done.stderr).strip()
         except (OSError, subprocess.TimeoutExpired) as exc:
             failure = str(exc)
         for name in done.stdout.split(b"\0") if failure is None else ():

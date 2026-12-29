@@ -52,3 +52,34 @@ def git_commit_all(base, message="init"):
     subprocess.run(["git", "-C", str(base), "add", "-A"], check=True, env=env)
     subprocess.run(["git", "-C", str(base), "commit", "-q", "-m", message], check=True, env=env)
     return base
+
+
+def moved_submodule(root):
+    """Leave ``root/.local`` as a submodule that has since moved to ``lib/``, after a pull and a submodule update.
+
+    The files that were in ``.local/`` stay there, untracked, and its ``.git`` file still names the repository whose
+    index and work tree are now those of ``lib/``. ``root`` must be a git repository with a ``.local/``.
+    """
+    root = Path(root)
+    source, other = root.with_name(root.name + "-source"), root.with_name(root.name + "-other")
+
+    def git(cwd, *args):
+        config = ["user.name=t", "user.email=t@example.invalid", "commit.gpgsign=false", "protocol.file.allow=always"]
+        command = ["git", "-C", str(cwd), *(part for item in config for part in ("-c", item)), *args]
+        return subprocess.run(command, check=True, capture_output=True, text=True, timeout=60).stdout.strip()
+
+    (root / ".local").rename(source)
+    git_init(source)
+    git(source, "add", "-A", "-f")
+    git(source, "commit", "-q", "-m", "files")
+    git(root, "submodule", "add", "-q", "--name", "x", str(source), ".local")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "submodule at .local")
+    git(source, "rm", "-q", "-r", ".")
+    git(source, "commit", "-q", "--allow-empty", "-m", "no files")
+    git(root, "clone", "-q", str(root), str(other))
+    git(other, "mv", ".local", "lib")
+    git(other, "update-index", "--cacheinfo", f"160000,{git(source, 'rev-parse', 'HEAD')},lib")
+    git(other, "commit", "-q", "-m", "submodule moved to lib")
+    git(root, "pull", "-q", "--ff-only", str(other), "HEAD")
+    git(root, "submodule", "update", "--init")
