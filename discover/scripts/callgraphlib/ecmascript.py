@@ -305,7 +305,7 @@ def _argument(call) -> object:
 
 
 def _arguments(node) -> list:
-    """The names given to the calls written in `node`, to a callee's calls too."""
+    """What the calls written in `node` are given, a callee's calls too."""
     found, pending = [], [node]
     while pending:
         each = _bare(pending.pop())
@@ -313,7 +313,7 @@ def _arguments(node) -> list:
             continue
         if each.type in ("call_expression", "new_expression"):
             given = _named(each.child_by_field_name("arguments"))
-            found += [a for a in map(_bare, given) if a.type in ("identifier", "member_expression")]
+            found += map(_bare, given)
             pending += given
             pending.append(each.child_by_field_name("function") or each.child_by_field_name("constructor"))
         elif each.type == "member_expression":
@@ -866,7 +866,8 @@ class _Walker(Walker):
                         self._method(value, outside, key, own, cls)
                     else:
                         expr = self._expr(value, outside, name=key)
-                        cls.fields.setdefault(key, []).append(model.Binding(expr, context.scope))
+                        given = self._given(value, outside)
+                        cls.fields.setdefault(key, []).append(model.Binding(expr, context.scope, given=given))
                 case "shorthand_property_identifier":
                     key = _text(member)
                     cls.fields.setdefault(key, []).append(model.Binding(model.Name(key), context.scope))
@@ -1183,6 +1184,7 @@ class _Walker(Walker):
                 self._export(context, "~default", expr)
         elif _has(node, "=") and _named(node):  # `export = x`
             self.module.value = self._expr(_named(node)[-1], context), context.scope
+            self.module.given += self._given(_named(node)[-1], context)
         self._push([each for each in _named(node) if each.type != "export_clause"], context)
 
     def _export_declaration(self, node, context, default):

@@ -142,6 +142,13 @@ def _too_deep(tree) -> bool:
             depth -= 1
 
 
+def _parse(parser, content):
+    """`parser.parse(content)` that a signal stops: a handler runs only when the parser calls back into Python, and
+    a parse of bytes calls no progress callback. A node's text is read through the same callback, so it gives little
+    at a time: each call copies what it gives."""
+    return parser.parse(lambda at, _point: content[at : at + 512], progress_callback=lambda *_: False)
+
+
 class Program:
     def __init__(self, files: Mapping[str, bytes], left_out: Iterable[str] = ()):
         """`left_out` are the files of the repository the caller does not give the content of."""
@@ -192,9 +199,9 @@ class Program:
                 lose(self, path)
                 continue
             parser = Parser(Language(grammar))
-            tree = parser.parse(self.files[path])
+            tree = _parse(parser, self.files[path])
             if tree.root_node.has_error and hasattr(extractor, "rewrite"):
-                again = parser.parse(extractor.rewrite(self.files[path]))
+                again = _parse(parser, extractor.rewrite(self.files[path]))
                 tree = tree if again.root_node.has_error else again
             if _too_deep(tree):
                 skipped.append((path, "too-deep"))
@@ -841,35 +848,49 @@ class Program:
         """What the name `expr` reads was given: through scopes, imports and the members of modules and classes."""
         match expr:
             case model.Name(name):
-                while scope:
-                    if name in scope.names:
-                        return scope.names[name]
+                module = scope.module
+                while scope and name not in scope.names:
                     scope = scope.parent
-                return []
+                # a module's name may also come, or come again, by a star import, unless it lists its `exports`
+                if module.exports is None and (scope is None or scope is module.top):
+                    return self._offered(module, name)
+                return scope.names[name] if scope else []
             case model.Attribute(value, name):
-                owner = self.evaluate(value, scope)
-                if isinstance(owner, ClassValue):
-                    return owner.cls.attributes.get(name, [])
-                return self._offered(owner, name)
+                return self._held_as(self.evaluate(value, scope), name)
             case model.Import(module, member):
                 target = scope.module.extractor.find_module(self, module, scope.module)
-                if isinstance(target, model.Module) and target.value and member in (None, "default"):
-                    return [model.Binding(*target.value, given=target.given)]
+                if isinstance(target, model.Module) and target.value:
+                    if member in (None, "default"):
+                        return [model.Binding(*target.value, given=target.given)]
+                    return self._held_as(self.evaluate(*target.value), member)
                 return self._offered(target, member)
         return []
 
+    def _held_as(self, owner, name) -> list[model.Binding]:
+        """What the member `name` of the value `owner` was given."""
+        found = []
+        for option in owner.options if isinstance(owner, Several) else (owner,):
+            if isinstance(option, ClassValue):
+                found += option.cls.attributes.get(name, [])
+            elif isinstance(option, Instance):  # an object literal among them
+                found += option.cls.fields.get(name, [])
+            else:
+                found += self._offered(option, name)
+        return found
+
     def _offered(self, module, name) -> list[model.Binding]:
         """What others get by `name` from `module` was given, through its star imports."""
-        pending, seen = [module], set()
+        pending, seen, found = [module], set(), []
         for each in pending:  # which grows as it goes
             if not isinstance(each, model.Module) or each in seen:
                 continue
             seen.add(each)
-            offered = each.top if each.exports is None else each.exports
+            offered, stars = each.top if each.exports is None else each.exports, each.stars
             if name in offered.names:
-                return offered.names[name]
-            pending += [each.extractor.find_module(self, star, each) for star in each.stars]
-        return []
+                found += offered.names[name]
+                stars = stars[each.rebound.get(name, len(stars)) :]  # those that may bind it again
+            pending += [each.extractor.find_module(self, star, each) for star in stars]
+        return found
 
     def _named_by(self, base, cls) -> list[tuple]:
         """The (family, name) an unresolved base goes by, as it was imported or written; none when it has no name."""

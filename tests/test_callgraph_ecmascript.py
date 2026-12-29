@@ -954,12 +954,25 @@ def test_the_constructor_of_this_may_be_a_subclass():
     )
 
 
-@pytest.mark.parametrize("base", ["Mixin(Base)", "Outer(Mixin(Base))"])
+@pytest.mark.parametrize(
+    "base",
+    [
+        "Mixin(Base)",
+        "Outer(Mixin(Base))",
+        "mix(getBase())",
+        "mix(flag ? Base : Other)",
+        "mix((Base))",
+        "mix(Base || Other)",
+        "mix(class extends Base {})",
+    ],
+)
 def test_what_a_base_written_as_a_call_is_given_may_be_a_base(base):
     check(
         f"""
         function Mixin(B) {{ return class extends B {{}}; }}
         const Outer = Mixin;
+        function getBase() {{ return Base; }}
+        class Other {{}}
         class Base {{ foo() {{}} only() {{}} bar() {{ this.foo(); }} }}
         class A extends {base} {{ foo() {{}} }}
         new A().only();
@@ -989,6 +1002,13 @@ def test_the_type_of_a_value_that_is_not_a_class_says_nothing(value):
         "import M from './made';",
         "import { N as M } from './made';",
         "const M = require('./common');",
+        "const { M } = require('./object');",
+        "const { S: M } = require('./object');",
+        "const c = require('./object'); const M = c.S;",
+        "import { M } from './object';",
+        "import M = require('./equals');",
+        "import M from './equals';",
+        "const ns = { M: mix(Base) }; const M = ns.M;",
     ],
 )
 def test_a_base_that_is_a_name_made_by_a_call(made):
@@ -1007,6 +1027,9 @@ def test_a_base_that_is_a_name_made_by_a_call(made):
             "made.ts": "import { mix } from 'ext';\nimport { Base } from './base';\n"
             "export default mix(Base);\nexport const N = mix(Base);\n",
             "common.js": "const { Base } = require('./base');\nmodule.exports = require('ext').mix(Base);\n",
+            "object.js": "const { mix } = require('ext');\nconst { Base } = require('./base');\n"
+            "const S = mix(Base);\nmodule.exports = { S, M: mix(Base) };\n",
+            "equals.ts": "import { mix } from 'ext';\nimport { Base } from './base';\nexport = mix(Base);\n",
         }
     )
     assert found["base.ts", "label"] == ambiguous("dispatch", "Base.label", "C.label")

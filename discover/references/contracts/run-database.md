@@ -281,9 +281,13 @@ ORDER BY c.file, c.line, c."column", callee.file, callee.line, callee.name;
   declared elsewhere and stored in a literal that another receiver calls, is not listed.
 - A class is taken as a possible subclass of a repository class when it names that class, or when the class is given,
   by position or keyword, to a call that is written as its base or that made what its base names. A base made in any
-  other way is not seen (a list of bases built at run time, a factory in the repository that returns a class from its
-  argument through a variable that is not followed, a class passed inside an object or a list), so a call in the base
-  may be `resolved` although the subclass overrides it.
+  other way is not seen, among them: a made base written to an attribute of an object (`DB.Base = mix(X)`), an
+  attribute of an object that was given a base (`db = SQLAlchemy(model_class=Base)`, `class User(db.Model)`), a made
+  base assigned as part of a tuple (`A, B = 1, mix(X)`), a class inside an object or list argument
+  (`mix({'base': X})`, `mix([X])`), a list of bases built at run time, and a factory in the repository that returns a
+  class from its argument through a variable that is not followed. A call in the base may then be `resolved` although
+  the subclass overrides it; on the subclass, an inherited call is `external inherited` and its construction
+  `resolved` to it, unless the graph has another reason to be uncertain of them.
 - An import of one of the repository's own packages by its name, or of a directory whose `package.json` names an entry
   file, is `module-not-found`.
 - Only the files of the repository walk are read: not what git ignores, a submodule's files, or a directory such as
@@ -293,5 +297,6 @@ ORDER BY c.file, c.line, c."column", callee.file, callee.line, callee.name;
   name (`minified`), with a syntax tree nested more than 1,000 levels deep (`too-deep`), or that cannot be read,
   such as a link that leads outside the repository (`unreadable`).
 - A build over 5,000,000 target rows, 300 seconds or 2 GiB of memory is refused, and a graph that would take the
-  database over 512 MiB is not stored; in each case nothing is stored.
+  database over 512 MiB is not stored; in each case nothing is stored. Time and memory are checked once a second, so
+  the peak can pass 2 GiB before the refusal.
 - Only Go, Python, JavaScript and TypeScript are read.

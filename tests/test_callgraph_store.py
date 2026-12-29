@@ -308,6 +308,16 @@ def test_a_build_over_the_watchdogs_limits_is_stopped(tmp_path, capsys, monkeypa
     assert signal.getitimer(signal.ITIMER_REAL) == (0, 0) and signal.getsignal(signal.SIGALRM) == before
 
 
+def test_the_watchdog_stops_a_parse(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(callgraph, "_SECONDS", 0)
+    # the parser takes time quadratic in this: about 20 seconds here
+    run = new_run(repository(tmp_path, {"a.go": "a:\n case " * 3300}), skill="discover:call-graph")
+    started = time.monotonic()
+    assert "0 seconds" in build(run, capsys, expected=2)
+    assert time.monotonic() - started < 8
+    assert not runfiles.database_path(run).exists()
+
+
 def test_the_watchdog_is_gone_before_the_graph_is_stored(tmp_path, capsys, monkeypatch):
     seen, store = [], runfiles.write_json
 

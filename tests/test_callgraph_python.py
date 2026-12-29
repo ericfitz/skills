@@ -1579,13 +1579,25 @@ def test_a_class_that_answers_for_any_name(hook):
     assert found["own"] == resolved("Wrapper.own")
 
 
-@pytest.mark.parametrize("base", ["with_trace(Base)", "six.with_metaclass(Meta, Base)", "outer(with_trace(Base))"])
+@pytest.mark.parametrize(
+    "base",
+    [
+        "with_trace(Base)",
+        "six.with_metaclass(Meta, Base)",
+        "outer(with_trace(Base))",
+        "six.mix(get_base())",
+        "six.mix(Base if six else Meta)",
+        "six.mix((Base))",
+        "six.mix(Base or Meta)",
+    ],
+)
 def test_what_a_base_written_as_a_call_is_given_may_be_a_base(base):
     found = calls(
         f"""
         import six
         def with_trace(cls): return cls
         def outer(cls): return cls
+        def get_base(): return Base
         class Meta(type): pass
         class Base:
             def foo(self): pass
@@ -1665,6 +1677,12 @@ def test_bases_of_one_unknown_name_do_not_each_list_all_the_others():
         "Base = ext.mix(Other).using(CustomBase)",
         "from made import Base",
         "import made\nBase = made.Base",
+        "from made import *",
+        "from two import *",
+        "from pkg import *",
+        "from listed import *",
+        "Base = None\nfrom made import *",
+        "from other import *\nfrom made import *",
     ],
 )
 def test_a_base_that_is_a_name_made_by_a_call(made):
@@ -1682,6 +1700,10 @@ User().describe()
         "m.py": source,
         "custom.py": "class CustomBase:\n    def describe(self): self.label()\n    def label(self): pass\n",
         "made.py": "import ext\nfrom custom import CustomBase\nBase = ext.mix(base=CustomBase)\n",
+        "two.py": "Base = None\nfrom made import *\n",
+        "pkg/__init__.py": "from made import *\n",
+        "listed.py": "from made import Base\n__all__ = ['Base']\n",
+        "other.py": "Base = object\n",
     }
     found = graph(files)
     assert found["custom.py", 2, "label"] == ambiguous("dispatch", "CustomBase.label", "User.label")

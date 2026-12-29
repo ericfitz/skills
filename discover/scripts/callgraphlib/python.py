@@ -211,7 +211,7 @@ class _Walker(Walker):
             context.cls.attributes.setdefault(name, []).append(binding)
 
     def _given(self, node, context) -> tuple[model.Expr, ...]:
-        """The names given to the calls written in `node`: by position or keyword, to a callee's calls too."""
+        """What the calls written in `node` are given, by position or keyword, a callee's calls too."""
         found, pending = [], [node]
         while pending:
             each = pending.pop()
@@ -221,8 +221,7 @@ class _Walker(Walker):
                 for argument in _named(each.child_by_field_name("arguments")):
                     if argument.type == "keyword_argument":
                         argument = argument.child_by_field_name("value")
-                    if argument.type in ("identifier", "attribute"):
-                        found.append(self._expr(argument, context))
+                    found.append(self._expr(argument, context))
                     pending.append(argument)
                 pending.append(each.child_by_field_name("function"))
             elif each.type == "attribute":
