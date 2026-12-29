@@ -254,5 +254,4 @@ def test_an_unfinished_revision_is_to_be_sealed_or_deleted():
     draft = runfiles.revise(run, "service.json")
     code, _, err = run_depgraph(run)
     message = json.loads(err)["error"]
-    assert code == 2 and f"delete {draft.name} to drop the change" in message
-    assert "start a new run" not in message
+    assert code == 2 and f"delete {draft.name}" in message and "seal it with validate.py" in message
