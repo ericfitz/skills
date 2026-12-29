@@ -54,8 +54,16 @@
 ```python
 def test_only_run_json_that_is_not_tool_output_is_stored():
     stored = {k for k, row in runfiles.TABLE.items() if runfiles.is_stored(row)}
-    assert {"depscan.json", "ids.json", "synthesis.json", "profile.json", "summaries.json", "arazzo.lint.json"} <= stored
+    assert {
+        "depscan.json",
+        "ids.json",
+        "synthesis.json",
+        "profile.json",
+        "summaries.json",
+        "arazzo.lint.json",
+    } <= stored
     assert not stored & {"syft.json", "arazzo.vacuum.json", "chaos-plan.json", "resilience.html", "cats-results.db"}
+
 
 def test_a_stored_document_is_in_the_database_and_has_a_read_only_copy(tmp_path):
     run = new_run(tmp_path)
