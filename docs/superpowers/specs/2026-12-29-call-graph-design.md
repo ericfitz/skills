@@ -71,11 +71,13 @@ matches several files, a name that may come from outside), so its resolved share
 
 An ambiguous call with one target stays ambiguous: one known implementation is not proof.
 
-`resolved` means nothing else can run, assuming the following, none of which is seen: `setattr`; a write through a
-receiver of unknown type or under a computed key; replacing a module's or class's attribute from outside (a test's
-monkeypatch); JavaScript's `Object.assign` and `Object.defineProperty`, onto an object or a prototype; and an outside
-decorator that swaps the function. A conditional definition that shadows a builtin is taken as the definition, and where
-a language enforces types (Go, TypeScript) a declared type, a cast included, is taken as true.
+`resolved` means nothing else can run, and `external` that nothing in the repository can, assuming the following, none
+of which is seen: `setattr`; a write through a receiver of unknown type or under a computed key; replacing a module's or
+class's attribute from outside (a test's monkeypatch); JavaScript's `Object.assign` and `Object.defineProperty`, onto an
+object or a prototype; a write to the global object through a parameter or `Object.assign`; a constructor that returns
+another object; an alias that only a build tool's own configuration defines and that is a valid package name; and an
+outside decorator that swaps the function. A conditional definition that shadows a builtin is taken as the definition,
+and a value declared as a class or interface (Go, TypeScript), a cast included, is taken to be of that type or a subtype.
 
 ## How calls are resolved
 

@@ -55,6 +55,14 @@ class Nothing(Expr):
 
 
 @dataclass(frozen=True)
+class LiteralThis(Unknown):
+    """`this` in an object literal's method. Another object may run it, so no answer rests on the literal, but what
+    the literal holds by a called name is one of the candidates."""
+
+    cls: "Class"
+
+
+@dataclass(frozen=True)
 class Literal(Expr):
     """A value of a built-in type written out in the source. Its elements are not followed."""
 
@@ -90,6 +98,13 @@ class ClassRef(Expr):
 
     cls: "Class"
     open: bool = False
+
+
+@dataclass(frozen=True)
+class Subclass(Expr):
+    """The class `value` names, or a subclass of it."""
+
+    value: Expr
 
 
 @dataclass(frozen=True)
@@ -242,6 +257,7 @@ class Module:
     rebound: dict[str, int] = field(default_factory=dict)
     exports: "Scope | None" = None  # what others can import, where that is not every name of `top`
     value: "tuple[Expr, Scope] | None" = None  # the whole module is this one value
+    modular: bool = False  # sees the shared names of script files, which may not be loaded
     partial: bool = False  # a file of it does not parse, so a declaration it lacks may be in what was lost
     top: "Scope" = field(init=False)
 
