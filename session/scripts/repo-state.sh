@@ -237,6 +237,8 @@ state_scratch() {
 # when git says that directory is the top of its work tree: the .git file of a submodule that moved names another one.
 # A bare repository (the directory's .git may be one) has no work tree and passes. At or below .local/, a .git that is a
 # file is refused: a removed submodule leaves one that can still call that directory its own work tree.
+# `.local` is compared with exact case: bash's built-in `pwd -P` keeps the spelling it was given. An external `pwd` or
+# `realpath` returns the spelling on disk, so switching to one needs a comparison that ignores case.
 tracked_checks() {
   local script=$1/state-checks.sh list=$2 top own entry real base
   real=$(cd -P "$1" && pwd -P) || return 2
