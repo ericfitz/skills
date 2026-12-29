@@ -8,7 +8,7 @@ import pytest
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
-from callgraphlib import python
+from callgraphlib import engine, python
 from callgraphlib.engine import Program
 
 
@@ -1547,3 +1547,102 @@ def test_a_name_missing_from_a_file_that_does_not_parse_is_not_a_builtin():
 def test_an_import_of_a_file_the_caller_left_out_is_not_outside():
     built = Program({"m.py": b"import big\nbig.run()\n"}, left_out=["big.py"]).build()
     assert [row[6:] for row in built.calls] == [("unresolved", "module-not-found")]
+
+
+def test_a_module_is_not_the_outside_module_it_is_named_for():
+    files = {
+        "utils/__init__.py": "",
+        "utils/yaml.py": "import yaml\ndef safe_load(path):\n    return yaml.safe_load(path)\n",
+        "m.py": "from utils.yaml import safe_load\nsafe_load(1)\n",
+    }
+    found = graph(files)
+    assert found["utils/yaml.py", 3, "safe_load"] == DECLARED
+    assert found["m.py", 2, "safe_load"] == resolved("safe_load")
+
+
+@pytest.mark.parametrize("hook", ["__getattr__", "__getattribute__"])
+def test_a_class_that_answers_for_any_name(hook):
+    found = calls(
+        f"""
+        import ext
+        class Inner:
+            def foo(self): pass
+        class Wrapper(ext.Base):
+            def {hook}(self, name): return getattr(self._inner, name)
+            def own(self): pass
+        Wrapper().foo()
+        Wrapper().own()
+        """
+    )
+    assert found["foo"] == ambiguous("name-only", "Inner.foo")
+    assert found["own"] == resolved("Wrapper.own")
+
+
+@pytest.mark.parametrize("base", ["with_trace(Base)", "six.with_metaclass(Meta, Base)", "outer(with_trace(Base))"])
+def test_what_a_base_written_as_a_call_is_given_may_be_a_base(base):
+    found = calls(
+        f"""
+        import six
+        def with_trace(cls): return cls
+        def outer(cls): return cls
+        class Meta(type): pass
+        class Base:
+            def foo(self): pass
+            def only(self): pass
+            def bar(self): self.foo()
+        class A({base}):
+            def foo(self): pass
+        A().only()
+        """
+    )
+    assert found["foo"] == ambiguous("dispatch", "A.foo", "Base.foo")
+    assert found["only"] == ambiguous("name-only", "Base.only")
+
+
+@pytest.mark.parametrize(
+    ("returned", "expected"),
+    [
+        ("Store()", resolved("Store.save")),
+        ("self.cached", resolved("Store.save")),
+        ("None", resolved("Store.save")),
+        ("FakeStore()", ambiguous("name-only", "FakeStore.save", "Store.save")),
+    ],
+)
+def test_a_return_type_is_checked_against_what_is_returned(returned, expected):
+    found = calls(
+        f"""
+        class Store:
+            def save(self): pass
+        class FakeStore:
+            def save(self): pass
+        class Factory:
+            def make(self) -> Store:
+                return {returned}
+        Factory().make().save()
+        """
+    )
+    assert found["save"] == expected
+
+
+def test_an_unknown_base_is_looked_for_in_its_own_language():
+    files = {
+        "web/base.ts": "export class Base { save() {} go() { this.save(); } }\n",
+        "py/models.py": "from gone import Base\nclass User(Base):\n    def save(self): pass\n",
+        "gone/x.py": "",
+    }
+    assert graph(files)["web/base.ts", 1, "save"] == resolved("Base.save")
+
+
+def test_too_many_targets_are_refused(monkeypatch):
+    source = "class A:\n    def m(self): pass\nclass B:\n    def m(self): pass\ndef f(x):\n    x.m()\n    x.m()\n"
+    monkeypatch.setattr(engine, "_TARGETS", 4)
+    assert len(build({"m.py": source}).targets) == 4
+    monkeypatch.setattr(engine, "_TARGETS", 3)
+    with pytest.raises(engine.TooLarge, match="targets"):
+        build({"m.py": source})
+
+
+def test_a_build_that_takes_too_long_is_refused(monkeypatch):
+    monkeypatch.setattr(engine, "_SECONDS", -1)
+    with pytest.raises(engine.TooLarge, match="seconds"):
+        build({"m.py": "f()\n"})

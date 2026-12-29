@@ -124,7 +124,7 @@ class _Cache:
     defined: list  # (class, what `type X Y` names as Y)
     lost: set = field(default_factory=set)  # directories with a file that was left out
     modules: dict | None = None  # module path -> directories, from every go.mod
-    replaces: list | None = None  # (directory it applies under, import path, target directory or None)
+    replaces: dict | None = None  # import path -> (directory it applies under, target directory or None)
 
 
 def _cache(program) -> _Cache:
@@ -137,7 +137,7 @@ def _cache(program) -> _Cache:
 
 
 def _read_modules(program, cache):
-    cache.modules, cache.replaces = {}, []
+    cache.modules, cache.replaces = {}, {}
     for path, content in sorted(program.files.items()):
         kind = posixpath.basename(path)
         if kind not in ("go.mod", "go.work"):
@@ -153,16 +153,11 @@ def _read_modules(program, cache):
             if new.startswith((".", "/")):
                 target = posixpath.normpath(posixpath.join(directory, new))
                 target = None if target.startswith(("..", "/")) else target.removeprefix(".")
-            cache.replaces.append((directory, old, target))
+            cache.replaces.setdefault(old, []).append((directory, target))
 
 
 def _under(path: str, directory: str) -> bool:
     return not directory or path == directory or path.startswith(directory + "/")
-
-
-def _rest(name: str, prefix: str) -> str | None:
-    """What follows the module path `prefix` in the import path `name`, None when it is not in that module."""
-    return name[len(prefix) + 1 :] if name == prefix or name.startswith(prefix + "/") else None
 
 
 def _directory(program, name: str, importer: str):
@@ -170,18 +165,21 @@ def _directory(program, name: str, importer: str):
     cache = _cache(program)
     if cache.modules is None:
         _read_modules(program, cache)
-    # the replace of the nearest go.mod or go.work above the importer, for the longest module path
-    found = [(len(at), len(old), old, to) for at, old, to in cache.replaces if _under(importer, at)]
-    for _, _, old, target in sorted(found, key=lambda each: (-each[1], -each[0])):
-        if (rest := _rest(name, old)) is not None:
-            return None if target is None else posixpath.join(target, rest).rstrip("/")
-    for prefix in sorted(cache.modules, key=len, reverse=True):
-        if (rest := _rest(name, prefix)) is None:
+    parts = name.split("/")
+    prefixes = ["/".join(parts[:end]) for end in range(len(parts), 0, -1)]  # the longest module path first
+    # the replace of the nearest go.mod or go.work above the importer
+    for old in prefixes:
+        if above := [(at, to) for at, to in cache.replaces.get(old, []) if _under(importer, at)]:
+            target = max(above, key=lambda each: len(each[0]))[1]
+            return None if target is None else posixpath.join(target, name[len(old) + 1 :]).rstrip("/")
+    for prefix in prefixes:
+        if prefix not in cache.modules:
             continue
         directories = cache.modules[prefix]
         own = [each for each in directories if _under(importer, each)]
         if own:
             directories = [max(own, key=len)]
+        rest = name[len(prefix) + 1 :]
         return posixpath.join(directories[0], rest).rstrip("/") if len(directories) == 1 else model.Mark.MISSING
     return None
 
@@ -209,6 +207,7 @@ def finish(program):
     """Join each package's files: its names, its methods, what the imports are called, and its defined types."""
     cache = _cache(program)
     for directory, package, module, _, _, declarations, _ in cache.files:
+        program.check_time()
         cache.packages.setdefault(directory, {})[package] = module
         module.partial = module.partial or directory in cache.lost
         for name, binding in declarations:

@@ -952,3 +952,29 @@ def test_the_constructor_of_this_may_be_a_subclass():
         """,
         {"s": ambiguous("dispatch", "A.s", "B.s"), "s#2": ambiguous("dispatch", "A.s", "B.s")},
     )
+
+
+@pytest.mark.parametrize("base", ["Mixin(Base)", "Outer(Mixin(Base))"])
+def test_what_a_base_written_as_a_call_is_given_may_be_a_base(base):
+    check(
+        f"""
+        function Mixin(B) {{ return class extends B {{}}; }}
+        const Outer = Mixin;
+        class Base {{ foo() {{}} only() {{}} bar() {{ this.foo(); }} }}
+        class A extends {base} {{ foo() {{}} }}
+        new A().only();
+        """,
+        {"foo": ambiguous("dispatch", "A.foo", "Base.foo"), "only": ambiguous("name-only", "Base.only")},
+        path="m.js",
+    )
+
+
+@pytest.mark.parametrize("value", ["consoleLogger", "console"])
+def test_the_type_of_a_value_that_is_not_a_class_says_nothing(value):
+    check(
+        f"""
+        const consoleLogger = {{ info() {{}} }};
+        function work(logger: typeof {value}) {{ logger.info(); }}
+        """,
+        {"info": ambiguous("name-only", "consoleLogger.info")},
+    )

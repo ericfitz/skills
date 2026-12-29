@@ -87,7 +87,7 @@ def _options(program, path: str, seen: frozenset) -> tuple[str | None, tuple[dic
     if isinstance(options.get("baseUrl"), str):
         base = posixpath.normpath(posixpath.join(here, options["baseUrl"]))
     if isinstance(options.get("paths"), dict):
-        paths = options["paths"], here
+        paths = options["paths"], here, _by_head(options["paths"])
     return base, paths
 
 
@@ -117,16 +117,17 @@ def _packages(program) -> set:
     return program.cache["packages"]
 
 
-def _patterns(program) -> list[str]:
-    """The `paths` patterns of every TypeScript configuration, but for the catch-all."""
+def _patterns(program) -> dict:
+    """The `paths` patterns of every TypeScript configuration, but for the catch-all, as `_by_head` gives them."""
     if "patterns" not in program.cache:
-        found = program.cache["patterns"] = []
+        found = []
         for path in program.files:
             name = posixpath.basename(path)
             if name == "jsconfig.json" or (name.startswith("tsconfig") and name.endswith(".json")):
                 options = (_json(program, path) or {}).get("compilerOptions")
                 paths = options.get("paths") if isinstance(options, dict) else None
                 found += [pattern for pattern in paths if pattern != "*"] if isinstance(paths, dict) else []
+        program.cache["patterns"] = _by_head(dict.fromkeys(found))
     return program.cache["patterns"]
 
 
@@ -147,6 +148,23 @@ def _names_entry(program, directory: str) -> bool:
         config = _json(program, path) if path in program.files else {}
         found[directory] = config is None or "main" in config
     return found[directory]
+
+
+def _by_head(patterns) -> dict:
+    """`paths` patterns by the length and text of what stands before their `*`."""
+    found: dict = {}
+    for pattern in patterns:
+        head = pattern.partition("*")[0]
+        found.setdefault(len(head), {}).setdefault(head, []).append(pattern)
+    return found
+
+
+def _matches(patterns: dict, name: str):
+    """(pattern, what its `*` stands for) of each of the `patterns` of `_by_head` that matches `name`."""
+    for length, heads in patterns.items():
+        for pattern in heads.get(name[:length], ()):
+            if (middle := _matched(pattern, name)) is not None:
+                yield pattern, middle
 
 
 def _file(program, stem: str) -> str | None:
@@ -184,12 +202,11 @@ def find_module(program, name: str, module):
         return _at(program, posixpath.join(directory, name)) or model.Mark.MISSING
     base, paths = _config(program, directory)
     if paths:
-        table, start = paths
+        table, start, patterns = paths
         matches = []
-        for pattern in table:
-            if (middle := _matched(pattern, name)) is not None:
-                length = len(pattern.partition("*")[0]) if "*" in pattern else len(name) + 1  # an exact one first
-                matches.append((length, pattern, middle))
+        for pattern, middle in _matches(patterns, name):
+            length = len(pattern.partition("*")[0]) if "*" in pattern else len(name) + 1  # an exact one first
+            matches.append((length, pattern, middle))
         if matches:
             length, pattern, middle = max(matches)
             targets = table[pattern]
@@ -208,7 +225,7 @@ def find_module(program, name: str, module):
     # what npm would not take as a package's name is an alias of a build tool (a `:` marks a runtime's own); so
     # is what another configuration of the repository maps
     alias = not (_PACKAGE.match(name) or ":" in name.partition("/")[0])
-    alias = alias or any(_matched(each, name) is not None for each in _patterns(program))
+    alias = alias or any(_matches(_patterns(program), name))
     return model.Mark.MISSING if alias else None
 
 
@@ -285,6 +302,18 @@ def _bare(node):
 def _argument(call) -> object:
     values = _named(call.child_by_field_name("arguments"))
     return values[0] if values else None
+
+
+def _arguments(node) -> list:
+    """What the call `node` is given, and what the calls among that are given."""
+    found, stack = [], [node]
+    while stack:
+        each = _bare(stack.pop())
+        if each is not None and each.type == "call_expression":
+            given = _named(each.child_by_field_name("arguments"))
+            found += given
+            stack += given
+    return found
 
 
 def _either(values: list) -> model.Expr:
@@ -685,7 +714,7 @@ class _Walker(Walker):
         cls.scope = outer.scope
         if not cls.interface and cls.statics is None:
             cls.statics = model.Class(cls.definition, outer.scope, builtins=_OBJECT, static=True)
-            cls.statics.bases = cls.bases
+            cls.statics.bases, cls.statics.given = cls.bases, cls.given
             self.program.classes.append(cls.statics)
         decorators = [each for each in node.children if each.type == "decorator"]
         if node.parent.type == "export_statement":
@@ -707,6 +736,7 @@ class _Walker(Walker):
                         continue
                     value = clause.child_by_field_name("value") if clause.type == "extends_clause" else clause
                     cls.bases.append(self._expr(value, outer))
+                    cls.given += [self._expr(each, outer) for each in _arguments(value)]
                     pending.append((value, outer))
         inside = replace(outer, prefix=cls.definition.name + ".", this=model.InstanceRef(cls), cls=cls, strict=True)
         pending += self._members(node.child_by_field_name("body"), inside, cls)

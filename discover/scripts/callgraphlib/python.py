@@ -149,7 +149,10 @@ def find_module(program, name: str, module):
         return None
     tails = _index(program)[2]
     if stems := tails.get(stem):
-        return _at(program, stems[0]) if len(stems) == 1 else model.Mark.MISSING
+        if len(stems) > 1:
+            return model.Mark.MISSING
+        found = _at(program, stems[0])
+        return None if found is module else found  # a file named for the outside module it imports
     # not there: it should be when its first part is the repository's
     return model.Mark.MISSING if near(parts[0]) or parts[0] in tails else None
 
@@ -397,6 +400,14 @@ class _Walker(Walker):
                 continue
             if base.type == "subscript":
                 base = base.child_by_field_name("value")
+            stack = [base]  # of a base written as a call, each argument may be a base too
+            while stack:
+                each = stack.pop()
+                if each.type != "call":
+                    continue
+                arguments = _named(each.child_by_field_name("arguments"))
+                stack += arguments
+                cls.given += [self._expr(value, context) for value in arguments if value.type != "keyword_argument"]
             if _text(base) == "object":
                 continue
             if _text(base).rpartition(".")[2] == "Protocol":
@@ -434,6 +445,8 @@ class _Walker(Walker):
         qualified = context.prefix + name
         kind = "method" if cls else "function"
         definition = self.program.define(kind, qualified, self.path, node.start_point[0] + 1, _end(node))
+        if cls and name in ("__getattr__", "__getattribute__"):
+            cls.computed = True  # any name may be answered, one that a base gives included
         function = model.Function(
             definition,
             accessor=bool(last & {"property", "cached_property"}),
