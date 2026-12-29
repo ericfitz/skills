@@ -68,7 +68,9 @@ def main(argv=None):
         run = runfiles.load_run(args.run, script=__file__)
         contract, sealed, text = _contract(run)
         synthesis, scan = load_run_inputs(run)
-        if not sealed and run.scan_root.is_dir():  # check_documents reports a missing root
+        # an unchanged draft is the stored contract, which a changed tree does not stop from being re-checked
+        changed = not sealed and not runfiles.is_unchanged(run, KEY, text)
+        if changed and run.scan_root.is_dir():  # check_documents reports a missing root
             refuse_changed_tree(run)
         errors = check_documents(contract, synthesis, scan, load_modes(), scan_root=run.scan_root)
         if not errors and not sealed:

@@ -349,7 +349,8 @@ def _check_run(args):
     errors = _check(args.contract, instance, companions)
     if errors:
         return errors, None
-    if "depscan.json" in row.derived_from:
+    # an unchanged draft is the stored document, which a changed tree does not stop from being re-checked
+    if "depscan.json" in row.derived_from and not runfiles.is_unchanged(run, key, text):
         refuse_changed_tree(run)
     return [], runfiles.seal(run, key, validated_by="validate.py", text=text)
 

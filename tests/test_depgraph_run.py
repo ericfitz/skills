@@ -247,3 +247,12 @@ def test_an_envelope_with_an_unsealed_draft_is_not_merged(state):
     assert code == 2 and document is None
     message = json.loads(err)["error"]
     assert "network.json" in message and "service.json" not in message
+
+
+def test_an_unfinished_revision_is_to_be_sealed_or_deleted():
+    run = build_run([example("service")], example("topology"))
+    draft = runfiles.revise(run, "service.json")
+    code, _, err = run_depgraph(run)
+    message = json.loads(err)["error"]
+    assert code == 2 and f"delete {draft.name} to drop the change" in message
+    assert "start a new run" not in message

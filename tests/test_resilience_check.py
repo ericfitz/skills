@@ -576,6 +576,14 @@ class TestCli(unittest.TestCase):
         self.assertEqual(runfiles.read_sealed_bytes(self.run.run, "resilience.json"), stored)
         self.assertTrue(draft.is_file())
 
+    def test_an_identical_leftover_draft_is_not_refused_on_a_changed_tree(self):
+        self.run_cli()
+        (self.run.run.scan_root / "added.txt").write_text("x\n", encoding="utf-8")
+        draft = runfiles.revise(self.run.run, "resilience.json")
+        proc = self.run.check()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(draft.exists())
+
     def test_invalid_exits_1_with_one_error_per_line_and_stays_a_draft(self):
         self.contract["findings"].pop(0)
         self.contract["findings"][0]["handling"] = []

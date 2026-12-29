@@ -423,3 +423,40 @@ def test_join_from_another_checkout_says_to_join_from_the_one_that_made_the_run(
     shutil.rmtree(run.root)
     message = refusal(runfiles.join_run, tmp_path / "linked", run.run_id)
     assert "join it from the checkout that made it" in message and str(main.resolve()) in message
+
+
+def hand_write(run, key, **document):
+    runfiles.draft_path(run, key).write_text(json.dumps({**document, "run_id": run.run_id}), encoding="utf-8")
+
+
+def test_a_hand_written_draft_does_not_replace_a_stored_document(tmp_path):
+    run = stored_run(tmp_path, keys=("topology.json",))
+    hand_write(run, "topology.json", k="by hand")
+    assert "already sealed" in refusal(runfiles.seal, run, "topology.json")
+    assert runfiles.read_json(run, "topology.json")["k"] == "topology.json"
+
+
+def test_an_identical_hand_written_draft_is_sealed_again(tmp_path):
+    run = stored_run(tmp_path, keys=("topology.json",))
+    runfiles.draft_path(run, "topology.json").write_bytes(runfiles.read_sealed_bytes(run, "topology.json"))
+    runfiles.seal(run, "topology.json")
+    assert not runfiles.draft_path(run, "topology.json").exists()
+
+
+def test_the_marker_of_a_dropped_revision_does_not_authorize_a_hand_written_draft(tmp_path):
+    run = stored_run(tmp_path, keys=("topology.json",))
+    runfiles.revise(run, "topology.json").unlink()
+    runfiles.load_run(run.run_id)  # any resolver command
+    hand_write(run, "topology.json", k="by hand")
+    assert "already sealed" in refusal(runfiles.seal, run, "topology.json")
+
+
+def test_a_dropped_revision_can_be_revised_again(tmp_path):
+    run = stored_run(tmp_path, keys=("topology.json",))
+    runfiles.revise(run, "topology.json").unlink()
+    runfiles.revise(run, "topology.json")
+    hand_write(run, "topology.json", k="revised")
+    runfiles.seal(run, "topology.json")
+    assert runfiles.read_json(run, "topology.json")["k"] == "revised"
+    hand_write(run, "topology.json", k="again")  # a sealed revision leaves no marker
+    assert "already sealed" in refusal(runfiles.seal, run, "topology.json")

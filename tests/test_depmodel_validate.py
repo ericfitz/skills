@@ -14,6 +14,7 @@ sys.path.insert(0, str(REPO / "tests"))
 
 import pytest
 import runfiles
+from depscanlib.report import build_scan
 from runfiles_fixtures import foreign, install, new_run, plant
 import validate as validate_module
 from validate import validate as validate_instance
@@ -345,3 +346,15 @@ def test_validate_checks_a_revision_before_the_stored_envelope(tmp_path):
     done = vrun("discovery", "--run", run.run_id, "service.json")
     assert done.returncode == 1 and any("name" in e for e in errors(done))
     assert draft.is_file() and runfiles.read_sealed_bytes(run, "service.json") == stored
+
+
+def test_an_identical_leftover_draft_is_not_refused_on_a_changed_tree(tmp_path):
+    run = a_run(tmp_path)
+    install(run, "depscan.json", build_scan(run.scan_root, target=run.target))
+    draft_of(run, "service.json", stamped("service", run))
+    assert vrun("discovery", "--run", run.run_id, "service.json").returncode == 0
+    (run.scan_root / "added.py").write_text("x = 1\n", encoding="utf-8")
+    draft = runfiles.revise(run, "service.json")
+    done = vrun("discovery", "--run", run.run_id, "service.json")
+    assert done.returncode == 0, done.stderr
+    assert not draft.exists()

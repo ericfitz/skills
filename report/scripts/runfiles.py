@@ -616,8 +616,20 @@ def load_run(run_id: str, *, script=None, root: Path | None = None) -> Run:
     base = _vet_root(root if root is not None else default_root(), None, create=False)
     _vet_runs(base, create=False)
     run = _read_run(run_id, base)
+    _drop_stale_markers(run)
     _record_plugin(run, script)
     return run
+
+
+def _drop_stale_markers(run: Run) -> None:
+    """Remove each revision marker whose draft is gone (deleted to drop the change)."""
+    # shortcut: a draft deleted and rewritten by hand with no resolver command in between still counts as the
+    # revision; bind the marker to the draft if a skill ever does that
+    for row in TABLE.values():
+        if is_stored(row):
+            marker = _marker_path(run, row.key)
+            if marker.exists() and not draft_path(run, row.key).exists():
+                marker.unlink(missing_ok=True)
 
 
 class NotRegularFile(OSError):
@@ -776,6 +788,12 @@ def draft_path(run: Run, key: str) -> Path:
     return _directory_for(run, row) / _draft_name(key, run.run_id)
 
 
+def _marker_path(run: Run, key: str) -> Path:
+    """The file beside a draft that says ``revise`` made it, so sealing it may replace the stored document."""
+    stem, ext = _split(key)
+    return draft_path(run, key).with_name(f"{stem}.{run.run_id}.revision.{ext}")
+
+
 def _is_json(row: Row) -> bool:
     return row.key.endswith(".json")
 
@@ -925,12 +943,12 @@ def _documents(run: Run, path: Path):
         yield {key: body for key in keys if (body := _body(run, db, key)) is not None}
 
 
-def _store(run: Run, row: Row, data: bytes, *, freeze_new: bool, taken: str | None = None) -> Path:
+def _store(run: Run, row: Row, data: bytes, *, strict: bool, taken: str | None = None) -> Path:
     """Store ``data`` as ``row``'s document in one transaction, then write its copy and return the copy's path.
 
     The old copy is removed before the commit, so a failure leaves a missing copy, which ``join`` restores, never an
-    old one. A stored key is refused with ``taken`` when that is given, else replaced. A document another was derived
-    from is not changed; ``freeze_new`` refuses even to add or rewrite it unchanged.
+    old one. A stored key is replaced, or refused with ``taken`` when that is given. A document another was derived
+    from is not changed. ``strict`` (a script's write) makes both refusals even when nothing would change.
     """
     final = sealed_path(run, row.key)
     with _database(run, create=True) as db:
@@ -940,9 +958,10 @@ def _store(run: Run, row: Row, data: bytes, *, freeze_new: bool, taken: str | No
             _create_tables(run, db)
         _check_database(run, db)
         old = _body(run, db, row.key)
-        if freeze_new or old not in (None, data.decode()):
+        changes = old not in (None, data.decode())
+        if strict or changes:
             _check_unfrozen(run, row, db)
-        if taken is not None and old is not None:
+        if taken is not None and (changes or (strict and old is not None)):
             raise RunFilesError(taken)
         db.execute("INSERT OR REPLACE INTO documents (key, body) VALUES (?, ?)", (row.key, data.decode()))
         try:
@@ -986,24 +1005,34 @@ def revise(run: Run, key: str) -> Path:
     row = _lookup(key)
     if row.sealed_by == "script":
         raise RunFilesError(f"{key} is written by a script of {row.owner}; it cannot be revised")
-    body = None
-    if is_stored(row):
-        with _database(run) as db:
-            if db is not None and _has_tables(db):
-                _check_database(run, db)
-                body = _body(run, db, key)
-                if body is not None:
-                    _check_unfrozen(run, row, db)
-    if body is None:
-        raise RunFilesError(f"run {run.run_id}: {key} is not stored in this run, so there is nothing to revise")
+    absent = f"run {run.run_id}: {key} is not stored in this run, so there is nothing to revise"
+    if not is_stored(row):
+        raise RunFilesError(absent)
     draft = draft_path(run, key)
-    try:
-        _write_atomic(draft, body.encode(), mode=_mode_for(row), replace=False)
+    _mkdirs(draft.parent)
+    try:  # the draft first: while it exists no other revision can be sealed, so what is read next stays current
+        fd = os.open(draft, os.O_CREAT | os.O_EXCL | os.O_WRONLY, _mode_for(row))
     except FileExistsError:
         raise RunFilesError(
             f"run {run.run_id}: {draft.name} already exists (a revision not sealed yet); "
             "seal it, or delete it to drop the change"
         ) from None
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            body = None
+            with _database(run) as db:
+                if db is not None and _has_tables(db):
+                    _check_database(run, db)
+                    body = _body(run, db, key)
+                    if body is not None:
+                        _check_unfrozen(run, row, db)
+            if body is None:
+                raise RunFilesError(absent)
+            handle.write(body.encode())
+        _write_atomic(_marker_path(run, key), b"")
+    except BaseException:
+        draft.unlink(missing_ok=True)
+        raise
     return draft
 
 
@@ -1055,6 +1084,11 @@ def check_document(run: Run, row: Row, path: Path, text: str) -> None:
         )
 
 
+def is_unchanged(run: Run, key: str, text: str) -> bool:
+    """True when ``text`` is exactly the stored document ``key``, as a draft a crash left behind is."""
+    return _stored_body(run, key) == text
+
+
 def read_draft(run: Run, key: str) -> str:
     """The text of the draft of ``key``; a missing, non-regular or undecodable draft is one RunFilesError."""
     draft = draft_path(run, key)
@@ -1077,8 +1111,9 @@ def seal(run: Run, key: str, *, validated_by: str | None = None, text: str | Non
     here and checked, so the final file holds exactly the text that was checked, whatever the draft has become since,
     and the draft is removed. That text is what a UTF-8 read with universal newlines returns, so a CRLF draft is sealed
     with LF. A draft that is a symlink or not a regular file is refused. ``text`` for a row that is not JSON is refused.
-    A stored key (``is_stored``) is sealed into the run's database, and the path returned is its copy's. A draft of a
-    key already stored (``revise``) replaces the document, unless something was derived from it.
+    A stored key (``is_stored``) is sealed into the run's database, and the path returned is its copy's. A stored
+    document is changed only by a draft ``revise`` made, and not once something was derived from it; a rendering is
+    replaced by any draft.
     """
     row = _lookup(key)
     if row.sealed_by == "script":
@@ -1105,7 +1140,14 @@ def seal(run: Run, key: str, *, validated_by: str | None = None, text: str | Non
             text = read_draft(run, key)
         check_document(run, row, draft, text)
         if is_stored(row):
-            _store(run, row, text.encode(), freeze_new=False)
+            marker = _marker_path(run, key)
+            revision = row.kind == "rendering" or marker.exists()
+            refused = (
+                f"run {run.run_id}: {final.name} is already sealed and revise did not make {draft.name}; "
+                f"delete that draft, then use `runfiles.py revise` to change the document"
+            )
+            _store(run, row, text.encode(), strict=False, taken=None if revision else refused)
+            marker.unlink(missing_ok=True)  # before the draft: a marker never outlives it
         else:
             taken = f"{final.name} is already sealed; start a new run"
             try:
@@ -1197,7 +1239,7 @@ def _write(run: Run, row: Row, data: bytes, force: bool) -> Path:
     exists = f"{final.name} already exists; start a new run (force replaces it in a fix loop)"
     if is_stored(row):  # only stored keys have anything derived from them
         taken = None if replace else f"run {run.run_id}: {exists}"
-        return _store(run, row, data, freeze_new=True, taken=taken)
+        return _store(run, row, data, strict=True, taken=taken)
     _mkdirs(final.parent)
     try:
         _write_atomic(final, data, mode=_mode_for(row), replace=replace)
