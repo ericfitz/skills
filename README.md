@@ -93,8 +93,8 @@ generates under one run id, and `dependencies` writes its audit export to a run 
 
 - A run's JSON contracts are kept in one SQLite file in the analyzed repository, `.local/runs/run.<run_id>.db`,
   which any SQLite tool can query ([tables and views](discover/references/contracts/run-database.md)). These files
-  are never deleted for you. Add `.local/` to `.gitignore`; a note is printed when the file is not ignored, and
-  storing a contract never edits `.gitignore`.
+  are never deleted for you. Add `.local/` to `.gitignore`; when the file is not ignored, `runfiles.py seal` prints a
+  note and `runfiles.py join` reports `"ignored": false`. Storing a contract never edits `.gitignore`.
 - Working files, HTML reports and read-only copies of the contracts live in a temporary run directory,
   `<tempdir>/estack-<uid>/runs/<run_id>/`. Run directories are pruned (the newest five runs of a target are kept,
   and nothing modified in the last 24 hours is removed) and a reboot may clear them, so copy a report you want to
