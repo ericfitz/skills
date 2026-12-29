@@ -47,7 +47,7 @@ npx -y -p @mermaid-js/mermaid-cli mmdc -i <extracted.mmd> -o /tmp/out.svg
 ## Conventions
 
 - **Contracts.** A plugin that hands structured data to another publishes a versioned JSON schema under `<plugin>/references/contracts/` with a worked example in `examples/`. Consumers are handed the contract or invoke the producing skill by name — never by reaching into another plugin's directory by path.
-- **Discovery skills are read-only.** They execute nothing and modify nothing. Factual claims carry `file:line` evidence; anything inferred but unconfirmed goes in `assumptions[]`.
+- **Discovery skills are read-only.** They execute nothing and modify nothing in the target except the run database under `.local/runs/`. Factual claims carry `file:line` evidence; anything inferred but unconfirmed goes in `assumptions[]`.
 - **Skills never dump credentials.** A skill may record that a secret is referenced, its name, and where it is read — never its value.
 - **Design before implementation.** Non-trivial work goes brainstorm → spec in `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md` → plan in `docs/superpowers/plans/` → implementation.
 
