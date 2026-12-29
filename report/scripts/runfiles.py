@@ -1500,7 +1500,7 @@ def tracked_file(database: Path) -> str | None:
         entry = os.fsdecode(name)
         try:
             info = os.lstat(os.path.join(top, entry))
-        except (FileNotFoundError, NotADirectoryError):
+        except OSError:  # not there, or not reachable that way; the database itself was
             continue
         if (info.st_dev, info.st_ino) in wanted:
             return entry

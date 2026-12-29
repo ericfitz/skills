@@ -121,3 +121,17 @@ def test_a_link_is_not_opened_read_write(repo):
     link.symlink_to(db)
     with pytest.raises(results.ResultsError, match="not a regular file"):
         results.open_read_write(link)
+
+
+def test_a_tracked_file_in_a_directory_that_cannot_be_searched_is_passed_over(repo):
+    database(repo, OLDER)
+    kept = repo / "volume" / "keep"
+    kept.parent.mkdir()
+    kept.touch()
+    git(repo, "add", str(kept))
+    kept.parent.chmod(0)
+    try:
+        done = cats(repo, "query", "--run", OLDER)
+    finally:
+        kept.parent.chmod(0o700)
+    assert done.returncode == 0, done.stderr
