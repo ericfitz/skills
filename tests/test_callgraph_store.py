@@ -16,8 +16,10 @@ from pathlib import Path
 
 import pytest
 import runfiles
+import tree_sitter_python
 from runfiles_fixtures import new_run
 from schema_check import validate
+from tree_sitter import Language, Parser
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "discover" / "scripts"
@@ -316,6 +318,20 @@ def test_the_watchdog_stops_a_parse(tmp_path, capsys, monkeypatch):
     assert "0 seconds" in build(run, capsys, expected=2)
     assert time.monotonic() - started < 8
     assert not runfiles.database_path(run).exists()
+
+
+def test_a_limit_met_while_the_parser_reads_is_still_that_limit():
+    class Content:
+        reads = 0
+
+        def __getitem__(self, part):
+            self.reads += 1
+            if self.reads > 2:
+                raise engine.TooLarge("over")
+            return b"x = 1\n" * 80
+
+    with pytest.raises(engine.TooLarge, match="over"):
+        engine._parse(Parser(Language(tree_sitter_python.language())), Content())
 
 
 def test_the_watchdog_is_gone_before_the_graph_is_stored(tmp_path, capsys, monkeypatch):

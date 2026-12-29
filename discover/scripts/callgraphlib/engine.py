@@ -146,7 +146,13 @@ def _parse(parser, content):
     """`parser.parse(content)` that a signal stops: a handler runs only when the parser calls back into Python, and
     a parse of bytes calls no progress callback. A node's text is read through the same callback, so it gives little
     at a time: each call copies what it gives."""
-    return parser.parse(lambda at, _point: content[at : at + 512], progress_callback=lambda *_: False)
+    try:
+        return parser.parse(lambda at, _point: content[at : at + 512], progress_callback=lambda *_: False)
+    except SystemError as error:  # what the binding makes of an exception raised while it reads
+        raised = error
+        while isinstance(raised, SystemError) and raised.__cause__:
+            raised = raised.__cause__
+        raise raised from None
 
 
 class Program:
