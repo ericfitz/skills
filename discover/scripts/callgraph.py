@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env -S uv run --no-config --locked --directory / --script
 # /// script
 # requires-python = ">=3.12"
 # dependencies = [
@@ -14,7 +14,11 @@
 Read-only in the target: it lists the files with the shared walk and reads them; nothing is executed or imported.
 
 Usage:
-    uv run --script callgraph.py --run RUN_ID
+    uv run --no-config --locked --directory SCRIPTS --script SCRIPTS/callgraph.py --run RUN_ID
+
+SCRIPTS is this file's directory. Run from the repository under analysis, uv would let it choose the package index
+(uv.toml, pyproject.toml) and would run the interpreter of its .venv: --no-config stops the first, --directory the
+second. --locked takes the parsers, by hash, from callgraph.py.lock (`uv lock --no-config --script callgraph.py`).
 
 RUN_ID is from `runfiles.py open` or `join`; the run names the target and, with --ref, the commit whose snapshot is
 read. It writes the run's call-graph.json and the tables `definitions`, `calls` and `call_targets` in one
@@ -22,7 +26,7 @@ transaction, and prints {"document": path, "database": path}. A run holds one ca
 
 Exit codes:
     0  stored (files left out are listed in the document)
-    2  the run cannot be used, or already holds a call graph
+    2  the run cannot be used or already holds a call graph, or the graph is over a limit; nothing is stored
 """
 
 import json
@@ -34,7 +38,7 @@ from pathlib import Path, PurePosixPath
 from repowalk import EXCLUDE_DIRS, GIT, walk_repo_and_links
 
 import runfiles
-from callgraphlib.engine import EXTRACTORS, Program
+from callgraphlib.engine import EXTRACTORS, Program, TooLarge
 from depscanlib.run import RefError, prepare
 from depscanlib.tree import refuse_changed_tree
 from jsonargs import JsonErrorParser
@@ -98,8 +102,8 @@ def gather(root, refused=()):
 
 
 def _not_in_snapshot(run, snapshot):
-    """The commit's tracked files that its archive left out of ``snapshot`` (``export-ignore``), but for those in
-    directories the walk skips anyway."""
+    """The commit's tracked files that cannot be read in ``snapshot``: those its archive left out (``export-ignore``)
+    and links to them, but for those in directories the walk skips anyway."""
     command = [*GIT, "-C", str(run.target), "ls-tree", "-r", "--name-only", "-z", run.ref["commit"]]
     try:
         done = subprocess.run(command, capture_output=True, check=False, timeout=runfiles.GIT_TIMEOUT)
@@ -114,7 +118,7 @@ def _not_in_snapshot(run, snapshot):
     return [
         path
         for path in os.fsdecode(done.stdout).split("\0")
-        if path and not EXCLUDE_DIRS.intersection(path.split("/")) and not os.path.lexists(snapshot / path)
+        if path and not EXCLUDE_DIRS.intersection(path.split("/")) and not os.path.exists(snapshot / path)
     ]
 
 
@@ -151,7 +155,7 @@ def main(argv=None):
         document = build(run)
         print(json.dumps({"document": str(document), "database": str(runfiles.database_path(run))}))
         return 0
-    except (runfiles.RunFilesError, RefError) as exc:
+    except (runfiles.RunFilesError, RefError, TooLarge) as exc:
         message = str(exc)
     except OSError as exc:
         message = f"file system error: {exc}"

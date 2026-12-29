@@ -26,6 +26,7 @@ sys.path.insert(0, str(SCRIPTS))
 import callgraph
 import depscan
 import repowalk
+from callgraphlib import engine
 
 TABLES = ("definitions", "calls", "call_targets")
 
@@ -133,23 +134,25 @@ def test_a_store_that_would_pass_the_size_limit_changes_nothing(tmp_path, monkey
     monkeypatch.setattr(runfiles, "_MAX_DATABASE_BYTES", 200_000)
     rows = {**ROWS, "definitions": [(i, "python", "module", "x" * 200, "a.py", 1, 1) for i in range(1, 2000)]}
     for key, kwargs in (("call-graph.json", {"tables": rows}), ("ids.json", {"force": True})):
-        with pytest.raises(runfiles.RunFilesError, match="over the limit"):
+        with pytest.raises(runfiles.RunFilesError, match=r"over the limit.*does not help.*subdirectory"):
             runfiles.write_json(run, key, {"big": "x" * (300_000 if key == "ids.json" else 0)}, **kwargs)
     assert runfiles.read_sealed_bytes(run, "ids.json") == before == runfiles.sealed_path(run, "ids.json").read_bytes()
     assert not names(run) & set(TABLES)
     assert not runfiles.sealed_path(run, "call-graph.json").exists()
 
 
-def test_a_link_loop_is_an_unsafe_link(tmp_path, capsys):
+def test_links_that_loop_are_left_out_on_every_python(tmp_path, capsys):
     target = repository(tmp_path, {})
     (target / "a.py").symlink_to("b.py")
     (target / "b.py").symlink_to("a.py")
+    # ``stat`` stops at the missing directory; ``resolve`` drops it and meets the loop, which raises before 3.13
+    (target / "c.py").symlink_to("nosuch/../a.py")
     subprocess.run(["git", "init", "-q", str(target)], check=True)  # the walk without git lists files only
-    assert repowalk.is_unsafe_link(target, "a.py")
+    assert repowalk.walk_repo_and_links(target)
     run = new_run(target, skill="discover:call-graph")
     build(run, capsys)
     assert runfiles.read_json(run, "call-graph.json")["left_out"] == [
-        {"file": name, "reason": "unreadable"} for name in ("a.py", "b.py")
+        {"file": name, "reason": "unreadable"} for name in ("a.py", "b.py", "c.py")
     ]
 
 
@@ -266,6 +269,27 @@ def test_a_commits_files_that_its_archive_leaves_out_are_named_and_not_called_ex
     assert query(run, "SELECT outcome, reason FROM calls") == [("unresolved", "module-not-found")]
 
 
+def test_a_committed_link_to_a_file_the_archive_leaves_out_is_named(tmp_path, capsys):
+    target = repository(tmp_path, {".gitattributes": "gone.py export-ignore\n", "gone.py": "def k():\n    pass\n"})
+    (target / "link.py").symlink_to("gone.py")
+    commit(target)
+    run = new_run(target, skill="discover:call-graph", ref="HEAD")
+    build(run, capsys)
+    assert runfiles.read_json(run, "call-graph.json")["left_out"] == [
+        {"file": name, "reason": "unreadable"} for name in ("gone.py", "link.py")
+    ]
+
+
+def test_a_graph_over_a_limit_of_the_build_exits_2_and_stores_nothing(tmp_path, capsys, monkeypatch):
+    def over(_program):
+        raise engine.TooLarge("more than 5 target rows")
+
+    monkeypatch.setattr(engine.Program, "build", over)
+    run = new_run(repository(tmp_path, {"a.py": "f()\n"}), skill="discover:call-graph")
+    assert build(run, capsys, expected=2) == "more than 5 target rows"
+    assert not runfiles.database_path(run).exists()
+
+
 def test_a_ref_run_is_refused_when_git_cannot_list_the_commit(tmp_path, capsys):
     target = repository(tmp_path, {"a.py": "f()\n"})
     commit(target)
@@ -277,8 +301,23 @@ def test_a_ref_run_is_refused_when_git_cannot_list_the_commit(tmp_path, capsys):
     assert not runfiles.is_sealed(run, "call-graph.json")
 
 
-def test_the_script_pins_the_parsers_the_tests_use():
+def test_the_script_and_its_lock_pin_the_parsers_the_tests_use():
     header = re.search(r"^# /// script\n(.*?)^# ///$", (SCRIPTS / "callgraph.py").read_text(), re.M | re.S)[1]
     pinned = tomllib.loads("".join(line.removeprefix("# ") for line in header.splitlines(keepends=True)))
     dev = tomllib.loads((ROOT / "pyproject.toml").read_text())["dependency-groups"]["dev"]
     assert sorted(pinned["dependencies"]) == sorted(each for each in dev if each.startswith("tree-sitter"))
+    lock = tomllib.loads((SCRIPTS / "callgraph.py.lock").read_text())
+    locked = {f"{each['name']}{each['specifier']}" for each in lock["manifest"]["requirements"]}
+    assert locked == set(pinned["dependencies"])
+
+
+def test_the_commands_let_the_analyzed_repository_decide_nothing():
+    """Run from the repository, uv would take its package index from uv.toml or pyproject.toml there, and run the
+    interpreter of its .venv: --no-config stops the first, --directory the second."""
+    skill = (ROOT / "discover" / "skills" / "call-graph" / "SKILL.md").read_text(encoding="utf-8")
+    scripts = "${CLAUDE_PLUGIN_ROOT}/scripts"
+    assert [line.strip() for line in skill.splitlines() if "uv run" in line] == [
+        f"uv run --no-config --locked --directory {scripts} --script {scripts}/callgraph.py --run <run_id>"
+    ]
+    shebang = (SCRIPTS / "callgraph.py").read_text(encoding="utf-8").splitlines()[0]
+    assert shebang == "#!/usr/bin/env -S uv run --no-config --locked --directory / --script"

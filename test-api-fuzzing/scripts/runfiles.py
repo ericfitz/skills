@@ -1148,7 +1148,8 @@ def _store(
         if size > _MAX_DATABASE_BYTES:
             raise RunFilesError(
                 f"run {run.run_id}: {row.key} is not stored: the database would be {size} bytes, over the limit of "
-                f"{_MAX_DATABASE_BYTES}"
+                f"{_MAX_DATABASE_BYTES}; retrying does not help, and neither does --ref. For a call graph, open a run "
+                "on a subdirectory of the repository"
             )
         try:
             _write_atomic(final, data, mode=0o400)

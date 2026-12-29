@@ -26,20 +26,9 @@ functions passed as values, other languages, any judgment about errors (#204), a
 
 ## Evidence
 
-Measured on 2026-12-29 with the finished script on three repositories (two products and this one):
-
-| Language | Calls | External | Resolved | Ambiguous | Unresolved |
-|---|---|---|---|---|---|
-| Go | 113,766 | 58% | 32% | 6% | 3% |
-| TypeScript | 86,780 | 67% | 23% | 4% | 7% |
-| Python | 48,034 | 49% | 38% | 3% | 10% |
-
-- Go and TypeScript were compared with what their compilers say about the same calls. Go: none of 31,573 named targets
-  was wrong, and 8 of about 60,000 `external` were. TypeScript: none of 17,389 named targets was wrong, and 4 of about
-  54,000 `external` were.
-- Python was compared with the calls observed at run time while this repository's test suite ran: none of 13,767
-  `resolved` calls was wrong.
-- The largest graph took 5 seconds and 19 MB.
+The finished script was measured on three repositories on 2026-12-29: Go and TypeScript against what their compilers
+say, Python against the calls observed while this repository's test suite ran. The figures are in the contract,
+[What to expect](../../../discover/references/contracts/run-database.md#what-to-expect).
 
 ## Outcomes
 
@@ -69,13 +58,8 @@ Measured on 2026-12-29 with the finished script on three repositories (two produ
 
 An ambiguous call with one target stays ambiguous: one known implementation is not proof.
 
-`resolved` means nothing else can run, and `external` that nothing in the repository can, assuming the following, none
-of which is seen: `setattr`; a write through a receiver of unknown type or under a computed key; replacing a module's or
-class's attribute from outside (a test's monkeypatch); JavaScript's `Object.assign` and `Object.defineProperty`, onto an
-object or a prototype; a write to the global object through a parameter or `Object.assign`; a constructor that returns
-another object; an alias that only a build tool's own configuration defines and that is a valid package name; and an
-outside decorator that swaps the function. A conditional definition that shadows a builtin is taken as the definition,
-and a value declared as a class or interface (Go, TypeScript), a cast included, is taken to be of that type or a subtype.
+`resolved` means nothing else can run and `external` that nothing in the target can, on the assumptions the contract
+lists ([What `resolved` and `external` assume](../../../discover/references/contracts/run-database.md#what-resolved-and-external-assume)).
 
 ## How calls are resolved
 
@@ -118,8 +102,9 @@ Three tables in the run database, created only when a graph is stored, in the sa
 - `kind` is `function`, `method`, `class` or `module`. `name` is qualified in its file: `Class.method`,
   `outer.inner`, `<module>` for code outside any function, `<anonymous>` in place of a missing name.
 - A constructor call targets the constructor when the repository defines one, else the class.
-- `line` and `column` are 1-based and point at the called name; `column` counts UTF-8 bytes. `callee` is that name alone, null when the callee is
-  another expression. No other source text is stored, so no secret is copied.
+- `line` and `column` are 1-based and point at the called name; `column` counts UTF-8 bytes. `callee` is that name
+  alone, null when the callee is another expression. The names of definitions and the called names are stored, a
+  literal object key that holds a function included; no other source text is.
 - Only `callee` and `reason` may be null. Indexes: `calls(caller_id)`, `call_targets(target_id)`.
 
 `call-graph.json` (new schema `call-graph.schema.json`, `contract_version` `1.0.0`) has the shared header (`run_id`,
@@ -140,13 +125,7 @@ the same run is refused, like `depscan.json`. A joined run whose working tree ha
 3. The calls on any path from one function to another: the edges both reachable from the first and leading to the
    second.
 
-It also says what the graph cannot show:
-
-- **No callers does not mean entry point.** A route handler or a callback has none, because functions passed as values
-  and framework wiring are not calls.
-- An answer about a function is incomplete when an unresolved call has its name as `callee`. Any
-  `function-value` call, and any file left out or with syntax errors, may hide more.
-- An edge from an `ambiguous` call is a possibility, not a fact; the queries return the outcome with each edge.
+It also says [what the graph cannot show](../../../discover/references/contracts/run-database.md#what-the-graph-cannot-show).
 
 ## The skill
 
@@ -157,6 +136,11 @@ replies with the counts per language, what they mean, the database path and wher
 `callgraph.py` needs `uv`: tree-sitter is a compiled third-party package, and there is no plain `python3` fallback.
 Without it the skill stops and says so. Versions are pinned exactly in the script's header, and the test environment
 uses the same ones.
+
+The skill runs `uv run --no-config --locked --directory <scripts> --script <scripts>/callgraph.py`, because the working
+directory is usually the repository under analysis. Without `--no-config`, a `uv.toml` or `pyproject.toml` there chooses
+the package index; without `--directory`, uv runs the interpreter of a `.venv` there, which `--no-config` does not
+stop. `--locked` takes the parsers, checked by hash, from the committed `callgraph.py.lock`.
 
 ## Limits and trust
 
@@ -171,7 +155,7 @@ uses the same ones.
 1. Every reason has a test where the engine decides it, and every language rule above has one in its language.
 2. For Go and TypeScript, compared with the compilers again on the three repositories: a named target is wrong in at
    most 1 of 1,000 calls and "external" in at most 1 of 200. For Python, targets are compared with the calls observed
-   while this repository's test suite runs, with the same limit for a named target. The measured shares replace the
-   table above and go into the contract as what to expect.
+   while this repository's test suite runs, with the same limit for a named target. The measured shares go into the
+   contract as what to expect.
 3. The queries in `run-database.md` run and answer correctly on the worked example.
 4. The skill works on this repository in a real run, and the five checks pass.

@@ -38,9 +38,11 @@ the user.
 1. Run the script, which reads the run's `scan_root`, stores the graph and prints the paths of the `document` and the
    `database`:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/callgraph.py --run <run_id>
+       uv run --no-config --locked --directory ${CLAUDE_PLUGIN_ROOT}/scripts --script ${CLAUDE_PLUGIN_ROOT}/scripts/callgraph.py --run <run_id>
 
-   Exit 2 prints why: report it and stop. A run holds one call graph, so a second build needs a new run.
+   Run that command as written: without `--no-config` and `--directory`, the repository being analyzed could choose
+   where the parsers come from and which interpreter runs. Exit 2 prints why: report it and
+   stop. A run holds one call graph, so a second build needs a new run.
 2. Read the document and reply with:
    - the run id, the database path and the document's path;
    - per language, the files, definitions and calls by outcome. `resolved` is the one definition the call reaches;

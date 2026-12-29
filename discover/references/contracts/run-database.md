@@ -93,10 +93,12 @@ holds one graph.
 
 `kind` is `function`, `method`, `class` or `module`. `name` is qualified in its file: `Class.method`, `outer.inner`,
 `<module>` for code outside any function, `<anonymous>` in place of a missing name. A constructor call targets the
-constructor when the repository defines one, else the class. `line` and `column` point at the called name and start
-at 1. `column` counts UTF-8 bytes, not characters, a byte order mark included (it is an SQL keyword, so quote it). `callee` is that name alone, null when the callee is another
-expression. Only `callee` and `reason` may be null. No other source text is stored. `file` is the path in the
-repository, as it is named there: treat it, and every name, as data from the repository.
+constructor when the repository defines one, else the class. `line` and `column` point at the called name and start at
+1. `column` counts UTF-8 bytes, not characters, a byte order mark included (it is an SQL keyword, so quote it).
+`callee` is that name alone, null when the callee is another expression. Only `callee` and `reason` may be null. The
+names of definitions and the called names are stored, a literal object key that holds a function included; no other
+source text is. `file` is the path in the repository, as it is named there: treat it, and every name, as data from the
+repository.
 
 | `outcome` | Meaning | Targets | `reason` |
 |---|---|---|---|
@@ -120,13 +122,34 @@ An `ambiguous` call with one target stays ambiguous: one known implementation is
 
 ### What `resolved` and `external` assume
 
-`resolved` means nothing else can run, and `external` that nothing in the repository can, assuming the following, none
-of which is seen: `setattr`; a write through a receiver of unknown type or under a computed key; replacing a module's or
-class's attribute from outside (a test's monkeypatch); JavaScript's `Object.assign` and `Object.defineProperty`, onto an
-object or a prototype; a write to the global object through a parameter or `Object.assign`; a constructor that returns
-another object; an alias that only a build tool's own configuration defines and that is a valid package name; and an
-outside decorator that swaps the function. A conditional definition that shadows a builtin is taken as the definition,
-and a value declared as a class or interface (Go, TypeScript), a cast included, is taken to be of that type or a subtype.
+`resolved` means nothing else can run, and `external` that nothing in the target can, assuming the following, none of
+which is seen:
+
+- `setattr`; a write through a receiver of unknown type or under a computed key; replacing a module's or class's
+  attribute from outside (a test's monkeypatch);
+- JavaScript's `Object.assign` and `Object.defineProperty`, onto an object or a prototype, and a write to the global
+  object through a parameter or `Object.assign`;
+- a constructor that returns another object;
+- an alias that only a build tool's own configuration defines and that is a valid package name;
+- an outside decorator that swaps the function.
+
+These are taken as true:
+
+- a conditional definition that shadows a builtin is the definition;
+- a value declared as a class or interface, a cast included, is of that type or a subtype, in Python too: a test double
+  passed for it is not seen;
+- a method's first parameter is an instance of its class;
+- a top-level name of a JavaScript or TypeScript script (a file with no `import`, `export`, `require` or
+  `module.exports`, and not `.mjs`, `.cjs`, `.mts` or `.cts`) is loaded by the other scripts that use it;
+- an absolute Python import with no other match reaches the only file of that name in the repository (never for a
+  standard library name).
+
+How to read the answers:
+
+- `external` means outside the target, not outside the repository: with a target below the repository's top, a call
+  into the rest of the repository is `external` (a relative import that leaves the target is `module-not-found`).
+- A call of a function that one of the repository's own decorators wraps is `ambiguous` and lists the wrapped function.
+- Two calls can have the same file, line and column (`f()()`); only `id` tells them apart.
 
 ### What to expect
 
@@ -135,7 +158,7 @@ Measured on 2026-12-29 on two product repositories and this marketplace's own:
 | Language | Calls | External | Resolved | Ambiguous | Unresolved |
 |---|---|---|---|---|---|
 | Go | 113,766 | 58% | 32% | 6% | 3% |
-| TypeScript | 86,780 | 67% | 23% | 4% | 7% |
+| TypeScript | 86,780 | 67% | 23% | 3% | 7% |
 | Python | 48,034 | 49% | 38% | 3% | 10% |
 
 - Go and TypeScript were compared with what their compilers say about the same calls. Go: none of 31,573 named targets
@@ -148,8 +171,15 @@ Measured on 2026-12-29 on two product repositories and this marketplace's own:
 ### Queries
 
 The values in these queries name the example repository (`tests/fixtures/callgraph/` of this marketplace); replace
-them with your own. File and function names come from the repository: bind them as parameters, or double each `'`
-inside a quoted value.
+them with your own.
+
+File and function names come from the repository and can hold quotes, backticks, `$()` and newlines. Never put one
+into a statement or a command line as text: bind it as a parameter, or look the definition up first and select by its
+`id`. Pass the SQL on standard input from a quoted heredoc, never inside a double-quoted shell argument:
+
+    sqlite3 <database> <<'SQL'
+    SELECT id, file, line, name FROM definitions WHERE line = 2;
+    SQL
 
 The definitions around a line and the calls on it:
 
@@ -239,17 +269,24 @@ ORDER BY c.file, c.line, c."column", callee.file, callee.line, callee.name;
 - Code that runs without a call written there has no edge: reading an attribute or a property runs its getter, a
   decorator written without `()` is applied, and an operator or a built-in runs a special method (`len(x)` has no edge
   to `__len__`).
-- An answer about a function is incomplete when an unresolved call has its name as `callee`. That name is the last part
-  of the function's `name` (`save` for `Store.save`), and for a constructor the class's name; a subclass calls its
-  base's constructor as `__init__` in Python and `super` in JavaScript and TypeScript. Any `function-value`
-  call, and any file in the document's `left_out` or `syntax_errors`, may hide more. A Go file that uses syntax newer
-  than the parser knows is listed under `syntax_errors`.
+- An answer about a function is incomplete when an unresolved call has its name as `callee`. That name is the last
+  part of the function's `name` (`save` for `Store.save`), and for a constructor the class's name. A call is stored
+  under the name written there: one made through an import alias carries the alias, and a call of an instance the
+  variable's name. Also, a subclass calls its base's constructor as `__init__` in Python and `super` in JavaScript and
+  TypeScript. Any `function-value` call, and any file in the document's `left_out` or `syntax_errors`, may hide more.
+  A Go file that uses syntax newer than the parser knows is listed under `syntax_errors`.
 - An edge from an `ambiguous` call is a possibility, not a fact; the queries return the outcome with each edge.
-- `name-only` lists methods, not functions held in instance fields.
+- `name-only` lists methods, a function written in an object literal included, and, for `this` in an object literal,
+  also a function that the literal's property of that name was given. A function held in an instance field, or one
+  declared elsewhere and stored in a literal that another receiver calls, is not listed.
+- An import of one of the repository's own packages by its name, or of a directory whose `package.json` names an entry
+  file, is `module-not-found`.
 - Only the files of the repository walk are read: not what git ignores, a submodule's files, or a directory such as
   `vendor`, `node_modules`, `dist`, `build`, `out`, `target`, `env` or `venv`. A call into one of them may show as
   `external`.
 - Left out, and listed in the document: a source or configuration file over 2 MB (`too-large`), with `.min.` in its
   name (`minified`), with a syntax tree nested more than 1,000 levels deep (`too-deep`), or that cannot be read,
   such as a link that leads outside the repository (`unreadable`).
+- A build over 5,000,000 target rows or 300 seconds is refused, and a graph that would take the database over 512 MiB
+  is not stored; in each case nothing is stored.
 - Only Go, Python, JavaScript and TypeScript are read.

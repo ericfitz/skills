@@ -30,6 +30,10 @@ _DEPTH = 64
 _NO_CYCLE = float("inf")
 
 
+class TooLarge(Exception):
+    """The build is over one of its limits; the message says which."""
+
+
 _OUTSIDE = (Mark.EXTERNAL, Mark.RESULT, Mark.MEMBER, Mark.INHERITED)
 
 
