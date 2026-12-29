@@ -230,6 +230,23 @@ state_scratch() {
   printf '%s\n' "$dir"
 }
 
+# tracked_checks LOCAL_DIR LIST: 0 when git tracks LOCAL_DIR/state-checks.sh, under any name or through a link, so it came
+# with the repository; 2 when git cannot say; 1 when it is not tracked. Asked from the repository that holds LOCAL_DIR
+# and, when .local/ is a link or its own repository, from the one that holds its real location. Every tracked name is
+# compared by identity (-ef): narrowing by name could miss another spelling of it.
+tracked_checks() {
+  local script=$1/state-checks.sh list=$2 top entry
+  for top in "${1%/*}" "$(cd -P "$1" && pwd -P)"; do
+    while [[ -n $top && ! -e $top/.git ]]; do top=${top%/*}; done
+    [[ -n $top ]] || continue
+    git -c safe.bareRepository=explicit -C "$top" ls-files -z >"$list" 2>/dev/null || return 2
+    while IFS= read -r -d '' entry; do
+      [[ $script -ef $top/$entry ]] && return 0
+    done <"$list"
+  done
+  return 1
+}
+
 state_section() {
   local local_dir script dir out start elapsed rc
   echo "== state-checks"
@@ -248,6 +265,16 @@ state_section() {
   fi
   dir=$(state_scratch state-checks) || { echo "STATE-CHECKS: FAILED (state directory)"; return 0; }
   out=$dir/output
+  tracked_checks "$local_dir" "$dir/tracked"
+  case $? in
+    0) echo "STATE-CHECKS: FAILED (git tracks .local/state-checks.sh; not run)" ;;
+    2) echo "STATE-CHECKS: FAILED (git cannot say whether .local/state-checks.sh is tracked; not run)" ;;
+  esac >"$out"
+  if [[ -s $out ]]; then
+    cat "$out"
+    rm -rf "$dir"
+    return 0
+  fi
   start=$(date +%s)
   # Output goes to a file, not a pipe: a timed-out child left behind would otherwise
   # hold the pipe open and stall this report.
