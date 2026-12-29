@@ -209,7 +209,16 @@ def test_control_characters_in_a_tracked_name_are_shown_not_printed(repo):
     assert b"\x1b" not in done.stderr and b"\r" not in done.stderr and b"\\x1b[2K\\rb\\nc.json" in done.stderr
 
 
-@pytest.mark.parametrize("how", ["the configuration", "a link to a tracked file", "a rules file it names in .local/"])
+@pytest.mark.parametrize(
+    "how",
+    [
+        "the configuration",
+        "a link to a tracked file",
+        "a rules file it names in .local/",
+        "a link to .local/",
+        "a link to .local/cats/",
+    ],
+)
 def test_a_configuration_git_tracks_is_refused(repo, how):
     config = repo / ".local" / "cats" / "config.yaml"
     if how == "the configuration":
@@ -218,6 +227,10 @@ def test_a_configuration_git_tracks_is_refused(repo, how):
         tracked = repo / "shipped.yaml"
         config.rename(tracked)
         config.symlink_to(tracked)
+    elif how.startswith("a link to .local/"):  # from a place no index lists
+        tracked = config.parent if how.endswith("cats/") else config.parent.parent
+        tracked.rename(repo.with_name("elsewhere"))
+        tracked.symlink_to(repo.with_name("elsewhere"))
     else:
         tracked = config.with_name("fp.yaml")
         tracked.write_text(ONE_RULE)

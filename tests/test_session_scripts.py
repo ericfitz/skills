@@ -254,7 +254,13 @@ class TestSessionScripts(unittest.TestCase):
                     self.assertIn("REPO_STATE_TIMEOUT", result.stderr)
 
     def test_state_checks_that_came_with_the_repository_are_not_run(self):
-        for how in ("tracked", "a link to a tracked script", "a link to a tracked directory", "git cannot say"):
+        for how in (
+            "tracked",
+            "a link to a tracked script",
+            "a link to a tracked directory",
+            "a tracked link",
+            "git cannot say",
+        ):
             with self.subTest(how=how), tempfile.TemporaryDirectory() as d:
                 repo = self._repo_with_checks(Path(d) / "repo", "echo RAN >&2\ntouch ran\n")
                 local = repo / ".local"
@@ -266,6 +272,10 @@ class TestSessionScripts(unittest.TestCase):
                     local.rename(repo / "shipped")
                     local.symlink_to(repo / "shipped")
                     add = "shipped"
+                elif how == "a tracked link":  # to a place no index lists
+                    local.rename(repo.with_name("elsewhere"))
+                    local.symlink_to("../elsewhere")
+                    add = ".local"
                 else:
                     add = ".local/state-checks.sh"
                 subprocess.run(["git", "-C", str(repo), "add", "-f", add], check=True)

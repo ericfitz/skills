@@ -184,8 +184,13 @@ def _validate_auth_template(template: str, path: Path) -> None:
 
 
 def _refuse_tracked(path: Path) -> None:
-    """Refuse a file git tracks, or a link to one: it came with the repository, and the config names shell commands."""
-    for candidate in (path, path.resolve()):
+    """Refuse a file git tracks, or a link to one: it came with the repository, and the config names shell commands.
+
+    So does a file reached through a tracked link in place of `.local/` or a directory below it.
+    """
+    parts = path.parts
+    depth = len(parts) - parts.index(".local") - 1 if ".local" in parts else 0
+    for candidate in (path, path.resolve(), *list(path.parents)[:depth]):
         tracked = runfiles.tracked_file(candidate)
         if tracked is not None:
             raise ConfigError(
