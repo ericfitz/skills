@@ -347,6 +347,10 @@ def tracked_in(directory: Path) -> str | None:
     real = directory.resolve()
     if link is not None or not any(os.path.lexists(top / ".git") for top in (real, *real.parents)):
         return link
+    # asked about a file inside it, so the directory's own repository gets tracked_file's checks before being listed
+    holder = runfiles.tracked_file(real / LATEST)
+    if holder is not None:
+        return holder
     command = ["git", "-c", "safe.bareRepository=explicit", "-C", str(real), "ls-files", "-z"]
     try:
         done = subprocess.run(command, capture_output=True, check=False, timeout=runfiles.GIT_TIMEOUT)

@@ -60,6 +60,8 @@ def moved_submodule(root, then=None):
     The files that were in ``.local/`` stay there, untracked, and its ``.git`` file still names the repository whose
     index and work tree are now those of ``lib/``. ``root`` must be a git repository with a ``.local/``.
 
+    ``then="live"`` stops before the move: ``.local`` is a submodule, checked out and current.
+
     ``then`` goes on to leave the same files where git calls ``.local/`` a work tree of its own: ``"removed"`` drops
     the submodule with ``checkout --recurse-submodules``; ``"returned and removed"`` moves it back, then drops it.
     """
@@ -78,6 +80,8 @@ def moved_submodule(root, then=None):
     git(root, "submodule", "add", "-q", "--name", "x", str(source), ".local")
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "submodule at .local")
+    if then == "live":
+        return
     git(source, "rm", "-q", "-r", ".")
     git(source, "commit", "-q", "--allow-empty", "-m", "no files")
     git(root, "clone", "-q", str(root), str(other))

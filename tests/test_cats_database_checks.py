@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import pytest
+import runfiles
 from cats_fixtures import CONFIG, ONE_RULE, cats_json, finished_wal_db
 from catslib import parse, results, runner
 from journal_fixture import plant_journal
@@ -221,6 +222,7 @@ def test_control_characters_in_a_tracked_name_are_shown_not_printed(repo):
         "a moved submodule",
         "a moved, then removed submodule",
         "a moved, returned, then removed submodule",
+        "a live submodule",
     ],
 )
 def test_a_configuration_git_tracks_is_refused(repo, how):
@@ -240,13 +242,16 @@ def test_a_configuration_git_tracks_is_refused(repo, how):
         tracked = config.parent if how.endswith("cats/") else config.parent.parent
         tracked.rename(repo.with_name("elsewhere"))
         tracked.symlink_to(repo.with_name("elsewhere"))
-    elif how in left:
+    elif how in left or how == "a live submodule":
         tracked = None
     else:
         tracked = config.with_name("fp.yaml")
         tracked.write_text(ONE_RULE)
         config.write_text(CONFIG.replace("fp.yaml", ".local/cats/fp.yaml"))
-    if tracked is None:
+    if how == "a live submodule":
+        moved_submodule(repo, "live")
+        said = "git tracks .local,"
+    elif tracked is None:
         moved_submodule(repo, left[how])
         said = "git cannot say whether"
     else:
@@ -262,3 +267,16 @@ def test_a_tracked_raw_report_is_neither_counted_nor_deleted_as_an_orphan(repo, 
         raw_report(repo, run_id)
     git(repo, "add", "-f", str(results.raw_dir(repo, tracked)))
     assert runner._orphan_reports(results.results_dir(repo), 1, time.time() + 10**6) == []
+
+
+@pytest.mark.parametrize("git_there", ["a .git file", "a work tree elsewhere"])
+def test_tracked_in_asks_about_the_directorys_own_git_as_tracked_file_does(repo, tmp_path, git_there):
+    directory = results.results_dir(repo)
+    directory.mkdir(parents=True)
+    if git_there == "a .git file":  # what a removed submodule leaves
+        git(tmp_path, "init", "-q", f"--separate-git-dir={tmp_path / 'gitdir'}", str(directory))
+    else:
+        git(directory, "init", "-q")
+        git(directory, "config", "core.worktree", str(tmp_path))
+    with pytest.raises(runfiles.RunFilesError, match="git cannot say"):
+        results.tracked_in(directory)

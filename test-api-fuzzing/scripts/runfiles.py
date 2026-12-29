@@ -1624,6 +1624,10 @@ def tracked_file(database: Path, listings: dict | None = None) -> str | None:
         listings[top] = (tracked, failure)
     tracked, failure = listings[top]
     if failure is None and _git_file_under_local(top, database):
+        # a live submodule: the repository that holds it tracks it, which says more than "git cannot say"
+        holder = tracked_file(Path(os.path.realpath(top)), listings)
+        if holder is not None:
+            return holder
         failure = "`.git` there is a file, as a submodule leaves one"
     if failure is not None:
         raise RunFilesError(f"git cannot say whether {database} is tracked in {top} ({failure}); fix that, then retry")
