@@ -65,6 +65,14 @@ def test_the_validator_starts_under_the_old_python(tmp_path):
     assert done.stdout.startswith("usage:"), done.stdout
 
 
+_VIEW_QUERIES = """
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+for view in ("components", "dependencies", "evidence", "edges", "health_conditions", "findings", "handling"):
+    db.execute("SELECT * FROM " + view).fetchall()
+"""
+
+
 def test_open_draft_seal_and_validate_run_under_the_old_python(tmp_path):
     target = tmp_path / "target"
     target.mkdir()
@@ -82,6 +90,11 @@ def test_open_draft_seal_and_validate_run_under_the_old_python(tmp_path):
     assert sealed.returncode == 0, sealed.stderr
     checked = run_old(validator, "stack", "--run", run_id, tmp=tmp_path, cwd=target)
     assert checked.returncode == 0, checked.stderr
+    database = target / ".local" / "runs" / f"run.{run_id}.db"
+    queried = subprocess.run(
+        [OLD_PYTHON, "-c", _VIEW_QUERIES, str(database)], capture_output=True, text=True, check=False, cwd=tmp_path
+    )
+    assert queried.returncode == 0, queried.stderr
     again = run_old(resolver, "open", str(target), "--skill", "discover:stack", tmp=tmp_path, cwd=target)
     assert again.returncode == 0, again.stderr  # a second open prunes with the datetime code on the old Python
     shutil.rmtree(tmp_path, ignore_errors=True)

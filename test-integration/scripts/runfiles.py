@@ -814,6 +814,59 @@ def not_ignored(path: Path) -> bool:
 
 # ---------- the run database ----------
 
+# The contract of these views is discover/references/contracts/run-database.md. Changing or removing one changes LAYOUT:
+# a database whose view of one of these names differs is refused.
+_SYNTHESIS = "FROM documents AS doc, {} WHERE doc.key = 'synthesis.json'"
+_COMPONENTS = _SYNTHESIS.format("json_each(doc.body, '$.components') AS item")
+_DEPENDENCIES = _SYNTHESIS.format(
+    "json_each(doc.body, '$.inventory.categories') AS category, json_each(category.value, '$.dependencies') AS item"
+)
+_FINDINGS = "FROM documents AS doc, json_each(doc.body, '$.findings') AS item"
+
+
+def _fields(*names: str, of: str = "item") -> str:
+    return ", ".join(f"json_extract({of}.value, '$.{name}') AS {name}" for name in names)
+
+
+def _build_views() -> dict[str, str]:
+    selects = {
+        "components": f"SELECT {_fields('id', 'name', 'role')} {_COMPONENTS}",
+        "dependencies": (
+            f"SELECT {_fields('id')}, category.key AS category, {_fields('name', 'lifecycle', 'details')} "
+            f"{_DEPENDENCIES}"
+        ),
+        "evidence": " UNION ALL ".join(
+            "SELECT json_extract(item.value, '$.id') AS subject_id, cite.value AS cite "
+            + source.replace(" WHERE ", ", json_each(item.value, '$.evidence') AS cite WHERE ")
+            for source in (_COMPONENTS, _DEPENDENCIES)
+        ),
+        "edges": (
+            "SELECT json_extract(item.value, '$.from') AS from_id, json_extract(item.value, '$.to') AS to_id, "
+            f"{_fields('kind', 'lifecycle')} " + _SYNTHESIS.format("json_each(doc.body, '$.graph.edges') AS item")
+        ),
+        "health_conditions": (
+            f"SELECT {_fields('service_id', of='anchor')}, {_fields('kind', 'subject_id')}, "
+            "json_extract(item.value, '$.expectation.value') AS expected_value "
+            + _SYNTHESIS.format(
+                "json_each(doc.body, '$.health') AS anchor, json_each(anchor.value, '$.conditions') AS item"
+            )
+        ),
+        "findings": (
+            f"SELECT {_fields('id', 'dependency_id', 'failure_mode', 'status', 'confidence', 'proposed')} "
+            f"{_FINDINGS} WHERE doc.key = 'resilience.json'"
+        ),
+        "handling": (
+            "SELECT json_extract(item.value, '$.id') AS finding_id, json_extract(record.value, '$.kind') AS kind, "
+            "json_extract(record.value, '$.evidence') AS cite, "
+            f"{_fields('source', 'description', of='record')} "
+            f"{_FINDINGS}, json_each(item.value, '$.handling') AS record WHERE doc.key = 'resilience.json'"
+        ),
+    }
+    return {name: f"CREATE VIEW {name} AS {select}" for name, select in selects.items()}
+
+
+_VIEWS = _build_views()
+
 
 def database_path(run: Run) -> Path:
     """``<target's .local/runs>/run.<run_id>.db``; nothing is checked or created."""
@@ -879,7 +932,8 @@ def _body(run: Run, db: sqlite3.Connection, key: str) -> str | None:
 
 
 def _check_database(run: Run, db: sqlite3.Connection) -> None:
-    """Refuse a database of another layout, without the ``documents`` table, or of another run or target."""
+    """Refuse a database of another layout, without the ``documents`` table, with a view of one of ``_VIEWS``'s names
+    that is not that view, or of another run or target. A database without the views is accepted."""
     remedy = "update the plugin or start a new run"
 
     def refuse(reason: str) -> RunFilesError:  # the path is asked of git only when something is wrong
@@ -891,6 +945,10 @@ def _check_database(run: Run, db: sqlite3.Connection) -> None:
     # a planted view of that name must not be queried
     if db.execute("SELECT type FROM sqlite_master WHERE name = 'documents'").fetchone() != ("table",):
         raise refuse("has no documents table")
+    # SQLite names ignore case; someone querying the file must not get a planted object under a documented name
+    for name, kind, sql in db.execute("SELECT lower(name), type, sql FROM sqlite_master"):
+        if name in _VIEWS and (kind, sql) != ("view", _VIEWS[name]):
+            raise refuse(f"has a {kind} named {name} that is not the view this plugin makes")
     try:
         manifest = parse_json(_body(run, db, _MANIFEST_KEY) or "null")
     except (ValueError, RecursionError):
@@ -905,7 +963,7 @@ def _check_database(run: Run, db: sqlite3.Connection) -> None:
 
 
 def _create_tables(run: Run, db: sqlite3.Connection) -> None:
-    """The table and the run's manifest, inside the open transaction of the first document."""
+    """The table, the views and the run's manifest, inside the open transaction of the first document."""
     # shortcut: databases are never deleted; add retention when .local/runs grows too large
     manifest = run.directory / _manifest_name(run.run_id)
     try:
@@ -913,6 +971,8 @@ def _create_tables(run: Run, db: sqlite3.Connection) -> None:
     except (OSError, UnicodeDecodeError) as exc:
         raise RunFilesError(f"run {run.run_id}: manifest {manifest} is unreadable ({exc}); start a new run") from exc
     db.execute("CREATE TABLE documents (key TEXT PRIMARY KEY, body TEXT NOT NULL)")
+    for view in _VIEWS.values():
+        db.execute(view)
     db.execute("INSERT INTO documents (key, body) VALUES (?, ?)", (_MANIFEST_KEY, text))
     db.execute(f"PRAGMA user_version = {LAYOUT}")
 

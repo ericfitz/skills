@@ -181,6 +181,21 @@ def test_a_second_scan_in_a_run_is_refused_before_syft_runs(syft):
     assert not argv.exists()
 
 
+def test_a_scan_whose_copy_cannot_be_written_keeps_the_reason_and_the_remedy(syft):
+    syft()
+    run = build_run()
+    runfiles.load_run(run.run_id, script=SCRIPT)  # what a scan writes in the run directory before its document
+    runfiles.scratch(run, "package")
+    run.directory.chmod(0o500)
+    try:
+        code, _, err = call(imagescan, run.run_id, f"--image={REF}")
+    finally:
+        run.directory.chmod(0o700)
+    message = json.loads(err)["error"]
+    assert code == 2 and "start a new run" in message
+    assert "could not be written" in message and f"--run {run.run_id}" in message
+
+
 def test_a_scan_that_starts_while_another_runs_never_mixes_their_images(syft, tmp_path):
     syft()
     run = build_run()

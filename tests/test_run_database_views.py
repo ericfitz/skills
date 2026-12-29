@@ -1,0 +1,138 @@
+"""The SQL views over a run's stored contracts and the document that describes them (#211)."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import re
+import sqlite3
+from pathlib import Path
+
+import pytest
+import runfiles
+from runfiles_fixtures import install, new_run
+
+CONTRACTS = Path(__file__).resolve().parents[1] / "discover" / "references" / "contracts"
+
+# view: (columns, rows the example contracts give, one of those rows)
+VIEWS = {
+    "components": ("id, name, role", 1, ("component:api", "api", "HTTP API server")),
+    "dependencies": (
+        "id, category, name, lifecycle, details",
+        6,
+        (
+            "network:postgres-5432",
+            "network",
+            "postgres:5432",
+            "run",
+            '{"kind":"port","value":"postgres:5432","direction":"outbound","protocol":"tcp",'
+            '"resolution_mechanism":null}',
+        ),
+    ),
+    "evidence": ("subject_id, cite", 8, ("service:postgres-primary", "internal/db/pool.go:41")),
+    "edges": ("from_id, to_id, kind, lifecycle", 8, ("component:api", "service:postgres-primary", "depends_on", "run")),
+    "health_conditions": (
+        "service_id, kind, subject_id, expected_value",
+        3,
+        ("service:postgres-primary", "bound", "service:postgres-primary", "timeout: 5s"),
+    ),
+    "findings": (
+        "id, dependency_id, failure_mode, status, confidence, proposed",
+        9,
+        ("service:postgres-primary/replica_lag", "service:postgres-primary", "replica_lag", "gap", "high", 1),
+    ),
+    "handling": (
+        "finding_id, kind, cite, source, description",
+        7,
+        (
+            "network:postgres-5432/high_latency",
+            "timeout",
+            "internal/db/pool.go:50",
+            "llm",
+            "ConnectTimeout set on the pgx config; no scan pattern matches the assignment",
+        ),
+    ),
+}
+
+
+@pytest.fixture
+def run(tmp_path):
+    target = tmp_path / "target"
+    target.mkdir()
+    return new_run(target)
+
+
+def install_examples(run):
+    for stem in ("synthesis", "resilience"):
+        install(run, f"{stem}.json", CONTRACTS / "examples" / f"{stem}.example.json")
+
+
+def query(run, sql):
+    with contextlib.closing(sqlite3.connect(str(runfiles.database_path(run)))) as db:
+        return db.execute(sql).fetchall()
+
+
+def change(run, script):
+    with contextlib.closing(sqlite3.connect(str(runfiles.database_path(run)))) as db:
+        db.executescript(script)
+
+
+@pytest.mark.parametrize("view", VIEWS)
+def test_a_view_over_the_example_contracts(run, view):
+    install_examples(run)
+    columns, count, row = VIEWS[view]
+    rows = query(run, f"SELECT {columns} FROM {view}")
+    assert len(rows) == count
+    assert row in rows
+    assert [c[1] for c in query(run, f"PRAGMA table_info({view})")] == columns.split(", ")
+
+
+def test_every_view_is_empty_without_its_document(run):
+    install(run, "ids.json", {})
+    assert {view: query(run, f"SELECT * FROM {view}") for view in VIEWS} == {view: [] for view in VIEWS}
+
+
+def test_every_query_in_the_document_finds_rows_in_the_examples(run):
+    install_examples(run)
+    text = (CONTRACTS / "run-database.md").read_text(encoding="utf-8")
+    blocks = re.findall(r"^```sql\n(.*?)^```$", text, re.M | re.S)
+    assert len(blocks) == 3
+    for block in blocks:
+        assert query(run, block), block
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "DROP VIEW findings; CREATE VIEW findings AS SELECT 'forged' AS id;",
+        "DROP VIEW components; CREATE TABLE Components (id, name, role);",
+        "ALTER TABLE documents RENAME TO hidden; CREATE VIEW documents AS SELECT * FROM hidden;",
+    ],
+    ids=["altered view", "table for a view", "view for the table"],
+)
+def test_a_database_with_a_planted_or_altered_view_is_refused(run, script):
+    install(run, "ids.json", {})
+    change(run, script)
+    for use in (
+        lambda: runfiles.read_json(run, "ids.json"),
+        lambda: install(run, "stack.json", {}),
+        lambda: runfiles.join_run(run.target, run.run_id),
+    ):
+        with pytest.raises(runfiles.RunFilesError, match="start a new run"):
+            use()
+
+
+def test_a_database_made_before_the_views_is_still_read(run):
+    install(run, "ids.json", {})
+    change(run, "".join(f"DROP VIEW {view};" for view in VIEWS))
+    assert runfiles.read_json(run, "ids.json") == {"run_id": run.run_id}
+
+
+def test_a_replaced_document_shows_in_the_views(run):
+    install(run, "synthesis.json", {"components": [{"id": "component:a", "name": "a", "role": None}]})
+    draft = runfiles.revise(run, "synthesis.json")
+    document = json.loads(draft.read_text(encoding="utf-8"))
+    document["components"][0]["name"] = "b"
+    draft.write_text(json.dumps(document), encoding="utf-8")
+    runfiles.seal(run, "synthesis.json", validated_by="validate.py")
+    assert query(run, "SELECT name FROM components") == [("b",)]
