@@ -37,10 +37,16 @@ for a working-tree run, the snapshot of the branch for a `--ref` run. This skill
 
 Emit the contract as your reply, with the run id and the sealed path. Claim the draft with
 `runfiles.py draft [path] --run <run_id> stack.json`, which prints its path; write the
-contract there with `run_id` set to the run's id, then seal it with
-`runfiles.py seal [path] --run <run_id> stack.json`, which prints the sealed path.
+contract there with `run_id` set to the run's id, then validate and seal it:
+
+    uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py stack --run <run_id>
+
+Use `python3` in place of `uv run --script` when `uv` is unavailable. Exit 0 means valid and
+sealed, and prints the sealed path; fix what it names in the draft and run it again.
 Never write into the target repo yourself; storing the contract writes only the run
-database. A run holds one `stack.json`; a second pass needs a new run.
+database. A run holds one `stack.json`; a second pass needs a new run. A sealed
+`stack.json` is corrected only through
+`runfiles.py revise [path] --run <run_id> stack.json`, then the same validation.
 
 ## Procedure
 
