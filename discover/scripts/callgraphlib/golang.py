@@ -15,6 +15,7 @@ from callgraphlib import model
 
 SUFFIXES = {".go": ("go", tree_sitter_go.language())}
 FAMILY = "go"
+TYPES_ENFORCED = True
 
 # shortcut: an expression nested deeper than this is unknown, which keeps every walk of it shallow
 _EXPRESSION = 32

@@ -12,6 +12,7 @@ from callgraphlib import model
 
 SUFFIXES = {".py": ("python", tree_sitter_python.language())}
 FAMILY = "python"
+TYPES_ENFORCED = False  # an annotation is not checked when the program runs
 
 # shortcut: an expression nested deeper than this is unknown, which keeps every walk of it shallow
 _EXPRESSION = 32
@@ -216,18 +217,18 @@ class _Walker:
         """Visit `nodes` next, in source order."""
         self.stack += [(node, context) for node in reversed(nodes) if node is not None]
 
-    def _bind(self, context, name: str, expr: model.Expr, declared: bool = False):
+    def _bind(self, context, name: str, expr: model.Expr, declared: bool = False, own: bool = False):
         scope = self.redirects.get(context.scope, {}).get(name, context.scope)
         if scope is None:
-            self.nonlocals.append((context.scope, name, model.Binding(expr, context.scope, declared)))
+            self.nonlocals.append((context.scope, name, model.Binding(expr, context.scope, declared, own)))
             return
         # the value's names are looked up where it is written, wherever the name it goes to lives
-        binding = model.Binding(expr, context.scope, declared)
+        binding = model.Binding(expr, context.scope, declared, own)
         scope.names.setdefault(name, []).append(binding)
         if context.cls and scope is context.scope:
             context.cls.attributes.setdefault(name, []).append(binding)
 
-    def _target(self, node, context, expr, declared=False):
+    def _target(self, node, context, expr, declared=False, own=False):
         """Bind what is on the left of an assignment."""
         stack = [(node, expr, declared, 0)]
         while stack:
@@ -235,11 +236,11 @@ class _Walker:
             if depth > _EXPRESSION:
                 expr = model.Unknown()
             if node.type == "identifier":
-                self._bind(context, _text(node), expr, declared)
+                self._bind(context, _text(node), expr, declared, own)
             elif node.type == "attribute":
                 owner = node.child_by_field_name("object")
                 name = _text(node.child_by_field_name("attribute"))
-                binding = model.Binding(expr, context.scope, declared)
+                binding = model.Binding(expr, context.scope, declared, own)
                 if context.this and owner.type == "identifier" and _text(owner) == context.self_name:
                     context.this.fields.setdefault(name, []).append(binding)
                 else:
@@ -403,13 +404,14 @@ class _Walker:
 
     # Definitions
 
-    def _on_class_definition(self, node, context):
+    def _on_class_definition(self, node, context, decorators=()):
         name = _text(node.child_by_field_name("name"))
         qualified = context.prefix + name
         definition = self.program.define("class", qualified, self.path, node.start_point[0] + 1, _end(node))
         cls = model.Class(definition, context.outer, constructor="__init__", call="__call__", builtins=_OBJECT)
         cls.class_member = "__class__"
         cls.defaults_only = node.parent.type == "decorated_definition"  # a dataclass, or something like one
+        cls.decorators = [(self._expr(decorator, context), context.scope) for decorator in decorators]
         superclasses = node.child_by_field_name("superclasses")
         for base in _named(superclasses) if superclasses else []:
             if base.type == "keyword_argument":
@@ -423,23 +425,24 @@ class _Walker:
             cls.bases.append(self._expr(base, context))
         self.program.classes.append(cls)
         self._bind(context, name, model.ClassRef(cls))
-        body = replace(context, scope=model.Scope(self.module, context.outer), cls=cls, prefix=qualified + ".")
+        scope = model.Scope(self.module, context.outer)
+        body = replace(context, scope=scope, home=scope, cls=cls, prefix=qualified + ".")
         self._push([node.child_by_field_name("body")], body)
         self._push([superclasses], context)
 
     def _on_decorated_definition(self, node, context):
         decorators = [child for child in node.named_children if child.type == "decorator"]
         definition = node.child_by_field_name("definition")
+        parts = []
+        for decorator in decorators:
+            for expr in _named(decorator)[:1]:
+                if expr.type == "call":
+                    expr = expr.child_by_field_name("function")
+                parts.append(expr)
         if definition.type == "function_definition":
-            parts = []
-            for decorator in decorators:
-                for expr in _named(decorator)[:1]:
-                    if expr.type == "call":
-                        expr = expr.child_by_field_name("function")
-                    parts.append(expr)
             self._function(definition, context, parts)
         else:
-            self._push([definition], context)
+            self._on_class_definition(definition, context, parts)
         self._push(decorators, context)
 
     def _on_function_definition(self, node, context):
@@ -476,6 +479,7 @@ class _Walker:
             context,
             scope=inner,
             outer=inner,
+            home=inner,
             caller=definition,
             prefix=qualified + ".",
             cls=None,
@@ -549,16 +553,17 @@ class _Walker:
         declared = self._annotation(kind, context)
         if context.scope is self.module.top and left.type == "identifier" and _text(left) == "__all__":
             self._public(right)
-        if declared is not None:
+        own = declared is not None
+        if own:
             self._target(left, context, declared, declared=True)
         if right is not None and right.type == "lambda":
-            self._target(left, context, model.FunctionRef(self._function(right, context, [])))
+            self._target(left, context, model.FunctionRef(self._function(right, context, [])), own=own)
             return self._push([left, kind], context)
         if right is not None:
             if context.cls and self._is_enum(context.cls):  # a member of the enum, not its value
                 self._target(left, context, model.InstanceRef(context.cls, open=False), declared=True)
             else:
-                self._target(left, context, self._expr(right, context))
+                self._target(left, context, self._expr(right, context), own=own)
         elif declared is None:  # only annotated, with a type we cannot follow: the name exists, holding nothing
             self._target(left, context, model.Nothing())
         self._push([left, kind, right], context)
@@ -671,6 +676,8 @@ class _Walker:
             name = _text(child.child_by_field_name("name") if alias else child)
             self._bind(context, _text(alias) if alias else name, model.Import(module, name))
         if any(child.type == "wildcard_import" for child in node.named_children):
+            for name in self.module.top.names:
+                self.module.rebound.setdefault(name, len(self.module.stars))
             self.module.stars.append(module)
 
     def _on_global_statement(self, node, context):

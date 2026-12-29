@@ -932,7 +932,6 @@ CASES = {
         class B(A): pass
         def go(x: A, other):
             x = B()
-            x = other
             x = None
             x.run()
         """,
@@ -990,7 +989,7 @@ CASES = {
         s.handler()
         """,
         "handler",
-        [resolved("work")],
+        [ambiguous("several-values", "work")],
     ),
     "a dataclass default is not the value": (
         """
@@ -1186,6 +1185,245 @@ CASES = {
         "render",
         [ambiguous("name-only", "E.render")],
     ),
+    "a walrus in a function": (
+        """
+        class A:
+            def run(self): pass
+        def go(x: A, make):
+            if (x := make()):
+                x.run()
+        """,
+        "run",
+        [ambiguous("name-only", "A.run")],
+    ),
+    "a walrus in a method": (
+        """
+        def one(): pass
+        class C:
+            def go(self, other):
+                h = one
+                if (h := other):
+                    h()
+        """,
+        "h",
+        [FUNCTION_VALUE],
+    ),
+    "a walrus in a class body": (
+        """
+        def one(): pass
+        def make(): return input
+        class C:
+            h = one
+            (h := make())
+            h()
+        """,
+        "h",
+        [ambiguous("several-values", "one")],
+    ),
+    "a walrus in a lambda": (
+        """
+        def one(): pass
+        h = one
+        go = lambda other: (h := other) and h()
+        """,
+        "h",
+        [FUNCTION_VALUE],
+    ),
+    "the order is C3": (
+        """
+        class A:
+            def m(self): pass
+        class B:
+            def m(self): pass
+        class X(A, B): pass
+        class Y(X, A): pass
+        Y().m()
+        """,
+        "m",
+        [resolved("A.m")],
+    ),
+    "an order Python rejects": (
+        """
+        class A:
+            def m(self): pass
+        class B(A): pass
+        class X(A, B): pass
+        X().m()
+        """,
+        "m",
+        [ambiguous("name-only", "A.m")],
+    ),
+    "branches that leave at different classes": (
+        """
+        import ext
+        class C:
+            def m(self): pass
+        class L(ext.Base, C):
+            pass
+        class R(ext.Base):
+            def m(self): pass
+        class X(L, R): pass
+        X().m()
+        """,
+        "m",
+        [ambiguous("name-only", "C.m", "R.m")],
+    ),
+    "super past an outside base listed early": (
+        """
+        import ext
+        class Top:
+            def m(self): pass
+        class L(ext.Base, Top): pass
+        class R(Top):
+            def go(self):
+                super().m()
+        class X(L, R): pass
+        """,
+        "m",
+        [ambiguous("dispatch", "Top.m")],
+    ),
+    "a function the body names is found by name": (
+        """
+        class A:
+            run = lambda self: 1
+        def go(x):
+            x.run()
+        """,
+        "run",
+        [ambiguous("name-only", "A.<anonymous>")],
+    ),
+    "a parameter assigned an unknown value": (
+        """
+        class A:
+            def walk(self): pass
+        def go(x: A, other):
+            x = other
+            x.walk()
+        """,
+        "walk",
+        [ambiguous("name-only", "A.walk")],
+    ),
+    "an outside type assigned an unknown value": (
+        """
+        class Repo:
+            def walk(self): pass
+        def go(root: str, table):
+            root = table["x"]
+            root.walk()
+        """,
+        "walk",
+        [ambiguous("name-only", "Repo.walk")],
+    ),
+    "a declaration's own unknown value": (
+        """
+        class A:
+            def run(self): pass
+        def go(make):
+            x: A = make()
+            x.run()
+        """,
+        "run",
+        [resolved("A.run")],
+    ),
+    "a field assigned an unknown value later": (
+        """
+        class A:
+            def run(self): pass
+        class S:
+            def __init__(self):
+                self.a: A = make()
+            def set(self, a):
+                self.a = a
+            def go(self):
+                self.a.run()
+        """,
+        "run",
+        [ambiguous("name-only", "A.run")],
+    ),
+    "a conditional field over an outside base": (
+        """
+        import threading
+        def work(): pass
+        class S(threading.Thread):
+            def __init__(self, fast):
+                if fast:
+                    self.run = work
+        S(False).run()
+        """,
+        "run",
+        [ambiguous("several-values", "work")],
+    ),
+    "a subclass's field over an outside base": (
+        """
+        import threading
+        def work(): pass
+        class Base(threading.Thread):
+            def go(self):
+                self.run()
+        class Child(Base):
+            def __init__(self):
+                self.run = work
+        """,
+        "run",
+        [ambiguous("several-values", "work")],
+    ),
+    "a subclass's attribute, its sibling over an outside base": (
+        """
+        import ext
+        class Base:
+            def go(self):
+                self.handle()
+        class Child(Base):
+            handle = lambda self: 1
+        class Other(Base, ext.Thing): pass
+        """,
+        "handle",
+        [ambiguous("several-values", "Child.<anonymous>")],
+    ),
+    "a class under a repository decorator": (
+        """
+        def swap(cls): return cls
+        @swap
+        class A:
+            def run(self): pass
+        A()
+        """,
+        "A",
+        [ambiguous("several-values", "A")],
+    ),
+    "an instance of a class under an unknown decorator": (
+        """
+        @registry
+        class A:
+            def run(self): pass
+        A().run()
+        """,
+        "run",
+        [ambiguous("several-values", "A.run")],
+    ),
+    "a subclass of a decorated class": (
+        """
+        def swap(cls): return cls
+        @swap
+        class A:
+            def run(self): pass
+        class B(A): pass
+        B().run()
+        """,
+        "run",
+        [ambiguous("several-values", "A.run")],
+    ),
+    "a class under an outside decorator": (
+        """
+        import functools
+        @functools.total_ordering
+        class A:
+            def run(self): pass
+        A().run()
+        """,
+        "run",
+        [resolved("A.run")],
+    ),
 }
 
 
@@ -1289,3 +1527,21 @@ def test_a_file_that_cannot_be_extracted_is_left_out_whole(monkeypatch):
     assert [row[4] for row in built.definitions] == ["m.py"]
     assert [row[7] for row in built.calls] == ["module-not-found"]
     assert built.languages["python"]["files"] == 1
+
+
+def test_a_star_import_after_a_definition_may_rebind_it():
+    found = graph(
+        {
+            "m.py": "def f(): pass\nfrom helpers import *\nfrom helpers import *\nf()\n",
+            "helpers.py": "def f(): pass\n",
+            "n.py": "from helpers import *\ndef f(): pass\nf()\n",
+        }
+    )
+    assert found[("m.py", 4, "f")] == ambiguous("several-values", "f", "f")
+    assert found[("n.py", 3, "f")] == resolved("f")  # the definition comes later, so it is the one
+
+
+def test_an_enforced_type_wins_over_an_unknown_value(monkeypatch):
+    monkeypatch.setattr(python, "TYPES_ENFORCED", True)  # as for a compiled language
+    found = calls("class A:\n    def walk(self): pass\ndef go(x: A, other):\n    x = other\n    x.walk()\n")
+    assert found["walk"] == resolved("A.walk")
