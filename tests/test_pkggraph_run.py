@@ -165,12 +165,23 @@ def test_an_edge_to_an_unknown_node_or_profile_does_not_seal(tmp_path, capsys):
 
 def test_no_syft_json_writes_only_the_assumption_and_exits_0(tmp_path):
     run, draft, document = example_run(tmp_path, syft=False)
+    install(run, "package.json", {"categories": {"package": {"status": "failed"}}})
     code, out, err = call(pkggraph, run.run_id)
     assert (code, out) == (0, "")
     assert "syft.json" in err
     written = json.loads(draft.read_text(encoding="utf-8"))
     assert "package scan failed" in written["assumptions"].pop()["claim"]
     assert written == document
+
+
+def test_a_scan_whose_output_went_with_the_run_directory_exits_2(tmp_path):
+    run, draft, _ = example_run(tmp_path, syft=False)
+    install(run, "package.json", {"categories": {"package": {"status": "discovered"}}})
+    before = draft.read_bytes()
+    code, out, err = call(pkggraph, run.run_id)
+    assert (code, out) == (2, "")
+    assert "start a new run" in json.loads(err)["error"]
+    assert draft.read_bytes() == before
 
 
 @pytest.mark.parametrize("syft", [True, False])

@@ -72,7 +72,7 @@ the path to write, in the run the six envelopes are sealed in, and seal it with
 that prints and the summary, never the contract text. This skill always works in a run:
 handed the envelopes without `--run`, open one as Usage says. Never write into the target repo
 yourself; storing the contract writes only the run database. A new run is a new file; a sealed
-`synthesis.json` is never replaced.
+`synthesis.json` is replaced only through `runfiles.py revise`.
 
 ## Procedure
 
@@ -244,9 +244,11 @@ yourself; storing the contract writes only the run database. A new run is a new 
    sets `package_graph` (component to file to pinned package to pinned package) in the
    draft, adds one assumption starting `package_graph: ` that says what the section does not
    cover, and prints the counts. It also sets `scanned_image` from the run's
-   `syft-image.json`, when there is one. When the run has no sealed `syft.json` (the package
-   scan failed) it writes no `package_graph`, only that assumption and `scanned_image`, and
-   exits 0. Never write any of them by hand, and do
+   `syft-image.json`, when there is one. When the run has no sealed `syft.json` because the
+   package scan failed, it writes no `package_graph`, only that assumption and `scanned_image`, and
+   exits 0. When `syft.json` is absent and the run's `package.json` has a status other than
+   `failed`, the scan output went with the run directory: the script exits 2, so stop, do not seal, and report
+   that a new run is needed. Never write any of them by hand, and do
    not read the section into context. Without `uv`, `python3` must be 3.11 or later.
    If you save the draft again from your own copy, run the script again: the copy has
    none of them. On exit 2 the draft is unchanged: fix what it names and run it again. If that

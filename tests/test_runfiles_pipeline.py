@@ -16,20 +16,24 @@ from runfiles_fixtures import foreign, plant
 
 
 def listing(path):
-    """Every path under ``path`` except the run database's, which the first stored document adds."""
-    found = (p.relative_to(path) for p in path.rglob("*"))
-    return sorted(str(p) for p in found if str(p) != ".local" and p.parts[:2] != (".local", "runs"))
+    """Every path under ``path``."""
+    return sorted(str(p.relative_to(path)) for p in path.rglob("*"))
+
+
+def target_listing(repo):
+    """The target's paths except the run database's, which the first stored document adds."""
+    return [p for p in listing(repo) if p != ".local" and Path(p).parts[:2] != (".local", "runs")]
 
 
 def test_stage_scan(tmp_path):
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
-    before = listing(repo)
+    before = target_listing(repo)
     run = open_run(repo, cwd)
     done = script("discover", "depscan.py", "--run", run["run_id"], cwd=cwd)
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == f"{run['directory']}/depscan.{run['run_id']}.json"
     assert listing(cwd) == []
-    assert listing(repo) == before
+    assert target_listing(repo) == before
 
 
 EXAMPLES = REPO / "discover" / "references" / "contracts" / "examples"
@@ -60,7 +64,7 @@ def seal(repo, cwd, run_id, key):
 
 def test_stage_inventory(tmp_path):
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
-    before = listing(repo)
+    before = target_listing(repo)
     run = open_run(repo, cwd)
     run_id, directory = run["run_id"], Path(run["directory"])
     assert script("discover", "depscan.py", "--run", run_id, cwd=cwd).returncode == 0
@@ -85,7 +89,7 @@ def test_stage_inventory(tmp_path):
         assert f"{key}.{run_id}.json" in names, key
     assert not [n for n in names if ".draft." in n]
     assert listing(cwd) == []
-    assert listing(repo) == before
+    assert target_listing(repo) == before
 
 
 def test_an_envelope_of_another_run_is_rejected(tmp_path):
@@ -117,7 +121,7 @@ def _stage_profile(repo, cwd, run_id):
 
 def test_stage_profile(tmp_path):
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
-    before = listing(repo)
+    before = target_listing(repo)
     run = open_run(repo, cwd)
     run_id, directory = run["run_id"], Path(run["directory"])
     for stem, done in _stage_profile(repo, cwd, run_id):
@@ -127,12 +131,12 @@ def test_stage_profile(tmp_path):
         assert f"{stem}.{run_id}.json" in names, stem
     assert not [n for n in names if ".draft." in n]
     assert listing(cwd) == []
-    assert listing(repo) == before
+    assert target_listing(repo) == before
 
 
 def test_stage_docs_fanout_writes_the_runs_docs(tmp_path):
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
-    before = listing(repo)
+    before = target_listing(repo)
     run = open_run(repo, cwd)
     run_id, directory = run["run_id"], Path(run["directory"])
     work = script("discover", "runfiles.py", "scratch", repo, "--run", run_id, "--skill", "discover:docs", cwd=cwd)
@@ -148,7 +152,7 @@ def test_stage_docs_fanout_writes_the_runs_docs(tmp_path):
     again = script("discover", "docs_fanout.py", "merge", "--run", run_id, cwd=cwd)
     assert again.returncode == 2 and run_id in json.loads(again.stderr)["error"]
     assert listing(cwd) == []
-    assert listing(repo) == before
+    assert target_listing(repo) == before
 
 
 def test_a_companion_of_another_run_is_rejected_in_the_chain(tmp_path):
@@ -207,7 +211,7 @@ def _synthesize(repo, cwd, run):
 
 def test_stage_synthesis(tmp_path):
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
-    before = listing(repo)
+    before = target_listing(repo)
     run = open_run(repo, cwd)
     run_id = run["run_id"]
     directory = _synthesize(repo, cwd, run)
@@ -222,12 +226,12 @@ def test_stage_synthesis(tmp_path):
     assert listing(cwd) == []
     (repo / "docs" / "dependencies.md").unlink()
     (repo / "docs").rmdir()
-    assert listing(repo) == before
+    assert target_listing(repo) == before
 
 
 def test_stage_synthesis_a_ref_run_publishes_nothing(tmp_path):
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
-    before = listing(repo)
+    before = target_listing(repo)
     run = open_run(repo, cwd, "--ref", "HEAD")
     run_id = run["run_id"]
     directory = _synthesize(repo, cwd, run)
@@ -238,7 +242,7 @@ def test_stage_synthesis_a_ref_run_publishes_nothing(tmp_path):
     published = script("discover", "runfiles.py", "publish", repo, "--run", run_id, "dependencies.md", cwd=cwd)
     assert published.returncode == 0, published.stderr
     assert published.stdout.strip() == ""
-    assert listing(repo) == before
+    assert target_listing(repo) == before
     assert listing(cwd) == []
 
 
@@ -267,7 +271,7 @@ def _worklist(repo, cwd, run_id):
 
 def test_stage_resilience(tmp_path):
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
-    before = listing(repo)
+    before = target_listing(repo)
     run = open_run(repo, cwd, skill="discover:resilience")
     run_id = run["run_id"]
     directory = _resilience_inputs(repo, cwd, run)
@@ -288,8 +292,9 @@ def test_stage_resilience(tmp_path):
     names = sorted(p.name for p in directory.iterdir())
     assert f"resilience.{run_id}.json" in names
     assert not [n for n in names if ".draft." in n or n.endswith(".tmp")]
+    assert listing(repo / ".local" / "runs") == [f"run.{run_id}.db"]  # no journal or temporary file is left
     assert listing(cwd) == []
-    assert listing(repo) == before  # nothing in the target, docs/ included
+    assert target_listing(repo) == before  # nothing in the target, docs/ included
 
 
 def test_a_run_whose_directory_is_gone_is_joined_by_latest_and_renders_the_same_page(tmp_path):
@@ -342,7 +347,7 @@ def _chaos_inputs(repo, cwd, run):
 
 def test_stage_chaos(tmp_path):
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
-    before = listing(repo)
+    before = target_listing(repo)
     run = open_run(repo, cwd, skill="test-integration:chaos-plan")
     run_id = run["run_id"]
     _chaos_inputs(repo, cwd, run)
@@ -358,7 +363,7 @@ def test_stage_chaos(tmp_path):
     assert report.stdout.strip() == f"Report saved: {page}"
     assert page.read_text(encoding="utf-8").startswith("<!doctype html>")
     assert listing(cwd) == []
-    assert sorted(set(listing(repo)) - set(before)) == [
+    assert sorted(set(target_listing(repo)) - set(before)) == [
         ".local/chaos",
         f".local/chaos/chaos-plan.{run_id}.html",
         f".local/chaos/chaos-plan.{run_id}.json",
@@ -448,7 +453,7 @@ def test_publish_a_ref_run_says_the_run_is_for_a_ref(tmp_path):
 
 def test_stage_test_plan(tmp_path):
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
-    before = listing(repo)
+    before = target_listing(repo)
     run = open_run(repo, cwd, skill="test-integration:integration-test-plan")
     run_id, directory = run["run_id"], Path(run["directory"])
     for stem in ("conventions", "critique", "state", "scenarios"):
@@ -474,7 +479,7 @@ def test_stage_test_plan(tmp_path):
     assert published.read_text(encoding="utf-8") == _journeys_document(run_id)
     assert published.stat().st_mtime_ns == mtime
     assert listing(cwd) == []
-    assert sorted(set(listing(repo)) - set(before)) == ["docs", "docs/journeys.md"]
+    assert sorted(set(target_listing(repo)) - set(before)) == ["docs", "docs/journeys.md"]
 
 
 def _report_inputs(repo, cwd, run_id):
@@ -487,7 +492,7 @@ def _report_inputs(repo, cwd, run_id):
 
 def test_stage_report(tmp_path):
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
-    before = listing(repo)
+    before = target_listing(repo)
     run = open_run(repo, cwd, skill="report:project")
     run_id, directory = run["run_id"], Path(run["directory"])
     _report_inputs(repo, cwd, run_id)
@@ -501,7 +506,7 @@ def test_stage_report(tmp_path):
     assert again.returncode == 0, again.stderr
     assert sorted(p.name for p in directory.glob("run-report.*")) == [page.name]
     assert listing(cwd) == []
-    assert listing(repo) == before
+    assert target_listing(repo) == before
 
 
 def test_a_contract_of_another_run_stops_the_chain_at_the_report(tmp_path):
@@ -528,7 +533,7 @@ def test_stage_arazzo_lint(tmp_path):
     (config / "config.yaml").write_text(
         "openapi_spec: openapi.yaml\narazzo_spec: mixed.arazzo.yaml\n", encoding="utf-8"
     )
-    before = listing(repo)
+    before = target_listing(repo)
     run = open_run(repo, cwd, skill="test-api-workflows:arazzo")
     run_id, directory = run["run_id"], Path(run["directory"])
     done = script("test-api-workflows", "runfiles.py", "draft", repo, "--run", run_id, "arazzo.vacuum.json", cwd=cwd)
@@ -548,7 +553,7 @@ def test_stage_arazzo_lint(tmp_path):
     forced = script("test-api-workflows", "arazzo_lint.py", repo, "--run", run_id, "--force", cwd=cwd)
     assert forced.returncode == 1, forced.stderr
     assert listing(cwd) == []
-    assert listing(repo) == before  # the findings live in the run, not in the repository
+    assert target_listing(repo) == before  # the findings live in the run, not in the repository
 
 
 # ---------- the whole chain ----------
@@ -603,12 +608,12 @@ def _run_whole_chain(repo, cwd, run, *, publish=True):
 
 def test_the_chain_runs_with_only_target_and_run(tmp_path):
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
-    before = listing(repo)
+    before = target_listing(repo)
     run = open_run(repo, cwd)
     stages = _run_whole_chain(repo, cwd, run)
     assert len(stages) >= 17
     assert listing(cwd) == []
-    gained = sorted(set(listing(repo)) - set(before))
+    gained = sorted(set(target_listing(repo)) - set(before))
     run_id = run["run_id"]
     assert gained == [
         ".local/chaos",

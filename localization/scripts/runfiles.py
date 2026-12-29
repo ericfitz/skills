@@ -818,56 +818,59 @@ def not_ignored(path: Path) -> bool:
 # The contract of these views is discover/references/contracts/run-database.md. Changing or removing one changes LAYOUT:
 # a database whose view of one of these names differs is refused.
 _DOCUMENTS = "CREATE TABLE documents (key TEXT PRIMARY KEY, body TEXT NOT NULL)"
-_SYNTHESIS = "FROM documents AS doc, {} WHERE doc.key = 'synthesis.json'"
-_COMPONENTS = _SYNTHESIS.format("json_each(doc.body, '$.components') AS item")
-_DEPENDENCIES = _SYNTHESIS.format(
-    "json_each(doc.body, '$.inventory.categories') AS category, json_each(category.value, '$.dependencies') AS item"
-)
-_FINDINGS = "FROM documents AS doc, json_each(doc.body, '$.findings') AS item"
-
-
-def _fields(*names: str, of: str = "item") -> str:
-    return ", ".join(f"json_extract({of}.value, '$.{name}') AS {name}" for name in names)
-
-
-def _build_views() -> dict[str, str]:
-    selects = {
-        "components": f"SELECT {_fields('id', 'name', 'role')} {_COMPONENTS}",
-        "dependencies": (
-            f"SELECT {_fields('id')}, category.key AS category, {_fields('name', 'lifecycle', 'details')} "
-            f"{_DEPENDENCIES}"
-        ),
-        "evidence": " UNION ALL ".join(
-            "SELECT json_extract(item.value, '$.id') AS subject_id, cite.value AS cite "
-            + source.replace(" WHERE ", ", json_each(item.value, '$.evidence') AS cite WHERE ")
-            for source in (_COMPONENTS, _DEPENDENCIES)
-        ),
-        "edges": (
-            "SELECT json_extract(item.value, '$.from') AS from_id, json_extract(item.value, '$.to') AS to_id, "
-            f"{_fields('kind', 'lifecycle')} " + _SYNTHESIS.format("json_each(doc.body, '$.graph.edges') AS item")
-        ),
-        "health_conditions": (
-            f"SELECT {_fields('service_id', of='anchor')}, {_fields('kind', 'subject_id')}, "
-            "json_extract(item.value, '$.expectation.value') AS expected_value "
-            + _SYNTHESIS.format(
-                "json_each(doc.body, '$.health') AS anchor, json_each(anchor.value, '$.conditions') AS item"
-            )
-        ),
-        "findings": (
-            f"SELECT {_fields('id', 'dependency_id', 'failure_mode', 'status', 'confidence', 'proposed')} "
-            f"{_FINDINGS} WHERE doc.key = 'resilience.json'"
-        ),
-        "handling": (
-            "SELECT json_extract(item.value, '$.id') AS finding_id, json_extract(record.value, '$.kind') AS kind, "
-            "json_extract(record.value, '$.evidence') AS cite, "
-            f"{_fields('source', 'description', of='record')} "
-            f"{_FINDINGS}, json_each(item.value, '$.handling') AS record WHERE doc.key = 'resilience.json'"
-        ),
-    }
-    return {name: f"CREATE VIEW {name} AS {select}" for name, select in selects.items()}
-
-
-_VIEWS = _build_views()
+# Stored databases are compared with this text byte for byte, so any edit, even spacing, needs a LAYOUT change.
+_VIEWS = {
+    "components": (
+        "CREATE VIEW components AS SELECT json_extract(item.value, '$.id') AS id, "
+        "json_extract(item.value, '$.name') AS name, json_extract(item.value, '$.role') AS role "
+        "FROM documents AS doc, json_each(doc.body, '$.components') AS item WHERE doc.key = 'synthesis.json'"
+    ),
+    "dependencies": (
+        "CREATE VIEW dependencies AS SELECT json_extract(item.value, '$.id') AS id, category.key AS category, "
+        "json_extract(item.value, '$.name') AS name, json_extract(item.value, '$.lifecycle') AS lifecycle, "
+        "json_extract(item.value, '$.details') AS details "
+        "FROM documents AS doc, json_each(doc.body, '$.inventory.categories') AS category, "
+        "json_each(category.value, '$.dependencies') AS item WHERE doc.key = 'synthesis.json'"
+    ),
+    "evidence": (
+        "CREATE VIEW evidence AS SELECT json_extract(item.value, '$.id') AS subject_id, cite.value AS cite "
+        "FROM documents AS doc, json_each(doc.body, '$.components') AS item, "
+        "json_each(item.value, '$.evidence') AS cite WHERE doc.key = 'synthesis.json' "
+        "UNION ALL SELECT json_extract(item.value, '$.id') AS subject_id, cite.value AS cite "
+        "FROM documents AS doc, json_each(doc.body, '$.inventory.categories') AS category, "
+        "json_each(category.value, '$.dependencies') AS item, "
+        "json_each(item.value, '$.evidence') AS cite WHERE doc.key = 'synthesis.json'"
+    ),
+    "edges": (
+        "CREATE VIEW edges AS SELECT json_extract(item.value, '$.from') AS from_id, "
+        "json_extract(item.value, '$.to') AS to_id, json_extract(item.value, '$.kind') AS kind, "
+        "json_extract(item.value, '$.lifecycle') AS lifecycle "
+        "FROM documents AS doc, json_each(doc.body, '$.graph.edges') AS item WHERE doc.key = 'synthesis.json'"
+    ),
+    "health_conditions": (
+        "CREATE VIEW health_conditions AS SELECT json_extract(anchor.value, '$.service_id') AS service_id, "
+        "json_extract(item.value, '$.kind') AS kind, json_extract(item.value, '$.subject_id') AS subject_id, "
+        "json_extract(item.value, '$.expectation.value') AS expected_value "
+        "FROM documents AS doc, json_each(doc.body, '$.health') AS anchor, "
+        "json_each(anchor.value, '$.conditions') AS item WHERE doc.key = 'synthesis.json'"
+    ),
+    "findings": (
+        "CREATE VIEW findings AS SELECT json_extract(item.value, '$.id') AS id, "
+        "json_extract(item.value, '$.dependency_id') AS dependency_id, "
+        "json_extract(item.value, '$.failure_mode') AS failure_mode, "
+        "json_extract(item.value, '$.status') AS status, json_extract(item.value, '$.confidence') AS confidence, "
+        "json_extract(item.value, '$.proposed') AS proposed "
+        "FROM documents AS doc, json_each(doc.body, '$.findings') AS item WHERE doc.key = 'resilience.json'"
+    ),
+    "handling": (
+        "CREATE VIEW handling AS SELECT json_extract(item.value, '$.id') AS finding_id, "
+        "json_extract(record.value, '$.kind') AS kind, json_extract(record.value, '$.evidence') AS cite, "
+        "json_extract(record.value, '$.source') AS source, "
+        "json_extract(record.value, '$.description') AS description "
+        "FROM documents AS doc, json_each(doc.body, '$.findings') AS item, "
+        "json_each(item.value, '$.handling') AS record WHERE doc.key = 'resilience.json'"
+    ),
+}
 
 
 def database_path(run: Run) -> Path:
@@ -1602,7 +1605,7 @@ def _manifest_of(directory: Path) -> tuple[str, dict | None]:
     """``("missing", None)``, ``("ours", manifest)``, ``("foreign", manifest)``, ``("mismatched", manifest)`` or
     ``("unparseable", None)``; "mismatched" is this layout's manifest that names another run than its directory.
 
-    A manifest whose ``layout`` is ``true`` or ``1.0`` is another layout: it is never reclaimed, by design (#184).
+    A manifest whose ``layout`` is ``true`` or ``2.0`` is another layout: it is never reclaimed, by design (#184).
     """
     path = directory / _manifest_name(directory.name)
     try:
@@ -1668,7 +1671,7 @@ def prune(root: Path, target: Path, *, now: float | None = None) -> list[str]:
 
     Runs of ``target`` beyond the five newest go, as does a run directory without a parseable manifest or whose manifest
     names another run; a manifest of another layout is never touched, and nothing changed within 24 hours is deleted.
-    A manifest whose ``layout`` is ``true`` or ``1.0`` is another layout: it is never reclaimed, by design (#184).
+    A manifest whose ``layout`` is ``true`` or ``2.0`` is another layout: it is never reclaimed, by design (#184).
     A snapshot goes when no remaining run's manifest names its commit and nothing in it changed within 24 hours.
     """
     now = datetime.now(timezone.utc).timestamp() if now is None else now  # noqa: UP017 - datetime.UTC is 3.11+

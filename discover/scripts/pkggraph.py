@@ -21,11 +21,12 @@ requirements file. Saving the draft again from a copy without the section loses 
 save, then seal it with validate.py.
 
 Exit codes:
-    0  section written and summary printed; or the run has no sealed `syft.json` (the package scan failed), so
-       only the assumption and `scanned_image` are written, nothing is printed on stdout and the reason is on
+    0  section written and summary printed; or the run has no sealed `syft.json` because the package scan
+       failed, so only the assumption and `scanned_image` are written, nothing is printed on stdout and the reason is on
        stderr
     2  the run, its draft, its scan root or one of its inputs is unusable (no draft includes a synthesis.json that
-       is already sealed); the draft is left as it was
+       is already sealed, and so is a `syft.json` that went with the run directory while `package.json` does not say
+       the scan failed); the draft is left as it was
 """
 
 import json
@@ -167,6 +168,16 @@ def main(argv=None):
     try:
         run = runfiles.load_run(args.run, script=__file__)
         scanned = runfiles.is_sealed(run, "syft.json")
+        # tool output is not stored, so a restored run has package.json without the scan it was made from
+        if (
+            not scanned
+            and runfiles.is_sealed(run, "package.json")
+            and runfiles.read_json(run, "package.json")["categories"]["package"]["status"] != "failed"
+        ):
+            return _fail(
+                f"run {run.run_id}: syft.json went with the run directory, and package.json does not say the "
+                "package scan failed; start a new run"
+            )
         section, summary = build(run) if scanned else (None, None)
         image = None
         if runfiles.is_sealed(run, "syft-image.json"):
