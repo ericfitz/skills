@@ -2051,8 +2051,9 @@ def _run_verb(args: argparse.Namespace) -> int:
         with contextlib.suppress(RunFilesError):  # no place for a database: storing will say why
             if not_ignored(database := database_path(run)):
                 note = (
-                    f"{database.parent} is not ignored by git, so the run database will show as an untracked file; "
-                    "add `.local/` to .gitignore if that is not wanted (this tool never edits it)"
+                    f"{database.parent} is not ignored by git, so the database of a run that stores a contract will "
+                    "show as an untracked file; add `.local/` to .gitignore if that is not wanted (this tool never "
+                    "edits it)"
                 )
                 _emit({"note": note}, sys.stderr)
         return 0

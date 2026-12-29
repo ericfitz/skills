@@ -12,8 +12,9 @@ after it.
 1. **Create the run, then run `depscan.py` once** against it. Every one of the
    six skills reads this same output; the scan is not re-run per skill.
    `runfiles.py open` creates the run and prints it (a caller that already has a
-   run id uses `runfiles.py join --run <id>` instead); `depscan.py --run` writes the
-   scan there.
+   run id uses `runfiles.py join --run <id>` instead). When `.local/` is not ignored by
+   git, `open` says so on stderr; pass that on to the user. `depscan.py --run` writes
+   the scan there.
 2. **Invoke `discover:topology`** on the run's `scan_root`, handing it
    `--run <run_id>`: it seals its contract as `topology.json` in the run. It supplies
    `real_dependencies` and `external_third_parties` as starting evidence for the

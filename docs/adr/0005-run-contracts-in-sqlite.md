@@ -22,8 +22,8 @@ None of these is Eric's wording; each is a design call he can overrule.
   `summaries.json` and `arazzo.lint.json` included. Tool output, HTML, Markdown and text files, drafts, scratch,
   `--ref` snapshots, chaos plans and fuzzing results stay files.
 - **The file.** `.local/runs/run.<run_id>.db`, mode 0600, rollback journal, a 10-second wait for the lock, created
-  when the run's first document is stored, and set to 0600 again by each store. `.local/` is found by the rule of
-  ADR-0004; a run keeps the database it has when a linked worktree gets its own `.local/` later, and two databases of
+  when the run's first document is stored, and set to 0600 again by each store, `join` and `path`.
+  `.local/` is found by the rule of ADR-0004; a run keeps the database it has when a linked worktree gets its own `.local/` later, and two databases of
   one run that both hold something are refused. When git would show the file, `runfiles.py open` prints a note; nothing
   else does. Nothing edits `.gitignore`. Databases are never deleted.
 - **Contents.** `documents(key, body)` and seven views; the manifest is the document `run.json`; the layout number
