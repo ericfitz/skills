@@ -1683,6 +1683,10 @@ def test_bases_of_one_unknown_name_do_not_each_list_all_the_others():
         "from listed import *",
         "Base = None\nfrom made import *",
         "from other import *\nfrom made import *",
+        "class DB:\n    Model = ext.mix(CustomBase)\ndb = DB()\nBase = db.Model",
+        "class Holder:\n    from made import Base\nBase = Holder().Base",
+        "if (Base := ext.mix(CustomBase)):\n    pass",
+        "kept = (Base := ext.mix(CustomBase))",
     ],
 )
 def test_a_base_that_is_a_name_made_by_a_call(made):
@@ -1709,6 +1713,22 @@ User().describe()
     assert found["custom.py", 2, "label"] == ambiguous("dispatch", "CustomBase.label", "User.label")
     line = source.split("\n").index("User().describe()") + 1
     assert found["m.py", line, "describe"] == ambiguous("name-only", "CustomBase.describe")
+
+
+def test_the_base_of_a_nested_class_is_a_name_of_the_class_body():
+    found = calls(
+        """
+        import ext
+        class Base:
+            def foo(self): pass
+            def bar(self): self.foo()
+        class Holder:
+            Mixed = ext.mix(Base)
+            class Inner(Mixed):
+                def foo(self): pass
+        """
+    )
+    assert found["foo"] == ambiguous("dispatch", "Base.foo", "Holder.Inner.foo")
 
 
 @pytest.mark.parametrize("base", ["ext.mix(Base)", "ext.mix(base=Base)", "Mixed", "gone.Base"])

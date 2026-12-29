@@ -228,6 +228,8 @@ class _Walker(Walker):
                 pending.append(each.child_by_field_name("object"))
             elif each.type in ("parenthesized_expression", "conditional_expression", "boolean_operator"):
                 pending += _named(each)
+            elif each.type == "named_expression":
+                pending.append(each.child_by_field_name("value"))
         return tuple(found)
 
     def _target(self, node, context, expr, declared=False, own=False, given=()):
@@ -410,7 +412,8 @@ class _Walker(Walker):
         name = _text(node.child_by_field_name("name"))
         qualified = context.prefix + name
         definition = self.program.define("class", qualified, self.path, node.start_point[0] + 1, _end(node))
-        cls = model.Class(definition, context.outer, constructor="__init__", call="__call__", builtins=_OBJECT)
+        # its bases see the names of a class body it is written in
+        cls = model.Class(definition, context.scope, constructor="__init__", call="__call__", builtins=_OBJECT)
         cls.class_member = "__class__"
         cls.defaults_only = node.parent.type == "decorated_definition"  # a dataclass, or something like one
         cls.decorators = [(self._expr(decorator, context), context.scope) for decorator in decorators]
@@ -592,7 +595,7 @@ class _Walker(Walker):
         name = node.child_by_field_name("name")
         value = node.child_by_field_name("value")
         if context.home is context.scope:
-            self._target(name, context, self._expr(value, context))
+            self._target(name, context, self._expr(value, context), given=self._given(value, context))
         else:  # out of a comprehension, whose own names the value may use
             outside = replace(context, scope=context.home, cls=None)
             self._target(name, outside, model.Unknown())

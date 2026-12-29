@@ -881,7 +881,7 @@ class Program:
                     return self._offered(module, name)
                 return scope.names[name] if scope else []
             case model.Attribute(value, name):
-                return self._held_as(self.evaluate(value, scope), name)
+                return self._held_as(self.evaluate(value, scope), name) + self._beside(value, scope, name)
             case model.Import(module, member):
                 target = scope.module.extractor.find_module(self, module, scope.module)
                 if isinstance(target, model.Module) and target.value:
@@ -892,15 +892,34 @@ class Program:
         return []
 
     def _held_as(self, owner, name) -> list[model.Binding]:
-        """What the member `name` of the value `owner` was given."""
-        found = []
-        for option in owner.options if isinstance(owner, Several) else (owner,):
-            if isinstance(option, ClassValue):
-                found += option.cls.attributes.get(name, [])
-            elif isinstance(option, Instance):  # an object literal among them
-                found += option.cls.fields.get(name, [])
+        """What the member `name` of the value `owner` was given, through what is spread into it."""
+        found, pending, seen = [], [owner], set()
+        for option in pending:  # which grows as it goes
+            if isinstance(option, Several):
+                pending += option.options
+            elif isinstance(option, ClassValue | Instance):  # an object literal is an instance
+                cls = option.cls
+                if isinstance(option, ClassValue):
+                    cls = cls.statics or cls
+                if cls not in seen:
+                    seen.add(cls)
+                    found += [*cls.attributes.get(name, []), *cls.fields.get(name, [])]
+                    pending += [self.evaluate(spread, cls.scope) for spread in cls.spreads]
             else:
                 found += self._offered(option, name)
+        return found
+
+    def _beside(self, value, scope, name) -> list[model.Binding]:
+        """What a module that is one value offers by `name` beside it (`module.exports.name = ...`), where `value`
+        is that module or a name it was imported as."""
+        found = []
+        imports = [model.Binding(value, scope)] if isinstance(value, model.Import) else self._bindings(value, scope)
+        for binding in imports:
+            expr, module = binding.expr, binding.scope.module
+            if isinstance(expr, model.Import) and expr.member in (None, "default"):
+                target = module.extractor.find_module(self, expr.module, module)
+                if isinstance(target, model.Module) and target.value:
+                    found += self._offered(target, name)
         return found
 
     def _offered(self, module, name) -> list[model.Binding]:

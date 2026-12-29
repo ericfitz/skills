@@ -804,7 +804,8 @@ class _Walker(Walker):
                     if annotation is not None:
                         given.append(model.Binding(self._type(annotation, context), context.scope, True))
                     if value is not None:
-                        given.append(model.Binding(self._expr(value, context, name=key), context.scope))
+                        expr = self._expr(value, context, name=key)
+                        given.append(model.Binding(expr, context.scope, given=self._given(value, context)))
                     elif annotation is None:
                         given.append(model.Binding(model.Nothing(), context.scope))
                 case _:
@@ -873,6 +874,7 @@ class _Walker(Walker):
                     cls.fields.setdefault(key, []).append(model.Binding(model.Name(key), context.scope))
                 case "spread_element":  # may replace whatever came before it
                     self._replaced(cls)
+                    cls.spreads += [self._expr(each, context) for each in _named(member)]
                     pending.append((member, context))
         if cls.methods or any(b.expr.may_call for bindings in cls.fields.values() for b in bindings):
             self.program.classes.append(cls)
@@ -1027,14 +1029,14 @@ class _Walker(Walker):
             self._returns(context.function, expr, context.scope)
         self._push(node.named_children, context)
 
-    def _write(self, target, expr, context):
+    def _write(self, target, expr, context, given=()):
         """`x.name = value` or `x['name'] = value`: a field of whatever `x` is."""
         if target.type == "member_expression":
             name = _text(target.child_by_field_name("property"))
         elif (name := _string(target.child_by_field_name("index"))) is None:
             return
         owner = _bare(target.child_by_field_name("object"))
-        binding = model.Binding(expr, context.scope)
+        binding = model.Binding(expr, context.scope, given=given)
         this = context.this
         if owner.type == "member_expression" and _text(owner.child_by_field_name("property")) == "prototype":
             of = model.New(self._expr(_bare(owner.child_by_field_name("object")), context))
@@ -1067,7 +1069,7 @@ class _Walker(Walker):
                     self._export(context, name, expr, given=self._given(right, context))
                 self._commonjs()
             else:
-                self._write(left, expr, context)
+                self._write(left, expr, context, self._given(right, context))
         else:
             expr = self._expr(right, context, name=text)
             self._pattern(left, context.scope, expr, assigning=context, given=self._given(right, context))

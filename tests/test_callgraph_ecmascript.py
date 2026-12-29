@@ -1010,6 +1010,13 @@ def test_the_type_of_a_value_that_is_not_a_class_says_nothing(value):
         "import M = require('./equals');",
         "import M from './equals';",
         "const ns = { M: mix(Base) }; const M = ns.M;",
+        "const { M } = require('./both');",
+        "const c = require('./both'); const M = c.M;",
+        "const { S: M } = require('./spread');",
+        "const c = require('./spread'); const M = c.S;",
+        "class Holder { static M = mix(Base) } const M = Holder.M;",
+        "class DB { Model = mix(Base) } const db = new DB(); const M = db.Model;",
+        "class DB { constructor() { this.Model = mix(Base); } } const M = new DB().Model;",
     ],
 )
 def test_a_base_that_is_a_name_made_by_a_call(made):
@@ -1031,7 +1038,9 @@ def test_a_base_that_is_a_name_made_by_a_call(made):
             "object.js": "const { mix } = require('ext');\nconst { Base } = require('./base');\n"
             "const S = mix(Base);\nmodule.exports = { S, M: mix(Base) };\n",
             "both.js": "const { mix } = require('ext');\nconst { Base } = require('./base');\n"
-            "module.exports = {};\nmodule.exports.M = mix(Base);\n",
+            "module.exports = require('ext')();\nmodule.exports.M = mix(Base);\n",
+            "spread.js": "const { mix } = require('ext');\nconst { Base } = require('./base');\n"
+            "const o = { S: mix(Base) };\nconst p = { ...o, ...p };\nmodule.exports = { ...p };\n",
             "equals.ts": "import { mix } from 'ext';\nimport { Base } from './base';\nexport = mix(Base);\n",
         }
     )
