@@ -14,6 +14,7 @@ VERBS = {
     "path": ["stack.json"],
     "draft": ["stack.json"],
     "seal": ["stack.json"],
+    "revise": ["stack.json"],
     "scratch": ["--skill", "discover:stack"],
 }
 BAD = ["../x", "/etc/passwd", "", f"{runfiles.EXAMPLE_RUN_ID}\n", runfiles.EXAMPLE_RUN_ID.upper()]

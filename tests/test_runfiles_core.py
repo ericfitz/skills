@@ -217,10 +217,10 @@ def test_seal_with_text_writes_exactly_that_text_even_if_the_draft_changed(targe
     assert final.read_text(encoding="utf-8") == validated
     assert not draft.exists()
     assert stat.S_IMODE(final.stat().st_mode) == 0o400
-    draft.write_text(text, encoding="utf-8")  # a draft reappears beside the final
-    with pytest.raises(runfiles.RunFilesError, match="already sealed"):
-        runfiles.seal(run, "stack.json", text=text)
+    draft.write_text(text, encoding="utf-8")  # a crash after storing leaves the draft beside the final
+    assert runfiles.seal(run, "stack.json", text=text) == final
     assert final.read_text(encoding="utf-8") == validated
+    assert not draft.exists()
 
 
 @pytest.mark.parametrize("bad", ["{", '{"a": 1}', '{"run_id": "20200101T000000Z-000000"}'])

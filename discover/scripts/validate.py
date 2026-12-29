@@ -5,8 +5,9 @@ Usage: validate.py <contract-name> --run <id> [<key>]
 
   The file is a run file named by its key (`<stem>.<ext>`, e.g. `service.json`; it defaults to
   `<contract-name>.json` and is required for `discovery`, which has six). A draft that passes is sealed
-  (`validated_by` this script) and its path printed; one that fails stays a draft. A sealed file is
-  re-validated in place and never changed. A discovery envelope whose `categories` are not exactly
+  (`validated_by` this script) and its path printed; one that fails stays a draft. A draft comes first, so a
+  revision (`runfiles.py revise`) is checked and sealed over the sealed file; with no draft, the sealed
+  file is re-validated and not changed. A discovery envelope whose `categories` are not exactly
   the key's stem (a package envelope claimed as `service.json`) is a usage error naming both. A file
   whose content `run_id` is another run's, or absent, is a usage error (exit 2) naming both ids. There is
   no form that takes a path: a document outside a run is validated by calling `validate()` below.
@@ -326,14 +327,15 @@ def _check_run(args):
     key, row = _run_key(args)
     run = runfiles.load_run(args.run, script=__file__)
     companions = _companions(run, args.contract)
-    sealed, draft = runfiles.sealed_path(run, key), runfiles.draft_path(run, key)
-    if sealed.exists():
+    draft = runfiles.draft_path(run, key)
+    if not draft.is_file():  # a draft, the first or a revision, comes before the stored document
+        if not runfiles.is_sealed(run, key):
+            sealed = runfiles.sealed_path(run, key)
+            raise _Usage(f"run {run.run_id}: neither {draft.name} nor {sealed.name} exists; claim the draft first")
         instance = runfiles.read_json(run, key)
         if args.contract == "discovery":
             _tied(key, instance)
         return _check(args.contract, instance, companions), None
-    if not draft.is_file():
-        raise _Usage(f"run {run.run_id}: neither {draft.name} nor {sealed.name} exists; claim the draft first")
     if row.sealed_by != "validate.py":
         raise _Usage(
             f"{key} is sealed by `runfiles.py seal`, not by validate.py; seal it with --run {run.run_id}, "

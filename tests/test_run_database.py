@@ -317,3 +317,109 @@ def test_latest_in_a_linked_worktree_never_returns_the_other_checkouts_run(tmp_p
     assert runfiles.join_run(linked, "latest").run_id == mine.run_id
     assert "another run or target" in refusal(runfiles.join_run, linked, theirs.run_id)
     assert not theirs.directory.exists()
+
+
+# ---------- revising a stored document ----------
+
+
+def test_a_revision_is_sealed_over_the_stored_document(tmp_path):
+    run = stored_run(tmp_path)
+    draft = runfiles.Path(cli("revise", tmp_path, "--run", run.run_id, "topology.json").strip())
+    assert draft == runfiles.draft_path(run, "topology.json")
+    document = json.loads(draft.read_text(encoding="utf-8"))
+    assert document == runfiles.read_json(run, "topology.json")
+    draft.write_text(json.dumps({**document, "k": "revised"}), encoding="utf-8")
+    copy = runfiles.seal(run, "topology.json")
+    assert runfiles.read_json(run, "topology.json")["k"] == "revised"
+    assert json.loads(copy.read_text(encoding="utf-8"))["k"] == "revised"
+    assert stat.S_IMODE(copy.stat().st_mode) == 0o400
+    assert not draft.exists()
+
+
+def test_revise_refuses_a_key_the_run_does_not_hold(tmp_path):
+    run = new_run(tmp_path)
+    done = subprocess.run(
+        [sys.executable, runfiles.__file__, "revise", str(tmp_path), "--run", run.run_id, "topology.json"],
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 2 and "topology.json is not stored" in json.loads(done.stderr)["error"]
+    assert not runfiles.draft_path(run, "topology.json").exists()
+    assert not runfiles.database_path(run).exists()
+
+
+def test_revise_refuses_a_second_draft_and_a_key_a_script_writes(tmp_path):
+    run = stored_run(tmp_path, keys=("topology.json",))
+    draft = runfiles.revise(run, "topology.json")
+    draft.write_text("edited", encoding="utf-8")
+    assert "already exists" in refusal(runfiles.revise, run, "topology.json")
+    assert draft.read_text(encoding="utf-8") == "edited"
+    runfiles.write_json(run, "ids.json", {})
+    assert "written by a script" in refusal(runfiles.revise, run, "ids.json")
+
+
+@pytest.mark.parametrize("derive", ["stored document", "chaos plan file"])
+def test_revise_is_refused_once_something_was_derived(tmp_path, derive):
+    run = new_run(tmp_path)
+    if derive == "stored document":
+        key, derived = "topology.json", "ids.json"
+        runfiles.write_json(run, key, {})
+        runfiles.write_json(run, derived, {})
+    else:
+        key, derived = "synthesis.json", "chaos-plan.json"
+        runfiles.write_json(run, key, {})
+        runfiles.write_project_json(run, derived, {})
+    assert f"{derived} was derived from it" in refusal(runfiles.revise, run, key)
+    assert not runfiles.draft_path(run, key).exists()
+
+
+def test_a_revision_is_not_sealed_once_something_was_derived_meanwhile(tmp_path):
+    run = stored_run(tmp_path, keys=("topology.json",))
+    draft = runfiles.revise(run, "topology.json")
+    draft.write_text(json.dumps({"k": "revised", "run_id": run.run_id}), encoding="utf-8")
+    runfiles.write_json(run, "ids.json", {})
+    assert "ids.json was derived from it" in refusal(runfiles.seal, run, "topology.json")
+    assert runfiles.read_json(run, "topology.json")["k"] == "topology.json"
+    assert draft.is_file()
+
+
+def test_sealing_an_unchanged_leftover_draft_changes_nothing(tmp_path):
+    run = stored_run(tmp_path, keys=("topology.json",))
+    draft = runfiles.revise(run, "topology.json")  # the same content a crash before the unlink leaves
+    runfiles.write_json(run, "ids.json", {})
+    runfiles.seal(run, "topology.json")
+    assert not draft.exists()
+    assert runfiles.read_json(run, "topology.json")["k"] == "topology.json"
+
+
+# ---------- errors when the run directory is gone ----------
+
+
+def test_join_names_a_database_that_holds_nothing(tmp_path):
+    run = stored_run(tmp_path)
+    shutil.rmtree(run.root)
+    path = runfiles.database_path(run)
+    path.write_bytes(b"")
+    assert str(path) in refusal(runfiles.join_run, tmp_path, run.run_id)
+
+
+def test_join_reports_a_run_directory_that_cannot_be_made(tmp_path):
+    run = stored_run(tmp_path)
+    shutil.rmtree(run.root)
+    run.root.mkdir(mode=0o500)
+    try:
+        assert str(run.directory) in refusal(runfiles.join_run, tmp_path, run.run_id)
+    finally:
+        run.root.chmod(0o700)
+
+
+def test_join_from_another_checkout_says_to_join_from_the_one_that_made_the_run(tmp_path):
+    main = tmp_path / "main"
+    main.mkdir()
+    git(main, "init", "-q")
+    git(main, "commit", "-q", "--allow-empty", "-m", "x")
+    run = stored_run(main)
+    git(main, "worktree", "add", "-q", str(tmp_path / "linked"))
+    shutil.rmtree(run.root)
+    message = refusal(runfiles.join_run, tmp_path / "linked", run.run_id)
+    assert "join it from the checkout that made it" in message and str(main.resolve()) in message

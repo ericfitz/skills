@@ -63,10 +63,10 @@ one `journeys.json`; a second pass needs a new run.
    observable outcome; apply the "What is not a journey" filter. Give every candidate a
    `persona_id` and an `actor` that is that persona's name. When a journey's actor
    matches no persona, add that persona to the personas you were handed (an inferred one
-   also gets an `assumptions[]` entry) so every candidate still has a `persona_id`. Edit
-   the run's sealed `personas.json` in place (find it with `runfiles.py path [path] --run
-   <run_id> personas.json`) and re-validate it with `validate.py personas --run <run_id>`
-   before you validate the journeys. Never leave `persona_id` unset and never invent an id that is not in the
+   also gets an `assumptions[]` entry) so every candidate still has a `persona_id`. To
+   change the run's sealed `personas.json`, run `runfiles.py revise [path] --run <run_id>
+   personas.json`, edit the draft it prints, and seal it with `validate.py personas --run
+   <run_id>` before you validate the journeys. Never leave `persona_id` unset and never invent an id that is not in the
    personas.
 2. **Evidence.** Attach `evidence` as `file:line` references to every candidate. A
    candidate with no evidence does not ship.

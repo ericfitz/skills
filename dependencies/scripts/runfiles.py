@@ -878,8 +878,12 @@ def _check_database(run: Run, db: sqlite3.Connection) -> None:
     except (ValueError, RecursionError):
         manifest = None
     expected = (LAYOUT, run.run_id, str(run.target))
-    if not isinstance(manifest, dict) or tuple(map(manifest.get, ("layout", "run_id", "target"))) != expected:
-        raise refuse("has a manifest that is unreadable or names another run or target")
+    found = tuple(map(manifest.get, ("layout", "run_id", "target"))) if isinstance(manifest, dict) else None
+    if found == expected:
+        return
+    if found is not None and found[:2] == expected[:2]:
+        remedy = f"join it from the checkout that made it, {found[2]!r}"
+    raise refuse("has a manifest that is unreadable or names another run or target")
 
 
 def _create_tables(run: Run, db: sqlite3.Connection) -> None:
@@ -921,12 +925,12 @@ def _documents(run: Run, path: Path):
         yield {key: body for key in keys if (body := _body(run, db, key)) is not None}
 
 
-def _store(run: Run, row: Row, data: bytes, *, replace: bool, freeze: bool, taken: str) -> Path:
+def _store(run: Run, row: Row, data: bytes, *, freeze_new: bool, taken: str | None = None) -> Path:
     """Store ``data`` as ``row``'s document in one transaction, then write its copy and return the copy's path.
 
     The old copy is removed before the commit, so a failure leaves a missing copy, which ``join`` restores, never an
-    old one. Without ``replace`` a stored key is refused with ``taken``; with ``freeze``, so is a document another was
-    derived from.
+    old one. A stored key is refused with ``taken`` when that is given, else replaced. A document another was derived
+    from is not changed; ``freeze_new`` refuses even to add or rewrite it unchanged.
     """
     final = sealed_path(run, row.key)
     with _database(run, create=True) as db:
@@ -935,9 +939,10 @@ def _store(run: Run, row: Row, data: bytes, *, replace: bool, freeze: bool, take
         if created:
             _create_tables(run, db)
         _check_database(run, db)
-        if freeze:
+        old = _body(run, db, row.key)
+        if freeze_new or old not in (None, data.decode()):
             _check_unfrozen(run, row, db)
-        if not replace and _body(run, db, row.key) is not None:
+        if taken is not None and old is not None:
             raise RunFilesError(taken)
         db.execute("INSERT OR REPLACE INTO documents (key, body) VALUES (?, ?)", (row.key, data.decode()))
         try:
@@ -970,6 +975,36 @@ def is_sealed(run: Run, key: str) -> bool:
     if is_stored(_lookup(key)):
         return _stored_body(run, key) is not None
     return sealed_path(run, key).exists()
+
+
+def revise(run: Run, key: str) -> Path:
+    """Write the stored document ``key`` to its draft and return the draft's path; sealing it replaces the document.
+
+    Refused for a key the run does not store, one a script writes (nothing would seal the draft), one something was
+    derived from, and one that has a draft already.
+    """
+    row = _lookup(key)
+    if row.sealed_by == "script":
+        raise RunFilesError(f"{key} is written by a script of {row.owner}; it cannot be revised")
+    body = None
+    if is_stored(row):
+        with _database(run) as db:
+            if db is not None and _has_tables(db):
+                _check_database(run, db)
+                body = _body(run, db, key)
+                if body is not None:
+                    _check_unfrozen(run, row, db)
+    if body is None:
+        raise RunFilesError(f"run {run.run_id}: {key} is not stored in this run, so there is nothing to revise")
+    draft = draft_path(run, key)
+    try:
+        _write_atomic(draft, body.encode(), mode=_mode_for(row), replace=False)
+    except FileExistsError:
+        raise RunFilesError(
+            f"run {run.run_id}: {draft.name} already exists (a revision not sealed yet); "
+            "seal it, or delete it to drop the change"
+        ) from None
+    return draft
 
 
 def claim_draft(run: Run, key: str) -> Path:
@@ -1042,7 +1077,8 @@ def seal(run: Run, key: str, *, validated_by: str | None = None, text: str | Non
     here and checked, so the final file holds exactly the text that was checked, whatever the draft has become since,
     and the draft is removed. That text is what a UTF-8 read with universal newlines returns, so a CRLF draft is sealed
     with LF. A draft that is a symlink or not a regular file is refused. ``text`` for a row that is not JSON is refused.
-    A stored key (``is_stored``) is sealed into the run's database, and the path returned is its copy's.
+    A stored key (``is_stored``) is sealed into the run's database, and the path returned is its copy's. A draft of a
+    key already stored (``revise``) replaces the document, unless something was derived from it.
     """
     row = _lookup(key)
     if row.sealed_by == "script":
@@ -1068,11 +1104,10 @@ def seal(run: Run, key: str, *, validated_by: str | None = None, text: str | Non
         if text is None:
             text = read_draft(run, key)
         check_document(run, row, draft, text)
-        taken = f"{final.name} is already sealed; start a new run"
         if is_stored(row):
-            replace = row.kind == "rendering"
-            _store(run, row, text.encode(), replace=replace, freeze=False, taken=f"run {run.run_id}: {taken}")
+            _store(run, row, text.encode(), freeze_new=False)
         else:
+            taken = f"{final.name} is already sealed; start a new run"
             try:
                 _write_atomic(final, text.encode(), mode=_mode_for(row), replace=False)
             except FileExistsError as exc:
@@ -1161,7 +1196,8 @@ def _write(run: Run, row: Row, data: bytes, force: bool) -> Path:
     replace = force or row.kind == "rendering"
     exists = f"{final.name} already exists; start a new run (force replaces it in a fix loop)"
     if is_stored(row):  # only stored keys have anything derived from them
-        return _store(run, row, data, replace=replace, freeze=True, taken=f"run {run.run_id}: {exists}")
+        taken = None if replace else f"run {run.run_id}: {exists}"
+        return _store(run, row, data, freeze_new=True, taken=taken)
     _mkdirs(final.parent)
     try:
         _write_atomic(final, data, mode=_mode_for(row), replace=replace)
@@ -1299,9 +1335,9 @@ def _restore(run: Run, path: Path) -> None:
     with _documents(run, path) as documents:
         if not documents:
             return
-        _vet_root(run.root, run.target, create=True)
-        _vet_runs(run.root, create=True)
         try:
+            _vet_root(run.root, run.target, create=True)
+            _vet_runs(run.root, create=True)
             _mkdirs(run.directory)
             for key, body in documents.items():  # the manifest first
                 copy = run.directory / _sealed_name(key, run.run_id)
@@ -1351,8 +1387,10 @@ def join_run(
     databases = local_dir(resolved, "runs")
     if run != "latest":
         path = databases / _database_name(run)
-        # in neither place: ``load_run`` says why
-        found = _find_run(run, base_path, resolved, path) or load_run(run, root=root)
+        found = _find_run(run, base_path, resolved, path)
+        if found is None and os.path.lexists(path):
+            raise RunFilesError(f"run {run}: database {path} holds nothing; start a new run")
+        found = found or load_run(run, root=root)  # in neither place: ``load_run`` says why
         if found.target != resolved or (ref is not None and not _same_ref(found, ref_record)):
             raise RunFilesError(
                 f"run {found.run_id} belongs to {_describe(found.target, found.ref)}, "
@@ -1702,6 +1740,7 @@ def _build_parser() -> argparse.ArgumentParser:
         ("path", "print the path of a sealed file"),
         ("publish", "copy a sealed file to its fixed path in the target"),
         ("draft", "claim a draft and print its path"),
+        ("revise", "write a stored document to a draft and print its path"),
         ("seal", "check a draft and rename it to its final name"),
     ):
         sub = verbs.add_parser(verb, help=helptext, allow_abbrev=False)
@@ -1752,6 +1791,8 @@ def _run_verb(args: argparse.Namespace) -> int:
         print(scratch(run, args.skill.split(":", 1)[1]))
     elif args.verb == "draft":
         print(claim_draft(run, args.key))
+    elif args.verb == "revise":
+        print(revise(run, args.key))
     elif args.verb == "seal":
         print(seal(run, args.key))
     elif args.verb == "publish":
@@ -1796,7 +1837,7 @@ def parse_argv(argv: list[str]) -> argparse.Namespace:
     _precheck_run(argv)
     args, extra = _build_parser().parse_known_args(argv)
     args.target_arg = args.key = None
-    if args.verb in ("path", "draft", "seal", "publish"):
+    if args.verb in ("path", "draft", "revise", "seal", "publish"):
         # Positionals around --run: argparse cannot split "target --run id key", so take them by hand.
         args.args = [*args.args, *extra]
         extra = [word for word in args.args if word.startswith("-")]

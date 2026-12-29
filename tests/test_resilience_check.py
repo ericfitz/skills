@@ -563,6 +563,19 @@ class TestCli(unittest.TestCase):
         self.assertEqual(sealed.read_text(encoding="utf-8"), validated)
         self.assertFalse(draft.exists())
 
+    def test_a_revision_is_checked_before_the_stored_contract(self):
+        self.run_cli()
+        stored = runfiles.read_sealed_bytes(self.run.run, "resilience.json")
+        draft = runfiles.revise(self.run.run, "resilience.json")
+        document = json.loads(draft.read_text(encoding="utf-8"))
+        del document["findings"][0]["status"]
+        draft.write_text(json.dumps(document), encoding="utf-8")
+        proc = self.run.check()
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn("status", proc.stdout)
+        self.assertEqual(runfiles.read_sealed_bytes(self.run.run, "resilience.json"), stored)
+        self.assertTrue(draft.is_file())
+
     def test_invalid_exits_1_with_one_error_per_line_and_stays_a_draft(self):
         self.contract["findings"].pop(0)
         self.contract["findings"][0]["handling"] = []

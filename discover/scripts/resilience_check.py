@@ -14,7 +14,7 @@ Usage:
     python3 resilience_check.py --run RUN_ID   # fallback
 
 A draft resilience.json (claimed with `runfiles.py draft`) that passes is sealed (validated by this script) and
-its path printed; one that fails stays a draft. A sealed contract is re-checked in place and never changed. The
+its path printed; one that fails stays a draft. With no draft, the sealed contract is re-checked and not changed. The
 inputs are the run's sealed synthesis.json and depscan.json; a file of another run is refused.
 
 Exit codes:
@@ -45,11 +45,11 @@ def _fail(message):
 
 
 def _contract(run):
-    """(document, sealed, text): the run's sealed contract, else its draft; text is what a draft was read as."""
-    sealed, draft = runfiles.sealed_path(run, KEY), runfiles.draft_path(run, KEY)
-    if sealed.exists():
-        return runfiles.read_json(run, KEY), True, None
+    """(document, sealed, text): the run's draft, else its sealed contract; text is what a draft was read as."""
+    draft = runfiles.draft_path(run, KEY)
     if not draft.is_file():
+        if runfiles.is_sealed(run, KEY):
+            return runfiles.read_json(run, KEY), True, None
         raise runfiles.RunFilesError(
             f"run {run.run_id}: there is no {KEY} to check; claim the draft with "
             f"`runfiles.py draft [path] --run {run.run_id} {KEY}` and write the contract into it"

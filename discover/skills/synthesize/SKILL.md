@@ -114,8 +114,19 @@ repo. A new run is a new file; a sealed `synthesis.json` is never replaced.
    another run: seal a fresh one by running its discovery skill in this run, never
    merge it. If it exits 2 with `invalid scan
    provenance`, the named envelope's `scan` is malformed: correct it in the
-   saved envelope from the run's scan (`depscan.<run_id>.json`) (`scan_version`,
-   `coverage.confidence`) and re-run. Take `inventory`, `components` and `graph` unchanged into the contract.
+   saved envelope, as below, from the run's scan (`depscan.<run_id>.json`)
+   (`scan_version`, `coverage.confidence`) and re-run.
+
+   **To change a saved envelope**, here or in the reconciliation below (its
+   file in `<run_dir>` is a read-only copy):
+
+   1. Run `runfiles.py revise [path] --run <run_id> service.json` (the
+      envelope's own file name; `service.json` here), which prints the path of a
+      draft of it.
+   2. Make every change that envelope needs in that draft.
+   3. Seal it with `validate.py discovery --run <run_id> service.json`.
+
+   Take `inventory`, `components` and `graph` unchanged into the contract.
    `mermaid` is a working-document extra the dependency-report skill consumes — it is
    deliberately not in the contract, so do not carry it forward.
 
@@ -129,7 +140,7 @@ repo. A new run is a new file; a sealed `synthesis.json` is never replaced.
    each entry:
    - If exactly one node in the target's category is plainly the same
      real-world thing, rewrite that id in the `from` entry of the saved
-     envelope in `<run_dir>` (never in the repo). A link that names one of
+     envelope (never in the repo). A link that names one of
      the system's own components under another slug is rewritten to that
      component's `component:<slug>` id the same way.
    - Otherwise leave it and record an assumption naming both ids and why
@@ -137,9 +148,8 @@ repo. A new run is a new file; a sealed `synthesis.json` is never replaced.
    An entry with kind `used_by` is fixed by rewriting
    `details.used_by[].component_id` in the saved service envelope, under the
    same rules as the other rewrites.
-   Re-validate each rewritten envelope in place
-   (`validate.py discovery --run <run_id> <category>.json`), re-run depgraph.py over
-   the rewritten envelopes and take its output. An
+   Once each revised envelope is sealed, re-run depgraph.py over them (it refuses
+   while a draft is unsealed) and take its output. An
    `unresolved` list that is still non-empty is fine once every remaining
    entry has its assumption; `unresolved` itself is not carried into the
    contract.

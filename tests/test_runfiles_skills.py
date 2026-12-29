@@ -151,8 +151,8 @@ def test_a_skill_that_takes_a_run_says_how_it_joins_one(rel):
 
 # ---- every `runfiles.py <verb> ...` command in prose is accepted by the real CLI ----
 
-VERBS = "open|join|path|draft|seal|publish|scratch"
-TARGET_VERBS = ("path", "draft", "seal", "publish", "scratch")
+VERBS = "open|join|path|draft|revise|seal|publish|scratch"
+TARGET_VERBS = ("path", "draft", "revise", "seal", "publish", "scratch")
 VALID_ID = "20261206T141503Z-3fa9c1"
 COMMAND_SOURCES = [*SKILLS, "discover/references/running-discovery.md"]
 

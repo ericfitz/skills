@@ -99,13 +99,13 @@ def main(argv=None):
         # A rerun that fails must not leave the previous graph (or the health derived from it) to be read as current.
         for stale in (graph_path(run), graph_path(run).with_name("health.json")):
             stale.unlink(missing_ok=True)
-        sealed = [key for key in ENVELOPE_KEYS if runfiles.sealed_path(run, key).exists()]
-        drafts = [key for key in ENVELOPE_KEYS if key not in sealed and runfiles.draft_path(run, key).exists()]
+        drafts = [key for key in ENVELOPE_KEYS if runfiles.draft_path(run, key).exists()]
         if drafts:
             return _fail(
                 f"run {run.run_id}: {', '.join(drafts)} is claimed but not sealed (a producer is still writing it, "
                 "or died); seal it with validate.py or start a new run"
             )
+        sealed = [key for key in ENVELOPE_KEYS if runfiles.is_sealed(run, key)]
         if not sealed:
             return _fail(
                 f"run {run.run_id}: none of {', '.join(ENVELOPE_KEYS)} is sealed; "

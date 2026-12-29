@@ -233,3 +233,17 @@ def test_a_failed_health_replace_leaves_the_earlier_health_intact(monkeypatch):
     assert code == 2 and "disk full" in json.loads(err)["error"]
     assert health_path.read_bytes() == earlier
     assert not [p.name for p in health_path.parent.iterdir() if p.name.startswith(".")]
+
+
+@pytest.mark.parametrize("state", ["stored", "never stored"])
+def test_an_envelope_with_an_unsealed_draft_is_not_merged(state):
+    run = build_run([example("service"), example("network")], example("topology"))
+    if state == "stored":
+        runfiles.revise(run, "network.json")
+    else:
+        plant(run, "network.json", None)
+        runfiles.claim_draft(run, "network.json")
+    code, document, err = run_depgraph(run)
+    assert code == 2 and document is None
+    message = json.loads(err)["error"]
+    assert "network.json" in message and "service.json" not in message

@@ -331,3 +331,17 @@ def test_every_envelope_example_seals_under_its_own_key(tmp_path):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_validate_checks_a_revision_before_the_stored_envelope(tmp_path):
+    run = a_run(tmp_path)
+    draft_of(run, "service.json", stamped("service", run))
+    assert vrun("discovery", "--run", run.run_id, "service.json").returncode == 0
+    stored = runfiles.read_sealed_bytes(run, "service.json")
+    draft = runfiles.revise(run, "service.json")
+    broken = json.loads(draft.read_text())
+    broken["categories"]["service"]["dependencies"][0].pop("name")
+    draft.write_text(json.dumps(broken), encoding="utf-8")
+    done = vrun("discovery", "--run", run.run_id, "service.json")
+    assert done.returncode == 1 and any("name" in e for e in errors(done))
+    assert draft.is_file() and runfiles.read_sealed_bytes(run, "service.json") == stored

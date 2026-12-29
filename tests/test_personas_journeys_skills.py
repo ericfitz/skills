@@ -123,8 +123,8 @@ class TestOrigins(unittest.TestCase):
 
 def test_journeys_saves_amended_personas_back_and_revalidates():
     body = " ".join(read("skills/journeys/SKILL.md").split())
-    assert "Edit the run's sealed `personas.json` in place" in body
-    assert "re-validate it with `validate.py personas --run <run_id>`" in body
+    assert "`runfiles.py revise [path] --run <run_id> personas.json`, edit the draft it prints" in body
+    assert "seal it with `validate.py personas --run <run_id>`" in body
     assert "--personas" not in body
 
 
