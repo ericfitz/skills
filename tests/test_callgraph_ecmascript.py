@@ -155,7 +155,7 @@ def test_scopes_hoisting_and_closures():
 def test_a_script_shares_its_names_with_other_files():
     check(
         "helper(); other();",
-        {"helper": FUNCTION_VALUE, "other": DECLARED},
+        {"helper": resolved("helper"), "other": DECLARED},
         path="m.js",
         script_js="function helper() {}",
     )
@@ -476,7 +476,7 @@ def test_this_generics_tags_and_optional_calls():
             "open#2": resolved("Box.open"),
             "open#3": ambiguous("name-only", "Box.open"),
             "tag": resolved("tag"),
-            "b": ambiguous("several-values", "api.b"),  # it is written to from outside
+            "b": ambiguous("name-only", "api.b"),  # another object may run a literal's method
             "c": FUNCTION_VALUE,
             "toString": DECLARED,
             "b#2": ambiguous("several-values", "api.b"),
@@ -533,7 +533,7 @@ def test_overloads_merging_namespaces_and_declaration_files():
             "go": ambiguous("name-only", "Ambient.go"),  # an inline type is not followed
             "go#2": FUNCTION_VALUE,
             "real": resolved("real"),
-            "trim": DECLARED,
+            "trim": NO_SUCH_NAME,  # what a property of an outside object holds is not known
             "boot": FUNCTION_VALUE,
             "alert": INHERITED,
         },
@@ -601,3 +601,247 @@ def test_cycles_and_deep_nesting_end():
     assert build({"m.ts": deep, "tsconfig.json": "[" * 100000}).skipped == [("m.ts", "too-deep")]
     long = "f()" + ".g()" * 300 + f";\nconst x = {'[' * 400}a{']' * 400};\n"
     assert build({"m.ts": long}).skipped == []
+
+
+def test_static_and_instance_members_are_apart():
+    check(
+        """
+        import { Model } from "orm";
+        class P { static create() {} static m() {} make() {} }
+        class C extends P { create() {} static t() { super.create(); this.m(); } }
+        C.create(); new C().create();
+        class U extends Model { find() {} }
+        U.find();
+        class Q { m() {} }
+        class R extends Q { static m = () => 1; go() { this.m(); } }
+        R.m(); R.make();
+        """,
+        {
+            "create": resolved("P.create"),  # `super.create` in a static method
+            "m": resolved("P.m"),
+            "create#2": resolved("P.create"),
+            "create#3": resolved("C.create"),
+            "find": INHERITED,
+            "m#2": resolved("Q.m"),
+            "m#3": resolved("R.m"),
+            "make": ambiguous("name-only", "P.make"),  # the class has no static `make`
+        },
+    )
+
+
+def test_a_field_holding_a_function_hides_a_method_of_a_subclass():
+    check(
+        """
+        class B { m = () => 1; }
+        class A extends B { m() {} }
+        new A().m();
+        """,
+        {"m": resolved("B.m")},
+    )
+
+
+def test_a_name_written_through_an_outside_object_is_not_outside():
+    check(
+        """
+        go(); window.go(); App.init(); window.App.init(); "a".cap(); helper(); made(); late();
+        console.log();
+        """,
+        {
+            "go": FUNCTION_VALUE,
+            "go#2": UNKNOWN_RECEIVER,
+            "init": ambiguous("name-only", "App.init"),
+            "init#2": ambiguous("name-only", "App.init"),
+            "cap": UNKNOWN_RECEIVER,
+            "helper": FUNCTION_VALUE,
+            "made": FUNCTION_VALUE,
+            "late": FUNCTION_VALUE,
+            "log": DECLARED,  # what is written there is from outside
+        },
+        path="m.mjs",
+        writes_js="""
+        window.go = function () {};
+        window.App = { init() {} };
+        String.prototype.cap = function () {};
+        self.helper = () => 1;
+        window["made"] = () => 1;
+        this.late = () => 1;
+        console.log = vi.fn();
+        export {};
+        """,
+    )
+    check("(window as any).go = () => 1; go();", {"go": FUNCTION_VALUE})
+
+
+def test_script_files_share_globals_types_and_namespaces():
+    check(
+        """
+        export function use(x: Foo, s: Svc) { x.m(); s.run(); App.f(); twice(); }
+        """,
+        {
+            "m": resolved("Foo.m"),
+            "run": ambiguous("dispatch", "Impl.run"),
+            "f": resolved("App.f"),
+            "twice": ambiguous("several-values", "twice", "twice"),
+        },
+        one_ts="""
+        class Foo { m() {} }
+        interface Svc { run(): void }
+        class Impl implements Svc { run() {} }
+        namespace App { export function f() {} }
+        function twice() {}
+        """,
+        two_ts="function twice() {}",
+    )
+
+
+@pytest.mark.parametrize(
+    "config, expected",
+    [
+        ('{"main": "main.js"}', resolved("f")),
+        ('{"exports": "./main.js"}', resolved("f")),
+        ('{"exports": {".": "./main"}}', resolved("f")),
+        ('{"exports": {".": {"import": "./main.js"}}}', MODULE_NOT_FOUND),
+        ('{"main": "dist/gone.js"}', MODULE_NOT_FOUND),
+        ("{broken", MODULE_NOT_FOUND),
+        ('{"name": "x"}', resolved("g")),
+    ],
+)
+def test_a_directory_is_what_its_package_json_names(config, expected):
+    check(
+        "import a from './a'; import { f, g } from './a'; " + ("g();" if "name" in config else "f();"),
+        {"g" if "name" in config else "f": expected},
+        path="m.js",
+        a__main_js="export function f() {}",
+        a__index_js="export function g() {}",
+        a__package_json=config,
+    )
+
+
+def test_aliases_and_workspace_packages():
+    check(
+        """
+        import { a } from "@app/a";
+        import { b } from "@org/u";
+        import { c } from "@org/v";
+        import { d } from "@org/u/sub";
+        a(); b(); c(); d();
+        """,
+        {"a": MODULE_NOT_FOUND, "b": resolved("b"), "c": MODULE_NOT_FOUND, "d": MODULE_NOT_FOUND},
+        tsconfig_json='{"files": []}',
+        tsconfig__app_json="{}",
+        web__jsconfig_json='{"compilerOptions": {"paths": {"@app/*": ["app/*"]}}}',
+        u__package_json='{"name": "@org/u", "source": "src/index.ts", "main": "dist/index.js"}',
+        u__src__index_ts="export function b() {}",
+        v__package_json='{"name": "@org/v"}',
+    )
+
+
+def test_a_function_of_a_block_in_a_script():
+    source = "function f() {}\nif (x) { function f() {} }\nf();\nfunction h() { { function g() {} } g(); }\n"
+    check(source, {"f": ambiguous("several-values", "f", "f"), "g": resolved("h.g")}, path="m.js")
+    check(source + "export {};", {"f": resolved("f"), "g": DECLARED}, path="m.js")
+    check("'use strict';\n" + source, {"f": resolved("f"), "g": DECLARED}, path="m.js")
+
+
+def test_object_literals_whose_members_may_differ():
+    check(
+        """
+        const k = "m";
+        const o = { m() {}, go() { this.m(); }, [k]: other, n() {} };
+        o.m(); o.n();
+        class A { m() {} [k]() {} n() {} go() { this.m(); this.n(); } }
+        class B { [Symbol.iterator]() {} m() {} go() { this.m(); } }
+        class C { m() {} go() { this["m"] = other; this.m(); } }
+        """,
+        {
+            "m": ambiguous("name-only", "A.m", "B.m", "C.m", "o.m"),
+            "m#2": FUNCTION_VALUE,
+            "n": resolved("o.n"),
+            "m#3": FUNCTION_VALUE,
+            "n#2": resolved("A.n"),
+            "m#4": resolved("B.m"),
+            "m#5": ambiguous("several-values", "C.m"),
+        },
+    )
+
+
+def test_a_computed_member_may_replace_an_inherited_one():
+    check(
+        "class A { m() {} go() { this.m(); } }\nclass B extends A { [k]() {} }\nnew B().m();",
+        {"m": ambiguous("name-only", "A.m"), "m#2": ambiguous("name-only", "A.m")},
+    )
+
+
+def test_a_class_decorator_of_the_repository():
+    check(
+        """
+        function swap(c) { return other; }
+        @swap
+        class A { m() {} static s() {} }
+        @swap() export class B { m() {} }
+        new A().m(); A.s(); new B().m();
+        """,
+        {
+            "A": ambiguous("several-values", "A"),
+            "m": ambiguous("several-values", "A.m"),
+            "s": ambiguous("several-values", "A.s"),
+        },
+    )
+
+
+def test_a_member_of_an_outside_object_may_be_the_repositorys():
+    check(
+        """
+        import fs from "fs";
+        import { ComponentFixture } from "lib";
+        class Page { onLink() {} }
+        function use(fixture: ComponentFixture<Page>) {
+          fixture.componentInstance.onLink();
+          fixture.componentInstance.other();
+          const page = fixture.componentInstance;
+          page.onLink();
+          fixture.detectChanges();
+          fs.readFile();
+        }
+        """,
+        {
+            "onLink": ambiguous("name-only", "Page.onLink"),
+            "other": NO_SUCH_NAME,
+            "onLink#2": ambiguous("name-only", "Page.onLink"),
+            "detectChanges": DECLARED,
+            "readFile": DECLARED,
+        },
+    )
+
+
+def test_fields_implement_interface_methods():
+    check(
+        """
+        interface Api { get(): void }
+        class Real { get() {} }
+        function one() {}
+        function two() {}
+        function three() {}
+        function four() {}
+        const pair = { get: one };
+        const get = two;
+        const short = { get };
+        class Field { get = three; }
+        class Set { get; constructor() { this.get = four; } }
+        function use(api: Api) { api.get(); }
+        """,
+        {"get": ambiguous("several-values", "Real.get", "four", "one", "three", "two")},
+    )
+
+
+def test_calls_inside_computed_names():
+    built = build({"m.js": "function k() {}\nclass A { [k()]() {} [k()] = 1; }\nconst o = { [k()]: 1, [k()]() {} };"})
+    assert [row[5:] for row in built.calls] == [("k", "resolved", None)] * 4
+
+
+def test_many_writes_of_one_field_stay_cheap(monkeypatch):
+    looked_up = []
+    look_up = Program._look_up
+    monkeypatch.setattr(Program, "_look_up", lambda self, *key: looked_up.append(key) or look_up(self, *key))
+    built = build({"m.ts": "class A {}\nconst o = new A();\n" + "o.f = () => 1;\n" * 300 + "o.f();\n" * 300})
+    assert len(built.calls) == 301 and len(looked_up) <= 3
