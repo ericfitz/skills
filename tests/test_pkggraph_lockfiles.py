@@ -152,6 +152,56 @@ def test_poetry_extras_are_not_links():
     assert lock.direct == {}
 
 
+def test_npm_peers_are_links_when_installed():
+    lock = npm(
+        {
+            "": {"peerDependencies": {"a": "1"}},
+            "node_modules/a": {"version": "1.0.0", "peerDependencies": {"b": "1", "absent": "1"}},
+            "node_modules/b": {"version": "1.0.0"},
+        }
+    )
+    assert lock.links == {(("a", "1.0.0"), ("b", "1.0.0"))}
+    assert lock.direct == {"package.json": {"a": ("a", "1.0.0")}}
+
+
+OPTIONAL = """\
+[[package]]
+name = "client"
+version = "1.0"
+
+[package.dependencies]
+socks = {version = "*", optional = true}
+tls = {version = "*", optional = true}
+
+[package.extras]
+Proxy = ["Socks (>=1)"]
+secure = ["tls"]
+
+[[package]]
+name = "socks"
+version = "1.0"
+
+[[package]]
+name = "tls"
+version = "1.0"
+
+[metadata]
+"""
+
+
+@pytest.mark.parametrize(
+    ("project", "asked"),
+    [
+        ("", []),
+        ('[project]\ndependencies = ["client[proxy]>=1"]\n', ["socks"]),
+        ('[tool.poetry.dependencies]\nclient = {version = "*", extras = ["secure"]}\n', ["tls"]),
+    ],
+)
+def test_poetry_optional_dependencies_are_links_only_when_an_extra_is_asked_for(project, asked):
+    lock = parse_lock("poetry.lock", OPTIONAL, project)
+    assert lock.links == {(("client", "1.0"), (name, "1.0")) for name in asked}
+
+
 @pytest.mark.parametrize(
     ("path", "text"),
     [

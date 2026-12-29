@@ -695,7 +695,7 @@ def test_only_package_names_are_declared():
 
 
 def test_python_manifests_that_are_not_read_are_named():
-    lone = {"lib/setup.py": "", "lib/setup.cfg": "", "app/Pipfile": ""}
+    lone = {"lib/setup.py": "", "lib/setup.cfg": ""}
     described = {
         "api/setup.py": "",
         "api/pyproject.toml": '[project]\nname = "api"\ndependencies = ["aa"]\n',
@@ -705,7 +705,7 @@ def test_python_manifests_that_are_not_read_are_named():
         "job/requirements.txt": "",
     }
     assert lifecycle_of(described, [])["unresolved"] == []
-    assert lifecycle_of({**described, **lone}, [])["unresolved"] == ["Pipfile", "setup.cfg", "setup.py"]
+    assert lifecycle_of({**described, **lone}, [])["unresolved"] == ["setup.cfg", "setup.py"]
 
 
 @pytest.mark.parametrize("lock", ["uv.lock", "requirements.txt"])
@@ -879,6 +879,70 @@ def test_a_requirement_already_listed_elsewhere_is_not_declared_again():
         ("requests", "pyproject.toml:3"),
         ("extra", "requirements.txt:4"),
     ]
+
+
+def test_a_compiled_pin_only_other_pins_ask_for_is_not_direct():
+    reqs = "requirements.txt"
+    text = """\
+asked==1.0
+    # via -r requirements.in
+both==1.0
+    # via
+    #   asked
+    #   my-app (pyproject.toml)
+needed==1.0
+    # via
+    #   -c constraints.txt
+    #   asked
+plain==1.0
+"""
+    names = ["asked", "both", "needed", "plain"]
+    out = lifecycle_of({reqs: text}, [py(name, name, reqs) for name in names])
+    assert out["direct"] == ["asked", "both", "plain"]
+
+
+def test_a_pipfile_says_what_is_direct_and_what_is_build():
+    pipfile = '[packages]\nweb = "*"\nhere = {path = ".", editable = true}\n\n[dev-packages]\n"Test.Runner" = "==1"\n'
+    lock = "Pipfile.lock"
+    arts = [py("w", "web", lock), py("d", "deep", lock)]  # syft lists only the `default` section
+    out = lifecycle_of({"Pipfile": pipfile, lock: "{}"}, arts)
+    assert (out["direct"], out["lifecycle"]) == (["w"], {"w": "run", "d": "run"})
+    assert [(d["name"], d["lifecycle"]) for d in out["declared"]] == [("Test.Runner", "build")]
+    unlocked = lifecycle_of({"Pipfile": pipfile}, [])
+    assert [(d["name"], d["lifecycle"], d["evidence"]) for d in unlocked["declared"]] == [
+        ("web", "run", "Pipfile:2"),
+        ("Test.Runner", "build", "Pipfile:6"),
+    ]
+    assert unlocked["unresolved"] == []
+
+
+def test_a_wildcard_is_declared_and_a_continued_pin_is_not():
+    text = "Django==4.2.*\nflask \\\n    ==2.0\nrequests== \\\n 2.0\nloose \\\n  >=1\n"
+    out = lifecycle_of({"requirements.txt": text}, [])
+    assert [(d["name"], d["evidence"]) for d in out["declared"]] == [
+        ("Django", "requirements.txt:1"),
+        ("loose", "requirements.txt:6"),
+    ]
+
+
+def test_uv_workspace_members_are_first_party():
+    lock = "uv.lock"
+    out = lifecycle_of(
+        {lock: '[manifest]\nmembers = ["app", "core_lib"]\n'},
+        [py("a", "app", lock), py("c", "core-lib", lock), py("r", "requests", lock)],
+    )
+    assert out["first_party"] == ["a", "c"]
+
+
+def test_only_the_crate_version_the_lock_resolved_is_direct():
+    cargo = '[package]\nname = "app"\n\n[dependencies]\nrand = "0.8"\nserde = "1"\n'
+    lock = '[[package]]\nname = "app"\nversion = "0.1.0"\ndependencies = ["rand 0.8.5", "serde"]\n'
+    crates = [("rand", "0.8.5"), ("rand", "0.7.3"), ("serde", "1.0.0")]
+    for name, version in crates:
+        lock += f'[[package]]\nname = "{name}"\nversion = "{version}"\nsource = "registry"\n'
+    arts = [art(f"{n} {v}", n, "Cargo.lock", v, "rust-crate") for n, v in crates]
+    out = lifecycle_of({"Cargo.toml": cargo, "Cargo.lock": lock}, arts)
+    assert out["direct"] == ["rand 0.8.5", "serde 1.0.0"]
 
 
 if __name__ == "__main__":

@@ -21,8 +21,9 @@ snapshot of a --ref run, which depscan.py extracts). Prints the result to stdout
 
 It prints eight keys: lifecycle, unresolved, depends_on, direct, declared, declared_left_out, first_party and
 unreached. `direct` lists the artifact ids a manifest or a requirements file asks for (a go.mod `// indirect` line
-asks for nothing). `declared_left_out` counts the declared entries whose name is no package name: none of their text
-is printed, and a count above zero becomes one assumption, with no text from the manifest.
+asks for nothing, nor does a compiled requirements pin whose `# via` names only other pins). `declared_left_out`
+counts the declared entries whose name is no package name: none of their text is printed, and a count above zero
+becomes one assumption, with no text from the manifest.
 
 Exit codes:
     0  emitted
@@ -33,6 +34,7 @@ import json
 import posixpath
 import re
 import sys
+import tomllib
 from collections import deque
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -42,7 +44,7 @@ from repowalk import walk_repo
 import runfiles
 from jsonargs import JsonErrorParser
 from pkggraphlib.manifests import BUILD, MANIFESTS, RUN, _as_dict, unpinned_requirements
-from pkggraphlib.packages import _REQUIREMENTS, match_key, own_name, read_capped, read_profiles
+from pkggraphlib.packages import _REQUIREMENTS, match_key, only_via_pins, own_name, read_capped, read_profiles
 from pkggraphlib.sources import _MANIFESTS, _declarations, governing
 
 # syft artifact types that only CI or provisioning uses: never in the deployed artifact, and in no manifest read here.
@@ -62,7 +64,7 @@ UNPARSEABLE = {
 }
 
 # Python manifests that are not read, named when nothing that is read describes their directory.
-_UNREAD_PYTHON = {"setup.py", "setup.cfg", "Pipfile"}
+_UNREAD_PYTHON = {"setup.py", "setup.cfg"}
 _PYTHON_LOCKS = {"uv.lock", "poetry.lock", "Pipfile.lock"}
 
 # What a declared name must be to be printed: a URL or free text is none of these.
@@ -102,7 +104,9 @@ def unresolved_ecosystems(root):
     files = list(_walk(root))
     found = {UNPARSEABLE[p.name] for p in files if p.name in UNPARSEABLE}
     described = {p.parent for p in files if p.name in _PYTHON_LOCKS or fnmatchcase(p.name, _REQUIREMENTS)}
-    described.update((Path(root) / rel).parent for rel in classify_roots(root) if rel.endswith("pyproject.toml"))
+    described.update(
+        (Path(root) / rel).parent for rel in classify_roots(root) if _MANIFESTS.get(Path(rel).name) == "python"
+    )
     found.update(p.name for p in files if p.name in _UNREAD_PYTHON and p.parent not in described)
     return sorted(found)
 
@@ -209,6 +213,31 @@ def _unpinned(root, paths, profiles, roots, own):
                 yield path, line, entry
 
 
+def _cargo_pins(root, manifest, listed):
+    """{crate: versions} that the nearest Cargo.lock at or above `manifest` resolved for that manifest's own crate."""
+    directory = manifest
+    while directory:
+        directory = posixpath.dirname(directory)
+        lock = posixpath.join(directory, "Cargo.lock")
+        if lock not in listed:
+            continue
+        try:
+            own = tomllib.loads(read_capped(root, manifest) or "")["package"]["name"]
+            packages = tomllib.loads(read_capped(root, lock) or "")["package"]
+            versions, pins = {}, {}
+            for package in packages:
+                versions.setdefault(package["name"], []).append(package["version"])
+            for package in packages:
+                if package["name"] == own and "source" not in package:  # a crate of the repository
+                    # "name", or "name version" where the lock holds several
+                    for name, *version in (entry.split() for entry in package.get("dependencies", [])):
+                        pins.setdefault(name.lower(), set()).update(version[:1] or versions[name])
+        except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+            return {}
+        return pins
+    return {}
+
+
 def seed(root, paths, artifacts, nodes, first_party, profiles):
     """(seed nodes by build|run, the nodes a manifest or requirements file asks for, the libraries one declares that
     nothing pins)."""
@@ -234,13 +263,12 @@ def seed(root, paths, artifacts, nodes, first_party, profiles):
             own.add((ecosystem, _key(ecosystem, name)))
 
     seeds, declared = {BUILD: set(), RUN: set()}, []
-    asked = {  # every pin of a requirements file is one it asks for
-        (i, package.id)
-        for i, profile in profiles.items()
-        if fnmatchcase(posixpath.basename(i), _REQUIREMENTS)
-        for found in profile.packages.values()
-        for package in found
-    }
+    asked = set()  # the pins of a requirements file that it asks for
+    for i, profile in profiles.items():
+        if fnmatchcase(posixpath.basename(i), _REQUIREMENTS):
+            compiled = only_via_pins(profile, read_capped(root, i) or "")
+            asked.update((i, p.id) for found in profile.packages.values() for p in found if p.id not in compiled)
+    version_of = {artifact["id"]: artifact.get("version") for artifact in artifacts}
     for path, names in roots.items():
         ecosystem = _MANIFESTS.get(Path(path).name)  # None for Cargo.toml, which has no profile
         candidates = governing(path, profiles, ecosystem)
@@ -250,6 +278,7 @@ def seed(root, paths, artifacts, nodes, first_party, profiles):
             if ecosystem == "go"
             else None
         )
+        crates = _cargo_pins(root, path, listed) if ecosystem is None else {}
         missing = {}
         for name, lifecycle in names.items():
             key = _key(ecosystem, name)
@@ -264,6 +293,8 @@ def seed(root, paths, artifacts, nodes, first_party, profiles):
                 versions.update((profile.id, version.id) for version in pinned)
             if not (found or named):
                 found = versions | set(outside.get((_ARTIFACT_TYPES[ecosystem], name), ()))
+                if name in crates:
+                    found = {i for i in found if version_of[i] in crates[name]}
             seeds[lifecycle] |= found
             if go_direct is None or name in go_direct:
                 asked |= found

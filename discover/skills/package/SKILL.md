@@ -145,7 +145,9 @@ write into the target repo yourself; storing the contract writes only the run da
    (`.gitignore` honored, same fixed exclusions), so it never classifies an
    installed or vendored tree. A `pyproject.toml` extra named `dev`, `develop`,
    `development`, `test`, `tests`, `testing`, `lint`, `docs` or `typing` is `build`, any
-   other extra `run`; a library also asked for as `run` in that manifest stays `run`.
+   other extra `run`; a library also asked for as `run` in that manifest stays `run`. A `Pipfile`'s
+   `[dev-packages]` are `build`; syft lists only `Pipfile.lock`'s `default` packages, so a dev
+   package comes back in `declared`, with no version.
 
    It returns,
    with libraries keyed by syft artifact id:
@@ -157,7 +159,8 @@ write into the target repo yourself; storing the contract writes only the run da
    - `declared`: the libraries a manifest or a requirements file declares and no
      lockfile pins, each with `name`, `lifecycle`, `ecosystem` and `evidence`
      (step 4).
-   - `direct`: the artifacts a manifest or a requirements file asks for (step 4).
+   - `direct`: the artifacts a manifest or a requirements file asks for (step 4). A pin of
+     a compiled requirements file whose `# via` names only other pins is not asked for.
    - `declared_left_out`: how many declared entries have no package name (a URL or free
      text). Above zero, record one assumption: "N declared dependencies name no package
      and are left out", with no text from the manifest.
@@ -177,8 +180,8 @@ write into the target repo yourself; storing the contract writes only the run da
    set those entries to `run` and record an assumption saying so.
 
    For every entry in the returned `unresolved` list, record one assumption. An ecosystem
-   name: say that its packages defaulted to `run`. A file name (`setup.py`, `setup.cfg`,
-   `Pipfile`): say that the file is not read, so libraries only it names are not listed.
+   name: say that its packages defaulted to `run`. A file name (`setup.py`, `setup.cfg`):
+   say that the file is not read, so libraries only it names are not listed.
 
 4. For each syft artifact not listed in `first_party`, emit one dependency:
    - `id` is `package:<name>-<full-version-slug>`, e.g. `package:pgx-v5-5.5.0` —
@@ -221,7 +224,8 @@ write into the target repo yourself; storing the contract writes only the run da
      `resolution` the strongest seen (`installed` over `locked` over `declared`). Merge only
      identical ids: the same package at two versions stays two entries.
    - **Declared, not pinned.** For each `declared` entry also emit one dependency:
-     `id` `package:<name>`, `version` null, `resolution` `declared`, `pinned`
+     `id` `package:<name>` (`package:<ecosystem>-<name>` for each when `declared` has that
+     name in two ecosystems, so they are not merged), `version` null, `resolution` `declared`, `pinned`
      false, `direct` true, `name`, `details.ecosystem`, `lifecycle` and `evidence`
      (a `file:line` where the script found one) as the entry gives them, `purl`
      null, and in `related_ids` the `component:` id (from `ids.json`) whose code the manifest

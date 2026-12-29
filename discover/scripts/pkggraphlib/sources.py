@@ -16,12 +16,12 @@ from pathlib import Path
 
 from depscanlib.pathclass import classify_path
 from depscanlib.source import SOURCE_LANGUAGES
-from pkggraphlib.manifests import _GO_REQUIRE, _as_dict, _package_json, _pyproject
+from pkggraphlib.manifests import _GO_REQUIRE, MANIFESTS, _as_dict
 from pkggraphlib.packages import Package, Profile, match_key, read_capped
 
 # source language (SOURCE_LANGUAGES) -> profile ecosystem
 _ECOSYSTEM = {"python": "python", "go": "go", "ts": "node", "js": "node"}
-_MANIFESTS = {"pyproject.toml": "python", "package.json": "node", "go.mod": "go"}
+_MANIFESTS = {"pyproject.toml": "python", "Pipfile": "python", "package.json": "node", "go.mod": "go"}
 
 # Space and `;`, comments, a string, a word (a dot import's `.` too), a parenthesis.
 _GO_TOKEN = re.compile(r'[\s;]+|//[^\n]*|/\*.*?(?:\*/|\Z)|"[^"\n]*"|`[^`]*`|[\w.]+|[()]', re.DOTALL)
@@ -35,6 +35,7 @@ _NODE_DEPENDENCIES = re.compile(r'"(?:d|devD|optionalD|peerD)ependencies"\s*:\s*
 _NODE_NAME = re.compile(r'"([^"]+)"\s*:')
 _TOML_HEADER = re.compile(r"\s*\[\[?([^\[\]\"']+)\]\]?\s*(?:#.*)?$")
 _TOML_KEY = re.compile(r"\s*([\w-]+)\s*=(?!=)")
+_PIPFILE_KEY = re.compile(r"""\s*["']?([\w.-]+)["']?\s*=""")
 # The name a string starts with; a comment, a key and the group an include-group names are matched without one.
 _TOML_NAME = re.compile(
     r"""#.*|include-group\s*=\s*(?:"[^"]*"|'[^']*')|(?:"[^"]*"|'[^']*')\s*=(?!=)"""
@@ -154,7 +155,8 @@ def _node_names(text: str):
 
 
 def _python_names(text: str):
-    """Yield (name, line) for the quoted names in pyproject.toml's PEP 621 and PEP 735 dependency arrays."""
+    """Yield (name, line) for the quoted names in pyproject.toml's PEP 621 and PEP 735 dependency arrays, and for
+    the keys of a Pipfile's two package tables."""
     table = key = None
     for number, line in enumerate(text.splitlines(), 1):
         if header := _TOML_HEADER.match(line):
@@ -166,6 +168,8 @@ def _python_names(text: str):
             "dependencies",
         ):
             yield from ((a or b, number) for a, b in _TOML_NAME.findall(line) if a or b)
+        elif table in ("packages", "dev-packages") and (entry := _PIPFILE_KEY.match(line)):
+            yield entry.group(1), number
 
 
 def _declarations(path: str, text: str):
@@ -184,7 +188,7 @@ def _declarations(path: str, text: str):
                 yield found.group(1), number
         return
     names = {}
-    (_pyproject if manifest == "pyproject.toml" else _package_json)(text, names)
+    MANIFESTS[manifest](text, names)
     # The parsers lowercase names; the cited text has the name as written.
     cited = {}
     for name, line in (_node_names if manifest == "package.json" else _python_names)(text):
