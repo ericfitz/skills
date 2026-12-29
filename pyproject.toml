@@ -15,6 +15,11 @@ dev = [
     "pytest>=8.0",
     "pytest-xdist>=3.9.0",
     "ruff>=0.17.8",
+    "tree-sitter==0.27.0",
+    "tree-sitter-go==0.25.0",
+    "tree-sitter-javascript==0.25.0",
+    "tree-sitter-python==0.25.0",
+    "tree-sitter-typescript==0.23.2",
 ]
 
 # This repo is a collection of standalone script trees, not an installable
@@ -36,7 +41,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "RUF"]
 # inventorylib, depscanlib, depgraphlib, pkggraphlib and jsonargs are invoked by path from
 # their plugins' scripts dirs, not installed; without this, isort treats them
 # as third-party in the test modules.
-known-first-party = ["inventorylib", "depscanlib", "depgraphlib", "pkggraphlib", "jsonargs", "resiliencelib", "chaoslib", "contractrefs", "runreport", "runfiles"]
+known-first-party = ["callgraphlib", "inventorylib", "depscanlib", "depgraphlib", "pkggraphlib", "jsonargs", "resiliencelib", "chaoslib", "contractrefs", "runreport", "runfiles"]
 
 [tool.ruff.lint.per-file-ignores]
 # E501: fixtures embed YAML/JSON documents as single-line "a\nb\n" literals

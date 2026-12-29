@@ -1,0 +1,779 @@
+# tests/test_callgraph_python.py
+import sys
+from pathlib import Path
+from textwrap import dedent
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
+
+from callgraphlib.engine import Program
+
+
+def build(files):
+    return Program({path: dedent(source).encode() for path, source in files.items()}).build()
+
+
+def graph(files):
+    """(file, line, callee) -> (outcome, reason, sorted target names)."""
+    built = build(files)
+    names = {row[0]: row[3] for row in built.definitions}
+    targets = {}
+    for call, target in built.targets:
+        targets.setdefault(call, []).append(names[target])
+    return {
+        (file, line, callee): (outcome, reason, sorted(targets.get(id_, [])))
+        for id_, _, file, line, _, callee, outcome, reason in built.calls
+    }
+
+
+def calls(source, **others):
+    """The calls of `m.py`, as callee -> answer; `others` are further files, `a__b` being `a/b.py`."""
+    files = {"m.py": source} | {name.replace("__", "/") + ".py": text for name, text in others.items()}
+    return {callee: answer for (file, _, callee), answer in graph(files).items() if file == "m.py"}
+
+
+def resolved(*names):
+    return ("resolved", None, list(names))
+
+
+def ambiguous(reason, *names):
+    return ("ambiguous", reason, sorted(names))
+
+
+DECLARED = ("external", "declared", [])
+INHERITED = ("external", "inherited", [])
+NO_SUCH_NAME = ("external", "no-such-name", [])
+UNKNOWN_RECEIVER = ("unresolved", "unknown-receiver", [])
+FUNCTION_VALUE = ("unresolved", "function-value", [])
+MODULE_NOT_FOUND = ("unresolved", "module-not-found", [])
+
+
+def test_rows_are_in_column_order():
+    built = build({"m.py": "class A:\n    def run(self):\n        self.run()\n\nA().run()\n"})
+    assert built.definitions == [
+        (1, "python", "module", "<module>", "m.py", 1, 5),
+        (2, "python", "class", "A", "m.py", 1, 3),
+        (3, "python", "method", "A.run", "m.py", 2, 3),
+    ]
+    assert built.calls == [
+        (1, 3, "m.py", 3, 14, "run", "resolved", None),
+        (2, 1, "m.py", 5, 5, "run", "resolved", None),  # outermost first
+        (3, 1, "m.py", 5, 1, "A", "resolved", None),
+    ]
+    assert built.targets == [(1, 3), (2, 3), (3, 2)]
+    outcomes = {"resolved": 3, "ambiguous": 0, "external": 0, "unresolved": 0}
+    assert built.languages == {"python": {"files": 1, "definitions": 3, "calls": outcomes}}
+    assert built.skipped == [] and built.syntax_errors == []
+
+
+def test_scopes_and_definition_names():
+    built = build(
+        {
+            "m.py": """
+            def outer():
+                def inner():
+                    pass
+                inner()
+                f = lambda: inner()
+                f()
+
+            class A:
+                def run(self):
+                    run()
+            """
+        }
+    )
+    assert [row[3] for row in built.definitions] == [
+        "<module>",
+        "outer",
+        "outer.inner",
+        "outer.<anonymous>",
+        "A",
+        "A.run",
+    ]
+    # the class scope is not visible to the method
+    assert [row[5:] for row in built.calls] == [
+        ("inner", "resolved", None),
+        ("inner", "resolved", None),
+        ("f", "resolved", None),
+        ("run", "unresolved", "function-value"),
+    ]
+
+
+def test_builtins_and_outside_imports_are_declared():
+    found = calls(
+        """
+        import os, numpy as np
+        from typing import cast
+
+        def go(x: str, y: list[int]):
+            print(os.path.join("a", "b"))
+            np.zeros(3)
+            cast(int, 1)
+            "".join([])
+            x.strip()
+            y.append(1)
+        """
+    )
+    assert found == dict.fromkeys(["print", "join", "zeros", "cast", "strip", "append"], DECLARED)
+
+
+def test_a_parameter_or_expression_is_a_function_value():
+    found = calls(
+        """
+        def go(callback, table):
+            callback()
+            table["x"]()
+        """
+    )
+    assert found == {"callback": FUNCTION_VALUE, None: FUNCTION_VALUE}
+
+
+def test_unknown_receiver_and_name_only():
+    found = calls(
+        """
+        class A:
+            def run(self): pass
+        class B:
+            def run(self): pass
+
+        def go(thing):
+            thing.run()
+            thing.walk()
+        """
+    )
+    assert found == {"run": ambiguous("name-only", "A.run", "B.run"), "walk": UNKNOWN_RECEIVER}
+
+
+def test_name_only_with_one_target_stays_ambiguous():
+    found = calls("class A:\n    def run(self): pass\n\ndef go(thing):\n    thing.run()\n")
+    assert found == {"run": ambiguous("name-only", "A.run")}
+
+
+def test_what_an_outside_call_returned():
+    found = calls(
+        """
+        import logging
+
+        class A:
+            def close(self): pass
+
+        log = logging.getLogger()
+        log.debug("x")
+        log.close()
+        handler = log.handler
+        handler.flush()
+        handler()
+        """
+    )
+    assert found["debug"] == NO_SUCH_NAME
+    assert found["flush"] == NO_SUCH_NAME
+    assert found["close"] == ambiguous("name-only", "A.close")
+    assert found["handler"] == FUNCTION_VALUE
+
+
+def test_inherited_from_an_outside_base():
+    found = calls(
+        """
+        import unittest
+
+        class T(unittest.TestCase):
+            def go(self):
+                self.assertTrue(1)
+                self.helper()
+                super().setUp()
+                self.client.get()
+                self.go()
+
+            def __init__(self):
+                super().__init__()
+                super().go()
+
+        class P:
+            def go(self):
+                self.__init__()
+                self.missing()
+        """
+    )
+    assert found["assertTrue"] == found["setUp"] == INHERITED
+    assert found["helper"] == INHERITED
+    assert found["get"] == NO_SUCH_NAME
+    assert found["__init__"] == DECLARED  # object's own, for P
+    assert found["missing"] == UNKNOWN_RECEIVER
+
+
+def test_dispatch():
+    found = calls(
+        """
+        import abc
+
+        class Base:
+            def run(self): pass
+            def stop(self): pass
+            def go(self):
+                self.run()
+                self.stop()
+                self.extra()
+
+        class Child(Base):
+            def run(self): pass
+            def extra(self): pass
+
+        class Port(abc.ABC):
+            @abc.abstractmethod
+            def send(self): pass
+            @abc.abstractmethod
+            def recv(self): pass
+
+        class Tcp(Port):
+            def send(self): pass
+
+        def use(port: Port):
+            port.send()
+            port.recv()
+            Base().run()
+            made = Child()
+            made.stop()
+        """
+    )
+    assert found["send"] == ambiguous("dispatch", "Tcp.send")
+    assert found["recv"] == FUNCTION_VALUE  # nothing in the repository implements it
+    assert found["extra"] == ambiguous("dispatch", "Child.extra")
+    assert found["stop"] == resolved("Base.stop")
+
+
+def test_overridden_method_and_exact_instance():
+    source = """
+    class Base:
+        def run(self): pass
+        def go(self):
+            self.run()
+
+    class Child(Base):
+        def run(self):
+            super().run()
+
+    def use():
+        Base().run()
+    """
+    answers = [answer for (_, _, callee), answer in graph({"m.py": source}).items() if callee == "run"]
+    assert answers == [ambiguous("dispatch", "Base.run", "Child.run"), resolved("Base.run"), resolved("Base.run")]
+
+
+def test_protocol_is_implemented_by_method_set():
+    found = calls(
+        """
+        from typing import Protocol
+
+        class Store(Protocol):
+            def get(self): ...
+            def put(self): ...
+
+        class Memory:
+            def get(self): pass
+            def put(self): pass
+
+        class Half:
+            def get(self): pass
+
+        def use(store: Store):
+            store.get()
+        """
+    )
+    assert found["get"] == ambiguous("dispatch", "Memory.get")
+
+
+def test_method_resolution_order():
+    found = calls(
+        """
+        class A:
+            def m(self): pass
+        class B(A): pass
+        class C(A):
+            def m(self): pass
+        class D(B, C): pass
+        D().m()
+        """
+    )
+    assert found["m"] == resolved("C.m")
+
+
+def test_several_values():
+    found = calls(
+        """
+        try:
+            from fast import parse
+        except ImportError:
+            def parse(): pass
+
+        try:
+            import simplejson
+        except ImportError:
+            simplejson = None
+
+        def one(): pass
+        def two(): pass
+
+        def go(flag):
+            parse()
+            simplejson.loads("")
+            pick = one if flag else two
+            pick()
+        """
+    )
+    assert found["parse"] == ambiguous("several-values", "parse")
+    assert found["loads"] == DECLARED  # None is not one of the values
+    assert found["pick"] == ambiguous("several-values", "one", "two")
+
+
+def test_one_unknown_value_makes_the_name_unknown():
+    found = calls(
+        """
+        def one(): pass
+
+        def go(flag, other):
+            pick = one
+            if flag:
+                pick = other
+            pick()
+        """
+    )
+    assert found == {"pick": FUNCTION_VALUE}
+
+
+def test_fields_and_declared_types():
+    found = calls(
+        """
+        from dataclasses import dataclass
+
+        class Client:
+            def send(self): pass
+
+        class Other:
+            def send(self): pass
+
+        @dataclass
+        class Job:
+            client: Client
+            queue: "list[Client]"
+            index: dict[str, Client]
+
+            def go(self, key):
+                self.client.send()
+                self.queue[0].send()
+                self.index[key].send()
+
+        class Lazy:
+            def __init__(self, client: Client):
+                self.client = None
+                self.held = client
+
+            def set(self):
+                self.client = Client()
+
+            def go(self):
+                self.client.send()
+                self.held.send()
+                self.held = None
+
+        def go(job: Job):
+            for client in job.queue:
+                client.send()
+            for key in job.index:
+                key.send()
+            Job(1, [], {}).go("x")
+        """
+    )
+    assert found["send"] == ambiguous("name-only", "Client.send", "Other.send")  # the dict's keys, last
+    assert found["Job"] == resolved("Job")
+    assert found["go"] == resolved("Job.go")
+
+
+def test_each_receiver_of_a_field():
+    source = """
+    class Client:
+        def send(self): pass
+
+    class Other:
+        def send(self): pass
+
+    class Lazy:
+        def __init__(self, client: Client, index: dict[str, Client]):
+            self.client = None
+            self.held = client
+            self.index = index
+
+        def set(self):
+            self.client = Client()
+
+        def go(self, key):
+            self.client.send()
+            self.held.send()
+            self.index[key].send()
+            for each in self.index:
+                pass
+    """
+    answers = [answer for (_, _, callee), answer in graph({"m.py": source}).items() if callee == "send"]
+    assert answers == [resolved("Client.send")] * 3
+
+
+def test_return_values():
+    found = calls(
+        """
+        class A:
+            def run(self): pass
+        class B:
+            def run(self): pass
+
+        def make():
+            return A()
+
+        def either(flag):
+            if flag:
+                return A()
+            return B()
+
+        def maybe(flag):
+            if flag:
+                return None
+            return B()
+
+        def declared(x) -> "Optional[B]":
+            return x
+
+        def pair() -> tuple[A, B]: ...
+
+        def go():
+            make().run()
+            a, b = pair()
+            b.run()
+
+        def two():
+            maybe(1).run()
+
+        def three():
+            declared(1).run()
+
+        def four():
+            either(1).run()
+        """
+    )
+    assert found["run"] == ambiguous("name-only", "A.run", "B.run")  # `either` does not agree, the last one
+    assert found["make"] == resolved("make")
+    by_line = graph({"m.py": "class A:\n    def run(self): pass\ndef make():\n    return A()\nmake().run()\n"})
+    assert by_line[("m.py", 5, "run")] == resolved("A.run")
+
+
+def test_each_way_to_a_return_type():
+    source = """
+    class A:
+        def run(self): pass
+    class B:
+        def run(self): pass
+
+    def make():
+        return A()
+
+    def maybe(flag):
+        if flag:
+            return None
+        return B()
+
+    def declared(x) -> "Optional[B]":
+        return x
+
+    def pair() -> tuple[A, B]: ...
+
+    make().run()
+    a, b = pair()
+    b.run()
+    maybe(1).run()
+    declared(1).run()
+    """
+    answers = [answer for (_, _, callee), answer in graph({"m.py": source}).items() if callee == "run"]
+    assert answers == [resolved("A.run"), resolved("B.run"), resolved("B.run"), resolved("B.run")]
+
+
+def test_properties_classmethods_and_with():
+    found = calls(
+        """
+        class Conn:
+            def query(self): pass
+
+        class Pool:
+            @property
+            def conn(self) -> Conn: ...
+
+            @conn.setter
+            def conn(self, value): pass
+
+            @classmethod
+            def shared(cls):
+                return cls()
+
+            def __enter__(self):
+                return self
+
+            def __call__(self): pass
+
+        def go():
+            Pool().conn.query()
+            with Pool.shared() as pool:
+                pool.conn.query()
+            pool()
+        """
+    )
+    assert found["query"] == resolved("Conn.query")
+    assert found["cls"] == resolved("Pool")
+    assert found["shared"] == resolved("Pool.shared")
+    assert found["pool"] == resolved("Pool.__call__")
+
+
+def test_constructor_targets_and_except():
+    found = calls(
+        """
+        class Error(Exception):
+            def __init__(self, why): pass
+            def render(self): pass
+
+        class Sub(Error): pass
+
+        try:
+            Sub(1)
+        except Error as e:
+            e.render()
+        """
+    )
+    assert found == {"Sub": resolved("Error.__init__"), "render": resolved("Error.render")}
+
+
+def test_enum_members_are_instances():
+    found = calls(
+        """
+        from enum import Enum
+
+        class Color(Enum):
+            RED = "r"
+            def paint(self): pass
+
+        Color.RED.paint()
+        """
+    )
+    assert found == {"paint": resolved("Color.paint")}
+
+
+def test_global_assignment_reaches_the_module_name():
+    found = calls(
+        """
+        class Client:
+            def send(self): pass
+
+        client = None
+
+        def init():
+            global client
+            client = Client()
+
+        def go():
+            client.send()
+        """
+    )
+    assert found["send"] == resolved("Client.send")
+
+
+def test_relative_imports_and_reexports():
+    files = {
+        "pkg/__init__.py": "from .impl import run\nfrom . import tools\nfrom .stars import *\n",
+        "pkg/impl.py": "def run(): pass\n",
+        "pkg/tools.py": "def fix(): pass\n",
+        "pkg/stars.py": "def shine(): pass\ndef _hidden(): pass\n",
+        "pkg/sub/mod.py": "from .. import run, tools, shine, _hidden\nfrom ..impl import run as again\n"
+        "run()\ntools.fix()\nshine()\n_hidden()\nagain()\n",
+        "main.py": "import pkg\nimport pkg.impl\nfrom pkg import *\n"
+        "pkg.run()\npkg.impl.run()\npkg.tools.fix()\npkg.nothing()\nshine()\n",
+    }
+    found = graph(files)
+    mod = {callee: answer for (file, _, callee), answer in found.items() if file == "pkg/sub/mod.py"}
+    assert mod == {
+        "run": resolved("run"),
+        "fix": resolved("fix"),
+        "shine": resolved("shine"),
+        "_hidden": MODULE_NOT_FOUND,
+        "again": resolved("run"),
+    }
+    main = [answer for (file, _, _), answer in found.items() if file == "main.py"]
+    assert main == [resolved("run"), resolved("run"), resolved("fix"), FUNCTION_VALUE, resolved("shine")]
+
+
+def test_missing_modules_and_names():
+    found = calls(
+        """
+        from . import nothing
+        from pkg.gone import thing
+        from pkg import absent
+        import pkg.lost as lost
+
+        nothing()
+        thing.run()
+        absent()
+        lost.run()
+        """,
+        pkg__here="",
+    )
+    assert found == {"nothing": MODULE_NOT_FOUND, "run": MODULE_NOT_FOUND, "absent": MODULE_NOT_FOUND}
+
+
+def test_absolute_import_order():
+    files = {
+        "a/util.py": "def f(): pass\n",
+        "a/b/util.py": "def f(): pass\n",
+        "a/b/near.py": "import util\nutil.f()\n",
+        "a/b/c/above.py": "import util\nutil.f()\n",
+        "other/twice.py": "import util\nutil.f()\n",
+        "other/once.py": "import only\nonly.f()\n",
+        "lib/only.py": "def f(): pass\n",
+        "lib/json.py": "def f(): pass\n",
+        "other/std.py": "import json\njson.f()\n",
+    }
+    built = build(files)
+    file_of = {row[0]: row[4] for row in built.definitions}
+    targets = {call: file_of[target] for call, target in built.targets}
+    got = {row[2]: targets.get(row[0], row[7]) for row in built.calls}
+    assert got == {
+        "a/b/near.py": "a/b/util.py",
+        "a/b/c/above.py": "a/b/util.py",
+        "other/twice.py": "module-not-found",
+        "other/once.py": "lib/only.py",
+        "other/std.py": "declared",  # a standard library name is not looked for across the repository
+    }
+
+
+def test_a_star_import_from_outside_may_supply_the_name():
+    found = calls(
+        """
+        from outside import *
+        from helpers import *
+
+        here()
+        there()
+        """,
+        helpers="def here(): pass\n",
+    )
+    assert found == {"here": ambiguous("several-values", "here"), "there": DECLARED}
+
+
+def test_mutual_recursion_and_cyclic_inheritance_end():
+    files = {
+        "a.py": """
+        from b import B, pong
+
+        class A(B):
+            def go(self):
+                self.walk()
+
+        def ping(n):
+            x = pong(n)
+            x.go()
+            return pong(n)
+        """,
+        "b.py": """
+        from a import A, ping
+
+        class B(A):
+            pass
+
+        def pong(n):
+            return ping(n)
+
+        node = node.parent
+        node.go()
+        """,
+    }
+    found = graph(files)
+    assert found[("a.py", 6, "walk")] == UNKNOWN_RECEIVER
+    assert found[("a.py", 10, "go")] == ambiguous("name-only", "A.go")
+    assert found[("b.py", 11, "go")] == ambiguous("name-only", "A.go")
+
+
+def test_the_result_does_not_depend_on_file_order():
+    files = {
+        "a.py": "from b import g\ndef f(n):\n    if n:\n        return g(n)\n    return A()\nclass A:\n"
+        "    def run(self): pass\nf(1).run()\n",
+        "b.py": "from a import f, A\ndef g(n):\n    if n:\n        return f(n)\n    return A()\ng(1).run()\n",
+    }
+    forward = build(files)
+    backward = build(dict(reversed(files.items())))
+    assert (forward.definitions, forward.calls, forward.targets) == (
+        backward.definitions,
+        backward.calls,
+        backward.targets,
+    )
+    # both functions of the cycle answer alike, whichever is asked first
+    assert [row[6] for row in forward.calls if row[5] == "run"] == ["ambiguous", "ambiguous"]
+
+
+def test_a_long_chain_answers_the_same_however_it_is_reached():
+    chain = "class A:\n    def run(self): pass\nx0 = A()\n" + "".join(f"x{i} = x{i - 1}\n" for i in range(1, 100))
+    near_first = graph({"m.py": chain + "x20.run()\nx99.run()\n"})
+    far_first = graph({"m.py": chain + "x99.run()\nx20.run()\n"})
+    assert near_first[("m.py", 103, "run")] == far_first[("m.py", 104, "run")] == resolved("A.run")
+    assert near_first[("m.py", 104, "run")] == far_first[("m.py", 103, "run")] == ambiguous("name-only", "A.run")
+
+
+def test_calls_around_a_syntax_error_are_recorded():
+    source = "def f(): pass\nf()\nx = = )\nf()\n"
+    built = build({"m.py": source})
+    assert [(row[3], row[6]) for row in built.calls] == [(2, "resolved"), (4, "resolved")]
+    assert built.syntax_errors == ["m.py"]
+
+
+def test_a_deeply_nested_file_is_left_out():
+    deep = "x = " + "[" * 3000 + "]" * 3000 + "\n"
+    built = build({"deep.py": deep, "m.py": "import deep\ndeep.f()\n"})
+    assert built.skipped == [("deep.py", "too-deep")]
+    assert built.languages["python"]["files"] == 1
+    assert [row[7] for row in built.calls] == ["module-not-found"]
+
+
+def test_long_chains_within_the_depth_limit_end():
+    chain = "a" + ".b()" * 400
+    nested = "f(" * 400 + ")" * 400
+    built = build({"m.py": f"x = {chain}\nx.c()\n{nested}\n"})
+    assert built.skipped == [] and len(built.calls) == 801
+
+
+def test_a_member_of_either_of_two_outside_values_is_outside():
+    found = calls(
+        """
+        import os
+
+        def parse(): pass
+
+        def go(raw: dict):
+            data = raw.get("cats") or {}
+            data.pop("x")
+            data.parse()
+            (os.sep or "").strip()
+        """
+    )
+    assert found["pop"] == NO_SUCH_NAME
+    assert found["parse"] == UNKNOWN_RECEIVER  # the repository has the name, but no method of it
+    assert found["strip"] == DECLARED  # both are of declared types
+
+
+def test_a_field_declared_with_a_type_we_cannot_follow():
+    found = calls(
+        """
+        from typing import Callable
+
+        class Other:
+            def hook(self): pass
+
+        class A:
+            hook: Callable
+
+            def go(self):
+                self.hook()
+        """
+    )
+    assert found == {"hook": FUNCTION_VALUE}

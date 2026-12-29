@@ -1,0 +1,597 @@
+"""Python: fill the model from a syntax tree, and find what an import names."""
+
+import builtins
+import posixpath
+import re
+import sys
+from dataclasses import dataclass, replace
+
+import tree_sitter_python
+
+from callgraphlib import model
+
+SUFFIXES = {".py": ("python", tree_sitter_python.language())}
+FAMILY = "python"
+
+# shortcut: an expression nested deeper than this is unknown, which keeps every walk of it shallow
+_EXPRESSION = 32
+_LITERALS = frozenset(
+    [
+        "string",
+        "concatenated_string",
+        "integer",
+        "float",
+        "true",
+        "false",
+        "list",
+        "dictionary",
+        "set",
+        "list_comprehension",
+        "dictionary_comprehension",
+        "set_comprehension",
+        "generator_expression",
+        "comparison_operator",
+        "not_operator",
+        "unary_operator",
+        "ellipsis",
+    ]
+)
+_COMPREHENSIONS = frozenset(
+    ["list_comprehension", "dictionary_comprehension", "set_comprehension", "generator_expression"]
+)
+_SEQUENCES = frozenset(
+    [
+        "list",
+        "set",
+        "frozenset",
+        "deque",
+        "List",
+        "Set",
+        "FrozenSet",
+        "Deque",
+        "Sequence",
+        "MutableSequence",
+        "Iterable",
+        "Iterator",
+        "AbstractSet",
+        "MutableSet",
+        "Collection",
+        "Generator",
+        "AsyncIterator",
+        "AsyncIterable",
+        "AsyncGenerator",
+    ]
+)
+_MAPPINGS = frozenset(["dict", "Dict", "Mapping", "MutableMapping", "defaultdict", "DefaultDict", "OrderedDict"])
+_UNTYPED = frozenset({"Any", "object", "Callable", "Awaitable", "Coroutine", "type", "Type", "LiteralString"})
+_DOTTED = re.compile(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*")
+_OBJECT = frozenset(dir(object))
+
+
+def is_global(name: str) -> bool:
+    return hasattr(builtins, name) or (name.startswith("__") and name.endswith("__"))
+
+
+# Imports
+
+
+def _index(program) -> tuple[dict, set, dict]:
+    """The repository's Python files, its directories that hold any, and both by every dotted tail."""
+    if FAMILY not in program.cache:
+        files = {path for path in program.files if path.endswith(".py")}
+        directories = set()
+        for path in files:
+            while path := posixpath.dirname(path):
+                directories.add(path)
+        tails = {}
+        stems = {path[:-3].removesuffix("/__init__") for path in files} | directories
+        for stem in stems:
+            parts = stem.split("/")
+            for start in range(len(parts)):
+                tails.setdefault("/".join(parts[start:]), []).append(stem)
+        program.cache[FAMILY] = files, directories, tails
+    return program.cache[FAMILY]
+
+
+def _at(program, stem: str, namespace: bool = True):
+    """The module at `stem` (a path without suffix): a package, a file, a directory without `__init__.py`
+    when `namespace` allows one, or None. A file that was left out is model.Mark.MISSING."""
+    files, directories, _ = _index(program)
+    for path in (posixpath.join(stem, "__init__.py"), f"{stem}.py"):
+        if path in files:
+            return program.modules.get(path) or model.Mark.MISSING
+    if namespace and stem in directories:
+        key = f"{stem}/"
+        if key not in program.modules:
+            program.modules[key] = model.Module(key, sys.modules[__name__], package=True, private="_")
+        return program.modules[key]
+    return None
+
+
+def submodule(program, module, name: str):
+    return _at(program, posixpath.join(posixpath.dirname(module.path), name)) if module.package else None
+
+
+def find_module(program, name: str, module):
+    """A relative import is in the repository. An absolute one takes the module in the importer's directory,
+    else in the nearest directory above, else the only one in the repository; None when it is outside."""
+    rest = name.lstrip(".")
+    parts = rest.split(".") if rest else []
+    directory = posixpath.dirname(module.path)  # of "pkg/", a directory without __init__.py, that is "pkg"
+    if level := len(name) - len(rest):
+        for _ in range(level - 1):
+            directory = posixpath.dirname(directory)
+        return _at(program, posixpath.join(directory, *parts)) or model.Mark.MISSING
+    standard = parts[0] in sys.stdlib_module_names
+
+    def near(stem):
+        where = directory
+        while True:
+            # a standard module is preferred over a directory without __init__.py, as Python prefers it
+            found = _at(program, posixpath.join(where, stem), namespace=not standard)
+            if found or not where:
+                return found
+            where = posixpath.dirname(where)
+
+    stem = "/".join(parts)
+    if found := near(stem):
+        return found
+    if standard:  # not looked for across the repository: it is Python's own
+        return None
+    tails = _index(program)[2]
+    if stems := tails.get(stem):
+        return _at(program, stems[0]) if len(stems) == 1 else model.Mark.MISSING
+    # not there: it should be when its first part is the repository's
+    return model.Mark.MISSING if near(parts[0]) or parts[0] in tails else None
+
+
+# Extraction
+
+
+@dataclass(frozen=True)
+class _Context:
+    scope: model.Scope  # where names are bound and looked up
+    outer: model.Scope  # what a function defined here closes over; differs in a class body
+    caller: model.Definition
+    prefix: str = ""  # of qualified names
+    cls: model.Class | None = None  # whose body this is, directly
+    this: model.Class | None = None  # whose method this is in
+    self_name: str | None = None
+    function: model.Function | None = None
+
+
+def extract(program, path: str, tree):
+    module = model.Module(path, sys.modules[__name__], private="_")
+    module.package = posixpath.basename(path) == "__init__.py"
+    program.modules[path] = module
+    _Walker(program, path, module).walk(tree.root_node)
+
+
+def _text(node) -> str:
+    return node.text.decode("utf-8", "replace")
+
+
+def _end(node) -> int:
+    row, column = node.end_point
+    return max(row + (column > 0), node.start_point[0] + 1)
+
+
+def _named(node) -> list:
+    return [child for child in node.named_children if child.type != "comment"]
+
+
+class _Walker:
+    """Walks with a stack of its own, so a deep tree cannot run out of Python's."""
+
+    def __init__(self, program, path, module):
+        self.program, self.path, self.module = program, path, module
+        self.redirects: dict[model.Scope, dict[str, model.Scope]] = {}  # `global` and `nonlocal`
+        self.stack: list = []
+
+    def walk(self, root):
+        definition = self.program.define("module", "<module>", self.path, 1, _end(root))
+        self.stack.append((root, _Context(self.module.top, self.module.top, definition)))
+        while self.stack:
+            node, context = self.stack.pop()
+            handler = getattr(self, f"_on_{node.type}", None)
+            if node.type in _COMPREHENSIONS:
+                scope = model.Scope(self.module, context.scope)
+                context = replace(context, scope=scope, outer=scope)
+            if handler:
+                handler(node, context)
+            else:
+                self._push(node.named_children, context)
+
+    def _push(self, nodes, context):
+        """Visit `nodes` next, in source order."""
+        self.stack += [(node, context) for node in reversed(nodes) if node is not None]
+
+    def _bind(self, context, name: str, expr: model.Expr, declared: bool = False):
+        scope = self.redirects.get(context.scope, {}).get(name, context.scope)
+        scope.bind(name, expr, declared)
+        if context.cls and scope is context.scope:
+            context.cls.fields.setdefault(name, []).append((model.Binding(expr, declared), scope))
+
+    def _target(self, node, context, expr, declared=False):
+        """Bind what is on the left of an assignment."""
+        if node.type == "identifier":
+            self._bind(context, _text(node), expr, declared)
+        elif node.type == "attribute":
+            owner = node.child_by_field_name("object")
+            if context.this and owner.type == "identifier" and _text(owner) == context.self_name:
+                name = _text(node.child_by_field_name("attribute"))
+                pair = (model.Binding(expr, declared), context.scope)
+                context.this.fields.setdefault(name, []).append(pair)
+        elif node.type in ("pattern_list", "tuple_pattern", "list_pattern", "tuple", "list"):
+            for index, each in enumerate(_named(node)):
+                if each.type == "list_splat_pattern":
+                    for child in each.named_children:
+                        self._target(child, context, model.Literal())
+                else:
+                    self._target(each, context, model.Item(expr, index))
+
+    # Expressions
+
+    def _expr(self, node, context, depth=0) -> model.Expr:
+        if node is None or depth > _EXPRESSION:
+            return model.Unknown()
+
+        def inner(child):
+            return self._expr(child, context, depth + 1)
+
+        match node.type:
+            case "identifier":
+                return model.Name(_text(node))
+            case "attribute":
+                return model.Attribute(
+                    inner(node.child_by_field_name("object")), _text(node.child_by_field_name("attribute"))
+                )
+            case "call":
+                function = node.child_by_field_name("function")
+                if function.type == "identifier" and _text(function) == "super":
+                    return model.InstanceRef(context.this, after=True) if context.this else model.Unknown()
+                return model.Invoke(inner(function))
+            case "await" | "parenthesized_expression" | "type":
+                return inner(_named(node)[0]) if _named(node) else model.Unknown()
+            case "assignment":
+                return inner(node.child_by_field_name("right"))
+            case "named_expression":
+                return inner(node.child_by_field_name("value"))
+            case "none":
+                return model.Nothing()
+            case "tuple" | "expression_list":
+                return model.TupleOf(tuple(inner(child) for child in _named(node)))
+            case "boolean_operator":
+                return model.Either((inner(node.child_by_field_name("left")), inner(node.child_by_field_name("right"))))
+            case "conditional_expression":
+                parts = _named(node)
+                return model.Either((inner(parts[0]), inner(parts[-1])))
+            case "binary_operator":
+                # some method of the left operand, under a name no definition can have: an outside operand gives an
+                # outside result, anything else an unknown one
+                left = inner(node.child_by_field_name("left"))
+                return model.Invoke(model.Attribute(left, "<operator>"))
+            case "subscript":
+                value = inner(node.child_by_field_name("value"))
+                sliced = any(child.type == "slice" for child in node.children_by_field_name("subscript"))
+                return value if sliced else model.Element(value)
+            case kind if kind in _LITERALS:
+                return model.Literal()
+        return model.Unknown()
+
+    def _annotation(self, node, context, depth=0) -> model.Expr | None:
+        """The declared type as a value; None when the annotation names no type we can follow."""
+        if node is None or depth > _EXPRESSION:
+            return None
+
+        def inner(child):
+            return self._annotation(child, context, depth + 1)
+
+        def either(parts):
+            found = [inner(part) for part in parts]
+            if None in found:
+                return None
+            found = [each for each in found if not isinstance(each, model.Nothing)]
+            if len(found) > 1:
+                return model.Either(tuple(found))
+            return found[0] if found else model.Nothing()
+
+        match node.type:
+            case "type":
+                return inner(_named(node)[0])
+            case "none":
+                return model.Nothing()
+            case "identifier" | "attribute":
+                return self._type_named(_text(node), context)
+            case "string":
+                text = _text(node).strip("rRbBuU").strip("\"'")
+                text = re.sub(r"^(?:typing\.)?Optional\[(.*)\]$", r"\1", text)
+                parts = [part.strip() for part in text.split("|")]
+                parts = [part for part in parts if part != "None"]
+                return self._type_named(parts[0], context) if len(parts) == 1 else None
+            case "union_type":
+                return either(_named(node))
+            case "binary_operator":
+                return either([node.child_by_field_name("left"), node.child_by_field_name("right")])
+            case "generic_type":
+                head, parameters = _named(node)[:2]
+                return self._generic(head, _named(parameters), context, inner, either)
+            case "subscript":
+                arguments = node.children_by_field_name("subscript")
+                return self._generic(node.child_by_field_name("value"), arguments, context, inner, either)
+        return None
+
+    def _type_named(self, name: str, context) -> model.Expr | None:
+        if not _DOTTED.fullmatch(name):
+            return None
+        parts = name.split(".")
+        if parts[-1] in _UNTYPED or len(parts) > _EXPRESSION:
+            return None
+        if parts[-1] == "None":
+            return model.Nothing()
+        if parts[-1] == "Self":
+            return model.InstanceRef(context.this) if context.this else None
+        expr = model.Name(parts[0])
+        for part in parts[1:]:
+            expr = model.Attribute(expr, part)
+        return model.TypeOf(expr)
+
+    def _generic(self, head, arguments, context, inner, either) -> model.Expr | None:
+        name = _text(head).rpartition(".")[2]
+
+        def argument(index):
+            found = inner(arguments[index]) if index < len(arguments) else None
+            return found if found is not None else model.Unknown()
+
+        if name in ("Optional", "Annotated", "Final", "ClassVar", "Required", "NotRequired"):
+            return inner(arguments[0])
+        if name == "Union":
+            return either(arguments)
+        if name in _SEQUENCES:
+            return model.CollectionOf(argument(0), argument(0))
+        if name in _MAPPINGS:
+            return model.CollectionOf(argument(1), model.Unknown())
+        if name in ("tuple", "Tuple"):
+            if any(_text(each) == "..." for each in arguments):
+                return model.CollectionOf(argument(0), argument(0))
+            return model.TupleOf(tuple(argument(index) for index in range(len(arguments))))
+        return self._type_named(_text(head), context)
+
+    # Definitions
+
+    def _on_class_definition(self, node, context):
+        name = _text(node.child_by_field_name("name"))
+        qualified = context.prefix + name
+        definition = self.program.define("class", qualified, self.path, node.start_point[0] + 1, _end(node))
+        cls = model.Class(definition, context.outer, constructor="__init__", call="__call__", builtins=_OBJECT)
+        superclasses = node.child_by_field_name("superclasses")
+        for base in _named(superclasses) if superclasses else []:
+            if base.type == "keyword_argument":
+                continue
+            if base.type == "subscript":
+                base = base.child_by_field_name("value")
+            if _text(base) == "object":
+                continue
+            if _text(base).rpartition(".")[2] == "Protocol":
+                cls.interface = True
+            cls.bases.append(self._expr(base, context))
+        self.program.classes.append(cls)
+        self._bind(context, name, model.ClassRef(cls))
+        body = replace(context, scope=model.Scope(self.module, context.outer), cls=cls, prefix=qualified + ".")
+        self._push([node.child_by_field_name("body")], body)
+        self._push([superclasses], context)
+
+    def _on_decorated_definition(self, node, context):
+        decorators = [child for child in node.named_children if child.type == "decorator"]
+        definition = node.child_by_field_name("definition")
+        if definition.type == "function_definition":
+            names = []
+            for decorator in decorators:
+                expr = _named(decorator)[0]
+                if expr.type == "call":
+                    expr = expr.child_by_field_name("function")
+                names.append(_text(expr))
+            self._function(definition, context, names)
+        else:
+            self._push([definition], context)
+        self._push(decorators, context)
+
+    def _on_function_definition(self, node, context):
+        self._function(node, context, [])
+
+    def _on_lambda(self, node, context):
+        self._function(node, context, [])
+
+    def _function(self, node, context, decorators) -> model.Function:
+        """A `def` or a `lambda`."""
+        is_lambda = node.type == "lambda"
+        name = "<anonymous>" if is_lambda else _text(node.child_by_field_name("name"))
+        cls = None if is_lambda else context.cls
+        last = {decorator.rpartition(".")[2] for decorator in decorators}
+        qualified = context.prefix + name
+        kind = "method" if cls else "function"
+        definition = self.program.define(kind, qualified, self.path, node.start_point[0] + 1, _end(node))
+        function = model.Function(
+            definition,
+            accessor=bool(last & {"property", "cached_property"}),
+            abstract=any(each.endswith("abstractmethod") for each in last) or bool(cls and cls.interface),
+        )
+        inner = model.Scope(self.module, context.outer)
+        body = replace(
+            context,
+            scope=inner,
+            outer=inner,
+            caller=definition,
+            prefix=qualified + ".",
+            cls=None,
+            this=cls or context.this,
+            function=function,
+            self_name=None if cls else context.self_name,
+        )
+        parameters = node.child_by_field_name("parameters")
+        body = self._parameters(parameters, context, body, cls, name, last)
+        return_type = node.child_by_field_name("return_type")
+        declared = self._annotation(return_type, body)
+        if declared is not None:
+            function.declared = (declared, context.outer)
+        if cls:
+            # a setter or deleter is not what reading or calling the member reaches, nor is an overload's stub
+            if not last & {"setter", "deleter", "overload"}:
+                cls.methods.setdefault(name, []).append(function)
+                context.scope.bind(name, model.FunctionRef(function))
+        elif not is_lambda and "overload" not in last:
+            self._bind(context, name, model.FunctionRef(function))
+        content = node.child_by_field_name("body")
+        if is_lambda:
+            function.returns.append((self._expr(content, body), inner))
+        self._push([content], body)
+        self._push([parameters, return_type], context)  # defaults and annotations run where the `def` does
+        return function
+
+    def _parameters(self, parameters, context, body, cls, function_name, decorators) -> _Context:
+        for index, parameter in enumerate(_named(parameters) if parameters else []):
+            annotation = parameter.child_by_field_name("type")
+            name = parameter.child_by_field_name("name")
+            if name is None:
+                name = parameter if parameter.type != "typed_parameter" else _named(parameter)[0]
+            splat = name.type if name.type in ("list_splat_pattern", "dictionary_splat_pattern") else None
+            if splat:
+                name = _named(name)[0]
+            if name.type != "identifier":
+                continue
+            text = _text(name)
+            if index == 0 and cls and "staticmethod" not in decorators:
+                of_class = "classmethod" in decorators or function_name in ("__new__", "__init_subclass__")
+                body.scope.bind(text, model.ClassRef(cls, True) if of_class else model.InstanceRef(cls))
+                body = replace(body, self_name=text)
+                continue
+            declared = self._annotation(annotation, context)
+            if splat:
+                item = declared if declared is not None else model.Unknown()
+                each = item if splat == "list_splat_pattern" else model.Unknown()
+                body.scope.bind(text, model.CollectionOf(item, each), declared=True)
+            elif declared is not None:
+                body.scope.bind(text, declared, declared=True)
+            else:
+                body.scope.bind(text, model.Unknown())
+        return body
+
+    # Statements
+
+    def _on_assignment(self, node, context):
+        left = node.child_by_field_name("left")
+        right = node.child_by_field_name("right")
+        declared = self._annotation(node.child_by_field_name("type"), context)
+        kind = node.child_by_field_name("type")
+        if right is not None and right.type == "lambda":
+            self._target(left, context, model.FunctionRef(self._function(right, context, [])))
+            return self._push([left, kind], context)
+        if declared is not None:
+            self._target(left, context, declared, declared=True)
+        elif right is not None:
+            expr = self._expr(right, context)
+            if context.cls and self._is_enum(context.cls):
+                expr = model.InstanceRef(context.cls, open=False)  # a member of the enum, not its value
+            self._target(left, context, expr)
+        else:  # only annotated, with a type we cannot follow: there is such a name, holding nothing yet
+            self._target(left, context, model.Nothing())
+        self._push([left, kind, right], context)
+
+    def _is_enum(self, cls) -> bool:
+        names = [base.name for base in cls.bases if isinstance(base, model.Name | model.Attribute)]
+        return any(name.endswith(("Enum", "Flag")) for name in names)
+
+    def _on_named_expression(self, node, context):
+        value = node.child_by_field_name("value")
+        self._target(node.child_by_field_name("name"), context, self._expr(value, context))
+        self._push([value], context)
+
+    def _on_for_statement(self, node, context):
+        right = node.child_by_field_name("right")
+        self._target(node.child_by_field_name("left"), context, model.Each(self._expr(right, context)))
+        self._push(node.named_children, context)
+
+    _on_for_in_clause = _on_for_statement
+
+    def _on_as_pattern(self, node, context):
+        value = _named(node)[0]
+        alias = node.child_by_field_name("alias")
+        if alias is not None:
+            target = _named(alias)[0] if alias.type == "as_pattern_target" and _named(alias) else alias
+            parent = node.parent.type
+            if parent == "with_item":
+                statement = node.parent.parent.parent
+                enter = "__aenter__" if statement.children[0].type == "async" else "__enter__"
+                expr = model.Invoke(model.Attribute(self._expr(value, context), enter))
+            elif parent == "except_clause":
+                caught = _named(value) if value.type == "tuple" else [value]
+                types = tuple(model.TypeOf(self._expr(each, context)) for each in caught)
+                expr = model.Either(types)
+            else:
+                expr = model.Unknown()
+            self._target(target, context, expr)
+        self._push(node.named_children, context)
+
+    def _on_case_pattern(self, node, context):
+        """A bare name in a pattern is bound by it."""
+        for child in _named(node):
+            if child.type == "dotted_name" and len(_named(child)) == 1 and node.parent.type != "class_pattern":
+                self._bind(context, _text(child), model.Unknown())
+            elif child.type == "splat_pattern":
+                for name in _named(child):
+                    self._bind(context, _text(name), model.Unknown())
+        if node.parent.type == "as_pattern":
+            for sibling in _named(node.parent):
+                if sibling.type == "identifier":
+                    self._bind(context, _text(sibling), model.Unknown())
+        self._push(node.named_children, context)
+
+    def _on_import_statement(self, node, context):
+        for child in node.children_by_field_name("name"):
+            if child.type == "aliased_import":
+                module = _text(child.child_by_field_name("name"))
+                self._bind(context, _text(child.child_by_field_name("alias")), model.Import(module))
+            else:
+                head = _text(child).split(".")[0]
+                self._bind(context, head, model.Import(head))
+
+    def _on_import_from_statement(self, node, context):
+        module = _text(node.child_by_field_name("module_name"))
+        for child in node.children_by_field_name("name"):
+            alias = child.child_by_field_name("alias") if child.type == "aliased_import" else None
+            name = _text(child.child_by_field_name("name") if alias else child)
+            self._bind(context, _text(alias) if alias else name, model.Import(module, name))
+        if any(child.type == "wildcard_import" for child in node.named_children):
+            self.module.stars.append(module)
+
+    def _on_global_statement(self, node, context):
+        for name in _named(node):
+            self.redirects.setdefault(context.scope, {})[_text(name)] = self.module.top
+
+    def _on_nonlocal_statement(self, node, context):
+        for name in _named(node):
+            self.redirects.setdefault(context.scope, {})[_text(name)] = context.scope.parent
+
+    def _on_return_statement(self, node, context):
+        if context.function:
+            values = _named(node)
+            expr = self._expr(values[0], context) if values else model.Nothing()
+            context.function.returns.append((expr, context.scope))
+        self._push(node.named_children, context)
+
+    def _on_yield(self, node, context):
+        if context.function:
+            context.function.generator = True
+        self._push(node.named_children, context)
+
+    def _on_call(self, node, context):
+        function = node.child_by_field_name("function")
+        callee = self._expr(function, context)
+        name_node = function
+        if function.type == "attribute":
+            name_node = function.child_by_field_name("attribute")
+        name = _text(name_node) if name_node.type == "identifier" else None
+        row, column = name_node.start_point
+        call = model.Call(context.scope, callee, name, self.path, row + 1, column + 1, context.caller)
+        self.program.calls.append(call)
+        self._push(node.named_children, context)
