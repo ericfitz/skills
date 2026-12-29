@@ -283,7 +283,8 @@ ORDER BY c.file, c.line, c."column", callee.file, callee.line, callee.name;
   by position or keyword, to a call that is written as its base or that made what its base names. A base made in any
   other way is not seen, among them: a made base written to an attribute of an object (`DB.Base = mix(X)`), an
   attribute of an object that was given a base (`db = SQLAlchemy(model_class=Base)`, `class User(db.Model)`), a made
-  base assigned as part of a tuple (`A, B = 1, mix(X)`), a class inside an object or list argument
+  base assigned as part of a tuple (`A, B = 1, mix(X)`), an attribute that the object's or class's own base gives it,
+  a module's value exported again by another CommonJS module (`module.exports = require('./both')`), a class inside an object or list argument
   (`mix({'base': X})`, `mix([X])`), a list of bases built at run time, and a factory in the repository that returns a
   class from its argument through a variable that is not followed, or that names the class itself and is called
   without it (`def make(): return mix(X)`, then `M = make()`). A call in the base may then be `resolved` although

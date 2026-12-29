@@ -369,10 +369,10 @@ def _outdated_uv(root: Path, project: str) -> list:
     """Outdated packages of one project, read from its lockfile, not any environment.
 
     `uv tree --outdated --frozen` answers from uv.lock plus the index, so it needs no venv
-    for the project, cannot be fooled by the PEP 723 ephemeral environment `uv run bump.py`
-    runs in (#28) or by a venv that drifted from the lock (#37), and shows how deep each
-    package sits (#57). The text format is parsed because `--format json` is still marked
-    experimental by uv 0.13. A failure warns and yields nothing for this project only.
+    for the project, cannot be fooled by the environment bump.py itself runs in (#28) or by
+    a venv that drifted from the lock (#37), and shows how deep each package sits (#57). The
+    text format is parsed because `--format json` is still marked experimental by uv 0.13. A
+    failure warns and yields nothing for this project only.
     """
     r = _run(["uv", "tree", "--outdated", "--frozen", "--all-groups", "--project", str(root / project)])
     if r.returncode != 0:
