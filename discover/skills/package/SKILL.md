@@ -221,7 +221,8 @@ write into the target repo yourself; storing the contract writes only the run da
      `resolution` the strongest seen (`installed` over `locked` over `declared`). Merge only
      identical ids: the same package at two versions stays two entries.
    - **Declared, not pinned.** For each `declared` entry also emit one dependency:
-     `id` `package:<name>`, `version` null, `resolution` `declared`, `pinned`
+     `id` `package:<name>` (`package:<ecosystem>-<name>` for each when `declared` has that
+     name in two ecosystems, so they are not merged), `version` null, `resolution` `declared`, `pinned`
      false, `direct` true, `name`, `details.ecosystem`, `lifecycle` and `evidence`
      (a `file:line` where the script found one) as the entry gives them, `purl`
      null, and in `related_ids` the `component:` id (from `ids.json`) whose code the manifest
