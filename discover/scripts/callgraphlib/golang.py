@@ -7,7 +7,7 @@ file's own code. A local declaration opens a new scope, so a name shadows only w
 import posixpath
 import re
 import sys
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import tree_sitter_go
 
@@ -81,6 +81,11 @@ _BLOCKS = [
 ]
 
 
+def lose(program, path: str):
+    """A file that was left out may be of any package of its directory."""
+    _cache(program).lost.add(posixpath.dirname(path))
+
+
 def rewrite(content: bytes) -> bytes:
     """The grammar takes what `new` is given to be a type. Under another name of the same length, an expression
     parses too; `_text` gives the name back."""
@@ -114,6 +119,7 @@ class _Cache:
     constants: set  # (scope, name) that is a function, a type or an import, not a variable
     packages: dict  # directory -> {package name: module}
     defined: list  # (class, what `type X Y` names as Y)
+    lost: set = field(default_factory=set)  # directories with a file that was left out
     modules: dict | None = None  # module path -> directories, from every go.mod
     replaces: list | None = None  # (directory it applies under, import path, target directory or None)
 
@@ -205,12 +211,22 @@ def finish(program):
     cache = _cache(program)
     for directory, package, module, _, _, declarations, _ in cache.files:
         cache.packages.setdefault(directory, {})[package] = module
+        module.partial = module.partial or directory in cache.lost
         for name, binding in declarations:
             module.top.names.setdefault(name, []).append(binding)
+    lost: dict[tuple, model.Class] = {}
     for _, _, module, scope, imports, _, methods in cache.files:
         module.public = frozenset(name for name in module.top.names if name[:1].isupper())
         for receiver, name, function in methods:
-            for cls in _receivers(module, receiver):
+            classes = _receivers(module, receiver)
+            if not classes and module.partial:  # the type was not read: its methods are still candidates by name
+                if (module, receiver) not in lost:
+                    definition = model.Definition(0, FAMILY, "class", receiver, "", 0, 0)
+                    cls = lost[module, receiver] = _class(definition, module.top)
+                    cls.embeds.append(model.Binding(model.Unknown(), module.top))  # and what else it has
+                    program.classes.append(cls)
+                classes = [lost[module, receiver]]
+            for cls in classes:
                 cls.methods.setdefault(name, []).append(function)
         _bind_imports(program, cache, module, scope, imports)
     _define(program, cache)
@@ -540,7 +556,12 @@ class _Walker:
         inner = self._child(block)
         self._type_parameters(node.child_by_field_name("type_parameters"), inner)
         cls.scope = inner.scope
-        if node.type == "type_spec" and kind.type in ("type_identifier", "qualified_type", "generic_type"):
+        if node.type == "type_spec" and kind.type in (
+            "type_identifier",
+            "qualified_type",
+            "generic_type",
+            "pointer_type",
+        ):
             self.defined.append((cls, model.Binding(self._type_name(kind), cls.scope)))
         self._members(kind, cls, 0)
 
@@ -550,8 +571,8 @@ class _Walker:
         """The fields, embedded types and interface methods written in a type."""
         if node.type == "struct_type":
             for field_list in _named(node):
-                for field in _named(field_list):
-                    self._field(field, cls, depth)
+                for each in _named(field_list):
+                    self._field(each, cls, depth)
         elif node.type == "interface_type":
             cls.interface = True
             for element in _named(node):
@@ -656,8 +677,8 @@ class _Walker:
         function = model.Function(definition, declared=declared)
         self.program.functions.append(function)
         bindings = [(name, value, True) for name, value in results]
-        for field in ("receiver", "parameters"):
-            for parameter in _named(node.child_by_field_name(field)):
+        for part in ("receiver", "parameters"):
+            for parameter in _named(node.child_by_field_name(part)):
                 value = self._type(parameter.child_by_field_name("type"), outer)
                 if parameter.type == "variadic_parameter_declaration":
                     value = model.CollectionOf(value, value)

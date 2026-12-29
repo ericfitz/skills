@@ -545,6 +545,40 @@ CASES = {
         """,
         {"Close": ("unresolved", "unknown-receiver", [])},
     ),
+    "what_an_outside_interface_provides_returns_nothing_known": (
+        """
+        import "net"
+        type special struct{}
+        func (*special) String() string { return "" }
+        type notListener struct{}
+        func (notListener) Addr() *special { return nil }
+        func (notListener) LocalAddr() *special { return nil }
+        type L interface{ net.Listener }
+        type inner interface{ net.Conn }
+        type wrap struct{ inner }
+        func f(l L, w wrap) {
+            l.Addr().String()
+            a := w.LocalAddr()
+            a.Network()
+        }
+        """,
+        {
+            "Addr": ambiguous("dispatch", "notListener.Addr"),
+            "String": ambiguous("name-only", "special.String"),
+            "LocalAddr": ambiguous("dispatch", "notListener.LocalAddr"),
+            "Network": ("unresolved", "unknown-receiver", []),
+        },
+    ),
+    "a_defined_pointer_type_has_the_fields": (
+        """
+        type U struct{ Run func() }
+        type P *U
+        type X struct{}
+        func (X) Run() {}
+        func f(p P) { p.Run() }
+        """,
+        {"Run": FUNCTION_VALUE},
+    ),
     "results_collections_and_channels": (
         """
         type A struct{}
@@ -869,3 +903,65 @@ def test_a_field_of_that_name_keeps_the_answer_from_no_such_name():
         {"m.go": 'package m\nimport "os"\ntype T struct{ Fd func() }\nfunc f() { x, _ := os.Open(""); x.Fd() }\n'}
     )
     assert found[("m.go", "Fd")] == ("unresolved", "unknown-receiver", [])
+
+
+def test_every_owner_an_implementation_has_is_a_candidate():
+    found = answers(
+        {
+            "a.go": "package m\ntype conn struct{}\nfunc (conn) Close() {}\n",
+            "b.go": "//go:build never\n\npackage m\ntype conn struct{}\nfunc (conn) Close() {}\n",
+            "m.go": """
+                package m
+                type C interface{ Close(); Name() }
+                type Wrapper struct{ conn }
+                func (Wrapper) Name() {}
+                type Other struct{}
+                func (Other) Close() {}
+                func (Other) Name() {}
+                func f(c C) { c.Close() }
+                """,
+        }
+    )
+    assert found["m.go", "Close"] == ambiguous("dispatch", "Other.Close", "conn.Close", "conn.Close")
+
+
+def test_a_method_whose_type_was_not_read_stays_a_candidate():
+    found = answers(
+        {
+            "types.go": "package m\nfunc (\n",  # T's declaration is lost
+            "m.go": """
+                package m
+                type I interface{ M() }
+                func (T) M() {}
+                type U struct{}
+                func (U) M() {}
+                func f(i I, t T) {
+                    i.M()
+                }
+                func g(t T) { t.M() }
+                """,
+        }
+    )
+    assert found["m.go", "M"] == ambiguous("name-only", "I.M", "T.M", "U.M")  # the call in g
+    built = build(
+        {
+            "types.go": "package m\nfunc (\n",  # T's declaration is lost
+            "m.go": "package m\ntype I interface{ M() }\nfunc (T) M() {}\nfunc f(i I) { i.M() }\n",
+        }
+    )
+    assert [row[6:] for row in built.calls] == [("ambiguous", "dispatch")] and len(built.targets) == 1
+
+
+@pytest.mark.parametrize("how", ["too_deep", "by_the_caller"])
+def test_a_file_left_out_may_have_declared_more(how):
+    files = {
+        "m.go": "package m\ntype E struct{}\nfunc (E) M() {}\ntype S struct{ E }\nfunc f(s S) { s.M() }\n",
+    }
+    lost = "package m\nfunc (S) M() {}\nvar deep = " + "(" * 1100 + "1" + ")" * 1100 + "\n"
+    if how == "too_deep":
+        built = Program({**{k: v.encode() for k, v in files.items()}, "lost.go": lost.encode()}).build()
+        assert built.skipped == [("lost.go", "too-deep")]
+    else:
+        built = Program({k: v.encode() for k, v in files.items()}, left_out=["lost.go"]).build()
+        assert built.skipped == []
+    assert [row[6:] for row in built.calls] == [("ambiguous", "name-only")]

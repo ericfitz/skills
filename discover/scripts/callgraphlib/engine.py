@@ -4,7 +4,7 @@ Nothing is guessed: a value that cannot be known is unknown, and unknown absorbs
 """
 
 from collections import Counter, defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 
@@ -18,7 +18,8 @@ from callgraphlib.model import Mark
 # the language holds a name to its declared type; it may have finish(program) for what needs every file, and
 # holds_variable(program, call) for a callee whose value is not to be followed; rewrite(content) giving content of the
 # same length that the grammar parses where it does not parse the source; and OPEN_OBJECTS where any object's property
-# may be given anything: an outside object's too, and a field may stand in for a method.
+# may be given anything: an outside object's too, and a field may stand in for a method. It may have lose(program, path)
+# for a file that is left out, where other files' answers may rest on what that one declares.
 EXTRACTORS = (python, golang, ecmascript)
 
 OUTCOMES = ("resolved", "ambiguous", "external", "unresolved")
@@ -38,7 +39,8 @@ class Defined:
 
     functions: tuple[model.Function, ...]
     dispatch: bool = False
-    declares: tuple[model.Function, ...] = ()  # the interface's methods, whose result types the call has
+    # the interface's methods, whose result types the call has; None: something outside declares it, so none is known
+    declares: tuple[model.Function, ...] | None = ()
 
 
 @dataclass(frozen=True)
@@ -139,8 +141,10 @@ def _too_deep(tree) -> bool:
 
 
 class Program:
-    def __init__(self, files: Mapping[str, bytes]):
-        self.files = files  # repository path -> content
+    def __init__(self, files: Mapping[str, bytes], left_out: Iterable[str] = ()):
+        """`left_out` are the files of the repository the caller does not give the content of."""
+        self.left_out = frozenset(left_out)
+        self.files = {**files, **dict.fromkeys(self.left_out, b"")}  # repository path -> content
         # What the extractors fill
         self.modules: dict[str, model.Module] = {}
         self.definitions: list[model.Definition] = []
@@ -180,6 +184,10 @@ class Program:
             if not found:
                 continue
             extractor, self.language, grammar = found
+            lose = getattr(extractor, "lose", lambda program, path: None)
+            if path in self.left_out:
+                lose(self, path)
+                continue
             parser = Parser(Language(grammar))
             tree = parser.parse(self.files[path])
             if tree.root_node.has_error and hasattr(extractor, "rewrite"):
@@ -187,9 +195,11 @@ class Program:
                 tree = tree if again.root_node.has_error else again
             if _too_deep(tree):
                 skipped.append((path, "too-deep"))
+                lose(self, path)
                 continue
             if not self._extract(extractor, path, tree):
                 skipped.append((path, "unreadable"))
+                lose(self, path)
                 continue
             if tree.root_node.has_error:
                 errors.append(path)
@@ -681,6 +691,8 @@ class Program:
     def _result(self, value) -> object:
         """What calling `value` returns."""
         match value:
+            case Defined(_, _, None):
+                return Mark.UNKNOWN
             case Defined(functions, _, declares):
                 return _agreed([self._returned(function) for function in declares or functions])
             case ClassValue(cls, is_open):
@@ -1012,8 +1024,6 @@ class Program:
                         names, incomplete = self._method_set(other)
                         if name in names and (wanted <= names or incomplete) and other not in pending:
                             pending.append(other)
-            if len(found) > 1:
-                continue
             for owner in found:
                 if owner not in owners and owner.interface and owner is not cls:
                     pending += [c for c in self._implementers(owner) if c not in pending]
@@ -1031,7 +1041,7 @@ class Program:
             return Mark.UNKNOWN
         declares = tuple(f for f in methods if f.abstract)
         if cls.interface or declares or unread:
-            return Defined(concrete, True, declares)
+            return Defined(concrete, True, None if unread else declares)
         return merge([Defined((f,)) for f in concrete])
 
     def class_named(self, expr, scope) -> model.Class | None:

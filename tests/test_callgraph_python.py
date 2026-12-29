@@ -1575,3 +1575,8 @@ def test_what_a_file_that_does_not_parse_may_have_declared():
 
 def test_a_name_missing_from_a_file_that_does_not_parse_is_not_a_builtin():
     assert calls("print()\ndef f(:\n")["print"] == FUNCTION_VALUE
+
+
+def test_an_import_of_a_file_the_caller_left_out_is_not_outside():
+    built = Program({"m.py": b"import big\nbig.run()\n"}, left_out=["big.py"]).build()
+    assert [row[6:] for row in built.calls] == [("unresolved", "module-not-found")]
