@@ -236,6 +236,7 @@ class Module:
     rebound: dict[str, int] = field(default_factory=dict)
     exports: "Scope | None" = None  # what others can import, where that is not every name of `top`
     value: "tuple[Expr, Scope] | None" = None  # the whole module is this one value
+    partial: bool = False  # a file of it does not parse, so a declaration it lacks may be in what was lost
     top: "Scope" = field(init=False)
 
     def __post_init__(self):
@@ -292,7 +293,7 @@ class Class:
     constructor: str | None = None  # the method that constructing runs
     call: str | None = None  # the method that calling an instance runs
     builtins: frozenset[str] = frozenset()  # members every class of the language has
-    embeds: list[Expr] | None = None  # a list: members are promoted from these, by depth, and nothing inherits
+    embeds: list["Binding"] | None = None  # a list: members are promoted from these, by depth, and nothing inherits
     converts: bool = False  # calling the class converts to it, which is not a call
 
 

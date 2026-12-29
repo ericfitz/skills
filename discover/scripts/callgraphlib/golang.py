@@ -66,6 +66,7 @@ _TYPES = frozenset(
         "uintptr",
     ]
 )
+_NEW = b"nEw"  # stands for `new` where the grammar cannot parse what it is given
 # what a conversion may be written as, besides a name
 _TYPE_NODES = frozenset(["array_type", "channel_type", "function_type", "map_type", "slice_type"])
 _BLOCKS = [
@@ -78,6 +79,12 @@ _BLOCKS = [
     "default_case",
     "communication_case",
 ]
+
+
+def rewrite(content: bytes) -> bytes:
+    """The grammar takes what `new` is given to be a type. Under another name of the same length, an expression
+    parses too; `_text` gives the name back."""
+    return re.sub(rb"\bnew\(", _NEW + b"(", content)
 
 
 def is_global(name: str) -> bool:
@@ -106,13 +113,14 @@ class _Cache:
     files: list  # (directory, package name, module, file scope, imports, declarations, methods), one per file
     constants: set  # (scope, name) that is a function, a type or an import, not a variable
     packages: dict  # directory -> {package name: module}
+    defined: list  # (class, what `type X Y` names as Y)
     modules: dict | None = None  # module path -> directories, from every go.mod
     replaces: list | None = None  # (directory it applies under, import path, target directory or None)
 
 
 def _cache(program) -> _Cache:
     if FAMILY not in program.cache:
-        program.cache[FAMILY] = _Cache([], set(), {})
+        program.cache[FAMILY] = _Cache([], set(), {}, [])
     return program.cache[FAMILY]
 
 
@@ -193,7 +201,7 @@ def _guesses(path: str) -> list[str]:
 
 
 def finish(program):
-    """Join each package's files: its names, its methods, and then what the imports are called."""
+    """Join each package's files: its names, its methods, what the imports are called, and its defined types."""
     cache = _cache(program)
     for directory, package, module, _, _, declarations, _ in cache.files:
         cache.packages.setdefault(directory, {})[package] = module
@@ -202,25 +210,75 @@ def finish(program):
     for _, _, module, scope, imports, _, methods in cache.files:
         module.public = frozenset(name for name in module.top.names if name[:1].isupper())
         for receiver, name, function in methods:
-            for binding in module.top.names.get(receiver, []):
-                if isinstance(binding.expr, model.ClassRef):
-                    binding.expr.cls.methods.setdefault(name, []).append(function)
-        for alias, path in imports:
-            if alias == ".":
-                module.stars.append(path)
-                continue
-            if alias:
-                names = [alias]
-            else:
-                target = find_module(program, path, module)
-                if isinstance(target, model.Module):
-                    names = [target.path.partition("\0")[2]]
-                else:
-                    names = [each for each in _guesses(path) if each not in module.top.names]
-            for name in names:
-                if name != "_":
-                    scope.names[name] = [model.Binding(model.Import(path), scope)]
-                    cache.constants.add((scope, name))
+            for cls in _receivers(module, receiver):
+                cls.methods.setdefault(name, []).append(function)
+        _bind_imports(program, cache, module, scope, imports)
+    _define(program, cache)
+
+
+def _receivers(module, name) -> list[model.Class]:
+    """The types a method with the receiver `name` belongs to, which may be an alias of them."""
+    found, pending = [], [name]
+    for each in pending:  # which grows as it goes
+        for binding in module.top.names.get(each, []):
+            if isinstance(binding.expr, model.ClassRef):
+                found.append(binding.expr.cls)
+            elif isinstance(binding.expr, model.Name) and binding.expr.name not in pending:
+                pending.append(binding.expr.name)
+    return found
+
+
+def _bind_imports(program, cache, module, scope, imports):
+    """The names a file's imports go by. Where the source does not say, a name is guessed: a guess never takes a
+    name something else is known by, and a name two imports may go by is unknown."""
+    known, guessed = {}, {}
+    for alias, path in imports:
+        if alias == ".":
+            module.stars.append(path)
+            continue
+        target = None if alias else find_module(program, path, module)
+        if alias:
+            known[alias] = path
+        elif isinstance(target, model.Module):
+            known[target.path.partition("\0")[2]] = path
+        elif "." not in path.partition("/")[0]:  # the standard library's packages are named as their paths end
+            known[_guesses(path)[0]] = path
+        else:
+            for name in _guesses(path):
+                guessed.setdefault(name, set()).add(path)
+    for name, paths in guessed.items():
+        if name not in known and name not in module.top.names:
+            known[name] = next(iter(paths)) if len(paths) == 1 else None
+    for name, path in known.items():
+        if name != "_":
+            scope.names[name] = [model.Binding(model.Unknown() if path is None else model.Import(path), scope)]
+            cache.constants.add((scope, name))
+
+
+def _define(program, cache):
+    """`type X Y`: X has the fields and the embedded types of Y but not Y's own methods; where Y is an interface,
+    its whole method set."""
+    of = dict(cache.defined)
+    for cls, named in cache.defined:
+        seen, underlying = {cls}, cls
+        while underlying in of:
+            named = of[underlying]
+            found = program.class_named(named.expr, named.scope)
+            if found is None or found in seen:
+                break
+            underlying = found
+            seen.add(underlying)
+        if (
+            program.class_named(named.expr, named.scope) is None
+        ):  # outside: whether an interface or a struct is not known
+            cls.embeds.append(model.Binding(model.Unknown(), cls.scope))
+        elif underlying.interface:
+            cls.interface = True
+            cls.embeds.append(named)
+        elif underlying not in of:
+            cls.embeds += underlying.embeds
+            for name, bindings in underlying.attributes.items():
+                cls.attributes.setdefault(name, []).extend(bindings)
 
 
 # Calls
@@ -250,7 +308,8 @@ def holds_variable(program, call) -> bool:
 
 
 def _text(node) -> str:
-    return node.text.decode("utf-8", "replace")
+    text = node.text.decode("utf-8", "replace")
+    return "new" if node.text == _NEW else text
 
 
 def _end(node) -> int:
@@ -282,11 +341,13 @@ def extract(program, path: str, tree):
     if not module:
         module = program.modules[key] = model.Module(key, sys.modules[__name__])
         module.top.parent = _UNIVERSE
+    module.partial = module.partial or tree.root_node.has_error
     walker = _Walker(program, path, module)
     walker.walk(tree.root_node)
     cache = _cache(program)  # nothing of the file is kept unless all of it was read
     cache.files.append((directory, package, module, walker.file, walker.imports, walker.declarations, walker.methods))
     cache.constants.update(walker.constants)
+    cache.defined += walker.defined
 
 
 class _Walker:
@@ -299,6 +360,7 @@ class _Walker:
         self.declarations: list[tuple[str, model.Binding]] = []  # of the package
         self.methods: list[tuple[str, str, model.Function]] = []  # receiver type, name, function
         self.constants: set = set()
+        self.defined: list[tuple[model.Class, model.Binding]] = []
         self.stack: list = []
 
     def walk(self, root):
@@ -315,6 +377,10 @@ class _Walker:
     def _push(self, nodes, block):
         """Visit `nodes` next, in source order."""
         self.stack += [(node, block) for node in reversed(nodes) if node is not None]
+
+    def _member(self, name: str) -> str:
+        """The name a field or method goes by: unexported, it is its package's alone."""
+        return name if name[:1].isupper() else f"{name}\0{self.module.path}"
 
     # Scopes
 
@@ -367,7 +433,10 @@ class _Walker:
                 return model.CollectionOf(element, element)
             case "struct_type" | "interface_type":
                 definition = model.Definition(0, FAMILY, "class", "<anonymous>", self.path, 0, 0)
-                return model.TypeOf(model.ClassRef(self._members(node, _class(definition, scope), depth)))
+                cls = self._members(node, _class(definition, scope), depth)
+                if node.type == "struct_type":  # its fields count among the repository's
+                    self.program.classes.append(cls)
+                return model.TypeOf(model.ClassRef(cls))
         return model.Unknown()  # a function type among them: which function is not known
 
     def _type_name(self, node) -> model.Expr:
@@ -390,9 +459,8 @@ class _Walker:
             case "identifier" | "type_identifier" | "package_identifier":
                 return model.Name(_text(node))
             case "selector_expression":
-                return model.Attribute(
-                    inner(node.child_by_field_name("operand")), _text(node.child_by_field_name("field"))
-                )
+                field = self._member(_text(node.child_by_field_name("field")))
+                return model.Attribute(inner(node.child_by_field_name("operand")), field)
             case "call_expression":
                 return self._invoked(node, scope, depth)
             case "parenthesized_expression":
@@ -429,6 +497,8 @@ class _Walker:
                 usual = self._type(first, scope, depth + 1)
                 if first.type in ("identifier", "selector_expression"):
                     usual = model.TypeOf(self._expr(first, scope, depth + 1))
+                elif first.type in ("call_expression", "composite_literal"):  # `new(value)`: of the value's type
+                    usual = self._expr(first, scope, depth + 1)
             return model.GenericOf(model.Name(_text(function)), usual)  # a definition of that name comes first
         return model.Invoke(self._expr(function, scope, depth + 1))
 
@@ -470,6 +540,8 @@ class _Walker:
         inner = self._child(block)
         self._type_parameters(node.child_by_field_name("type_parameters"), inner)
         cls.scope = inner.scope
+        if node.type == "type_spec" and kind.type in ("type_identifier", "qualified_type", "generic_type"):
+            self.defined.append((cls, model.Binding(self._type_name(kind), cls.scope)))
         self._members(kind, cls, 0)
 
     _on_type_alias = _on_type_spec
@@ -488,7 +560,7 @@ class _Walker:
                 elif element.type == "type_elem" and len(_named(element)) == 1:  # more are a constraint
                     embedded = _named(element)[0]
                     if embedded.type in ("type_identifier", "qualified_type", "generic_type"):
-                        cls.embeds.append(self._type_name(embedded))
+                        cls.embeds.append(model.Binding(self._type_name(embedded), cls.scope))
         return cls
 
     def _field(self, node, cls, depth):
@@ -497,9 +569,9 @@ class _Walker:
         value = self._type(kind, cls.scope, depth + 1)
         if not names and kind is not None:  # embedded: a field by the type's name
             embedded = self._type_name(kind)
-            cls.embeds.append(embedded)
+            cls.embeds.append(model.Binding(embedded, cls.scope))
             names = [embedded.name]
-        for name in names:
+        for name in map(self._member, names):
             cls.attributes.setdefault(name, []).append(model.Binding(value, cls.scope, True))
 
     def _method_element(self, node, cls):
@@ -511,7 +583,7 @@ class _Walker:
             definition = self.program.define("method", qualified, self.path, line, _end(node))
         function = model.Function(definition, abstract=True)
         function.declared = self._results(node.child_by_field_name("result"), cls.scope)[0]
-        cls.methods.setdefault(name, []).append(function)
+        cls.methods.setdefault(self._member(name), []).append(function)
 
     def _type_parameters(self, node, block):
         for parameter in _named(node):
@@ -549,7 +621,7 @@ class _Walker:
         name = _text(node.child_by_field_name("name"))
         function, body = self._function(node, block, name, "function")
         self._declare(block, [(name, model.FunctionRef(function), False)], constant=True)
-        self._push([body[0]], body[1])
+        self._push(body[0], body[1])
 
     def _on_method_declaration(self, node, block):
         name = _text(node.child_by_field_name("name"))
@@ -563,12 +635,12 @@ class _Walker:
             kind = kind.child_by_field_name("type")
         receiver = _text(kind) if kind is not None else ""
         function, body = self._function(node, block, f"{receiver}.{name}", "method", arguments)
-        self.methods.append((receiver, name, function))
-        self._push([body[0]], body[1])
+        self.methods.append((receiver, self._member(name), function))
+        self._push(body[0], body[1])
 
     def _on_func_literal(self, node, block):
         _, body = self._function(node, block, "<anonymous>", "function")
-        self._push([body[0]], body[1])
+        self._push(body[0], body[1])
 
     def _function(self, node, block, name, kind, type_arguments=()):
         """Define a function and bind its parameters. Returns it and (its body, the block to walk that in)."""
@@ -591,7 +663,8 @@ class _Walker:
                     value = model.CollectionOf(value, value)
                 bindings += [(_text(each), value, True) for each in parameter.children_by_field_name("name")]
         self._declare(inner, bindings)
-        return function, (node.child_by_field_name("body"), inner)
+        # the body's statements share the parameters' block, so `:=` there reuses a parameter or a named result
+        return function, (_named(node.child_by_field_name("body")), inner)
 
     def _on_var_spec(self, node, block):
         names = [_text(each) for each in node.children_by_field_name("name")]
@@ -684,7 +757,7 @@ class _Walker:
             called, body = self._function(function, block, "<anonymous>", "function")
             self._record(model.FunctionRef(called), name_node, block)
             self._push([node.child_by_field_name("arguments")], block)
-            return self._push([body[0]], body[1])
+            return self._push(body[0], body[1])
         self._record(self._expr(function, block.scope), name_node, block)
         self._push(node.named_children, block)
 

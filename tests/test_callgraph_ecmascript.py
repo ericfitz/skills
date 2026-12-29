@@ -601,3 +601,18 @@ def test_cycles_and_deep_nesting_end():
     assert build({"m.ts": deep, "tsconfig.json": "[" * 100000}).skipped == [("m.ts", "too-deep")]
     long = "f()" + ".g()" * 300 + f";\nconst x = {'[' * 400}a{']' * 400};\n"
     assert build({"m.ts": long}).skipped == []
+
+
+def test_what_a_file_that_does_not_parse_may_have_declared():
+    found = graph(
+        {
+            "base.ts": "export class Base { run() {} }\n",
+            "broken.ts": "import { Base } from './base';\nexport class Sub extends Base { own() {} }\nconst = ;\n",
+            "m.ts": """
+                import { Sub } from './broken';
+                export function g(s: Sub) { s.own(); s.run(); }
+                """,
+        }
+    )
+    assert found["m.ts", "own"] == resolved("Sub.own")
+    assert found["m.ts", "run"] == ambiguous("name-only", "Base.run")

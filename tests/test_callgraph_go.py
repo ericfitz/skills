@@ -124,7 +124,7 @@ CASES = {
             }
         }
         """,
-        {"cancel": FUNCTION_VALUE, "all": FUNCTION_VALUE, "check": FUNCTION_VALUE},
+        {"cancel": FUNCTION_VALUE, None: FUNCTION_VALUE, "check": FUNCTION_VALUE},
     ),
     "a_local_shadows_a_function_and_only_after_it_is_declared": (
         """
@@ -356,6 +356,195 @@ CASES = {
         """,
         {"M": resolved("A.M")},
     ),
+    "short_declarations_reuse_parameters_and_results": (
+        """
+        type I interface{ M(); N() }
+        type A struct{}
+        func (A) M() {}
+        func (A) N() {}
+        type B struct{}
+        func (B) M() {}
+        func (B) N() {}
+        func mk() (A, int) { return A{}, 0 }
+        func f(x I) {
+            x, n := mk()
+            x = B{}
+            x.M()
+        }
+        func g() (y I) {
+            y, n := mk()
+            y.N()
+            return
+        }
+        """,
+        {"M": ambiguous("dispatch", "A.M", "B.M"), "N": ambiguous("dispatch", "A.N", "B.N")},
+    ),
+    "the_result_of_an_interface_call_is_what_the_interface_declares": (
+        """
+        import "bytes"
+        type Conn interface{ Send() }
+        type Client interface{ Conn() Conn }
+        type mem struct{}
+        func (mem) Conn() Conn { return nil }
+        func (mem) Send() {}
+        type raw struct{}
+        func (*raw) Send() {}
+        type pool struct{}
+        func (pool) Conn() *raw { return nil }
+        type Getter[T any] interface{ Get() T }
+        type B struct{}
+        func (*B) Reset() {}
+        type bg struct{}
+        func (bg) Get() *B { return nil }
+        type holder struct{ Client }
+        func f(c Client, g Getter[*bytes.Buffer], h holder) {
+            c.Conn().Send()
+            g.Get().Reset()
+        }
+        """,
+        {"Send": ambiguous("dispatch", "mem.Send", "raw.Send"), "Reset": ambiguous("name-only", "B.Reset")},
+    ),
+    "an_interface_of_outside_interfaces_is_implemented_here": (
+        """
+        import (
+            "io"
+            "testing"
+        )
+        type Source interface{ io.Reader }
+        type File struct{}
+        func (File) Read([]byte) (int, error) { return 0, nil }
+        type Helper interface{ testing.TB }
+        type fake struct{ testing.TB }
+        func (fake) Helper() {}
+        type wrap struct{ Source }
+        func f(s Source, h Helper, w wrap) {
+            s.Read(nil)
+            h.Helper()
+            h.Cleanup(nil)
+        }
+        """,
+        {
+            "Read": ambiguous("dispatch", "File.Read"),
+            "Helper": ambiguous("dispatch", "fake.Helper"),
+            "Cleanup": INHERITED,
+        },
+    ),
+    "methods_declared_on_an_alias": (
+        """
+        type E struct{}
+        func (E) M() {}
+        type T struct{ E }
+        type A = T
+        type AA = A
+        func (AA) M() {}
+        func f(t T) { t.M() }
+        """,
+        {"M": resolved("AA.M")},
+    ),
+    "a_defined_struct_keeps_fields_and_promotions_but_no_methods": (
+        """
+        type X struct{}
+        func (X) M() {}
+        func (X) N() {}
+        type Base struct{ X; f W }
+        func (Base) M() {}
+        type W struct{}
+        func (W) Run() {}
+        type Mine Base
+        type Mine2 Mine
+        func f(m Mine2) {
+            m.M()
+            m.f.Run()
+        }
+        """,
+        {"M": resolved("X.M"), "Run": resolved("W.Run")},
+    ),
+    "a_defined_interface_keeps_the_method_set": (
+        """
+        type X struct{}
+        func (X) M() {}
+        type I1 interface{ M() }
+        type I2 I1
+        type E struct{}
+        func (E) M() {}
+        type F struct{ E }
+        type G struct{ F }
+        type S struct {
+            I2
+            G
+        }
+        func f(s S, i I2) { s.M() }
+        func g(i I2) { i.M() }
+        """,
+        {"M": ambiguous("dispatch", "E.M", "X.M")},
+    ),
+    "an_interface_in_an_interface_is_no_deeper": (
+        """
+        type A interface{ M() }
+        type A1 interface{ A }
+        type A2 interface{ A1 }
+        type X struct{}
+        func (X) M() {}
+        type C struct{}
+        func (C) M() {}
+        type B struct{ C }
+        type S struct {
+            A2
+            B
+        }
+        func f(s S) { s.M() }
+        """,
+        {"M": ambiguous("dispatch", "C.M", "X.M")},
+    ),
+    "an_outside_type_in_an_embedded_interface_is_as_near_as_the_interface": (
+        """
+        import "io"
+        type Closer interface{ io.Reader }
+        type C struct{}
+        func (C) Read([]byte) (int, error) { return 0, nil }
+        type B struct{ C }
+        type S struct {
+            Closer
+            B
+        }
+        func f(s S) { s.Read(nil) }
+        """,
+        {"Read": ambiguous("name-only", "C.Read")},
+    ),
+    "partly_outside_types_implement": (
+        """
+        import "bytes"
+        type Store interface{ Get(); Len() int }
+        type DB struct{ *bytes.Buffer }
+        func (DB) Get() {}
+        type Mock struct{}
+        func (Mock) Get() {}
+        func (Mock) Len() int { return 0 }
+        type Other struct{ *bytes.Buffer }
+        func f(s Store) { s.Get() }
+        """,
+        {"Get": ambiguous("dispatch", "DB.Get", "Mock.Get")},
+    ),
+    "an_element_of_a_collection_has_no_name": (
+        """
+        func g[T any](v T) {}
+        func f(m map[string]func()) {
+            m["a"]()
+            g[int](1)
+        }
+        """,
+        {None: FUNCTION_VALUE, "g": resolved("g")},
+    ),
+    "an_interface_written_in_an_expression_has_no_definition": (
+        """
+        func f(x any, ch chan int) {
+            x.(interface{ Close() }).Close()
+            y := <-ch
+            y.Close()
+        }
+        """,
+        {"Close": ("unresolved", "unknown-receiver", [])},
+    ),
     "results_collections_and_channels": (
         """
         type A struct{}
@@ -564,3 +753,119 @@ def test_recursive_declarations_end():
         }
     )
     assert found[("m.go", "M")] == FUNCTION_VALUE
+
+
+def test_unexported_names_belong_to_their_package():
+    found = answers(
+        {
+            "a/a.go": """
+                package a
+                type T struct{}
+                func (T) run() {}
+                func (T) Name() {}
+                type I interface{ run(); Name() }
+                func Use(i I) { i.run() }
+                """,
+            "m.go": """
+                package main
+                import "ex/a"
+                type inner struct{}
+                func (inner) run() {}
+                type mid struct{ inner }
+                type S struct {
+                    a.T
+                    mid
+                }
+                type W struct{}
+                func (W) run() {}
+                func (W) Name() {}
+                func f(s S) { s.run() }
+                """,
+        }
+    )
+    assert found == {("a/a.go", "run"): ambiguous("dispatch", "T.run"), ("m.go", "run"): resolved("inner.run")}
+
+
+def test_a_guessed_package_name_never_hides_another():
+    found = answers(
+        {
+            "translator/t.go": "package translator\nfunc Do() {}\n",
+            "m.go": """
+                package main
+                import (
+                    "github.com/go-playground/universal-translator"
+                    "ex/translator"
+                    "github.com/a/go-auth"
+                    "github.com/b/auth-go"
+                    "time"
+                    "github.com/c/go-time"
+                )
+                type T struct{}
+                func (T) Check() {}
+                func main() {
+                    translator.Do()
+                    auth.Check()
+                    time.Now()
+                }
+                """,
+        }
+    )
+    assert found == {
+        ("m.go", "Do"): resolved("Do"),
+        ("m.go", "Check"): ambiguous("name-only", "T.Check"),  # two guesses compete: `auth` is unknown
+        ("m.go", "Now"): DECLARED,
+    }
+
+
+def test_what_a_file_that_does_not_parse_may_have_declared():
+    files = {
+        "a.go": """
+            package m
+            type E struct{}
+            func (E) M() {}
+            func (E) N() {}
+            type S struct{ E }
+            func (S) Own() {}
+            """,
+        "broken.go": "package m\nfunc (S) M( {\n",
+        "b.go": """
+            package m
+            import "sync"
+            type L struct{ sync.Mutex }
+            type I interface{ Gone() }
+            func g(s S, l L, i I) {
+                s.M()
+                s.Own()
+                s.N()
+                l.Lock()
+                i.Gone()
+                panic(len("x"))
+            }
+            """,
+    }
+    assert {callee: answer for (file, callee), answer in answers(files).items() if file == "b.go"} == {
+        "M": ambiguous("name-only", "E.M"),
+        "Own": resolved("S.Own"),
+        "N": ambiguous("name-only", "E.N"),
+        "Lock": ("unresolved", "unknown-receiver", []),
+        "Gone": FUNCTION_VALUE,
+        "panic": FUNCTION_VALUE,
+        "len": FUNCTION_VALUE,
+    }
+
+
+def test_new_of_an_expression_is_read():
+    found = answers(
+        {
+            "m.go": "package m\ntype A struct{}\nfunc (A) M() {}\nfunc mk() A { return A{} }\n"
+            "func f() {\n\tp := new(mk())\n\tp.M()\n}\n"
+        }
+    )
+    assert found == {("m.go", "new"): DECLARED, ("m.go", "mk"): resolved("mk"), ("m.go", "M"): resolved("A.M")}
+
+
+def test_a_field_of_that_name_keeps_the_answer_from_no_such_name():
+    found = answers(
+        {"m.go": 'package m\nimport "os"\ntype T struct{ Fd func() }\nfunc f() { x, _ := os.Open(""); x.Fd() }\n'}
+    )
+    assert found[("m.go", "Fd")] == ("unresolved", "unknown-receiver", [])

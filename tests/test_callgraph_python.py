@@ -1545,3 +1545,33 @@ def test_an_enforced_type_wins_over_an_unknown_value(monkeypatch):
     monkeypatch.setattr(python, "TYPES_ENFORCED", True)  # as for a compiled language
     found = calls("class A:\n    def walk(self): pass\ndef go(x: A, other):\n    x = other\n    x.walk()\n")
     assert found["walk"] == resolved("A.walk")
+
+
+def test_what_a_file_that_does_not_parse_may_have_declared():
+    found = graph(
+        {
+            "base.py": """
+            class Base:
+                def run(self): pass
+            """,
+            "broken.py": """
+            from base import Base
+            class Sub(Base):
+                def own(self): pass
+                def run(self:
+            def f(:
+            """,
+            "m.py": """
+            from broken import Sub, gone
+            def g(s: Sub):
+                s.own()
+                s.run()
+            """,
+        }
+    )
+    answers = {callee: answer for (file, _, callee), answer in found.items() if file == "m.py"}
+    assert answers == {"own": resolved("Sub.own"), "run": ambiguous("name-only", "Base.run")}
+
+
+def test_a_name_missing_from_a_file_that_does_not_parse_is_not_a_builtin():
+    assert calls("print()\ndef f(:\n")["print"] == FUNCTION_VALUE

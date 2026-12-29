@@ -184,6 +184,7 @@ class _Context:
 def extract(program, path: str, tree):
     module = model.Module(path, sys.modules[__name__])
     module.exports = model.Scope(module)
+    module.partial = tree.root_node.has_error
     program.modules[path] = module
     if "globals" not in program.cache:  # what every file sees: script files and `declare global` add to it
         program.cache["globals"] = model.Module("<global>", sys.modules[__name__]).top
@@ -818,6 +819,7 @@ class _Walker:
                 key = f"\0{len(self.program.cache['namespaces'])}"
                 module = model.Module(f"{self.path}{key}", sys.modules[__name__])
                 module.exports = model.Scope(module)
+                module.partial = self.module.partial
                 self.program.cache["namespaces"][key] = module
                 self.merged[scope, name] = module, model.Scope(self.module, scope)
                 for each in (name, "~" + name):

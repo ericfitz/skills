@@ -169,6 +169,7 @@ class _Context:
 def extract(program, path: str, tree):
     module = model.Module(path, sys.modules[__name__], private="_")
     module.package = posixpath.basename(path) == "__init__.py"
+    module.partial = tree.root_node.has_error
     program.modules[path] = module
     _Walker(program, path, module).walk(tree.root_node)
 

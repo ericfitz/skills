@@ -16,7 +16,8 @@ from callgraphlib.model import Mark
 # An extractor module has SUFFIXES {suffix: (language, grammar)}, FAMILY, extract(program, path, tree),
 # find_module(program, name, module), submodule(program, module, name), is_global(name) and TYPES_ENFORCED, whether
 # the language holds a name to its declared type; it may have finish(program) for what needs every file, and
-# holds_variable(program, call) for a callee whose value is not to be followed.
+# holds_variable(program, call) for a callee whose value is not to be followed, and rewrite(content) giving content of
+# the same length that the grammar parses where it does not parse the source.
 EXTRACTORS = (python, golang, ecmascript)
 
 OUTCOMES = ("resolved", "ambiguous", "external", "unresolved")
@@ -36,6 +37,7 @@ class Defined:
 
     functions: tuple[model.Function, ...]
     dispatch: bool = False
+    declares: tuple[model.Function, ...] = ()  # the interface's methods, whose result types the call has
 
 
 @dataclass(frozen=True)
@@ -169,7 +171,11 @@ class Program:
             if not found:
                 continue
             extractor, self.language, grammar = found
-            tree = Parser(Language(grammar)).parse(self.files[path])
+            parser = Parser(Language(grammar))
+            tree = parser.parse(self.files[path])
+            if tree.root_node.has_error and hasattr(extractor, "rewrite"):
+                again = parser.parse(extractor.rewrite(self.files[path]))
+                tree = tree if again.root_node.has_error else again
             if _too_deep(tree):
                 skipped.append((path, "too-deep"))
                 continue
@@ -262,6 +268,9 @@ class Program:
         }
         for definition in self.definitions:
             names[families[definition.language]].add(definition.name.rpartition(".")[2])
+        for cls in self.classes:  # a field or a property of that name may be what an outside call returned
+            family = cls.scope.module.extractor.FAMILY
+            names[family].update(name.partition("\0")[0] for name in (*cls.attributes, *cls.fields))
         calls, targets = [], []
         self.calls = [call for call in self.calls if not self._converts(call)]
         for number, call in enumerate(self.calls, 1):
@@ -277,7 +286,8 @@ class Program:
             outcome, reason, reached = self._judge(value)
             if outcome is None:
                 if isinstance(call.callee, model.Attribute) and value in (Mark.NO_MEMBER, Mark.MEMBER):
-                    reached = methods.get((family, call.name), [])
+                    # the attribute's name, which may say more than the row's (a Go name of one package)
+                    reached = methods.get((family, call.callee.name), [])
                     if reached:
                         outcome, reason = "ambiguous", "name-only"
                     elif value is Mark.MEMBER and call.name not in names[family]:
@@ -286,7 +296,10 @@ class Program:
                         outcome, reason = "unresolved", "unknown-receiver"
                 else:
                     outcome, reason = "unresolved", "function-value"
-            calls.append((number, call.caller.id, call.file, call.line, call.column, call.name, outcome, reason))
+            name = call.name
+            if isinstance(call.callee, model.Instantiated) and not self.is_definition(call.callee.value, call.scope):
+                name = None  # an element of a collection: the name is the collection's
+            calls.append((number, call.caller.id, call.file, call.line, call.column, name, outcome, reason))
             targets += [(number, target) for target in sorted({d.id for d in reached})]
         return calls, targets
 
@@ -336,6 +349,8 @@ class Program:
             constructors = owner.methods.get(cls.constructor, []) if owner else []
             reached += [f.definition for f in constructors] or [each.definition]
             doubt = doubt or bool(constructors and (outside or unknown)) or any(f.wrapped for f in constructors)
+            lost = any(isinstance(c, model.Class) and self._partial(c) for c in self.mro(each))
+            doubt = doubt or (lost and not constructors)
         if subclasses:
             return "ambiguous", "dispatch", reached
         if doubt or len(reached) > 1:
@@ -497,6 +512,8 @@ class Program:
             if name in each.names:
                 return self._named(each, name)
             each = each.parent
+        if scope.module.partial:  # not a builtin either: the declaration may be in what did not parse
+            return Mark.UNKNOWN
         # a module with `exports` of its own re-exports by its stars, which brings no name into it
         value = self._starred(scope.module, name) if scope.module.exports is None else None
         if value is not None:
@@ -533,6 +550,8 @@ class Program:
                 value = self._exported(target, name)
                 if value is not None:
                     values.append(value)
+                elif target.partial:
+                    values.append(Mark.UNKNOWN)
         if outside:
             values.append(Mark.EXTERNAL)
         return merge(values) if values else None
@@ -546,6 +565,8 @@ class Program:
         if name in offered.names:
             return self._named(offered, name)
         found = module.extractor.submodule(self, module, name)
+        if found is None and module.partial:
+            return Mark.UNKNOWN
         if found is not None or (name == "default" and module.exports is not None):  # no star gives a default
             return found
         return self._starred(module, name)
@@ -619,8 +640,8 @@ class Program:
     def _result(self, value) -> object:
         """What calling `value` returns."""
         match value:
-            case Defined(functions):
-                return _agreed([self._returned(function) for function in functions])
+            case Defined(functions, _, declares):
+                return _agreed([self._returned(function) for function in declares or functions])
             case ClassValue(cls, is_open):
                 return Instance(cls, is_open)
             case Instance(cls) if cls.call:
@@ -762,6 +783,8 @@ class Program:
                 unknown = True
             elif name in each.methods or name in each.attributes:
                 return each, outside, unknown
+            else:
+                unknown = unknown or self._partial(each)
         return None, outside, unknown
 
     def _along(self, cls) -> tuple[dict, dict, tuple, bool]:
@@ -782,10 +805,14 @@ class Program:
                     found.setdefault(name, (each, outside, unknown))
                 for name, bindings in each.fields.items():
                     fields.setdefault(name, []).extend(bindings)
+                unknown = unknown or self._partial(each)  # for what its body does not give
         along = found, fields, (None, outside, unknown), wrapped
         if self._bases:
             self._lines[cls] = along
         return along
+
+    def _partial(self, cls) -> bool:
+        return cls.scope.module.partial
 
     def subclasses(self, cls) -> list[model.Class]:
         found, seen = [cls], {cls}
@@ -800,17 +827,20 @@ class Program:
         """The classes of the family that have every method of `interface`."""
         if interface not in self._implemented:
 
-            def has(cls):
+            def has(cls) -> tuple[set, bool]:
+                """Its method names, and whether an embedded type that cannot be read may add to them."""
                 if cls.embeds is not None:
                     return self._method_set(cls)
-                return {name for each in self.mro(cls) if isinstance(each, model.Class) for name in each.methods}
+                return {name for each in self.mro(cls) if isinstance(each, model.Class) for name in each.methods}, False
 
-            wanted, family = has(interface), interface.scope.module.extractor.FAMILY
-            self._implemented[interface] = [
-                cls
-                for cls in self.classes
-                if wanted and not cls.interface and family == cls.scope.module.extractor.FAMILY and wanted <= has(cls)
-            ]
+            wanted, family = has(interface)[0], interface.scope.module.extractor.FAMILY
+            found = self._implemented[interface] = []
+            for cls in self.classes if wanted else []:
+                if cls.interface or family != cls.scope.module.extractor.FAMILY:
+                    continue
+                names, incomplete = has(cls)
+                if wanted <= names or (incomplete and wanted & names):
+                    found.append(cls)
         return self._implemented[interface]
 
     def _candidates(self, cls, name) -> list[model.Class]:
@@ -827,8 +857,8 @@ class Program:
     def _embedded(self, cls) -> tuple[list[model.Class], bool, bool]:
         """The classes `cls` embeds, and whether one is outside the repository and whether one is unknown."""
         found, outside, unknown = [], False, False
-        for expr in cls.embeds:
-            value = self.evaluate(expr, cls.scope)
+        for binding in cls.embeds:
+            value = self.evaluate(binding.expr, binding.scope)
             for option in value.options if isinstance(value, Several) else (value,):
                 if isinstance(option, ClassValue):
                     found.append(option.cls)
@@ -838,58 +868,113 @@ class Program:
                     unknown = True
         return found, outside, unknown
 
-    def _method_set(self, cls) -> set[str]:
-        names, pending = set(), [cls]
+    def _flat(self, interface) -> tuple[dict, bool, bool]:
+        """An interface's method set, name -> methods, those of the interfaces it embeds no deeper than its own;
+        and whether it embeds something outside, or unknown."""
+        methods, pending = {}, [interface]
+        outside = unknown = False
         for each in pending:  # which grows as it goes
-            names.update(each.methods)
-            pending += [c for c in self._embedded(each)[0] if c not in pending]
-        return names
+            for name, functions in each.methods.items():
+                methods.setdefault(name, []).extend(functions)
+            embedded, out, unsure = self._embedded(each)
+            outside, unknown = outside or out, unknown or unsure or self._partial(each)
+            pending += [c for c in embedded if c not in pending]
+        return methods, outside, unknown
 
-    def _promoted(self, cls, name) -> tuple[list[model.Class], bool, bool]:
-        """The classes at the shallowest depth of embedding that give `name` (twice when two ways lead to one), and
-        whether something outside, or unknown, may give it from no deeper."""
+    def _own(self, cls, name) -> list[model.Function]:
+        """The methods `cls` itself has by that name."""
+        return (self._flat(cls)[0] if cls.interface else cls.methods).get(name, [])
+
+    def _method_set(self, cls) -> tuple[set, bool]:
+        names, pending, incomplete = set(), [cls], False
+        for each in pending:  # which grows as it goes
+            if each.interface:
+                methods, outside, unknown = self._flat(each)
+                names.update(methods)
+                incomplete = incomplete or outside or unknown
+                continue
+            names.update(each.methods)
+            embedded, outside, unknown = self._embedded(each)
+            incomplete = incomplete or outside or unknown or self._partial(each)
+            pending += [c for c in embedded if c not in pending]
+        return names, incomplete
+
+    def _promoted(self, cls, name) -> tuple[list[model.Class], bool, bool, bool]:
+        """The classes at the shallowest depth of embedding that give `name` (twice when two ways lead to one);
+        whether something outside, or unknown, may give it from no deeper; and whether an interface on the way
+        embeds what cannot be read, so that any implementation may be what runs."""
         level, seen = [cls], set()
-        outside = unknown = nearer_outside = nearer_unknown = False
+        outside = unknown = through = False  # what may give it from nearer than `level`
+        beside_outside = beside_unknown = False  # and from the depth of `level`
         while level:
-            found = [each for each in level if name in each.methods or name in each.attributes]
-            if found:  # an outside type embedded beside them cannot give it too, or the call would not compile
-                return found, nearer_outside, nearer_unknown
-            nearer_outside, nearer_unknown = outside, unknown
+            found = [
+                each
+                for each in level
+                if (self._own(each, name) if each.interface else name in each.methods or name in each.attributes)
+            ]
+            if found:  # an outside type beside them cannot give it too, or the call would not compile
+                return found, outside, unknown, through
+            outside, unknown = outside or beside_outside, unknown or beside_unknown
+            beside_outside = beside_unknown = False
             seen.update(level)
             below = []
             for each in level:
-                embedded, out, unsure = self._embedded(each)
-                outside, unknown = outside or out, unknown or unsure
-                below += [c for c in embedded if c not in seen and below.count(c) < 2]
+                if each.interface:
+                    _, out, unsure = self._flat(each)
+                    outside, unknown, through = outside or out, unknown or unsure, through or out or unsure
+                else:
+                    embedded, out, unsure = self._embedded(each)
+                    beside_outside, beside_unknown = beside_outside or out, beside_unknown or unsure
+                    unknown = unknown or self._partial(each)
+                    below += [c for c in embedded if c not in seen and below.count(c) < 2]
             level = below
-        return [], outside, unknown
+        return [], outside or beside_outside, unknown or beside_unknown, through
 
     def _embedded_attribute(self, cls, name) -> object:
         """`_attribute` where members are promoted by embedding and nothing overrides: asked of `cls`, and for an
         interface, its own or a promoted one, of every class that implements it."""
         owners, pending = {}, [cls, *(self._implementers(cls) if cls.interface else [])]
-        outside = unknown = False
+        outside = unknown = unread = False
         for each in pending:  # which grows as it goes
-            found, out, unsure = self._promoted(each, name)
-            outside, unknown = outside or out, unknown or unsure
-            if len(found) > 1 or (found and (out or unsure)):
-                return Mark.NO_MEMBER
+            found, out, unsure, through = self._promoted(each, name)
+            if each is cls:
+                if len(found) > 1 or (found and (out or unsure)):
+                    return Mark.NO_MEMBER
+                outside, unknown = out, unsure
+                if through and not found:  # whatever has the method may be what the interface holds
+                    unread = True
+                    wanted = set(self._flat(cls)[0]) if cls.interface else set()
+                    for other in self.classes:
+                        if other.embeds is None or other.interface:
+                            continue
+                        names, incomplete = self._method_set(other)
+                        if name in names and (wanted <= names or incomplete) and other not in pending:
+                            pending.append(other)
+            if len(found) > 1:
+                continue
             for owner in found:
-                if owner not in owners and owner.interface and owner is not each:
+                if owner not in owners and owner.interface and owner is not cls:
                     pending += [c for c in self._implementers(owner) if c not in pending]
                 owners[owner] = None
-        methods = list(dict.fromkeys(f for owner in owners for f in owner.methods.get(name, [])))
+        methods = list(dict.fromkeys(f for owner in owners for f in self._own(owner, name)))
         if not methods:
             bindings = [binding for owner in owners for binding in owner.attributes.get(name, [])]
             if bindings:
                 return self._bound(bindings)
+            if unread:  # "nothing here implements it" rests on every file having been read
+                unknown = unknown or any(c.embeds is not None and self._partial(c) for c in self.classes)
             return Mark.INHERITED if outside and not unknown else Mark.NO_MEMBER
         concrete = tuple(f for f in methods if not f.abstract)
         if not concrete:
             return Mark.UNKNOWN
-        if cls.interface or len(concrete) < len(methods):
-            return Defined(concrete, True)
+        declares = tuple(f for f in methods if f.abstract)
+        if cls.interface or declares or unread:
+            return Defined(concrete, True, declares)
         return merge([Defined((f,)) for f in concrete])
+
+    def class_named(self, expr, scope) -> model.Class | None:
+        value = self.evaluate(expr, scope)
+        return value.cls if isinstance(value, ClassValue) else None
 
     def is_definition(self, expr, scope) -> bool:
         return isinstance(self.evaluate(expr, scope), Defined | ClassValue)
@@ -901,7 +986,7 @@ class Program:
         if not isinstance(value, ClassValue | Instance):
             return False
         owners = self._promoted(value.cls, name)[0]
-        return bool(owners) and all(name not in owner.methods for owner in owners)
+        return bool(owners) and not any(self._own(owner, name) for owner in owners)
 
     def _attribute(self, cls, name, is_open, after) -> object:
         """A method or field of `cls`, asked of every class the receiver may be (`is_open`), each along its own
