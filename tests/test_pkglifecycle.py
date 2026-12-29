@@ -901,5 +901,16 @@ plain==1.0
     assert out["direct"] == ["asked", "both", "plain"]
 
 
+def test_only_the_crate_version_the_lock_resolved_is_direct():
+    cargo = '[package]\nname = "app"\n\n[dependencies]\nrand = "0.8"\nserde = "1"\n'
+    lock = '[[package]]\nname = "app"\nversion = "0.1.0"\ndependencies = ["rand 0.8.5", "serde"]\n'
+    crates = [("rand", "0.8.5"), ("rand", "0.7.3"), ("serde", "1.0.0")]
+    for name, version in crates:
+        lock += f'[[package]]\nname = "{name}"\nversion = "{version}"\nsource = "registry"\n'
+    arts = [art(f"{n} {v}", n, "Cargo.lock", v, "rust-crate") for n, v in crates]
+    out = lifecycle_of({"Cargo.toml": cargo, "Cargo.lock": lock}, arts)
+    assert out["direct"] == ["rand 0.8.5", "serde 1.0.0"]
+
+
 if __name__ == "__main__":
     unittest.main()

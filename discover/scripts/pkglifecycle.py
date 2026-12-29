@@ -35,6 +35,7 @@ import json
 import posixpath
 import re
 import sys
+import tomllib
 from collections import deque
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -211,6 +212,31 @@ def _unpinned(root, paths, profiles, roots, own):
                 yield path, line, entry
 
 
+def _cargo_pins(root, manifest, listed):
+    """{crate: versions} that the nearest Cargo.lock at or above `manifest` resolved for that manifest's own crate."""
+    directory = manifest
+    while directory:
+        directory = posixpath.dirname(directory)
+        lock = posixpath.join(directory, "Cargo.lock")
+        if lock not in listed:
+            continue
+        try:
+            own = tomllib.loads(read_capped(root, manifest) or "")["package"]["name"]
+            packages = tomllib.loads(read_capped(root, lock) or "")["package"]
+            versions, pins = {}, {}
+            for package in packages:
+                versions.setdefault(package["name"], []).append(package["version"])
+            for package in packages:
+                if package["name"] == own and "source" not in package:  # a crate of the repository
+                    # "name", or "name version" where the lock holds several
+                    for name, *version in (entry.split() for entry in package.get("dependencies", [])):
+                        pins.setdefault(name.lower(), set()).update(version[:1] or versions[name])
+        except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+            return {}
+        return pins
+    return {}
+
+
 def seed(root, paths, artifacts, nodes, first_party, profiles):
     """(seed nodes by build|run, the nodes a manifest or requirements file asks for, the libraries one declares that
     nothing pins)."""
@@ -251,6 +277,7 @@ def seed(root, paths, artifacts, nodes, first_party, profiles):
             if ecosystem == "go"
             else None
         )
+        crates = _cargo_pins(root, path, listed) if ecosystem is None else {}
         missing = {}
         for name, lifecycle in names.items():
             key = _key(ecosystem, name)
@@ -265,6 +292,8 @@ def seed(root, paths, artifacts, nodes, first_party, profiles):
                 versions.update((profile.id, version.id) for version in pinned)
             if not (found or named):
                 found = versions | set(outside.get((_ARTIFACT_TYPES[ecosystem], name), ()))
+                if name in crates:
+                    found = {i for i in found if version_of[i] in crates[name]}
             seeds[lifecycle] |= found
             if go_direct is None or name in go_direct:
                 asked |= found
