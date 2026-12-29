@@ -42,7 +42,7 @@ INSTALLERS = {"apt-get": _APT, "apt": _APT, "apk": _APK} | dict.fromkeys(("dnf",
 
 # An operator, or one shell word: quotes and substitutions keep their spaces.
 _TOKEN = re.compile(
-    r"""(?P<op>\d*[<>]+|&&|\|\||[;|&()])|"""
+    r"""(?P<op>&>+|\d*[<>]+[&|]?|&&|\|\||[;|&()])|"""
     r"""(?:'[^']*'?|"(?:\\.|[^"\\])*"?|`[^`]*`?|\$\((?:[^()]|\([^()]*\))*\)?|\$\{[^}]*\}?|\\.|[^\s;|&<>()'"`\\])+"""
 )
 _PLAIN_WORD = re.compile(r"""[^\s"'`\[\],;|&()<>$]+""")
@@ -50,6 +50,7 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._-]*")
 VERSION_CHARS = r"A-Za-z0-9.+~:_"  # and "-", which a character class takes last
 _VERSION = re.compile(f"[{VERSION_CHARS}-]{{1,100}}")
 _ARCH = re.compile(r":[a-z0-9-]+$")
+_VARIABLE = re.compile(r"\$\{(\w+)(?::-([^}]*))?\}|\$(\w+)")  # ${NAME}, ${NAME:-default} and $NAME
 _PRINTERS = {"echo", "printf"}
 _KEYWORDS = {"then", "else", "do", "{", "!"}  # shell words that come before a command's first word
 # shortcut: gaps past this many in one Dockerfile are dropped, upgrade when a real one reaches it.
@@ -172,12 +173,10 @@ def _scan_command(words, found, gap):
     if ecosystem is None:
         gap(words[0][2])
     i = _after_options(rest, 0, values)
-    if i >= len(rest) or rest[i][0]:  # the names come from elsewhere, such as xargs' input
+    if i >= len(rest):  # the names come from elsewhere, such as xargs' input
         gap(words[0][2])
     while i < len(rest):
-        op, word, start = rest[i]
-        if op:  # a redirection ends the list
-            break
+        _op, word, start = rest[i]
         name, version = _split_version(word, ecosystem)
         # apt's "name-" removes the package.
         removal = ecosystem == "deb" and word.endswith("-") and NAME.fullmatch(_split_version(word[:-1], "deb")[0])
@@ -199,6 +198,7 @@ def _scan_dockerfile(text):
     """Return (packages, gaps) of one Dockerfile, without the file name."""
     stages, aliases = [], {}  # stages: (name, index of the stage it is built FROM or None)
     packages, gaps = [], {}  # gaps: the line numbers, each once
+    defaults = {}  # of the ARGs before the first FROM, the only ones a FROM line sees
     for instruction, starts, tokens, body in _instructions(text):
         offsets = [offset for offset, _number in starts]
 
@@ -212,13 +212,19 @@ def _scan_dockerfile(text):
         keyword = tokens[0][1].upper() if tokens else ""
         first = next((i for i in range(1, len(tokens)) if not tokens[i][1].startswith("--")), len(tokens))
         args = tokens[first:]
+        if keyword == "ARG" and not stages:
+            declared = (_unquoted(raw).partition("=") for _op, raw, _start in args)
+            defaults |= {name: value for name, equals, value in declared if equals}
         if keyword == "FROM" and args:
             words = [_unquoted(raw) for _op, raw, _start in args]
+            base = _VARIABLE.sub(lambda m, values=defaults: values.get(m[1] or m[3], m[2] or m[0]), words[0])
             name = words[2] if len(words) > 2 and words[1].upper() == "AS" else None
             label = name if name and NAME.fullmatch(name) else str(len(stages))
-            stages.append((label, aliases.get(words[0].lower())))
+            stages.append((label, aliases.get(base.lower())))
             if name:
                 aliases[name.lower()] = len(stages) - 1
+        if keyword == "ONBUILD" and _mentions(instruction):
+            gap()  # it runs in the builds of other images, so it is not listed as one of this image's packages
         if keyword != "RUN" or not args:
             continue
         exec_form = _is_exec_form(instruction[args[0][2] :])
@@ -226,13 +232,17 @@ def _scan_dockerfile(text):
             if _mentions(instruction) or _mentions(body or ""):
                 gap()
             continue
-        command, found = [], []
+        command, found, target = [], [], False
         for op, raw, start in [*args, (";", ";", len(instruction))]:
-            if op and op[-1] not in "<>":
+            if op and ("<" in op or ">" in op):
+                target = True  # the next word is the redirection's, and the command goes on after it
+                continue
+            if op:
                 _scan_command(command, found, gap)
                 command = []
-            else:
+            elif not target:
                 command.append((op, _unquoted(raw), start))
+            target = False
         stage = len(stages) - 1
         packages.extend((name, version, eco, stage, line(start)) for name, version, eco, start in found)
 
