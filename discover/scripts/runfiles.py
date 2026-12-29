@@ -882,7 +882,7 @@ def _database_name(run_id: str) -> str:
     return f"run.{run_id}.db"
 
 
-def _check_journal(database: Path, where: str) -> None:
+def check_journal(database: Path, where: str) -> None:
     """Refuse a ``-journal`` beside ``database`` that would have SQLite delete a file.
 
     A journal that ends with the magic names a "super-journal", a path SQLite deletes after playing the journal back,
@@ -928,7 +928,7 @@ def _database(run: Run, *, create: bool = False, path: Path | None = None):
     if info is None or (not create and info.st_size == 0):
         yield None
         return
-    _check_journal(path, where)  # before SQLite reads the database, which plays a journal back
+    check_journal(path, where)  # before SQLite reads the database, which plays a journal back
     try:
         # never read-only: a read-only connection cannot roll back a crashed writer's journal
         db = sqlite3.connect(str(path), timeout=_LOCK_WAIT, isolation_level=None)
@@ -1453,21 +1453,30 @@ def _database_ids(databases: Path) -> set[str]:
     return {run_id for stem, run_id in map(key_of, names) if stem == "run.db" and run_id is not None}
 
 
+def tracked_file(database: Path) -> str | None:
+    """The first of ``database`` and its ``-journal``, ``-wal`` and ``-shm`` that git tracks, else None.
+
+    Outside git, or when git answers with an error, nothing is tracked; a git call that does not finish is an error
+    (``_git``).
+    """
+    # ignoring case: on a file system that does, a differently cased name is this file
+    names = [f":(icase){database.name}{suffix}" for suffix in ("", "-journal", "-wal", "-shm")]
+    tracked = _git(database.parent, "ls-files", "--", *names)
+    return None if tracked is None else tracked.splitlines()[0]
+
+
 def _refuse_tracked(run_id: str, base: Path, path: Path) -> None:
     """Refuse to take run ``run_id`` from the database at ``path`` when git tracks it or a file SQLite reads with it.
 
     A tracked file came with the repository, not from a run here. A run whose directory holds its manifest is already
-    running with its database and is not asked about. Outside git, or when git answers with an error, nothing is
-    tracked; a git call that does not finish is an error (``_git``).
+    running with its database and is not asked about.
     """
     if not os.path.lexists(path) or os.path.lexists(base / "runs" / run_id / _manifest_name(run_id)):
         return
-    # ignoring case: on a file system that does, a differently cased name is this file
-    names = [f":(icase){path.name}{suffix}" for suffix in ("", "-journal", "-wal", "-shm")]
-    tracked = _git(path.parent, "ls-files", "--", *names)
+    tracked = tracked_file(path)
     if tracked is not None:
         raise RunFilesError(
-            f"run {run_id}: database {path} is not from a run here: git tracks {tracked.splitlines()[0]}, "
+            f"run {run_id}: database {path} is not from a run here: git tracks {tracked}, "
             "so it came with the repository; for a run of your own, `git rm --cached` that file and ignore `.local/`, "
             "else start a new run"
         )

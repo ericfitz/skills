@@ -817,6 +817,7 @@ LIBRARY_MODULES = {
     "report/scripts/runreport/summaries.py": "report/scripts/project_report.py: uses the resolver directly",
     "report/scripts/runreport/system.py": "report/scripts/project_report.py: reaches the resolver through a sibling module",
     "test-api-fuzzing/scripts/catslib/classify.py": "test-api-fuzzing/scripts/cats_tool.py: reaches the resolver through a sibling module",
+    "test-api-fuzzing/scripts/catslib/parse.py": "test-api-fuzzing/scripts/cats_tool.py: reaches the resolver through a sibling module",
     "test-api-fuzzing/scripts/catslib/report.py": "test-api-fuzzing/scripts/cats_tool.py: reaches the resolver through a sibling module",
     "test-api-fuzzing/scripts/catslib/results.py": "test-api-fuzzing/scripts/cats_tool.py: uses the resolver directly",
     "test-api-fuzzing/scripts/catslib/runner.py": "test-api-fuzzing/scripts/cats_tool.py: uses the resolver directly",

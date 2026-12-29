@@ -9,7 +9,6 @@ import logging
 import os
 import re
 import shutil
-import sqlite3
 import stat
 import subprocess
 import time
@@ -606,7 +605,7 @@ def _stamp_finished_at(db_path: Path, run_id: str) -> None:
     report file, so this column (not the row's mere existence) is the provenance
     signal.
     """
-    conn = sqlite3.connect(db_path)
+    conn = results.open_read_write(db_path)
     try:
         # WHERE run_id makes this correct on its own terms rather than relying
         # on parse_report's "exactly one row" invariant, owned by another module.
@@ -958,7 +957,7 @@ def _validity_stats(db_path: Path) -> tuple[int, int, int]:
     ruled false positives, so counting raw 401s would put a healthy run over any
     useful threshold.
     """
-    conn = sqlite3.connect(db_path)
+    conn = results.open_read_write(db_path)
     try:
         placeholders = ", ".join("?" for _ in CONNECTION_ERROR_CODES)
         connection_errors = conn.execute(

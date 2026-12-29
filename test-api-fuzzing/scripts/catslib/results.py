@@ -12,6 +12,8 @@ import os
 import re
 import secrets
 import sqlite3
+import stat
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -162,6 +164,34 @@ def read_only_uri(db: Path) -> str:
     return f"{uri}&immutable=1" if finished(resolved) else uri
 
 
+def open_read_write(db: Path) -> sqlite3.Connection:
+    """The one read-write open of a results database (#215): a ``.local/`` can come with a cloned repository.
+
+    Only an existing regular file is opened, never a link, and not one whose journal would have SQLite delete a file.
+    """
+    try:
+        regular = stat.S_ISREG(os.lstat(db).st_mode)
+    except OSError as exc:
+        raise ResultsError(f"{db} cannot be opened ({exc})") from exc
+    if not regular:
+        raise ResultsError(f"{db} is not a regular file; remove it")
+    runfiles.check_journal(db, str(db))  # before SQLite reads the database, which plays a journal back
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA trusted_schema = OFF")
+    return conn
+
+
+def new_database(db: Path) -> sqlite3.Connection:
+    """A connection to an empty database at *db*; the file there, its journal and its WAL files are removed first."""
+    try:
+        for suffix in ("", "-journal", "-wal", "-shm"):
+            db.with_name(db.name + suffix).unlink(missing_ok=True)
+        db.touch(mode=0o644, exist_ok=False)
+    except OSError as exc:
+        raise ResultsError(f"{db} cannot be made ({exc}); remove what is there") from exc
+    return open_read_write(db)
+
+
 def may_be_running(directory: Path, run_id: str, *, now: float, also: Sequence[Path] = ()) -> bool:
     """Whether run *run_id* in *directory* may still be in progress (#159).
 
@@ -296,13 +326,41 @@ def _check_run_meta(path: Path, run_id: str) -> None:
         )
 
 
+def _came_with_checkout(path: Path, tracked: str) -> str:
+    return (
+        f"{path} is not from a run here: git tracks {tracked}, so it came with the repository; "
+        "for a run of your own, `git rm --cached` that file and ignore `.local/`"
+    )
+
+
+def _latest_own(directory: Path) -> Path:
+    """The database ``latest`` takes: ``latest.db``'s, unless git tracks it, then the newest other finished one."""
+    target = _latest_target(directory)
+    tracked = runfiles.tracked_file(target)
+    if tracked is None:
+        return target
+    others = [(run_id, path) for path in directory.iterdir() if (run_id := run_id_of(path.name)) is not None]
+    for _run_id, path in sorted(others, reverse=True):
+        if not path.is_symlink() and path.is_file() and finished(path) and runfiles.tracked_file(path) is None:
+            print(
+                f"note: {_came_with_checkout(target, tracked)}. Taking {path.name}, the newest other finished run, "
+                "which may be one the validity checks rejected.",
+                file=sys.stderr,
+            )
+            return path
+    raise ResultsError(f"{_came_with_checkout(target, tracked)}. There is no other finished run; start a new one.")
+
+
 def resolve(repo_root: Path, value: str | None) -> tuple[str, Path]:
-    """The (run id, database) a ``--run`` value names: ``latest``/None is ``latest.db``, else the id's own file."""
+    """The (run id, database) a ``--run`` value names: ``latest``/None is ``latest.db``, else the id's own file.
+
+    A database git tracks, itself or a file SQLite reads with it, is never taken (#215).
+    """
     checked = check_run_arg(value)
     if checked == "latest":
-        path = _latest_target(results_dir(repo_root))
+        path = _latest_own(results_dir(repo_root))
         run_id = run_id_of(path.name)
-        assert run_id is not None  # _latest_target vetted the name
+        assert run_id is not None  # _latest_own took a database name
     else:
         run_id = checked
         path = db_path(repo_root, run_id)
@@ -311,6 +369,9 @@ def resolve(repo_root: Path, value: str | None) -> tuple[str, Path]:
                 f"No database for run {run_id}: {path} does not exist (or is not a regular file). "
                 "The ids are in the file names under .local/cats/results/."
             )
+        tracked = runfiles.tracked_file(path)
+        if tracked is not None:
+            raise ResultsError(_came_with_checkout(path, tracked))
     _check_run_meta(path, run_id)
     return run_id, path
 

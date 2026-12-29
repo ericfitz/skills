@@ -7,13 +7,13 @@ import os
 import shutil
 import sqlite3
 import stat
-import struct
 import subprocess
 import sys
 from datetime import datetime, timezone
 
 import pytest
 import runfiles
+from journal_fixture import plant_journal
 from runfiles_fixtures import install, new_run, plant
 
 
@@ -465,17 +465,6 @@ def test_a_dropped_revision_can_be_revised_again(tmp_path):
 
 
 # ---------- a database that came with the repository ----------
-
-JOURNAL_MAGIC = bytes.fromhex("d9d505f920a163d7")
-
-
-def plant_journal(database, victim):
-    """A hot journal for ``database`` with no page records that names ``victim`` as its super-journal."""
-    page = 4096
-    name = str(victim).encode()
-    header = JOURNAL_MAGIC + struct.pack(">IIIII", 0, 0x1234, database.stat().st_size // page, 512, page)
-    record = struct.pack(">I", 0x40000000 // page + 1) + name + struct.pack(">II", len(name), sum(name)) + JOURNAL_MAGIC
-    database.with_name(database.name + "-journal").write_bytes(header.ljust(512, b"\0") + record)
 
 
 def test_a_journal_that_names_a_file_to_delete_is_refused(tmp_path):

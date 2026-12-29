@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .results import classifying_marker, read_only_uri
+from .results import classifying_marker, open_read_write, read_only_uri
 from .rules import Rule, classify_record
 
 
@@ -155,7 +155,7 @@ def _is_first_pass(conn: sqlite3.Connection) -> bool:
 def classify_db(db_path: Path, rules: list[Rule], *, allow_5xx: bool, dry_run: bool = False) -> ClassifyResult:
     """Classify every candidate row. A dry run opens the database read-only and writes nothing."""
     marker = None if dry_run else classifying_marker(db_path.resolve())
-    conn = sqlite3.connect(read_only_uri(db_path), uri=True) if dry_run else sqlite3.connect(db_path)
+    conn = sqlite3.connect(read_only_uri(db_path), uri=True) if dry_run else open_read_write(db_path)
     conn.row_factory = sqlite3.Row
     result = ClassifyResult()
     counts = {rule.id: 0 for rule in rules}
