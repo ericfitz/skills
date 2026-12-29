@@ -91,10 +91,16 @@ generates under one run id, and `dependencies` writes its audit export to a run 
 [docs/adr/0004-one-run-id-scheme-for-file-handling.md](docs/adr/0004-one-run-id-scheme-for-file-handling.md)).
 `test-api-fuzzing` keeps its results under a run id in the project (see its section). This changes how you use them:
 
-- Contracts, working files and HTML reports live in a temporary run directory,
-  `<tempdir>/estack-<uid>/runs/<run_id>/`. Runs are pruned (the newest five runs of a target are kept, and nothing
-  modified in the last 24 hours is removed) and a reboot may clear the directory, so copy a report you want to keep.
-  Each script and `runfiles.py` prints the paths it writes.
+- A run's JSON contracts are kept in one SQLite file in the analyzed repository, `.local/runs/run.<run_id>.db`,
+  which any SQLite tool can query ([tables and views](discover/references/contracts/run-database.md)). These files
+  are never deleted for you. Add `.local/` to `.gitignore`; a note is printed when the file is not ignored, and
+  storing a contract never edits `.gitignore`.
+- Working files, HTML reports and read-only copies of the contracts live in a temporary run directory,
+  `<tempdir>/estack-<uid>/runs/<run_id>/`. Run directories are pruned (the newest five runs of a target are kept,
+  and nothing modified in the last 24 hours is removed) and a reboot may clear them, so copy a report you want to
+  keep. `--run <run_id>` or `--run latest` brings a run's contracts back (`runfiles.py join`, which a skill handed
+  `--run` runs first); drafts, reports, raw tool output and `--ref` snapshots do not come back. Each script and
+  `runfiles.py` prints the paths it writes.
 - Scripts take the target and `--run <run_id>` (or `--run latest` where a script accepts it); they no longer take a
   path to a generated file. The removed flags are `--out`, `--run-dir`, `--work-dir`, `--write`, `--synthesis`,
   `--resilience`, `--exposure`, `--journeys`, `--personas`, `--depscan`, `--syft-json`, `--ranked`, the report's

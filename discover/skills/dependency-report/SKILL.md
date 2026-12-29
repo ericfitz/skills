@@ -15,11 +15,14 @@ With `--html` it also writes `dependencies.html` in the run (step 5).
 
 **This skill writes its report and executes nothing against the target.**
 It reads the `synthesis` contract (and, for `--html`, the `resilience` contract);
-nothing is built, started, resolved, or queried at runtime.
+nothing is built, started, resolved, or queried at runtime. In the target it writes
+`docs/dependencies.md` (step 4); contracts produced on the way are stored in the run's
+database under `.local/runs/`, and the JSON files in the run directory are read-only
+copies (change one with `runfiles.py revise`, then seal it).
 
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/synthesis.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/synthesis.example.json`
-Validate the run's contract with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis --run <run_id>` (exit 0 = valid; a sealed file is checked in place).
+Validate the run's contract with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py synthesis --run <run_id>` (exit 0 = valid; with no draft, the stored contract is checked and left unchanged).
 Definitions: `${CLAUDE_PLUGIN_ROOT}/references/definitions.md`
 Mermaid renderer: `${CLAUDE_PLUGIN_ROOT}/scripts/depgraphlib/mermaid.py`
 

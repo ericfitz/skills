@@ -76,7 +76,8 @@ one `personas.json`; a second pass needs a new run.
 
 ## Rules
 
-- Read-only: execute nothing and modify nothing in the target repo.
+- Read-only: execute nothing and modify nothing in the target repo; saving the contract writes only the
+  run's database under `.local/runs/`.
 - Never record a credential value. Record only that a credential is referenced, its
   name, and where it is read.
 - The output is for a human to confirm. The caller runs the confirmation gate.

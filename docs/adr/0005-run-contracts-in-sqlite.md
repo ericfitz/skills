@@ -1,0 +1,62 @@
+# ADR-0005: a run's contracts are kept in a SQLite database in the analyzed repository
+
+Status: accepted (human decisions, Eric Fitzgerald, 2026-12-28, #211). The section "Human decisions" is Eric's; the
+other sections are calls made by the design and build agents. Design and rationale:
+`docs/superpowers/specs/2026-12-28-run-database-design.md` (approved by Eric, 2026-12-28).
+
+## Context
+A run's contracts were JSON files in the system temp directory (ADR-0004). A reboot could clear them, only the five
+newest runs of a target were sure to be kept, and a question that spanned contracts needed a script.
+
+## Human decisions (Eric Fitzgerald, 2026-12-28)
+
+1. All run contracts move to SQLite, one database per run.
+2. Contracts are stored as JSON documents, with SQL views over them. Relational tables are a later step (#212).
+3. The database is in the analyzed repository: `.local/runs/`.
+4. Order: this, then the call graph (#213), then #204, which is parked.
+
+## Calls made by the design agent
+None of these is Eric's wording; each is a design call he can overrule.
+
+- **What is stored.** Every JSON file of a run that is not another tool's output: contracts and indexes,
+  `summaries.json` and `arazzo.lint.json` included. Tool output, HTML, Markdown and text files, drafts, scratch,
+  `--ref` snapshots, chaos plans and fuzzing results stay files.
+- **The file.** `.local/runs/run.<run_id>.db`, mode 0600, rollback journal, a 10-second wait for the lock, created
+  when the run's first document is stored. `.local/` is found by the rule of ADR-0004. When git does not ignore the
+  file, a note says so; nothing edits `.gitignore`. Databases are never deleted.
+- **Contents.** `documents(key, body)` and seven views; the manifest is the document `run.json`; the layout number
+  moves from 1 to 2. The table and views are described in `discover/references/contracts/run-database.md`. Runs made
+  before this change are not converted.
+- **One source.** Scripts read stored documents from the database. The run directory holds read-only copies, which
+  no script reads back.
+- **Changing a sealed contract** takes `runfiles.py revise`: edit the draft it writes, then seal it.
+- **After the run directory is gone,** `join --run <id>` or `join --run latest` restores the manifest and the copies.
+  Drafts, reports, raw tool output and `--ref` snapshots are not restored.
+- **The freeze rule** is checked in the storing transaction for stored documents. An existing chaos plan is a file,
+  so its part of the check is not.
+- **Trust.** A database may be planted by a cloned repository: only a regular file is opened, `trusted_schema` is
+  off, the resolver queries only the `documents` table and SQLite's schema, never a view, and it refuses a file whose manifest names another run or
+  target.
+
+## Calls made during the build
+- A second `seal` replaces a stored contract only when `revise` left its marker file beside the draft; sealing
+  identical text still succeeds. `summaries.json`, a rendering, is replaced by any draft. Limit: after `revise`, a
+  draft deleted and rewritten by hand, with no resolver command in between, still counts as the revision.
+- A database is refused when it holds a trigger, an object SQLite did not record plainly, or a `documents` table or
+  view that is not the one this plugin makes. Extra tables and views are allowed.
+- `join` refuses inside `.git/` or a bare repository, as ADR-0004 decision 5 (#179) already does for `.local/`.
+- The repository walk skips `.local/runs/`, so a scan does not count the run databases.
+
+## What this replaces in ADR-0004
+- **Call 1, where contracts live and how long they are kept.** A run's JSON contracts and indexes are in the
+  database, not only in the run directory, and are no longer pruned. The run directory and its other files are
+  pruned as before. Its consequence that a reboot makes earlier runs unreachable no longer holds for a run that has a
+  database.
+- **Call 3, how run files are read.** A stored document is read from the database, not from a path in the run
+  directory. Its `run_id` is still checked on every read.
+
+Run ids (call 2), pairing by run, and no caller-chosen paths (call 4) stand.
+
+## Consequences
+- Discovery writes a new thing into the analyzed repository: `.local/runs/`.
+- The databases grow without limit until someone deletes them (`shortcut:` in `scripts/runfiles.py`).

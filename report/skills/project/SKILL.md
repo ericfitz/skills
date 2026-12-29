@@ -44,7 +44,8 @@ them, never read the target's source, and never run discovery. The report reads:
 
 A contract that carries another run's id is an error (exit 2). Each contract is
 validated against its schema in the contracts directory that its plugin's record in the
-run names. A contract whose plugin left no record is rendered "not validated". An
+run names. A contract whose plugin left no record is rendered "not validated", as
+happens when the run directory was gone and `join` restored only its contracts. An
 `arazzo_spec` file that does not exist is listed under "Source notes", and a missing
 `openapi_spec` file is exit 2.
 
@@ -67,7 +68,9 @@ run names. A contract whose plugin left no record is rendered "not validated". A
 ## Output location
 
 The report is the run's `run-report.html`; a second run replaces it in place. The script
-prints its path. Nothing is written inside the target repository.
+prints its path. The page is not written into the target repository; the summaries are
+stored in the run's database under `.local/runs/` (at the git top level; the main
+checkout's in a linked worktree that has none).
 
 ## Summaries
 
@@ -81,7 +84,7 @@ requirements: Haiku on Claude Code through the subagent model override, GPT Luna
 Hydrogen). Hand it the draft path, the run id, the target,
 `${CLAUDE_PLUGIN_ROOT}/references/contracts/summaries.schema.json`, the example at
 `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/summaries.example.json` and this
-cite table. It reads the run's sealed files, each printed by
+cite table. It reads copies of the run's sealed files, each printed by
 `runfiles.py path [path] --run <run_id> stack.json` (and likewise for the other
 files), plus the scan root's `docs/journeys.md` (the snapshot's for a `--ref` run) and the run's chaos plan under `.local/chaos/` (at the git top
 level; the main checkout's in a linked worktree that has none) when they exist, and nothing else.

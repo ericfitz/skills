@@ -53,7 +53,11 @@ between them.
 (the scan, `syft.json`, and each skill's envelope as `<category>.json`, named
 `<stem>.<run_id>.<ext>` once sealed) goes in the same run dir. It sits under the system
 temp dir in a directory of its own per run, so two sessions analysing two branches of one
-repo on the same machine never overwrite each other's output. A run's scan is written
+repo on the same machine never overwrite each other's output. The JSON files of a run, except
+tool output such as `syft.json`, are stored in the run's database, `.local/runs/run.<run_id>.db` in the target
+(see `contracts/run-database.md`); the ones in the run dir are read-only copies, changed through
+`runfiles.py revise` and sealing. If the run dir is gone, `runfiles.py join` makes the copies again.
+A run's scan is written
 once; `--force` replaces it until a draft written from it exists, then a new run is needed. The scan holds no path of its own (no `run_dir`, no `scan_root`): the scan root is the manifest's, which
 `open` and `join` print. Without `--run`, `depscan.py
 [path]` prints a working-tree scan on stdout and writes nothing.
@@ -153,7 +157,8 @@ them, or open the run with `--ref`.
 With `runfiles.py open --ref <branch> --skill <plugin:skill>`, `depscan.py --run` extracts a `git archive`
 snapshot of that commit (once per commit: every run of the commit shares it, and it
 is read-only) and scans that instead: only the files committed on that branch,
-whatever is checked out. It writes nothing to the repo. Every skill then reads evidence from the run's `scan_root` (the
+whatever is checked out. The snapshot is outside the repo, and in the repo the scan is written
+only to the run's database under `.local/runs/`. Every skill then reads evidence from the run's `scan_root` (the
 snapshot) rather than the repo path; evidence paths stay repo-relative, so
 `file:line` citations hold against that branch. The scan's `ref` (`name` and
 resolved `commit`) is copied into every envelope, and `depgraph.py` merges only the
@@ -209,19 +214,20 @@ implements exactly this union, plus the typed-edge graph and cycle detection
 built on top of it; `synthesize` invokes it rather than re-deriving the merge
 in prose.
 
-## `exclusions[]` is the single source of truth
+## One set of exclusions, from the scan
 
 `depscan.py`'s output carries an `exclusions[]` list — a fixed set, not a
-configurable one: `EXCLUDE_DIRS` in `repowalk.py` is the sole source, and
+configurable one: the directory names in `EXCLUDE_DIRS` in `repowalk.py`, and
 `depscan.py` takes no `--exclude` flag or other config input to extend it.
 See `repowalk.py` for the current membership; this document does not restate it,
-so it cannot go stale against the code. This fixed list is the single source
-of truth for both tools that need to skip the same noise:
+so it cannot go stale against the code. The walk also skips `.local/runs/`, the
+run databases, a second rule that `exclusions[]` does not list. Both tools that
+need to skip the same noise take it from the scan:
 
-- The `package` skill reads `exclusions[]` and rewrites each bare directory
-  name to a `**/<name>` glob before passing it to `syft --exclude` — see
-  `skills/package/SKILL.md` step 2 for the exact form and why the bare and
-  root-anchored forms don't work.
+- The `package` skill reads `syft_excludes[]`, which `depscan.py` builds as
+  `**/<name>` globs for those names and `.local/runs`, plus `./<path>` for each
+  git-ignored path, and passes each to `syft --exclude` as written — see
+  `skills/package/SKILL.md` step 2.
 - The five file-scanning skills inherit the same list by reading it from the
   scan index — they don't re-derive their own exclusion rules.
 
@@ -231,5 +237,5 @@ where an unscoped `syft scan dir:.` reported 270 packages against the 2 direct
 dependencies plus one optional extra that `pyproject.toml` actually declares,
 with 188 coming from a nested `writing/skills/boring/.venv/` and 7 from the
 repo's own `.venv/`. Reading
-`exclusions[]` from the shared index, rather than each tool maintaining its own
+the exclusions from the shared index, rather than each tool maintaining its own
 list, is what keeps that from happening independently in six places.

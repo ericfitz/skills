@@ -45,8 +45,9 @@ from the directory holding this SKILL.md, two levels up).
 Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
 and `scan_root` it prints; otherwise run
 `runfiles.py open [path] --skill test-integration:integration-test-plan` and use the same.
-The run's files live outside the repository. The run is the run of this
-phase and of every discovery phase below.
+The run's working files live outside the repository; its sealed JSON contracts are
+stored in `.local/runs/` in the target, with read-only copies in the run directory.
+The run is the run of this phase and of every discovery phase below.
 
 Invoke `discover:stack` for the target path, and ask it for its schema path. Hand it
 `--run <run_id>`: it seals its contract as `stack.json` in the run. Every other phase

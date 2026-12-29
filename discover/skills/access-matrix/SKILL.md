@@ -90,7 +90,8 @@ one `access-matrix.json`; a second pass needs a new run.
   `doc_code_conflict` null when not applicable. A conflict whose `code_says` is
   `conditional` also needs `condition` on the cell. Each `assumptions[]` entry needs a
   `claim` and a `why_unconfirmed`.
-- Read-only: execute nothing and modify nothing in the target repo.
+- Read-only: execute nothing and modify nothing in the target repo; saving the contract writes only the
+  run's database under `.local/runs/`.
   No endpoint is called and no policy is evaluated against a live system.
 - Never record a credential value. Record only that a credential is referenced, its
   name, and where it is read.

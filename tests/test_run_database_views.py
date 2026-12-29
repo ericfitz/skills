@@ -146,7 +146,7 @@ def test_a_database_with_a_trigger_is_refused_before_anything_is_stored(run, sto
         f"PRAGMA writable_schema = ON; UPDATE sqlite_master SET type = {stored_type} WHERE name = 'forge';",
     )
     for use in (lambda: runfiles.read_json(run, "ids.json"), lambda: install(run, "ids.json", {"changed": True})):
-        with pytest.raises(runfiles.RunFilesError, match="start a new run"):
+        with pytest.raises(runfiles.RunFilesError, match="never makes"):
             use()
     assert query(run, "SELECT key, body FROM documents ORDER BY key") == stored
 

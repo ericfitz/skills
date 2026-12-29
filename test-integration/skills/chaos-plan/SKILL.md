@@ -9,8 +9,9 @@ argument-hint: "[path] [--ref <branch>] [--run <id>] [--profile <name>] [--accep
 Turn the `resilience` and `synthesis` contracts into a
 chaos test plan: for every dependency and failure mode, what to break, how, what an operator should
 see, and in what order to test. **This skill generates a plan and executes nothing.** No fault is
-started, no environment is contacted, and it writes only under `.local/chaos/` (at the git top level of the
-`[path]` target; the main checkout's in a linked worktree that has none): the plan and its report live there as
+started, no environment is contacted, and in the target it writes only the run database under `.local/runs/` and
+the plan and its report under `.local/chaos/` (at the git top level of the
+`[path]` target; the main checkout's in a linked worktree that has none). The plan and its report live there as
 project data, because a later, separate executing agent edits the plan and refreshes the report long after this run
 is pruned. The run protocol embedded in the plan is what that agent follows.
 
@@ -52,10 +53,11 @@ and hyphens, never a path.
 
 2. **Run and inputs.** The run holds every input, so no path is passed. `runfiles.py path [path] --run <run_id>
    synthesis.json` prints the sealed file's path and exits 2 when the run lacks it; ask the same for
-   `resilience.json`. A missing `synthesis.json`: invoke `discover:synthesize` by name with `--run <run_id>` and the
-   same target, asking it for its schema path. It seals its contract in the run, so never rewrite the contract from
-   the reply. A missing `resilience.json`: invoke `discover:resilience` by name with `--run <run_id>` and the target,
-   asking it for its schema path; it analyzes that run's sealed `synthesis.json`.
+   `resilience.json`. Each such file is a read-only copy of the stored contract. A missing `synthesis.json`: invoke
+   `discover:synthesize` by name with `--run <run_id>` and the same target, asking it for its schema path. It seals
+   its contract in the run, so never rewrite the contract from the reply. A missing `resilience.json`: invoke
+   `discover:resilience` by name with `--run <run_id>` and the target, asking it for its schema path; it analyzes
+   that run's sealed `synthesis.json`.
 
    The inputs are paired by run, not by digest: `generate` exits 2, naming both ids, for a file that carries another
    run's id or none. Never copy a file in from another run and never edit a sealed file's `run_id`; to plan from an

@@ -17,7 +17,9 @@ contracts below; the only files written are run files: the worklist (in the
 run's `work/resilience` scratch), `resilience.json` and `resilience.html`. Every
 input and output is a file of the run, read and written by the scripts through
 the run, so each is paired by run: a file that carries another run's id is
-refused, naming both ids. Nothing is written into the target.
+refused, naming both ids. In the target, the only thing written is the
+run's database under `.local/runs/`, which stores the JSON contracts; the JSON
+files in the run directory are read-only copies.
 
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/resilience.schema.json`
 Example:
@@ -156,9 +158,9 @@ directory holding this SKILL.md, two levels up).
    <run_id> [--title <text>]`. It checks the sealed contract again first, so the
    page states that the contract passed the checker, and writes
    `resilience.html` in the run (it prints the path; the page prints the run
-   id). Nothing is written into the target. Then emit the contract and a short
-   summary: counts by status, excluded counts, coverage limits, the run id and
-   both paths.
+   id). The page is not written into the target. Then emit the contract and
+   a short summary: counts by status, excluded counts, coverage limits, the run
+   id and both paths.
 
 ## Rules
 

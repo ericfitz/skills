@@ -292,6 +292,27 @@ def test_stage_resilience(tmp_path):
     assert listing(repo) == before  # nothing in the target, docs/ included
 
 
+def test_a_run_whose_directory_is_gone_is_joined_by_latest_and_renders_the_same_page(tmp_path):
+    repo, cwd = target(tmp_path), elsewhere(tmp_path)
+    run = open_run(repo, cwd)
+    run_id = run["run_id"]
+    directory = _chaos_inputs(repo, cwd, run)  # a sealed synthesis and resilience
+    page = directory / f"dependencies.{run_id}.html"
+
+    def render():
+        done = script("discover", "dependency_report.py", "--run", run_id, cwd=cwd)
+        assert done.returncode == 0, done.stderr
+        return page.read_bytes()
+
+    first = render()
+    shutil.rmtree(directory)
+    done = script("discover", "runfiles.py", "join", repo, "--run", "latest", cwd=cwd)
+    assert done.returncode == 0, done.stderr
+    joined = json.loads(done.stdout)
+    assert (joined["run_id"], joined["database"]) == (run_id, str(repo / ".local" / "runs" / f"run.{run_id}.db"))
+    assert render() == first
+
+
 def test_a_synthesis_of_another_run_stops_the_chain_at_resilience(tmp_path):
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
     mine = open_run(repo, cwd, skill="discover:resilience")
