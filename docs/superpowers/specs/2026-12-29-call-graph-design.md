@@ -55,11 +55,15 @@ matches several files, a name that may come from outside), so its resolved share
 `reason` says why, from a closed list; it is null for `resolved`:
 
 - `ambiguous`: `dispatch` (a method was found, but another implementation may run: an interface or abstract method, or
-  one a subclass overrides or alone defines; the targets are the implementations in the repository), `several-values` (the name
-  holds one of several things, one of which may be outside, as after `try: import x` / `except ImportError`), `name-only`
+  one a subclass overrides or alone defines; the targets are the implementations in the repository), `several-values`
+  (the name
+  holds one of several things, one of which may be outside, as after `try: import x` / `except ImportError`),
+  `name-only`
   (the receiver's type is unknown; the targets are every method of that name in the same language family).
-- `external`: `declared` (an import, a builtin, a global, a method of such a type), `inherited` (a method that neither the
-  repository's class nor its subclasses define, of a class with a base outside it), `no-such-name` (called on what an outside call returned, and
+- `external`: `declared` (an import, a builtin, a global, a method of such a type), `inherited` (a method that neither
+  the
+  repository's class nor its subclasses define, of a class with a base outside it), `no-such-name` (called on what an
+  outside call returned, and
   no definition in the repository has that name).
 - `unresolved`: `unknown-receiver` (type unknown, and no method in the repository has that name), `function-value` (the
   callee is a parameter, variable or expression whose value is not known), `module-not-found` (an import that should be
@@ -85,13 +89,16 @@ remembers each answer, so a cycle ends as unknown.
 Per language:
 
 - **Python:** `self`/`cls`, `super()`, properties, `with ... as`, relative and absolute imports. An
-  absolute import takes the file in the importing file's directory, else in the nearest directory above it, else the only
+  absolute import takes the file in the importing file's directory, else in the nearest directory above it, else the
+  only
   file in the repository it matches, else `module-not-found`.
-- **Go:** packages by directory and every `go.mod`; `_test` packages apart; embedded structs and interfaces; an interface
+- **Go:** packages by directory and every `go.mod`; `_test` packages apart; embedded structs and interfaces; an
+  interface
   is implemented by each type that has all its methods. A type conversion is not a call.
 - **JavaScript and TypeScript:** ES modules and CommonJS, `index` files, `paths` and `baseUrl` of the
   nearest `tsconfig.json` above the importing file (relative `extends` inside the repository is followed; the entries
-  of a path are tried in order), constructor parameter properties, `inject(X)`, type aliases, accessors. An undeclared name is a global.
+  of a path are tried in order), constructor parameter properties, `inject(X)`, type aliases, accessors. An undeclared
+  name is a global.
 
 ## Storage
 
@@ -122,8 +129,10 @@ the same run is refused, like `depscan.json`. A joined run whose working tree ha
 `run-database.md` gains three queries, tested against the fixture repository, with example rows:
 
 1. The definition and the calls at a `file:line`.
-2. All callers of a function, direct and indirect, as the set of call edges. It collects ids with `UNION`, so it ends on cycles.
-3. The calls on any path from one function to another: the edges both reachable from the first and leading to the second.
+2. All callers of a function, direct and indirect, as the set of call edges. It collects ids with `UNION`, so it ends
+   on cycles.
+3. The calls on any path from one function to another: the edges both reachable from the first and leading to the
+   second.
 
 It also says what the graph cannot show:
 
