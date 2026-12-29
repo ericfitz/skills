@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from depscanlib.files import classify_files
 from repowalk import EXCLUDE_DIRS, _split_git_z, read_text, walk_repo
+from planted_fixture import plant_bare_shape
 from repobuilder import build_repo, git_commit_all, git_init
 
 
@@ -65,6 +66,24 @@ class TestWalkRepo(unittest.TestCase):
             self.assertEqual(walk_repo(root), (expected, "walk"))
             git_init(root)
             self.assertEqual(walk_repo(root), (expected, "git"))
+
+    def test_leaves_out_only_the_top_levels_run_databases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = {".local/runs/run.x.db": "x", "sub/.local/runs/kept.yaml": "a: 1\n"}
+            root = build_repo(tmp, files)
+            self.assertEqual(walk_repo(root)[0], ["sub/.local/runs/kept.yaml"])
+            git_init(root)
+            self.assertEqual(walk_repo(root)[0], ["sub/.local/runs/kept.yaml"])
+
+    def test_a_subdirectory_shaped_like_a_repository_runs_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = build_repo(Path(tmp) / "repo", {"app.py": "x\n"})
+            git_init(root)
+            ran = plant_bare_shape(root / "sub", Path(tmp))
+            files, method = walk_repo(root / "sub")
+            self.assertFalse(ran.exists())
+            self.assertEqual(method, "walk")  # git refuses it, and the listing says so
+            self.assertIn("HEAD", files)
 
     def test_exclude_dirs_covers_the_trees_syft_would_otherwise_catalogue(self):
         for name in (".venv", "venv", "node_modules", "vendor", "site-packages", "dist", ".git"):

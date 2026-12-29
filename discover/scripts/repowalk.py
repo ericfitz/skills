@@ -38,12 +38,16 @@ EXCLUDE_DIRS = {
 }
 
 
-# Our own run databases: only this directory, so the rest of .local/ is still listed.
+# Our own run databases: only the top level's, so the rest of .local/ and a nested .local/runs/ are still listed.
 RUN_DATABASES = ".local/runs"
+
+# The root may be a subdirectory of a checkout: without this, git takes one laid out like a repository for one and
+# runs what its config says.
+GIT = ("git", "-c", "safe.bareRepository=explicit")
 
 
 def _excluded(rel):
-    return any(part in EXCLUDE_DIRS for part in Path(rel).parts) or f"/{RUN_DATABASES}/" in f"/{rel}"
+    return any(part in EXCLUDE_DIRS for part in Path(rel).parts) or rel.startswith(f"{RUN_DATABASES}/")
 
 
 def _split_git_z(raw):
@@ -74,7 +78,7 @@ def _git_files(root):
     """
     try:
         proc = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            [*GIT, "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
             capture_output=True,
             timeout=30,
             check=False,
@@ -106,7 +110,7 @@ def git_ignored(root):
     """
     try:
         proc = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"],
+            [*GIT, "-C", str(root), "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"],
             capture_output=True,
             timeout=30,
             check=False,

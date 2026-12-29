@@ -16,6 +16,8 @@ import tarfile
 from pathlib import Path
 from typing import NamedTuple
 
+from repowalk import GIT
+
 import runfiles
 
 REFUSED_NAME = "refused.json"  # inside the snapshot's .git directory, which the scan never walks
@@ -76,7 +78,7 @@ def _extract(target, commit, destination):
     refused = []
     staging = destination.parent / secrets.token_hex(20)
     os.mkdir(staging, 0o700)
-    process = subprocess.Popen(["git", "-C", str(target), "archive", commit], stdout=subprocess.PIPE)
+    process = subprocess.Popen([*GIT, "-C", str(target), "archive", commit], stdout=subprocess.PIPE)
     try:
         with tarfile.open(fileobj=process.stdout, mode="r|") as tar:
             tar.extractall(staging, filter=_inside_only(refused))

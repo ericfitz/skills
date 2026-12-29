@@ -80,7 +80,7 @@ def build_scan(root, target=None, ref=None, refused=(), run_id=None):
         "ignored": ignored,
         "unsafe_links": sorted(set(unsafe) | set(refused)),
         "syft_excludes": (
-            [f"**/{name}" for name in [*sorted(EXCLUDE_DIRS), RUN_DATABASES]] + [f"./{path}" for path in ignored]
+            [f"**/{name}" for name in sorted(EXCLUDE_DIRS)] + [f"./{path}" for path in [RUN_DATABASES, *ignored]]
         ),
         "files": files,
         "file_classes": {p: classify_path(root, p) for group in files.values() for p in group},

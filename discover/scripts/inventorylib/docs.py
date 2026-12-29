@@ -9,6 +9,8 @@ import re
 import subprocess
 from pathlib import Path, PurePosixPath
 
+from repowalk import GIT
+
 DOC_TYPES = (
     "prd",
     "requirements",
@@ -143,7 +145,7 @@ def _git_available(root):
     """One probe so a non-git tree does not pay one doomed subprocess per doc."""
     try:
         proc = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
+            [*GIT, "-C", str(root), "rev-parse", "--is-inside-work-tree"],
             capture_output=True,
             text=True,
             timeout=10,
@@ -157,7 +159,7 @@ def _git_available(root):
 def _git_last_modified(root, path):
     try:
         proc = subprocess.run(
-            ["git", "-C", str(root), "log", "-1", "--format=%cI", "--", path],
+            [*GIT, "-C", str(root), "log", "-1", "--format=%cI", "--", path],
             capture_output=True,
             text=True,
             timeout=10,

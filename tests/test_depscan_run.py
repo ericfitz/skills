@@ -58,7 +58,7 @@ class TestIgnored(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             excludes = build_scan(committed_repo(tmp))["syft_excludes"]
             self.assertIn("**/node_modules", excludes)
-            self.assertIn("**/.local/runs", excludes)
+            self.assertIn("./.local/runs", excludes)
             self.assertIn("./junk", excludes)
             self.assertIn("./bin", excludes)
 
