@@ -152,6 +152,18 @@ def test_poetry_extras_are_not_links():
     assert lock.direct == {}
 
 
+def test_npm_peers_are_links_when_installed():
+    lock = npm(
+        {
+            "": {"peerDependencies": {"a": "1"}},
+            "node_modules/a": {"version": "1.0.0", "peerDependencies": {"b": "1", "absent": "1"}},
+            "node_modules/b": {"version": "1.0.0"},
+        }
+    )
+    assert lock.links == {(("a", "1.0.0"), ("b", "1.0.0"))}
+    assert lock.direct == {"package.json": {"a": ("a", "1.0.0")}}
+
+
 OPTIONAL = """\
 [[package]]
 name = "client"

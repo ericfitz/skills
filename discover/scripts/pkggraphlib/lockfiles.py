@@ -139,7 +139,8 @@ def _npm(path: str, text: str, project: str) -> Lock | None:
             own.add(name_of(key))
             continue
         dependent = pin_of(key) if installed else None
-        for group in _LINKED if installed else _DIRECT:
+        # npm installs a peer beside its dependent; one that is not there is an optional peer nothing asked for.
+        for group in (*(_LINKED if installed else _DIRECT), "peerDependencies"):
             for name in entry.get(group, {}):
                 _bounded(name)
                 _tally(collected)
