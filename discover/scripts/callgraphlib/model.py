@@ -16,6 +16,7 @@ class Mark(Enum):
     INHERITED = "inherited"  # a member from a base class outside the repository
     NO_MEMBER = "no-member"  # a member of a receiver whose type does not give it
     MISSING = "missing"  # an import that should be in the repository; `find_module` returns it too
+    PROMISE = "promise"  # marks the collection that holds what awaiting gives
 
 
 @dataclass(frozen=True)
@@ -117,6 +118,14 @@ class TypeOf(Expr):
 
 
 @dataclass(frozen=True)
+class Shaped(Expr):
+    """A value declared to have a type that does not say whether calling it stays outside: as `TypeOf`, but of an
+    outside type only the members are known to be outside."""
+
+    type: Expr
+
+
+@dataclass(frozen=True)
 class GenericOf(Expr):
     """A declared generic type: an instance of the repository's class `head` names, else what `outside` stands
     for when that name is from outside."""
@@ -137,6 +146,27 @@ class Operator(Expr):
     """What an operator gives: outside when the first operand is and none is the repository's, else unknown."""
 
     operands: tuple[Expr, ...]
+
+
+@dataclass(frozen=True)
+class New(Expr):
+    """What constructing `callee` gives: an outside class gives a value of its own type."""
+
+    callee: Expr
+
+
+@dataclass(frozen=True)
+class PromiseOf(Expr):
+    """A promise of `value`: its members are outside, and awaiting it gives `value`."""
+
+    value: Expr
+
+
+@dataclass(frozen=True)
+class Awaited(Expr):
+    """What awaiting `value` gives."""
+
+    value: Expr
 
 
 @dataclass(frozen=True)
@@ -204,6 +234,8 @@ class Module:
     public_unknown: bool = False  # it lists them in a way the source does not give
     # name bound here -> the index in `stars` of the first star import after it, which may bind it again
     rebound: dict[str, int] = field(default_factory=dict)
+    exports: "Scope | None" = None  # what others can import, where that is not every name of `top`
+    value: "tuple[Expr, Scope] | None" = None  # the whole module is this one value
     top: "Scope" = field(init=False)
 
     def __post_init__(self):
@@ -256,6 +288,7 @@ class Class:
     interface: bool = False  # implemented by every class that has all its methods
     decorators: list[tuple[Expr, Scope]] = field(default_factory=list)  # those that may not keep the class
     wrapped: bool = False  # set by the engine: what the name reaches may not be this class
+    implements: list[Expr] = field(default_factory=list)  # may stand in for these, inheriting nothing
     constructor: str | None = None  # the method that constructing runs
     call: str | None = None  # the method that calling an instance runs
     builtins: frozenset[str] = frozenset()  # members every class of the language has
