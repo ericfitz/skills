@@ -102,7 +102,7 @@ class ClassRef(Expr):
 
 @dataclass(frozen=True)
 class Subclass(Expr):
-    """The class `value` names, or a subclass of it."""
+    """The class `value` names, or a subclass of it; unknown when `value` is not a class."""
 
     value: Expr
 
@@ -304,6 +304,7 @@ class Class:
     definition: Definition
     scope: Scope  # where the bases are looked up
     bases: list[Expr] = field(default_factory=list)
+    given: list[Expr] = field(default_factory=list)  # to the call a base is written as: each may be a base
     methods: dict[str, list[Function]] = field(default_factory=dict)
     attributes: dict[str, list[Binding]] = field(default_factory=dict)  # given in the class's body
     fields: dict[str, list[Binding]] = field(default_factory=dict)  # given to an instance, or from outside

@@ -3,9 +3,10 @@
 Nothing is guessed: a value that cannot be known is unknown, and unknown absorbs whatever it is combined with.
 """
 
+import time
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from tree_sitter import Language, Parser
@@ -14,12 +15,13 @@ from callgraphlib import ecmascript, golang, model, python
 from callgraphlib.model import Mark
 
 # An extractor module has SUFFIXES {suffix: (language, grammar)}, FAMILY, extract(program, path, tree),
-# find_module(program, name, module), submodule(program, module, name), is_global(name) and TYPES_ENFORCED, whether
+# find_module(program, name, module), is_global(name) and TYPES_ENFORCED, whether
 # the language holds a name to its declared type; it may have finish(program) for what needs every file, and
 # holds_variable(program, call) for a callee whose value is not to be followed; rewrite(content) giving content of the
 # same length that the grammar parses where it does not parse the source; and OPEN_OBJECTS where any object's property
 # may be given anything: an outside object's too, and a field may stand in for a method. It may have lose(program, path)
-# for a file that is left out, where other files' answers may rest on what that one declares.
+# for a file that is left out, where other files' answers may rest on what that one declares, and
+# submodule(program, module, name) where a package has modules under it.
 EXTRACTORS = (python, golang, ecmascript)
 
 OUTCOMES = ("resolved", "ambiguous", "external", "unresolved")
@@ -28,6 +30,15 @@ _NESTING = 1000  # syntax tree levels; a deeper file is left out
 # that, keeping it well inside Python's recursion limit (each inference takes about eight frames)
 _DEPTH = 64
 _NO_CYCLE = float("inf")
+# shortcut: a graph with more target rows is refused (same-named methods times their calls); the largest measured
+# repository has 227,301. Raise it when a real one needs more
+_TARGETS = 5_000_000
+# shortcut: a build that runs longer is refused; the largest measured one takes 5 seconds
+_SECONDS = 300
+
+
+class TooLarge(Exception):
+    """The repository is past a limit of the build, so it has no graph."""
 
 
 class TooLarge(Exception):
@@ -85,16 +96,9 @@ def merge(values) -> object:
                 return Mark.UNKNOWN
             if option is Mark.MEMBER:
                 option = Mark.RESULT
-            if isinstance(option, Instance) and (twin := replace(option, open=not option.open)) in found:
-                del found[twin]  # the same class, known exactly in one place only
-                option = replace(option, open=True)
             if option is not Mark.NOTHING:
                 found[option] = None
     found = list(found)
-    collections = [value for value in found if isinstance(value, Collection)]
-    if len(collections) > 1:
-        found = [value for value in found if not isinstance(value, Collection)]
-        found.append(Collection(merge(c.item for c in collections), merge(c.each for c in collections)))
     if not found:
         return Mark.NOTHING
     if len(found) == 1:
@@ -155,6 +159,7 @@ class Program:
         self.classes: list[model.Class] = []
         self.calls: list[model.Call] = []
         self.functions: list[model.Function] = []
+        self._named_classes: dict | None = None  # (family, last name) -> classes
         self.writes: list[tuple[model.Expr, str, model.Binding]] = []  # through a receiver that is not `self`
         self.cache: dict = {}  # an extractor's own indexes
         self.language = ""  # of the file being extracted
@@ -181,6 +186,7 @@ class Program:
     # Building
 
     def build(self) -> Graph:
+        self._deadline = time.monotonic() + _SECONDS
         skipped, errors, files = [], [], Counter()
         suffixes = {suffix: (extractor, *how) for extractor in EXTRACTORS for suffix, how in extractor.SUFFIXES.items()}
         for path in sorted(self.files):
@@ -192,6 +198,7 @@ class Program:
             if path in self.left_out:
                 lose(self, path)
                 continue
+            self.check_time()
             parser = Parser(Language(grammar))
             tree = parser.parse(self.files[path])
             if tree.root_node.has_error and hasattr(extractor, "rewrite"):
@@ -224,6 +231,10 @@ class Program:
             languages[call.caller.language]["calls"][row[6]] += 1
         definitions = [(d.id, d.language, d.kind, d.name, d.file, d.line, d.end_line) for d in self.definitions]
         return Graph(definitions, calls, targets, languages, skipped, errors)
+
+    def check_time(self):
+        if time.monotonic() > self._deadline:
+            raise TooLarge(f"the build ran longer than {_SECONDS} seconds")
 
     def _extract(self, extractor, path, tree) -> bool:
         """Fill the model from one file; a file that cannot be extracted leaves nothing behind."""
@@ -312,6 +323,7 @@ class Program:
         calls, targets = [], []
         self.calls = [call for call in self.calls if not self._converts(call)]
         for number, call in enumerate(self.calls, 1):
+            self.check_time()
             family = call.scope.module.extractor.FAMILY
             holds_variable = getattr(call.scope.module.extractor, "holds_variable", None)
             if holds_variable and holds_variable(self, call):
@@ -343,7 +355,10 @@ class Program:
             if isinstance(call.callee, model.Instantiated) and not self.is_definition(call.callee.value, call.scope):
                 name = None  # an element of a collection: the name is the collection's
             calls.append((number, call.caller.id, call.file, call.line, call.column, name, outcome, reason))
-            targets += [(number, target) for target in sorted({d.id for d in reached})]
+            found = sorted({d.id for d in reached})
+            if len(targets) + len(found) > _TARGETS:
+                raise TooLarge(f"the graph has more than {_TARGETS:,} call targets")
+            targets += [(number, target) for target in found]
         return calls, targets
 
     def _of_a_script(self, name, scope) -> bool:
@@ -436,6 +451,7 @@ class Program:
         if budget <= self._cuts.get(key, 0):
             self._cut = True
             return Mark.UNKNOWN
+        self.check_time()
         position = self._lows[key] = len(self._open)
         self._open.append(key)
         outer_low, outer_height, outer_cut = self._low, self._height, self._cut
@@ -645,12 +661,17 @@ class Program:
         offered = module.top if module.exports is None else module.exports
         if name in offered.names:
             return self._named(offered, name)
-        found = module.extractor.submodule(self, module, name)
+        found = self._submodule(module, name)
         if found is None and module.partial:
             return Mark.UNKNOWN
         if found is not None or (name == "default" and module.exports is not None):  # no star gives a default
             return found
         return self._starred(module, name)
+
+    def _submodule(self, module, name) -> object:
+        """The module `name` under the package `module`, in a language that has such; else None."""
+        submodule = getattr(module.extractor, "submodule", None)
+        return submodule(self, module, name) if submodule else None
 
     def _import(self, name, member, importer) -> object:
         target = importer.extractor.find_module(self, name, importer)
@@ -661,10 +682,8 @@ class Program:
             return value if member in (None, "default") else self.member(value, member)
         if target is Mark.MISSING or member is None:
             return target
-        if target is importer:  # `from . import x` in the package itself: asking it again would go round
-            value = target.extractor.submodule(self, target, member)
-        else:
-            value = self._exported(target, member)
+        # `from . import x` in the package itself: asking the module again would go round
+        value = self._submodule(target, member) if target is importer else self._exported(target, member)
         return Mark.MISSING if value is None else value
 
     def _typed(self, value) -> object:
@@ -686,7 +705,7 @@ class Program:
                 return ClassValue(cls, True)
             case Several(options):
                 return merge([self._subclass(option) for option in options])
-        return value
+        return Mark.UNKNOWN  # the type of another value: whatever has the same shape
 
     def _caught(self, value) -> object:
         match value:
@@ -746,7 +765,13 @@ class Program:
         if function.wrapped:
             return Mark.UNKNOWN
         if function.declared:
-            return self.evaluate(*function.declared)
+            declared = self.evaluate(*function.declared)
+            if function.generator or function.declared[1].module.extractor.TYPES_ENFORCED:
+                return declared
+            # as of a variable: a returned value that is something else is added; an unknown one is not
+            returned = [self.evaluate(expr, scope) for expr, scope in function.returns]
+            added = [value for value in returned if not self._agrees(value, declared, True)]
+            return merge([declared, *added]) if added else declared
         if function.generator:
             return Mark.UNKNOWN
         return _agreed([self.evaluate(expr, scope) for expr, scope in function.returns])
@@ -793,6 +818,12 @@ class Program:
                     maybe += [option.cls for option in value.options if isinstance(option, ClassValue)]
                 else:
                     maybe += self._classes_named(base, cls)
+        for expr in cls.given:
+            value = self.evaluate(expr, cls.scope)
+            options = value.options if isinstance(value, Several) else (value,)
+            if classes := [option.cls for option in options if isinstance(option, ClassValue)]:
+                entries.append(Mark.UNKNOWN)
+                maybe += classes
         if cls.static:
             entries, maybe = ([getattr(each, "statics", None) or each for each in line] for line in (entries, maybe))
         return entries, maybe
@@ -805,9 +836,14 @@ class Program:
         while isinstance(base, model.Name) and scope:
             imported = [b.expr.member for b in scope.names.get(base.name, []) if isinstance(b.expr, model.Import)]
             name, scope = next(filter(None, imported), name), scope.parent
-        return [
-            c for c in self.classes if c is not cls and not c.static and c.definition.name.rpartition(".")[2] == name
-        ]
+        if self._named_classes is None:  # every class is declared by the time a base is read
+            self._named_classes = defaultdict(list)
+            for each in self.classes:
+                if not each.static:
+                    family = each.scope.module.extractor.FAMILY
+                    self._named_classes[family, each.definition.name.rpartition(".")[2]].append(each)
+        family = cls.scope.module.extractor.FAMILY
+        return [each for each in self._named_classes.get((family, name), []) if each is not cls]
 
     def mro(self, cls) -> list:
         """`cls` and its bases in C3 order, with a mark where a base is not a class of the repository. Where the

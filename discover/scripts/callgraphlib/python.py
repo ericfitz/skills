@@ -9,6 +9,10 @@ from dataclasses import dataclass, replace
 import tree_sitter_python
 
 from callgraphlib import model
+from callgraphlib.walker import Walker
+from callgraphlib.walker import end as _end
+from callgraphlib.walker import named as _named
+from callgraphlib.walker import text as _text
 
 SUFFIXES = {".py": ("python", tree_sitter_python.language())}
 FAMILY = "python"
@@ -145,7 +149,10 @@ def find_module(program, name: str, module):
         return None
     tails = _index(program)[2]
     if stems := tails.get(stem):
-        return _at(program, stems[0]) if len(stems) == 1 else model.Mark.MISSING
+        if len(stems) > 1:
+            return model.Mark.MISSING
+        found = _at(program, stems[0])
+        return None if found is module else found  # a file named for the outside module it imports
     # not there: it should be when its first part is the repository's
     return model.Mark.MISSING if near(parts[0]) or parts[0] in tails else None
 
@@ -174,49 +181,23 @@ def extract(program, path: str, tree):
     _Walker(program, path, module).walk(tree.root_node)
 
 
-def _text(node) -> str:
-    return node.text.decode("utf-8", "replace")
-
-
-def _end(node) -> int:
-    row, column = node.end_point
-    return max(row + (column > 0), node.start_point[0] + 1)
-
-
-def _named(node) -> list:
-    return [child for child in node.named_children if child.type != "comment"]
-
-
-class _Walker:
-    """Walks with a stack of its own, so a deep tree cannot run out of Python's."""
-
+class _Walker(Walker):
     def __init__(self, program, path, module):
-        self.program, self.path, self.module = program, path, module
+        super().__init__(program, path, module)
         self.redirects: dict[model.Scope, dict[str, model.Scope | None]] = {}  # `global`, and None: `nonlocal`
         self.nonlocals: list[tuple[model.Scope, str, model.Binding]] = []  # placed once every scope is filled
-        self.stack: list = []
 
     def walk(self, root):
         definition = self.program.define("module", "<module>", self.path, 1, _end(root))
         top = self.module.top
         self.stack.append((root, _Context(top, top, definition, home=top)))
-        while self.stack:
-            node, context = self.stack.pop()
-            handler = getattr(self, f"_on_{node.type}", None)
-            if handler:
-                handler(node, context)
-            else:
-                self._push(node.named_children, context)
+        self._walk_stack()
         for scope, name, binding in self.nonlocals:  # to the nearest enclosing function that binds the name
             scope = scope.parent
             while scope and scope.parent and name not in scope.names:
                 scope = scope.parent
             if scope and scope.parent:
                 scope.names[name].append(binding)
-
-    def _push(self, nodes, context):
-        """Visit `nodes` next, in source order."""
-        self.stack += [(node, context) for node in reversed(nodes) if node is not None]
 
     def _bind(self, context, name: str, expr: model.Expr, declared: bool = False, own: bool = False):
         scope = self.redirects.get(context.scope, {}).get(name, context.scope)
@@ -419,6 +400,14 @@ class _Walker:
                 continue
             if base.type == "subscript":
                 base = base.child_by_field_name("value")
+            stack = [base]  # of a base written as a call, each argument may be a base too
+            while stack:
+                each = stack.pop()
+                if each.type != "call":
+                    continue
+                arguments = _named(each.child_by_field_name("arguments"))
+                stack += arguments
+                cls.given += [self._expr(value, context) for value in arguments if value.type != "keyword_argument"]
             if _text(base) == "object":
                 continue
             if _text(base).rpartition(".")[2] == "Protocol":
@@ -446,13 +435,7 @@ class _Walker:
             self._on_class_definition(definition, context, parts)
         self._push(decorators, context)
 
-    def _on_function_definition(self, node, context):
-        self._function(node, context, [])
-
-    def _on_lambda(self, node, context):
-        self._function(node, context, [])
-
-    def _function(self, node, context, decorators) -> model.Function:
+    def _function(self, node, context, decorators=()) -> model.Function:
         """A `def` or a `lambda`."""
         is_lambda = node.type == "lambda"
         name = "<anonymous>" if is_lambda else _text(node.child_by_field_name("name"))
@@ -462,6 +445,8 @@ class _Walker:
         qualified = context.prefix + name
         kind = "method" if cls else "function"
         definition = self.program.define(kind, qualified, self.path, node.start_point[0] + 1, _end(node))
+        if cls and name in ("__getattr__", "__getattribute__"):
+            cls.computed = True  # any name may be answered, one that a base gives included
         function = model.Function(
             definition,
             accessor=bool(last & {"property", "cached_property"}),
@@ -507,6 +492,8 @@ class _Walker:
         self._push([content], body)
         self._push([parameters, return_type], context)  # defaults and annotations run where the `def` does
         return function
+
+    _on_function_definition = _on_lambda = _function
 
     def _is_stub(self, body) -> bool:
         """Whether a body only declares: a docstring, `...`, `pass` or raising NotImplementedError."""
