@@ -1,5 +1,6 @@
 # tests/test_callgraph_go.py
 import sys
+import time
 import tracemalloc
 from pathlib import Path
 from textwrap import dedent
@@ -976,3 +977,9 @@ def test_a_long_import_path_is_not_copied_once_per_element():
         assert tracemalloc.get_traced_memory()[1] < 40_000_000
     finally:
         tracemalloc.stop()
+
+
+def test_a_go_mod_of_blank_lines_is_read_in_linear_time():
+    started = time.monotonic()
+    build({"go.mod": "\n" * 200_000, "m.go": 'package m\nimport "ex/a"\n'})
+    assert time.monotonic() - started < 5
