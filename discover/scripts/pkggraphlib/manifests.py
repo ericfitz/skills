@@ -141,18 +141,23 @@ MANIFESTS = {
 
 # A requirements line that pins its package exactly, and one that names a package at all. A URL, a path or an option
 # matches neither.
-_PIN = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\]\s*)?==")
+# A wildcard (`==4.2.*`) is a range.
+_PIN = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\]\s*)?==(?!=?\s*[\w.!+-]*\*)")
 _REQUIREMENT = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?=$|[\[<>=!~;(,\\]|@\s*[\w+.-]+://|--)")
 _ARCHIVES = (".whl", ".tar.gz", ".zip")
 
 
 def unpinned_requirements(text):
     """Yield (name as written, line) for each requirement of a pip requirements file that has no `==` pin."""
-    continued = False
-    for number, line in enumerate(text.removeprefix("\ufeff").splitlines(), 1):
-        requirement = re.split(r"(?:^|\s)#", line, maxsplit=1)[0].strip()
-        if not continued and not _PIN.match(requirement):
-            found = _REQUIREMENT.match(requirement)
+    logical, start = "", 0
+    for number, line in enumerate([*text.removeprefix("\ufeff").splitlines(), ""], 1):  # "" ends a last continuation
+        start = start if logical else number
+        logical += re.split(r"(?:^|\s)#", line, maxsplit=1)[0].strip()
+        if logical.endswith("\\"):
+            logical = logical[:-1]
+            continue
+        if not _PIN.match(logical):
+            found = _REQUIREMENT.match(logical)
             if found and not found.group(1).endswith(_ARCHIVES):
-                yield found.group(1), number
-        continued = requirement.endswith("\\")
+                yield found.group(1), start
+        logical = ""

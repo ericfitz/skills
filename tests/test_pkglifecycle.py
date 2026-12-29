@@ -916,6 +916,15 @@ def test_a_pipfile_says_what_is_direct_and_what_is_build():
     assert unlocked["unresolved"] == []
 
 
+def test_a_wildcard_is_declared_and_a_continued_pin_is_not():
+    text = "Django==4.2.*\nflask \\\n    ==2.0\nrequests== \\\n 2.0\nloose \\\n  >=1\n"
+    out = lifecycle_of({"requirements.txt": text}, [])
+    assert [(d["name"], d["evidence"]) for d in out["declared"]] == [
+        ("Django", "requirements.txt:1"),
+        ("loose", "requirements.txt:6"),
+    ]
+
+
 def test_uv_workspace_members_are_first_party():
     lock = "uv.lock"
     out = lifecycle_of(
