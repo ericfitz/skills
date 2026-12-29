@@ -362,10 +362,9 @@ def _spec_paths(target):
 
 def _saved_report(run):
     """(text, label) of the run's sealed vacuum report, or None when the run has none (a draft is never read)."""
-    sealed = runfiles.sealed_path(run, REPORT_KEY)
-    if not sealed.exists():
+    if not runfiles.is_sealed(run, REPORT_KEY):
         return None
-    return runfiles.read_text(run, REPORT_KEY), sealed.name
+    return runfiles.read_text(run, REPORT_KEY), runfiles.sealed_path(run, REPORT_KEY).name
 
 
 def _run(argv):
@@ -385,11 +384,9 @@ def _run(argv):
         raise LintError("--run latest is not accepted here; pass the run id of the arazzo skill's run")
     target = runfiles.cli_target(args.target)
     run = runfiles.join_run(target, args.run, script=__file__)
-    final = runfiles.sealed_path(run, FINDINGS_KEY)
-    if final.exists() and not args.force:
-        raise LintError(
-            f"run {run.run_id}: {final.name} already exists; start a new run, or pass --force to replace it"
-        )
+    if runfiles.is_sealed(run, FINDINGS_KEY) and not args.force:
+        name = runfiles.sealed_path(run, FINDINGS_KEY).name
+        raise LintError(f"run {run.run_id}: {name} already exists; start a new run, or pass --force to replace it")
     openapi_path, arazzo_path = _spec_paths(target)
     arazzo = _load_document(arazzo_path, "arazzo_spec")
     openapi = _load_document(openapi_path, "openapi_spec")
@@ -398,8 +395,6 @@ def _run(argv):
     if not isinstance(openapi.get("paths"), dict):
         raise LintError(f"openapi_spec {openapi_path}: not an OpenAPI document (no paths mapping)")
     saved = _saved_report(run)
-    if args.force:
-        final.unlink(missing_ok=True)  # a failed run must not leave a previous run's file looking current
     if saved is None:
         text, label = run_vacuum(arazzo_path), "vacuum output"
     else:

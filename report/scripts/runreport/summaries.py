@@ -47,7 +47,7 @@ class Prose:
     replaced: list[str] = field(default_factory=list)
 
 
-def _read(path: Path, text: str | None = None) -> tuple[object | None, list[str]]:
+def _read(path: Path | None, text: str | bytes | None = None) -> tuple[object | None, list[str]]:
     """Parse and schema-validate a summaries file (or ``text``, already read): (data, errors)."""
     if text is None:
         try:
@@ -97,10 +97,11 @@ def unresolved_cites(path: Path, model: Model, text: str | None = None) -> list[
     return list(seen)
 
 
-def load_summaries(path: Path | None, model: Model) -> Prose:
-    if path is None:
+def load_summaries(text: str | bytes | None, model: Model) -> Prose:
+    """The summaries in ``text``, the run's stored document; None when the run has none."""
+    if text is None:
         return Prose("absent")
-    data, errors = _read(path)
+    data, errors = _read(None, text)
     if errors or not isinstance(data, dict):
         return Prose("malformed", note=errors[0] if errors else "$: not an object")
     prose = Prose("used", headline=data["headline"], lede=data["lede"])

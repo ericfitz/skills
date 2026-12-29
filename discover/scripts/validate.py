@@ -312,7 +312,7 @@ def _companions(run, contract):
     found = dict.fromkeys(("personas", "journeys"))
     for name in wanted:
         key = f"{name}.json"
-        if runfiles.sealed_path(run, key).exists():
+        if runfiles.is_sealed(run, key):
             found[name] = runfiles.read_json(run, key)
         elif contract == "access-matrix":
             raise _Usage(

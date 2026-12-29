@@ -214,7 +214,7 @@ def render(
     from runreport.summaries import load_summaries
 
     model = build_model(load(tmp_path, names, openapi=openapi))
-    return render_report(model, load_summaries(summaries, model), title)
+    return render_report(model, load_summaries(summaries and summaries.read_bytes(), model), title)
 
 
 def render_edited(tmp_path, edit, names, *, openapi=None, summaries=None, validate=True):
@@ -238,4 +238,4 @@ def render_edited(tmp_path, edit, names, *, openapi=None, summaries=None, valida
     for name, data in files.items():
         put(run, name, json.dumps(data))
     model = build_model(load_run_bundle(run))
-    return render_report(model, load_summaries(summaries, model))
+    return render_report(model, load_summaries(summaries and summaries.read_bytes(), model))

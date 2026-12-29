@@ -172,7 +172,7 @@ def _write(run, document):
     try:
         return runfiles.write_json(run, KEY, document)
     except runfiles.RunFilesError:
-        if runfiles.sealed_path(run, KEY).exists():  # another scan of this run finished first
+        if runfiles.is_sealed(run, KEY):  # another scan of this run finished first
             raise ScanError(_held(run)) from None
         raise
 
@@ -187,7 +187,7 @@ def main(argv=None):
         return _fail(f"{args.image[:200]!r} is not an image reference")
     try:
         run = runfiles.load_run(args.run, script=__file__)
-        if runfiles.sealed_path(run, KEY).exists():  # before a pull that could not be saved
+        if runfiles.is_sealed(run, KEY):  # before a pull that could not be saved
             return _fail(_held(run))
         digest, packages = reduce(_syft(run, args.image))
         path = _write(run, {"ref": args.image, "digest": digest, "packages": packages})

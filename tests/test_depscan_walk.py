@@ -57,6 +57,15 @@ class TestWalkRepo(unittest.TestCase):
             self.assertEqual(method, "git")
             self.assertEqual(files, ["app.py"])
 
+    def test_leaves_out_run_databases_in_both_listings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = {"app.py": "x\n", ".local/runs/run.x.db": "x", ".local/openapi/config.yaml": "a: 1\n"}
+            root = build_repo(tmp, files)
+            expected = [".local/openapi/config.yaml", "app.py"]
+            self.assertEqual(walk_repo(root), (expected, "walk"))
+            git_init(root)
+            self.assertEqual(walk_repo(root), (expected, "git"))
+
     def test_exclude_dirs_covers_the_trees_syft_would_otherwise_catalogue(self):
         for name in (".venv", "venv", "node_modules", "vendor", "site-packages", "dist", ".git"):
             with self.subTest(directory=name):

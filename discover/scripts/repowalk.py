@@ -38,8 +38,12 @@ EXCLUDE_DIRS = {
 }
 
 
+# Our own run databases: only this directory, so the rest of .local/ is still listed.
+RUN_DATABASES = ".local/runs"
+
+
 def _excluded(rel):
-    return any(part in EXCLUDE_DIRS for part in Path(rel).parts)
+    return any(part in EXCLUDE_DIRS for part in Path(rel).parts) or f"/{RUN_DATABASES}/" in f"/{rel}"
 
 
 def _split_git_z(raw):

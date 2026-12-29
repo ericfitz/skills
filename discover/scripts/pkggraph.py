@@ -166,10 +166,10 @@ def main(argv=None):
 
     try:
         run = runfiles.load_run(args.run, script=__file__)
-        scanned = runfiles.sealed_path(run, "syft.json").exists()
+        scanned = runfiles.is_sealed(run, "syft.json")
         section, summary = build(run) if scanned else (None, None)
         image = None
-        if runfiles.sealed_path(run, "syft-image.json").exists():
+        if runfiles.is_sealed(run, "syft-image.json"):
             image = runfiles.read_json(run, "syft-image.json")
         draft = runfiles.draft_path(run, DRAFT_KEY)
         text = runfiles.read_draft(run, DRAFT_KEY)

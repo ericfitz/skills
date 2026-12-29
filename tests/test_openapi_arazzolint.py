@@ -668,14 +668,16 @@ def test_a_second_lint_without_force_stops_before_vacuum_runs(project, tmp_path)
     assert proc.returncode == 2 and "--force" in _error(proc)
 
 
-def test_a_failed_forced_run_removes_the_previous_findings_file(project, tmp_path):
+def test_a_failed_forced_run_keeps_the_previous_findings(project, tmp_path):
     good = _stub_vacuum(tmp_path / "good", f'/bin/cat "{MIXED_REPORT}"\n')
     assert project.lint(env=good).returncode == 1
-    assert project.findings_file().exists()
+    before = runfiles.read_sealed_bytes(project.run, "arazzo.lint.json")
     bad = _stub_vacuum(tmp_path / "bad", 'echo "boom" >&2\nexit 2\n')
     proc = project.lint("--force", env=bad)
     assert proc.returncode == 2
-    assert not project.findings_file().exists()
+    assert "findings_file" not in proc.stdout
+    assert runfiles.read_sealed_bytes(project.run, "arazzo.lint.json") == before
+    assert project.findings_file().read_bytes() == before
 
 
 def test_an_input_failure_keeps_the_previous_findings_file(project):

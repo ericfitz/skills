@@ -197,6 +197,20 @@ def test_every_prose_token_is_detected(tmp_path, text, token):
     assert token in found_prose(skill)
 
 
+_READS_A_COPY = re.compile(r"sealed_path\((?:[^()]|\([^()]*\))*\)\s*\.(?:exists|is_file|unlink|read_)")
+
+
+def test_no_plugin_script_reads_or_tests_a_sealed_path():
+    """A stored key's file is a copy of the database's document: ask is_sealed, read_json or read_sealed_bytes."""
+    offenders = []
+    for path in plugin_scripts():
+        if not path.endswith(".py") or Path(path).name == "runfiles.py":
+            continue
+        text = (ROOT / path).read_text(encoding="utf-8")
+        offenders += [f"{path}:{text.count(chr(10), 0, m.start()) + 1}" for m in _READS_A_COPY.finditer(text)]
+    assert not offenders, offenders
+
+
 def test_every_runfiles_py_is_a_generated_copy():
     allowed = {f"{plugin}/scripts/runfiles.py" for plugin in gen_runfiles.PLUGINS}
     found = {p for p in _tracked("*runfiles.py") if p.rsplit("/", 1)[-1] == "runfiles.py"}

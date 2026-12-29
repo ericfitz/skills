@@ -37,7 +37,7 @@ def _context(tmp_path, summaries=None, **kwargs):
     from runreport.summaries import load_summaries
 
     model = build_model(load(tmp_path, openapi="openapi.json"))
-    return Context(model, load_summaries(summaries, model), RawData(), [])
+    return Context(model, load_summaries(summaries and summaries.read_bytes(), model), RawData(), [])
 
 
 def test_shell_has_band_nav_and_ordered_sections(tmp_path):

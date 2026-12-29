@@ -42,7 +42,7 @@ def refuse_changed_tree(run):
 
     A ``--ref`` run reads a snapshot, which does not change; a run with no scan has nothing to be out of date.
     """
-    if run.ref is not None or not runfiles.sealed_path(run, "depscan.json").exists():
+    if run.ref is not None or not runfiles.is_sealed(run, "depscan.json"):
         return
     scan = runfiles.read_json(run, "depscan.json")
     paths, method = walk_repo(run.scan_root)
@@ -67,7 +67,7 @@ def refuse_rescan_under_drafts(run):
         for key, row in runfiles.TABLE.items()
         if "depscan.json" in row.derived_from and runfiles.draft_path(run, key).exists()
     ]
-    if drafts and runfiles.sealed_path(run, "depscan.json").exists():
+    if drafts and runfiles.is_sealed(run, "depscan.json"):
         raise runfiles.RunFilesError(
             f"run {run.run_id}: the drafts of {', '.join(sorted(drafts))} were written from this run's scan; "
             "start a new run"

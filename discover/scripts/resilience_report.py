@@ -41,7 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         run = runfiles.load_run(args.run, script=__file__)
-        if not runfiles.sealed_path(run, CONTRACT_KEY).exists():
+        if not runfiles.is_sealed(run, CONTRACT_KEY):
             raise ReportInputError(
                 f"run {run.run_id}: {CONTRACT_KEY} is not sealed; check it first with "
                 f"`resilience_check.py --run {run.run_id}`"

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from repowalk import EXCLUDE_DIRS, git_ignored, walk_repo_and_links
+from repowalk import EXCLUDE_DIRS, RUN_DATABASES, git_ignored, walk_repo_and_links
 
 from depscanlib import VERSION
 from depscanlib.alarms import ALARM_FORMATS, HEALTH_CHECK_FORMATS, scan_alarms
@@ -79,7 +79,9 @@ def build_scan(root, target=None, ref=None, refused=(), run_id=None):
         "tree_digest": digest,
         "ignored": ignored,
         "unsafe_links": sorted(set(unsafe) | set(refused)),
-        "syft_excludes": ([f"**/{name}" for name in sorted(EXCLUDE_DIRS)] + [f"./{path}" for path in ignored]),
+        "syft_excludes": (
+            [f"**/{name}" for name in [*sorted(EXCLUDE_DIRS), RUN_DATABASES]] + [f"./{path}" for path in ignored]
+        ),
         "files": files,
         "file_classes": {p: classify_path(root, p) for group in files.values() for p in group},
         "findings": findings,

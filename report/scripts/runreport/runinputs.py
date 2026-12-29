@@ -93,11 +93,11 @@ def load_run_bundle(run: runfiles.Run) -> Bundle:
     inputs: dict[str, LoadedInput] = {}
     notes: list[str] = []
     for key, kind in _CONTRACTS:
-        if runfiles.sealed_path(run, key).exists():
+        if runfiles.is_sealed(run, key):
             inputs[kind] = _load_contract(run, key, kind)
     count = 0
     for key in _ENVELOPES:
-        if runfiles.sealed_path(run, key).exists():
+        if runfiles.is_sealed(run, key):
             count += 1
             inputs["discovery" if count == 1 else f"discovery-{count}"] = _load_contract(run, key, "discovery")
     plan = runfiles.project_path(target, CHAOS_KEY, run.run_id)
