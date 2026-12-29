@@ -60,28 +60,29 @@ drafts, scratch, `--ref` snapshots, chaos plans (people fill them in after the r
 
 ### The file
 
-`<local_dir(target, "runs")>/run.<run_id>.db`, mode 0600, in a directory of mode 0700. `local_dir` is the existing rule,
-so a linked worktree with no `.local/` uses the main checkout's.
+`<local_dir(target, "runs")>/run.<run_id>.db`, mode 0600. `local_dir` is the existing rule, so a linked worktree with
+no `.local/` uses the main checkout's.
 
 - It is created when the first document of the run is stored, not when the run is opened. `localization`,
   `dependencies` and `test-api-fuzzing` open runs only for scratch, and must not leave a database behind.
-- Creation is atomic: it is built under a temporary name beside the final one and linked into place. The loser of a race
-  uses the winner's file.
-- When git does not ignore the file, creation prints one note on stderr, as `chaos-plan` does today. Nothing edits
-  `.gitignore`.
+- The tables, the views and the manifest are created in the same transaction as the first document. A file with no
+  tables counts as no database yet, so a crash leaves nothing that needs cleaning up.
+- When git does not ignore the file, creation prints one note on stderr. The check exists twice today (`chaos_plan.py`,
+  `cats_tool.py`); it moves into `runfiles.py` and all three use it. Nothing edits `.gitignore`.
 - Default rollback journal, not WAL, so between writes the database is one file. Writers wait up to 10 seconds for each
   other, then fail with an error that says so.
+- `shortcut: databases are never deleted; add retention when .local/runs grows too large`.
 
-### Tables
+### Contents
 
-    PRAGMA user_version = 1          -- the version of the tables and views
-    run(run_id, target, ref_name, ref_commit, started_at, opened_by)      -- one row
-    documents(key PRIMARY KEY, kind, owner, stored_at, body)              -- body is the JSON text
+    PRAGMA user_version = 2                -- the resolver's LAYOUT, which moves from 1 to 2
+    documents(key PRIMARY KEY, body)       -- body is the JSON text
 
-`run` holds what the manifest in the run directory holds. A `user_version` the resolver does not know is refused with
-"update the plugin or start a new run".
+The run's manifest is stored as one more document, `run.json`. Another `user_version` is refused with "update the plugin
+or start a new run". Runs made before this change have layout 1, so the existing rule refuses or skips them. Adding a
+table or a view later does not change the number; changing or removing one does.
 
-### Views, version 1
+### Views
 
 They read only `synthesis.json` and `resilience.json`; a view over a document the run lacks is empty.
 
@@ -95,92 +96,97 @@ They read only `synthesis.json` and `resilience.json`; a view over a document th
 | `findings` | `id`, `dependency_id`, `failure_mode`, `status`, `confidence`, `proposed` |
 | `handling` | `finding_id`, `kind`, `cite`, `source`, `description` |
 
-`discover/references/contracts/run-database.md` documents the tables, the views and three worked queries. It is the
-contract other plugins and people rely on. Other fields are reached with SQLite's JSON functions on `documents.body`.
-Checked: the SQLite of the stock macOS Python 3.9, the oldest interpreter the scripts support, has `json_each`.
+`discover/references/contracts/run-database.md` documents the table, the views and three worked queries, one of which
+joins edges to component names. It is the contract other plugins and people rely on. Other fields are reached with
+SQLite's JSON functions on `documents.body`. Checked: the SQLite of the stock macOS Python 3.9, the oldest interpreter
+the scripts support, has `json_each`.
 
 ### Resolver behavior
 
 The names and refusals that callers know stay; what is behind them changes for stored keys.
 
-- **`seal`, `write_json`**: the same checks, then one transaction that takes the write lock, refuses when a document
-  derived from this one is stored (the freeze rule), and inserts. An existing key is refused, or replaced where it is
-  today (`--force`, renderings). `seal` then deletes the draft.
-- **`read_json`**: reads the document and checks its `run_id`, as today.
-- **`is_sealed(run, key)`**: new, for every key. It replaces the `sealed_path(run, key).exists()` checks in scripts.
-- **`sealed_path(run, key)`**: refuses a stored key, so a missed caller fails loudly instead of finding no file.
-- **`export(run, key)`**: new. Writes the document to the run directory under the sealed name it has today, mode 0400,
-  replacing an earlier copy, and returns the path. The `path`, `seal` and script commands that print a contract's path
-  print this one. Skill steps that read a contract from a printed path therefore do not change.
-- **`unseal(run, key)`**: new, only for `chaos_plan.py`, which today deletes the profile it sealed when the plan cannot
-  be written.
-- **`open`, `join`** also print `database`: its path, or null while the run has none.
-
-`LAYOUT` becomes 2, so runs made before the change are refused or skipped by the existing rule for another layout.
+- **Storing** (`seal`, `write_json`): the checks of today, then the document is stored in one transaction. An existing
+  key is refused, or replaced where it is today (`--force`, renderings). `seal` then deletes the draft.
+- **Copies:** each store also writes the document to the run directory under the name it has today, mode 0400. `join`
+  and the `path` command write any copy that is missing. Skill steps that open a contract in the run directory, by a
+  printed path or by name, therefore do not change. No script reads a copy back.
+- **`read_json`** reads the document from the database and checks its `run_id`, as today.
+- **`is_sealed(run, key)`** is new, for every key, and replaces the `sealed_path(run, key).exists()` checks in scripts.
+  `sealed_path` still names the file, for printing.
+- **`revise`** is new, a function and a command: it writes the stored document to a draft and prints the draft's path.
+  Sealing that draft runs the same validator and replaces the document. It is needed because two skills edit a sealed
+  file in place today: `synthesize` corrects ids in the envelopes, and `journeys` adds a persona to `personas.json`.
+  Their steps change to revise, edit, seal. `validate.py` and the other checkers take a draft before a stored document.
+- **The freeze rule** (a document cannot change once another was derived from it) applies where it does today, and to
+  `revise` and the sealing of a revision. An existing chaos plan still freezes what it was built from; the plan is a
+  file, so for `profile.json`, `resilience.json` and `synthesis.json` that part of the check is not in the transaction.
+- Two scripts delete a sealed file today, and stop doing so. `chaos_plan.py` keeps the stored profile when the plan
+  cannot be written; the next attempt omits `--profile`, as its error already says. `arazzo_lint.py` keeps the earlier
+  findings when a `--force` run fails; it exits 2 and prints no findings path.
+- **`join`** also prints `database`: its path, or null while the run has none.
 
 ### Runs after a reboot
 
 The run directory in the system temp directory is still where drafts, scratch, copies and reports are. When it is gone:
 
-- `join <target> --run <id>` finds the database in the target's `.local/runs/`, and creates the run directory and its
-  manifest again from the `run` row. Every skill joins first, so scripts that only take `--run <id>` work after it.
-- `join --run latest` considers the runs in the temp directory and the databases in `.local/runs/` together, newest
-  first, with the same conditions (target, ref, `--need`, `--lacks`, `--kind`).
+- `join <target> --run <id>` finds the database in the target's `.local/runs/` and creates the run directory, the
+  manifest and the copies again. Every skill joins first, so scripts that only take `--run <id>` work after it.
+- `join --run latest` goes through the run ids of both places together, newest first, with the same conditions (target,
+  ref, `--need`, `--lacks`, `--kind`).
 - Drafts, reports and raw tool output are gone; sealed contracts are not. A report is generated again from them.
-- A `--ref` run's snapshot is gone. Contracts can be read; a step that must read the source stops with its existing
-  "scan root is gone, start a new run" error. A working-tree run keeps its existing check that the files have not changed.
+- A `--ref` run's snapshot is gone and is not restored. Its contracts can be read, but a step that reads the source
+  fails because the scan root is missing, and needs a new run. A working-tree run keeps its existing check that the
+  files have not changed.
 - `report:project` finds a contract's schema through a record in the run directory that the producing plugin writes. When
   that is gone, the page says "not validated" for that contract, as it does today for a plugin that left no record.
 
-### Retention
-
-When a database is created, databases in the same `.local/runs/` beyond the five newest are deleted, except any changed
-within 24 hours: today's numbers, counted per repository, linked worktrees that share the directory included. Failure to
-delete is reported and never fails the run. Only files named `run.<run_id>.db` are touched. The rule for run directories
-in the temp directory does not change.
+The rule that deletes old run directories from the temp directory does not change.
 
 ### State
 
-- **Second run:** a new run id and a new file. Sealing the same key twice in one run is refused, as today.
-- **Overlapping:** the skills of one run store documents at the same time; SQLite serializes them, and the freeze check
-  and the insert are one transaction.
-- **After a crash:** a transaction is stored whole or not at all, and SQLite rolls back a leftover journal on the next
-  open. A temporary file from a crashed creation is removed by a later creation once it is older than 24 hours. A crash
-  between storing a document and deleting its draft leaves a draft that nothing reads; the key counts as sealed.
+- **Second run:** a new run id and a new file. Sealing the same key twice in one run is refused, except as a revision.
+- **Overlapping:** the skills of one run store documents at the same time; SQLite serializes them, the first included.
+- **After a crash:** a document is stored whole or not at all, and SQLite rolls back a leftover journal on the next open.
+  A crash between storing a document and deleting its draft leaves a draft with the same content; sealing it again
+  changes nothing.
 
 ### Trust
 
-Databases are read with `PRAGMA trusted_schema = OFF`. The resolver opens only a regular file, never a symlink, queries
-only the two tables, never the views, and refuses a file whose `run` row names another run or target. As today, no
-contract holds a secret value, so the database holds none.
+A cloned repository could carry a planted database. Databases are opened with `PRAGMA trusted_schema = OFF`; the resolver
+opens only a regular file, never a symlink, queries only the `documents` table, never the views, and refuses a file whose
+manifest names another run or target. A document's `run_id` is checked on every read. As today, no contract holds a
+secret value, so the database holds none.
 
 ## What else changes
 
-- Scripts that use `sealed_path` or read a sealed file directly, in `discover`, `test-integration`, `report` and
+- Scripts that check for or read a sealed file directly, in `discover`, `test-integration`, `report` and
   `test-api-workflows`. All copies of `runfiles.py` are regenerated.
+- The steps of `synthesize` and `journeys` that edit a sealed contract.
 - Text that says nothing is written into the target (`discover:resilience`, `dependency-report`, `report:project`,
   `running-discovery.md`, `docs/ARCHITECTURE.md`): discovery now writes `.local/runs/`, and nothing else new.
-- ADR-0005 records the decisions above and what they replace in ADR-0004: where contracts live (call 1), and how run
-  files are read (call 3). Run ids, pairing by run and "no caller-chosen paths" stand.
+- ADR-0005 records the decisions above and what they replace in ADR-0004: where contracts live and how long they are
+  kept (call 1 and its consequences), and how run files are read (call 3). Run ids, pairing by run and "no caller-chosen
+  paths" stand.
 - Contract and plugin versions do not change until Eric declares a release.
 
 ## Tests
 
-Existing resolver, pipeline and contract tests move to the new storage and keep what they assert. New tests: two
-processes storing at once; the freeze rule; join after the run directory is deleted, by id and by `latest`; retention;
-creation refused for a symlink; the views and the worked queries against the example contracts; the stock Python 3.9.
+Existing resolver, pipeline and contract tests move to the new storage and keep what they assert, except the two that pin
+the deletions above. New tests: two processes storing at once in a run with no database yet; revise, and its refusal once
+a derived document exists; join after the run directory is deleted, by id and by `latest`; a symlink refused; the views
+and the worked queries against the example contracts; the stock Python 3.9.
 
 ## Defaults I chose
 
-- Retention stays five runs and 24 hours, now counted per repository.
+- Databases are never deleted automatically.
 - No database for a run that stores no contract.
 - `summaries.json` and `arazzo.lint.json` move too, because one rule is simpler than exceptions.
-- Printed contract paths are read-only copies; editing one has no effect.
+- Files in the run directory are read-only copies; changing a stored contract takes `revise`.
 - No query command: `sqlite3` or any SQLite tool opens the file that `join` prints.
 
 ## Done when
 
-- No script outside `runfiles.py` builds or opens a path to a stored contract.
+- No script outside `runfiles.py` reads a stored contract, or decides that one exists, from a file.
 - A `dependency-model --html` run on this repository, followed by deleting its run directory, can be joined by `latest`
   and rendered again.
 - The five CI checks pass.
