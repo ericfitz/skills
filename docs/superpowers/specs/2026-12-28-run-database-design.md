@@ -1,6 +1,6 @@
 # Run database: a run's contracts in one durable SQLite file
 
-Design spec for [#211](https://github.com/ericfitz/skills/issues/211). Date: 2026-12-28. Status: draft.
+Design spec for [#211](https://github.com/ericfitz/skills/issues/211). Date: 2026-12-28. Status: approved by Eric, 2026-12-28.
 Decisions labeled **(Eric)** were made by the user on 2026-12-28; everything else is the author's call.
 
 ## Intent
