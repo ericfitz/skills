@@ -65,7 +65,7 @@ UNPARSEABLE = {
 }
 
 # Python manifests that are not read, named when nothing that is read describes their directory.
-_UNREAD_PYTHON = {"setup.py", "setup.cfg", "Pipfile"}
+_UNREAD_PYTHON = {"setup.py", "setup.cfg"}
 _PYTHON_LOCKS = {"uv.lock", "poetry.lock", "Pipfile.lock"}
 
 # What a declared name must be to be printed: a URL or free text is none of these.
@@ -105,7 +105,9 @@ def unresolved_ecosystems(root):
     files = list(_walk(root))
     found = {UNPARSEABLE[p.name] for p in files if p.name in UNPARSEABLE}
     described = {p.parent for p in files if p.name in _PYTHON_LOCKS or fnmatchcase(p.name, _REQUIREMENTS)}
-    described.update((Path(root) / rel).parent for rel in classify_roots(root) if rel.endswith("pyproject.toml"))
+    described.update(
+        (Path(root) / rel).parent for rel in classify_roots(root) if _MANIFESTS.get(Path(rel).name) == "python"
+    )
     found.update(p.name for p in files if p.name in _UNREAD_PYTHON and p.parent not in described)
     return sorted(found)
 

@@ -695,7 +695,7 @@ def test_only_package_names_are_declared():
 
 
 def test_python_manifests_that_are_not_read_are_named():
-    lone = {"lib/setup.py": "", "lib/setup.cfg": "", "app/Pipfile": ""}
+    lone = {"lib/setup.py": "", "lib/setup.cfg": ""}
     described = {
         "api/setup.py": "",
         "api/pyproject.toml": '[project]\nname = "api"\ndependencies = ["aa"]\n',
@@ -705,7 +705,7 @@ def test_python_manifests_that_are_not_read_are_named():
         "job/requirements.txt": "",
     }
     assert lifecycle_of(described, [])["unresolved"] == []
-    assert lifecycle_of({**described, **lone}, [])["unresolved"] == ["Pipfile", "setup.cfg", "setup.py"]
+    assert lifecycle_of({**described, **lone}, [])["unresolved"] == ["setup.cfg", "setup.py"]
 
 
 @pytest.mark.parametrize("lock", ["uv.lock", "requirements.txt"])
@@ -899,6 +899,21 @@ plain==1.0
     names = ["asked", "both", "needed", "plain"]
     out = lifecycle_of({reqs: text}, [py(name, name, reqs) for name in names])
     assert out["direct"] == ["asked", "both", "plain"]
+
+
+def test_a_pipfile_says_what_is_direct_and_what_is_build():
+    pipfile = '[packages]\nweb = "*"\nhere = {path = ".", editable = true}\n\n[dev-packages]\n"Test.Runner" = "==1"\n'
+    lock = "Pipfile.lock"
+    arts = [py("w", "web", lock), py("d", "deep", lock)]  # syft lists only the `default` section
+    out = lifecycle_of({"Pipfile": pipfile, lock: "{}"}, arts)
+    assert (out["direct"], out["lifecycle"]) == (["w"], {"w": "run", "d": "run"})
+    assert [(d["name"], d["lifecycle"]) for d in out["declared"]] == [("Test.Runner", "build")]
+    unlocked = lifecycle_of({"Pipfile": pipfile}, [])
+    assert [(d["name"], d["lifecycle"], d["evidence"]) for d in unlocked["declared"]] == [
+        ("web", "run", "Pipfile:2"),
+        ("Test.Runner", "build", "Pipfile:6"),
+    ]
+    assert unlocked["unresolved"] == []
 
 
 def test_uv_workspace_members_are_first_party():

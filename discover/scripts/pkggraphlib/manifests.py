@@ -84,6 +84,14 @@ def _pyproject(text, out):
         out.setdefault(_name(dep), BUILD)
 
 
+def _pipfile(text, out):
+    data = _load_toml(text) or {}
+    for section, lifecycle in (("packages", RUN), ("dev-packages", BUILD)):
+        for dep, spec in _as_dict(data.get(section)).items():
+            if "path" not in _as_dict(spec):  # a `path` entry is the repository's own package
+                out.setdefault(_name(dep), lifecycle)
+
+
 def _package_json(text, out):
     try:
         data = json.loads(text)
@@ -124,6 +132,7 @@ def _go_mod(text, out):
 
 MANIFESTS = {
     "pyproject.toml": _pyproject,
+    "Pipfile": _pipfile,
     "package.json": _package_json,
     "Cargo.toml": _cargo,
     "go.mod": _go_mod,

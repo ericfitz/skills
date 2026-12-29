@@ -145,7 +145,9 @@ write into the target repo yourself; storing the contract writes only the run da
    (`.gitignore` honored, same fixed exclusions), so it never classifies an
    installed or vendored tree. A `pyproject.toml` extra named `dev`, `develop`,
    `development`, `test`, `tests`, `testing`, `lint`, `docs` or `typing` is `build`, any
-   other extra `run`; a library also asked for as `run` in that manifest stays `run`.
+   other extra `run`; a library also asked for as `run` in that manifest stays `run`. A `Pipfile`'s
+   `[dev-packages]` are `build`; syft lists only `Pipfile.lock`'s `default` packages, so a dev
+   package comes back in `declared`, with no version.
 
    It returns,
    with libraries keyed by syft artifact id:
@@ -178,8 +180,8 @@ write into the target repo yourself; storing the contract writes only the run da
    set those entries to `run` and record an assumption saying so.
 
    For every entry in the returned `unresolved` list, record one assumption. An ecosystem
-   name: say that its packages defaulted to `run`. A file name (`setup.py`, `setup.cfg`,
-   `Pipfile`): say that the file is not read, so libraries only it names are not listed.
+   name: say that its packages defaulted to `run`. A file name (`setup.py`, `setup.cfg`):
+   say that the file is not read, so libraries only it names are not listed.
 
 4. For each syft artifact not listed in `first_party`, emit one dependency:
    - `id` is `package:<name>-<full-version-slug>`, e.g. `package:pgx-v5-5.5.0` —
