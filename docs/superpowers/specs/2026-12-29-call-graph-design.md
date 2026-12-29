@@ -72,8 +72,10 @@ matches several files, a name that may come from outside), so its resolved share
 An ambiguous call with one target stays ambiguous: one known implementation is not proof.
 
 `resolved` means nothing else can run, assuming the following, none of which is seen: `setattr`; a write through a
-receiver of unknown type; replacing a module's or class's attribute from outside (a test's monkeypatch); and an outside
-decorator that swaps the function. A conditional definition that shadows a builtin is taken as the definition.
+receiver of unknown type or under a computed key; replacing a module's or class's attribute from outside (a test's
+monkeypatch); JavaScript's `Object.assign` and `Object.defineProperty`, onto an object or a prototype; and an outside
+decorator that swaps the function. A conditional definition that shadows a builtin is taken as the definition, and where
+a language enforces types (Go, TypeScript) a declared type, a cast included, is taken as true.
 
 ## How calls are resolved
 

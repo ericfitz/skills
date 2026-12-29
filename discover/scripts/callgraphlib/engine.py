@@ -16,8 +16,9 @@ from callgraphlib.model import Mark
 # An extractor module has SUFFIXES {suffix: (language, grammar)}, FAMILY, extract(program, path, tree),
 # find_module(program, name, module), submodule(program, module, name), is_global(name) and TYPES_ENFORCED, whether
 # the language holds a name to its declared type; it may have finish(program) for what needs every file, and
-# holds_variable(program, call) for a callee whose value is not to be followed, and rewrite(content) giving content of
-# the same length that the grammar parses where it does not parse the source.
+# holds_variable(program, call) for a callee whose value is not to be followed; rewrite(content) giving content of the
+# same length that the grammar parses where it does not parse the source; and OPEN_OBJECTS where any object's property
+# may be given anything: an outside object's too, and a field may stand in for a method.
 EXTRACTORS = (python, golang, ecmascript)
 
 OUTCOMES = ("resolved", "ambiguous", "external", "unresolved")
@@ -71,7 +72,7 @@ class Several:
 
 def merge(values) -> object:
     """What a name that may hold each of `values` holds."""
-    found = []
+    found = {}  # an ordered set
     for value in values:
         for option in value.options if isinstance(value, Several) else (value,):
             if option in (Mark.UNKNOWN, Mark.NO_MEMBER):
@@ -79,10 +80,11 @@ def merge(values) -> object:
             if option is Mark.MEMBER:
                 option = Mark.RESULT
             if isinstance(option, Instance) and (twin := replace(option, open=not option.open)) in found:
-                found.remove(twin)  # the same class, known exactly in one place only
+                del found[twin]  # the same class, known exactly in one place only
                 option = replace(option, open=True)
-            if option is not Mark.NOTHING and option not in found:
-                found.append(option)
+            if option is not Mark.NOTHING:
+                found[option] = None
+    found = list(found)
     collections = [value for value in found if isinstance(value, Collection)]
     if len(collections) > 1:
         found = [value for value in found if not isinstance(value, Collection)]
@@ -100,6 +102,10 @@ def merge(values) -> object:
 
 def _is_outside(value) -> bool:
     return value in _OUTSIDE or isinstance(value, Collection)
+
+
+def _open_objects(scope) -> bool:
+    return getattr(scope.module.extractor, "OPEN_OBJECTS", False)
 
 
 def _agreed(values) -> object:
@@ -150,6 +156,9 @@ class Program:
         self._orders: dict = {}  # class -> its `mro`, kept once every class's bases are known
         self._implemented: dict = {}  # interface -> the classes that have its methods
         self._lines: dict = {}  # class -> its `_along`
+        self._members: dict = {}  # (class, name, ...) -> (its member, how many inferences deep it went)
+        self._rewritten: set = set()  # names written through something outside, so no longer surely outside
+        self._shapes: dict = {}  # class -> the names it could implement an interface with
         self._answers: dict = {}  # key -> (value, how many inferences deep it went)
         self._cuts: dict = {}  # key -> the deepest budget found too small for it
         self._open: list = []  # keys in progress or in a cycle not yet closed (Tarjan's stack)
@@ -228,14 +237,21 @@ class Program:
                 if isinstance(named, ClassValue):
                     self._subclasses[named.cls].append(cls)
         self._forget()
-        written = []
+        written, rewritten = [], set()
         for receiver, name, binding in self.writes:
             value = self.evaluate(receiver, binding.scope)
             for option in value.options if isinstance(value, Several) else (value,):
-                if isinstance(option, ClassValue | Instance):
+                if isinstance(option, ClassValue):
+                    written.append((option.cls.statics or option.cls, name, binding))
+                elif isinstance(option, Instance):
                     written.append((option.cls, name, binding))
+                elif _is_outside(option) and _open_objects(binding.scope):
+                    given = self.evaluate(binding.expr, binding.scope)
+                    if not (_is_outside(given) or given is Mark.NOTHING):
+                        rewritten.add(name)  # what runs by this name may now be the repository's
         for cls, name, binding in written:
             cls.fields.setdefault(name, []).append(binding)
+        self._rewritten = rewritten
         self._forget()
         wrapped = [
             declaration
@@ -252,6 +268,8 @@ class Program:
         self._cuts.clear()
         self._implemented.clear()
         self._lines.clear()
+        self._members.clear()
+        self._shapes.clear()
 
     def _resolve(self) -> tuple[list[tuple], list[tuple]]:
         methods, names = defaultdict(list), defaultdict(set)
@@ -280,7 +298,8 @@ class Program:
                 value = Mark.UNKNOWN
             elif isinstance(call.callee, model.Attribute):
                 # asked of the receiver, so that a cycle through the callee itself still leaves a name to go by
-                value = self.member(self.evaluate(call.callee.value, call.scope), call.callee.name)
+                receiver = self.evaluate(call.callee.value, call.scope)
+                value = self._member(receiver, call.callee.name, call.scope)
             else:
                 value = self.evaluate(call.callee, call.scope)
             outcome, reason, reached = self._judge(value)
@@ -417,7 +436,7 @@ class Program:
             case model.Name(name):
                 return self._lookup(name, scope)
             case model.Attribute(value, name):
-                return self.member(self.evaluate(value, scope), name)
+                return self._property(value, name, scope)
             case model.Invoke(callee):
                 return self._result(self.evaluate(callee, scope))
             case model.FunctionRef(function):
@@ -474,6 +493,23 @@ class Program:
                 return merge([self.evaluate(option, scope) for option in options])
         raise TypeError(f"not an expression form: {expr!r}")
 
+    def _member(self, value, name, scope) -> object:
+        """`member`, asked from `scope`."""
+        options = value.options if isinstance(value, Several) else (value,)
+        if name in self._rewritten and _open_objects(scope) and any(_is_outside(option) for option in options):
+            return Mark.NO_MEMBER
+        return self.member(value, name)
+
+    def _property(self, receiver, name, scope) -> object:
+        """A member read and not called. What an outside object holds may be the repository's, so asking it for a
+        further member is asking what an outside call returned; a type's name, and a module's, stay declared."""
+        value = self.evaluate(receiver, scope)
+        found = self._member(value, name, scope)
+        kept = name.startswith("~") or isinstance(receiver, model.Import)
+        if found is Mark.EXTERNAL and _is_outside(value) and _open_objects(scope) and not kept:
+            return Mark.RESULT
+        return found
+
     def _bound(self, bindings) -> object:
         """What bindings give together. A declared type stands alone unless a value that disagrees with it is
         assigned too."""
@@ -510,6 +546,9 @@ class Program:
         each = scope
         while each:
             if name in each.names:
+                # a name every file shares may also be written through the global object
+                if each.parent is None and name in self._rewritten and _open_objects(each):
+                    return Mark.UNKNOWN
                 return self._named(each, name)
             each = each.parent
         if scope.module.partial:  # not a builtin either: the declaration may be in what did not parse
@@ -518,6 +557,8 @@ class Program:
         value = self._starred(scope.module, name) if scope.module.exports is None else None
         if value is not None:
             return value
+        if name in self._rewritten and _open_objects(scope):
+            return Mark.UNKNOWN
         return Mark.EXTERNAL if scope.module.extractor.is_global(name) else Mark.UNKNOWN
 
     def _named(self, scope, name) -> object:
@@ -666,7 +707,7 @@ class Program:
                 found = self._exported(value, name)
                 return Mark.UNKNOWN if found is None else found
             case ClassValue(cls, is_open):
-                return self._attribute(cls, name, is_open, False)
+                return self._attribute(cls.statics or cls, name, is_open, False)
             case Instance(cls, is_open, after):
                 return self._attribute(cls, name, is_open, after)
             case Several(options):
@@ -702,6 +743,8 @@ class Program:
                     maybe += [option.cls for option in value.options if isinstance(option, ClassValue)]
                 else:
                     maybe += self._classes_named(base, cls)
+        if cls.static:
+            entries, maybe = ([getattr(each, "statics", None) or each for each in line] for line in (entries, maybe))
         return entries, maybe
 
     def _classes_named(self, base, cls) -> list[model.Class]:
@@ -712,7 +755,9 @@ class Program:
         while isinstance(base, model.Name) and scope:
             imported = [b.expr.member for b in scope.names.get(base.name, []) if isinstance(b.expr, model.Import)]
             name, scope = next(filter(None, imported), name), scope.parent
-        return [c for c in self.classes if c is not cls and c.definition.name.rpartition(".")[2] == name]
+        return [
+            c for c in self.classes if c is not cls and not c.static and c.definition.name.rpartition(".")[2] == name
+        ]
 
     def mro(self, cls) -> list:
         """`cls` and its bases in C3 order, with a mark where a base is not a class of the repository. Where the
@@ -792,7 +837,7 @@ class Program:
         what `_find` answers for any other name, and whether a class of the line is wrapped."""
         if cls in self._lines:
             return self._lines[cls]
-        found, fields = {}, {}
+        found, fields, own = {}, {}, {}
         outside = unknown = wrapped = False
         for each in self.mro(cls):
             if each is Mark.INHERITED:
@@ -803,10 +848,14 @@ class Program:
                 wrapped = wrapped or each.wrapped
                 for name in (*each.methods, *each.attributes):
                     found.setdefault(name, (each, outside, unknown))
+                for name, functions in each.methods.items():
+                    if any(f.own for f in functions):
+                        own.setdefault(name, (each, outside, unknown))
+                unknown = unknown or each.computed
                 for name, bindings in each.fields.items():
                     fields.setdefault(name, []).extend(bindings)
                 unknown = unknown or self._partial(each)  # for what its body does not give
-        along = found, fields, (None, outside, unknown), wrapped
+        along = {**found, **own}, fields, (None, outside, unknown), wrapped
         if self._bases:
             self._lines[cls] = along
         return along
@@ -826,22 +875,35 @@ class Program:
     def _implementers(self, interface) -> list[model.Class]:
         """The classes of the family that have every method of `interface`."""
         if interface not in self._implemented:
-
-            def has(cls) -> tuple[set, bool]:
-                """Its method names, and whether an embedded type that cannot be read may add to them."""
-                if cls.embeds is not None:
-                    return self._method_set(cls)
-                return {name for each in self.mro(cls) if isinstance(each, model.Class) for name in each.methods}, False
-
-            wanted, family = has(interface)[0], interface.scope.module.extractor.FAMILY
+            wanted, family = self._shape(interface)[0], interface.scope.module.extractor.FAMILY
             found = self._implemented[interface] = []
             for cls in self.classes if wanted else []:
                 if cls.interface or family != cls.scope.module.extractor.FAMILY:
                     continue
-                names, incomplete = has(cls)
+                names, incomplete = self._shape(cls)
                 if wanted <= names or (incomplete and wanted & names):
                     found.append(cls)
         return self._implemented[interface]
+
+    def _shape(self, cls) -> tuple[set[str], bool]:
+        """The method names of `cls`, with open objects also those of fields given something that may be a function;
+        and whether an embedded type that cannot be read may add to them."""
+        if cls not in self._shapes:
+            incomplete = False
+            if cls.embeds is not None:
+                names, incomplete = self._method_set(cls)
+            else:
+                line = [each for each in self.mro(cls) if isinstance(each, model.Class)]
+                names = {name for each in line for name in each.methods}
+                if _open_objects(cls.scope) and not cls.interface:
+                    names.update(
+                        name
+                        for each in line
+                        for name, bindings in each.fields.items()
+                        if any(b.expr.may_call and not b.declared for b in bindings)
+                    )
+            self._shapes[cls] = names, incomplete
+        return self._shapes[cls]
 
     def _candidates(self, cls, name) -> list[model.Class]:
         """Every class that what is typed as `cls` may be: itself, its subclasses, and for an interface the
@@ -989,6 +1051,24 @@ class Program:
         return bool(owners) and not any(self._own(owner, name) for owner in owners)
 
     def _attribute(self, cls, name, is_open, after) -> object:
+        """`_look_up` answered once. An answer that met a cycle or the depth limit is worked out again each time,
+        so none depends on the order of the questions, and many calls of one much written field stay cheap."""
+        key = cls, name, is_open, after
+        if key in self._members:
+            value, height = self._members[key]
+            if height <= _DEPTH - self._depth:
+                self._height = max(self._height, height)
+                return value
+        outer = self._low, self._height, self._cut
+        self._low, self._height, self._cut = _NO_CYCLE, 0, False
+        value = self._look_up(cls, name, is_open, after)
+        if self._low == _NO_CYCLE and not self._cut:
+            self._members[key] = value, self._height
+        self._low, self._height = min(outer[0], self._low), max(outer[1], self._height)
+        self._cut = outer[2] or self._cut
+        return value
+
+    def _look_up(self, cls, name, is_open, after) -> object:
         """A method or field of `cls`, asked of every class the receiver may be (`is_open`), each along its own
         bases. One definition is the answer only when all of them agree and nothing unseen can come first."""
         if cls.embeds is not None:
@@ -1027,7 +1107,11 @@ class Program:
         values = [self._bound(bindings)] if bindings else []
         if loose and not any(binding.declared for binding in attributes):
             values.append(Mark.UNKNOWN)
-        methods = list(dict.fromkeys(f for owner in owners for f in owner.methods.get(name, [])))
+        methods = []
+        for owner in owners:
+            given = owner.methods.get(name, [])
+            methods += [f for f in given if f.own] or given
+        methods = list(dict.fromkeys(methods))
         concrete = tuple(f for f in methods if not f.abstract)
         if any(f.accessor for f in methods):
             values.append(_agreed([self._returned(f) for f in concrete]))

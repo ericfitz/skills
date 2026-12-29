@@ -39,6 +39,8 @@ class Definition:
 class Expr:
     """What a piece of source may stand for."""
 
+    may_call = True  # it may stand for something that can be called
+
 
 @dataclass(frozen=True)
 class Unknown(Expr):
@@ -49,10 +51,14 @@ class Unknown(Expr):
 class Nothing(Expr):
     """The empty value (`None`, `null`, `nil`): not one of the things a name holds."""
 
+    may_call = False
+
 
 @dataclass(frozen=True)
 class Literal(Expr):
     """A value of a built-in type written out in the source. Its elements are not followed."""
+
+    may_call = False
 
 
 @dataclass(frozen=True)
@@ -274,6 +280,7 @@ class Function:
     decorators: list[tuple[Expr, Scope]] = field(default_factory=list)  # those that may not keep the function
     replaced: bool = False  # a decorator known to put something else in its place
     wrapped: bool = False  # set by the engine: what the name reaches may not be this function
+    own: bool = False  # given to each instance, so it hides a method any class of the line declares
 
 
 @dataclass(eq=False)
@@ -295,6 +302,9 @@ class Class:
     builtins: frozenset[str] = frozenset()  # members every class of the language has
     embeds: list["Binding"] | None = None  # a list: members are promoted from these, by depth, and nothing inherits
     converts: bool = False  # calling the class converts to it, which is not a call
+    statics: "Class | None" = None  # the members of the class value, where they are apart from an instance's
+    static: bool = False  # this is such a `statics`
+    computed: bool = False  # a member's name is computed, so it may replace any that a base gives
 
 
 @dataclass(frozen=True)
