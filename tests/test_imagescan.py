@@ -111,6 +111,8 @@ def test_syft_runs_in_the_runs_scratch_not_where_the_script_was_started(syft):
         ),
         ('got {"access_token": "hunter two"}', 'got {"access_token": [redacted]}'),
         ("Authorization: Bearer hunter.x; password : hunter", "Authorization: [redacted] password : [redacted]"),
+        ('X-Registry-Auth: hunter, {"auth": "aHVudGVy="}', 'X-Registry-Auth: [redacted] {"auth": [redacted]}'),
+        ("unauthorized: authentication required", "unauthorized: authentication required"),
         (f"no base/shop@{DIGEST} here", f"no base/shop@{DIGEST} here"),
     ],
 )

@@ -60,8 +60,9 @@ PURL = re.compile(r"[A-Za-z0-9._~%+$:/@?=&,#-]*")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # A name of a secret with its ":", a scheme, or any "="; the word that follows goes.
 SECRET = re.compile(
-    r"(?i)((?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|authorization|credential|cookie)"
-    r"""[\w-]*["']?\s*:\s*|\b(?:bearer|basic)\s+|=\s*)(?:(?:bearer|basic|token)\s+)?("[^"]*"?|'[^']*'?|[^\s&"']+)"""
+    r"(?i)((?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|credential|cookie"
+    r"|(?<![a-z])auth(?:orization)?(?![a-z]))"
+    r"""[\w-]{0,64}["']?\s*:\s*|\b(?:bearer|basic)\s+|=\s*)(?:(?:bearer|basic|token)\s+)?("[^"]*"?|'[^']*'?|[^\s&"']+)"""
 )
 
 
