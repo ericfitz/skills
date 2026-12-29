@@ -25,6 +25,12 @@ EXTRACTORS = (python, golang, ecmascript)
 
 OUTCOMES = ("resolved", "ambiguous", "external", "unresolved")
 _NESTING = 1000  # syntax tree levels; a deeper file is left out
+# tree-sitter's parser recurses on some nestings, as `{x:{x:` in JavaScript, and crashes at about 87,000 of them on an
+# 8 MiB stack, so a file with more brackets open than this is left out unparsed.
+# shortcut: every bracket counts, a closing one in a string or comment too, which can hide real depth; read the tokens
+# if a file made to hide it matters
+_BRACKETS = 10_000
+_NOT_BRACKETS = bytes(set(range(256)).difference(b"()[]{}"))
 # shortcut: an answer that needs a longer chain of inferences is unknown; raise it when a real repository needs
 # that, keeping it well inside Python's recursion limit (each inference takes about eight frames)
 _DEPTH = 64
@@ -142,6 +148,15 @@ def _too_deep(tree) -> bool:
             depth -= 1
 
 
+def _too_nested(content) -> bool:
+    depth = 0
+    for bracket in content.translate(None, _NOT_BRACKETS):
+        depth = depth + 1 if bracket in b"([{" else max(depth - 1, 0)
+        if depth > _BRACKETS:
+            return True
+    return False
+
+
 def _parse(parser, content):
     """`parser.parse(content)` that a signal stops: a handler runs only when the parser calls back into Python, and
     a parse of bytes calls no progress callback. A node's text is read through the same callback, so it gives little
@@ -202,6 +217,10 @@ class Program:
             extractor, self.language, grammar = found
             lose = getattr(extractor, "lose", lambda program, path: None)
             if path in self.left_out:
+                lose(self, path)
+                continue
+            if _too_nested(self.files[path]):  # before the parser, which it can crash
+                skipped.append((path, "too-deep"))
                 lose(self, path)
                 continue
             parser = Parser(Language(grammar))

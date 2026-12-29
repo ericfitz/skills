@@ -1039,6 +1039,10 @@ def test_a_base_that_is_a_name_made_by_a_call(made):
     assert found["m.ts", "describe"] == ambiguous("name-only", "Base.describe")
 
 
+def test_brackets_the_parser_would_crash_on_leave_the_file_out():
+    assert build({"m.js": "{x:" * 100_000}).skipped == [("m.js", "too-deep")]
+
+
 def test_a_base_written_as_a_chain_of_calls():
     check(
         """
