@@ -3,9 +3,12 @@ import sys
 from pathlib import Path
 from textwrap import dedent
 
+import pytest
+
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
+from callgraphlib import python
 from callgraphlib.engine import Program
 
 
@@ -777,3 +780,512 @@ def test_a_field_declared_with_a_type_we_cannot_follow():
         """
     )
     assert found == {"hook": FUNCTION_VALUE}
+
+
+# `resolved` means nothing else can run. Each case: source, callee, the answers for the calls of that name in order.
+CASES = {
+    "mixin ahead of the base in a subclass": (
+        """
+        class Base:
+            def save(self): pass
+        class Repo(Base):
+            def go(self):
+                self.save()
+        class Mixin:
+            def save(self): pass
+        class Full(Mixin, Repo): pass
+        """,
+        "save",
+        [ambiguous("dispatch", "Base.save", "Mixin.save")],
+    ),
+    "cooperative super": (
+        """
+        class B:
+            def save(self): pass
+        class M(B):
+            def save(self):
+                super().save()
+        class O(B):
+            def save(self): pass
+        class C(M, O): pass
+        """,
+        "save",
+        [ambiguous("dispatch", "B.save", "O.save")],
+    ),
+    "super in a mixin that has no base": (
+        """
+        class M:
+            def setup(self):
+                super().setup()
+        class B:
+            def setup(self): pass
+        class C(M, B): pass
+        """,
+        "setup",
+        [ambiguous("dispatch", "B.setup")],
+    ),
+    "a sibling supplies what an outside base may": (
+        """
+        import unittest
+        class Mixin(unittest.TestCase):
+            def go(self):
+                self.helper()
+        class A:
+            def helper(self): pass
+        class C(Mixin, A): pass
+        """,
+        "helper",
+        [ambiguous("dispatch", "A.helper")],
+    ),
+    "an instance field wins over a subclass method": (
+        """
+        class Base:
+            def __init__(self):
+                self.run = self.fast
+            def fast(self): pass
+        class Child(Base):
+            def run(self): pass
+        Child().run()
+        """,
+        "run",
+        [ambiguous("several-values", "Base.fast", "Child.run")],
+    ),
+    "a subclass field overrides the method": (
+        """
+        class Base:
+            def hook(self): pass
+            def go(self):
+                self.hook()
+        def other(): pass
+        class Child(Base):
+            def __init__(self):
+                self.hook = other
+        """,
+        "hook",
+        [ambiguous("several-values", "Base.hook", "other")],
+    ),
+    "an outside base ahead": (
+        """
+        import threading
+        class Runner:
+            def run(self): pass
+        class A(threading.Thread, Runner): pass
+        A().run()
+        """,
+        "run",
+        [ambiguous("dispatch", "Runner.run")],
+    ),
+    "an outside constructor ahead": (
+        """
+        import threading
+        class Runner:
+            def __init__(self): pass
+        class A(threading.Thread, Runner): pass
+        A()
+        """,
+        "A",
+        [ambiguous("several-values", "Runner.__init__")],
+    ),
+    "a base from try/except": (
+        """
+        try:
+            from fast import Base
+        except ImportError:
+            class Base:
+                def run(self): pass
+                def go(self):
+                    self.run()
+        class C(Base):
+            def run(self): pass
+        """,
+        "run",
+        [ambiguous("dispatch", "Base.run", "C.run")],
+    ),
+    "a declared parameter given another value": (
+        """
+        class Repo:
+            def walk(self): pass
+        def go(root: str):
+            root = Repo()
+            root.walk()
+        """,
+        "walk",
+        [ambiguous("several-values", "Repo.walk")],
+    ),
+    "a declared type and a value that disagrees": (
+        """
+        class A:
+            def run(self): pass
+        class B:
+            def run(self): pass
+        x: A
+        x = B()
+        x.run()
+        """,
+        "run",
+        [ambiguous("several-values", "A.run", "B.run")],
+    ),
+    "a declared type and values that agree": (
+        """
+        class A:
+            def run(self): pass
+        class B(A): pass
+        def go(x: A, other):
+            x = B()
+            x = other
+            x = None
+            x.run()
+        """,
+        "run",
+        [resolved("A.run")],
+    ),
+    "self.__class__": (
+        """
+        class A:
+            def make(self):
+                self.__class__.build()
+            @staticmethod
+            def build(): pass
+        """,
+        "build",
+        [resolved("A.build")],
+    ),
+    "calling self.__class__": (
+        "class A:\n    def make(self):\n        self.__class__()\n",
+        "__class__",
+        [resolved("A")],
+    ),
+    "a write through another receiver": (
+        """
+        def default(): pass
+        def other(): pass
+        class A:
+            def __init__(self):
+                self.hook = default
+        a = A()
+        a.hook = other
+        a.hook()
+        """,
+        "hook",
+        [ambiguous("several-values", "default", "other")],
+    ),
+    "a method replaced on the class": (
+        """
+        def other(): pass
+        class A:
+            def run(self): pass
+        A.run = other
+        A().run()
+        """,
+        "run",
+        [ambiguous("several-values", "A.run", "other")],
+    ),
+    "a write to a subclass of an outside class": (
+        """
+        import argparse
+        def work(): pass
+        class S(argparse.Namespace): pass
+        s = S()
+        s.handler = work
+        s.handler()
+        """,
+        "handler",
+        [resolved("work")],
+    ),
+    "a dataclass default is not the value": (
+        """
+        from dataclasses import dataclass
+        from typing import Callable
+        def noop(): pass
+        @dataclass
+        class Job:
+            done: Callable = noop
+            def go(self):
+                self.done()
+        """,
+        "done",
+        [FUNCTION_VALUE],
+    ),
+    "a capture of a class pattern": (
+        """
+        def handler(): pass
+        def go(v):
+            match v:
+                case Box(handler):
+                    handler()
+        """,
+        "handler",
+        [FUNCTION_VALUE],
+    ),
+    "a capture of a keyword pattern": (
+        """
+        def handler(): pass
+        def go(v):
+            match v:
+                case Box(fn=handler):
+                    handler()
+        """,
+        "handler",
+        [FUNCTION_VALUE],
+    ),
+    "a decorator of the repository": (
+        """
+        def other(): pass
+        def swap(f):
+            return other
+        @swap
+        def run(): pass
+        run()
+        """,
+        "run",
+        [ambiguous("several-values", "run")],
+    ),
+    "a decorator of unknown origin": (
+        "def go(swap):\n    @swap\n    def run(): pass\n    run()\n",
+        "run",
+        [ambiguous("several-values", "go.run")],
+    ),
+    "singledispatch": (
+        "from functools import singledispatch\n@singledispatch\ndef show(x): pass\nshow(1)\n",
+        "show",
+        [ambiguous("several-values", "show")],
+    ),
+    "an outside decorator keeps the function": (
+        "import functools\n@functools.lru_cache(maxsize=1)\ndef run(): pass\nrun()\n",
+        "run",
+        [resolved("run")],
+    ),
+    "a comprehension does not see class names": (
+        """
+        def f(): pass
+        class A:
+            def f(self): pass
+            x = [f() for _ in range(3)]
+        """,
+        "f",
+        [resolved("f")],
+    ),
+    "but its first iterable does": (
+        "class A:\n    def f(): pass\n    x = [1 for _ in f()]\n",
+        "f",
+        [resolved("A.f")],
+    ),
+    "a walrus in a comprehension": (
+        """
+        def pick(): pass
+        def go(items):
+            [pick := each for each in items]
+            pick()
+        """,
+        "pick",
+        [FUNCTION_VALUE],
+    ),
+    "nonlocal reaches past the parent": (
+        """
+        def one(): pass
+        def a(other):
+            x = one
+            def b():
+                def c():
+                    nonlocal x
+                    x = other
+            x()
+        """,
+        "x",
+        [FUNCTION_VALUE],
+    ),
+    "super with a class named": (
+        """
+        class A:
+            def run(self): pass
+        class B(A):
+            def run(self): pass
+        class C(B):
+            def run(self):
+                super(B, self).run()
+        """,
+        "run",
+        [resolved("A.run")],
+    ),
+    "positions after a starred target": (
+        """
+        class A:
+            def run(self): pass
+        class B:
+            def run(self): pass
+        def make():
+            return A(), A(), A(), B()
+        x, *mid, last = make()
+        last.run()
+        """,
+        "run",
+        [resolved("B.run")],
+    ),
+    "unpacking a mapping gives its keys": (
+        """
+        class A:
+            def run(self): pass
+        def go(d: dict[str, A]):
+            a, b = d
+            a.run()
+        """,
+        "run",
+        [ambiguous("name-only", "A.run")],
+    ),
+    "a Protocol method with a body": (
+        """
+        from typing import Protocol
+        class P(Protocol):
+            def helper(self):
+                return 1
+            def go(self):
+                self.helper()
+        class X(P): pass
+        class Y(P):
+            def helper(self): pass
+        """,
+        "helper",
+        [ambiguous("dispatch", "P.helper", "Y.helper")],
+    ),
+    "augmented assignment": (
+        "def one(): pass\ndef go(extra):\n    h = one\n    h += extra\n    h()\n",
+        "h",
+        [FUNCTION_VALUE],
+    ),
+    "a repository generic named like a builtin one": (
+        """
+        from typing import Generic, TypeVar
+        T = TypeVar("T")
+        class Collection(Generic[T]):
+            def add(self): pass
+        def go(c: Collection[int]):
+            c.add()
+        """,
+        "add",
+        [resolved("Collection.add")],
+    ),
+    "an operator on a repository instance": (
+        """
+        class V:
+            def __neg__(self): return self
+            def norm(self): pass
+        (-V()).norm()
+        """,
+        "norm",
+        [ambiguous("name-only", "V.norm")],
+    ),
+    "a caught outside class may be a subclass": (
+        """
+        class E(Exception):
+            def render(self): pass
+        try:
+            pass
+        except Exception as e:
+            e.render()
+        """,
+        "render",
+        [ambiguous("name-only", "E.render")],
+    ),
+}
+
+
+@pytest.mark.parametrize(("source", "callee", "expected"), CASES.values(), ids=list(CASES))
+def test_nothing_else_can_run(source, callee, expected):
+    found = graph({"m.py": source})
+    assert [answer for (_, _, name), answer in found.items() if name == callee] == expected
+
+
+def test_an_operand_on_the_right_does_not_prove_the_result_outside():
+    found = calls("class A:\n    def walk(self): pass\ndef go(root):\n    (root / 'x').open()\n")
+    assert found["open"] == UNKNOWN_RECEIVER
+
+
+def test_an_unknown_base_ahead_is_not_resolved_past():
+    found = graph(
+        {
+            "a/mixins.py": "class Fast:\n    def run(self): pass\n",
+            "b/mixins.py": "class Fast:\n    def run(self): pass\n",
+            "c/m.py": "from mixins import Fast\nclass Slow:\n    def run(self): pass\n"
+            "class C(Fast, Slow): pass\nC().run()\n",
+        }
+    )
+    assert found[("c/m.py", 5, "run")] == ambiguous("name-only", "Fast.run", "Fast.run", "Slow.run")
+
+
+def test_a_class_with_an_unresolved_base_still_counts_as_a_subclass():
+    found = graph(
+        {
+            "a/base.py": "class Base:\n    def run(self): pass\n    def go(self):\n        self.run()\n",
+            "b/base.py": "x = 1\n",
+            "c/m.py": "from base import Base as Parent\nclass C(Parent):\n    def run(self): pass\n",
+        }
+    )
+    assert found[("a/base.py", 4, "run")] == ambiguous("dispatch", "Base.run", "C.run")
+
+
+@pytest.mark.parametrize(
+    ("listed", "expected"),
+    [
+        ("['other']", DECLARED),
+        ("['open']", resolved("open")),
+        ("['other'] + extra", FUNCTION_VALUE),
+        ("['other']\n__all__.append('open')", FUNCTION_VALUE),
+    ],
+)
+def test_a_star_import_honors_all(listed, expected):
+    helpers = f"__all__ = {listed}\ndef other(): pass\ndef open(p): pass\n"
+    assert calls("from helpers import *\nopen('x')\n", helpers=helpers)["open"] == expected
+
+
+def test_a_package_does_not_look_in_itself_for_an_absolute_import():
+    found = graph(
+        {
+            "top/pkg/__init__.py": "",
+            "top/pkg/logging.py": "def getLogger(): pass\n",
+            "top/pkg/sub/__init__.py": "",
+            "top/pkg/sub/m.py": "import logging\nimport near\nlogging.getLogger()\nnear.f()\n",
+            "top/near.py": "def f(): pass\n",
+            "top/pkg/near.py": "def f(): pass\n",
+        }
+    )
+    assert found[("top/pkg/sub/m.py", 3, "getLogger")] == DECLARED
+    built = build(
+        {
+            "p/__init__.py": "",
+            "p/near.py": "def f(): pass\n",
+            "p/m.py": "import near\nnear.f()\n",
+            "near.py": "def f(): pass\n",
+        }
+    )
+    assert [row[4] for row in built.definitions if row[0] == built.targets[0][1]] == ["near.py"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "nonlocal x\nx = 1\n",
+        'with as`",\n "",l[:',
+        "(" * 900 + "a" + ",)" * 900 + " = f()\na()\n",
+        "[" * 900 + "a" + "]" * 900 + " = f()\na()\n",
+    ],
+    ids=["nonlocal at module level", "broken with", "deep tuple target", "deep list target"],
+)
+def test_no_source_makes_the_build_raise(source):
+    built = Program({"m.py": source.encode()}).build()  # as written: dedenting would change it
+    assert built.skipped == []
+
+
+def test_a_file_that_cannot_be_extracted_is_left_out_whole(monkeypatch):
+    real = python.extract
+
+    def fail_late(program, path, tree):
+        real(program, path, tree)
+        if path == "bad.py":
+            raise ValueError("anything")
+
+    monkeypatch.setattr(python, "extract", fail_late)
+    built = build({"bad.py": "class A:\n    def run(self): pass\nA().run()\n", "m.py": "import bad\nbad.f()\n"})
+    assert built.skipped == [("bad.py", "unreadable")]
+    assert [row[4] for row in built.definitions] == ["m.py"]
+    assert [row[7] for row in built.calls] == ["module-not-found"]
+    assert built.languages["python"]["files"] == 1

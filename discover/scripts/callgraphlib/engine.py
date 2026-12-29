@@ -46,7 +46,7 @@ class ClassValue:
 class Instance:
     cls: model.Class
     open: bool = False
-    after: bool = False
+    after: model.Class | None = None  # members are looked up past this class, as `super` does
 
 
 @dataclass(frozen=True)
@@ -94,6 +94,10 @@ def merge(values) -> object:
     return Several(tuple(found))
 
 
+def _is_outside(value) -> bool:
+    return value in _OUTSIDE or isinstance(value, Collection)
+
+
 def _agreed(values) -> object:
     """The one value they all are, else unknown."""
     value = merge(values)
@@ -132,11 +136,14 @@ class Program:
         self.definitions: list[model.Definition] = []
         self.classes: list[model.Class] = []
         self.calls: list[model.Call] = []
+        self.functions: list[model.Function] = []
+        self.writes: list[tuple[model.Expr, str, model.Binding]] = []  # through a receiver that is not `self`
         self.cache: dict = {}  # an extractor's own indexes
         self.language = ""  # of the file being extracted
         # Inference
-        self._bases: dict = {}  # class -> (its bases in the repository, has one outside, has an unknown one)
+        self._bases: dict = {}  # class -> (its bases in order, the classes an unknown one may be)
         self._subclasses = defaultdict(list)
+        self._orders: dict = {}  # class -> its `mro`, kept once every class's bases are known
         self._implemented: dict = {}  # interface -> the classes that have its methods
         self._answers: dict = {}  # key -> (value, how many inferences deep it went)
         self._cuts: dict = {}  # key -> the deepest budget found too small for it
@@ -163,11 +170,13 @@ class Program:
             if _too_deep(tree):
                 skipped.append((path, "too-deep"))
                 continue
+            if not self._extract(extractor, path, tree):
+                skipped.append((path, "unreadable"))
+                continue
             if tree.root_node.has_error:
                 errors.append(path)
             files[self.language] += 1
-            extractor.extract(self, path, tree)
-        self._link_classes()
+        self._link()
         calls, targets = self._resolve()
         languages = {
             language: {
@@ -182,13 +191,48 @@ class Program:
         definitions = [(d.id, d.language, d.kind, d.name, d.file, d.line, d.end_line) for d in self.definitions]
         return Graph(definitions, calls, targets, languages, skipped, errors)
 
-    def _link_classes(self):
+    def _extract(self, extractor, path, tree) -> bool:
+        """Fill the model from one file; a file that cannot be extracted leaves nothing behind."""
+        filled = (self.definitions, self.classes, self.calls, self.functions, self.writes)
+        before = [len(each) for each in filled]
+        try:
+            extractor.extract(self, path, tree)
+        except Exception:  # the source is untrusted: whatever it trips over costs that file, not the build
+            for each, length in zip(filled, before, strict=True):
+                del each[length:]
+            self.modules.pop(path, None)
+            return False
+        return True
+
+    def _link(self):
+        """What is only known once every file is read. Answers given before each step did not see it."""
         bases = {cls: self._read_bases(cls) for cls in self.classes}
         self._bases = bases
-        for cls, (parents, _, _) in bases.items():
-            for parent in parents:
-                self._subclasses[parent].append(cls)
-        # answers given before the subclasses were known did not see them
+        for cls, (entries, maybe) in bases.items():
+            for parent in [*entries, *maybe]:
+                if isinstance(parent, model.Class):
+                    self._subclasses[parent].append(cls)
+        self._forget()
+        written = []
+        for receiver, name, binding in self.writes:
+            value = self.evaluate(receiver, binding.scope)
+            for option in value.options if isinstance(value, Several) else (value,):
+                if isinstance(option, ClassValue | Instance):
+                    written.append((option.cls, name, binding))
+        for cls, name, binding in written:
+            cls.fields.setdefault(name, []).append(binding)
+        self._forget()
+        wrapped = [
+            function
+            for function in self.functions
+            if function.replaced
+            or any(self.evaluate(expr, scope) not in _OUTSIDE for expr, scope in function.decorators)
+        ]
+        for function in wrapped:
+            function.wrapped = True
+        self._forget()
+
+    def _forget(self):
         self._answers.clear()
         self._cuts.clear()
         self._implemented.clear()
@@ -233,13 +277,11 @@ class Program:
         match value:
             case Defined(functions, dispatch):
                 reached = [f.definition for f in functions]
+                if any(f.wrapped for f in functions):
+                    return "ambiguous", "several-values", reached
                 return ("ambiguous", "dispatch", reached) if dispatch else ("resolved", None, reached)
             case ClassValue(cls, is_open):
-                subclasses = self.subclasses(cls) if is_open else []
-                reached = [d for each in (cls, *subclasses) for d in self._constructors(each)]
-                if subclasses:
-                    return "ambiguous", "dispatch", reached
-                return ("resolved", None, reached) if len(reached) == 1 else ("ambiguous", "several-values", reached)
+                return self._judge_construction(cls, is_open)
             case Instance(cls) if cls.call:
                 method = self.member(value, cls.call)
                 if isinstance(method, Defined) or method is Mark.INHERITED:
@@ -259,11 +301,20 @@ class Program:
                 return "unresolved", "module-not-found", []
         return None, None, []
 
-    def _constructors(self, cls) -> list[model.Definition]:
-        for each in self.lineage(cls)[0]:
-            if cls.constructor in each.methods:
-                return [f.definition for f in each.methods[cls.constructor]]
-        return [cls.definition]
+    def _judge_construction(self, cls, is_open) -> tuple[str, str | None, list[model.Definition]]:
+        """Constructing reaches the constructor the repository defines, else the class."""
+        subclasses = self.subclasses(cls) if is_open else []
+        reached, doubt = [], False
+        for each in (cls, *subclasses):
+            owner, outside, unknown = self._find(self.mro(each), cls.constructor)
+            constructors = owner.methods.get(cls.constructor, []) if owner else []
+            reached += [f.definition for f in constructors] or [each.definition]
+            doubt = doubt or bool(constructors and (outside or unknown)) or any(f.wrapped for f in constructors)
+        if subclasses:
+            return "ambiguous", "dispatch", reached
+        if doubt or len(reached) > 1:
+            return "ambiguous", "several-values", reached
+        return "resolved", None, reached
 
     # Inference
 
@@ -332,8 +383,25 @@ class Program:
                 return Defined((function,))
             case model.ClassRef(cls, is_open):
                 return ClassValue(cls, is_open)
-            case model.InstanceRef(cls, is_open, after):
-                return Instance(cls, is_open and not after, after)
+            case model.InstanceRef(cls, is_open):
+                return Instance(cls, is_open)
+            case model.Super(cls, start):
+                named = self.evaluate(start, scope)
+                return Instance(cls, True, named.cls) if isinstance(named, ClassValue) else Mark.UNKNOWN
+            case model.GenericOf(head, outside):
+                named = self.evaluate(head, scope)
+                if isinstance(named, ClassValue):
+                    return Instance(named.cls, True)
+                return self.evaluate(outside, scope) if _is_outside(named) else Mark.UNKNOWN
+            case model.Caught(kind):
+                return self._caught(self.evaluate(kind, scope))
+            case model.Operator(operands):
+                values = [self.evaluate(operand, scope) for operand in operands]
+                options = [o for v in values for o in (v.options if isinstance(v, Several) else (v,))]
+                if any(isinstance(option, ClassValue | Instance) for option in options):
+                    return Mark.UNKNOWN
+                # the first operand's own method runs, so only that one says the result is from outside
+                return Mark.RESULT if _is_outside(values[0]) else Mark.UNKNOWN
             case model.Import(module, member):
                 return self._import(module, member, scope.module)
             case model.TypeOf(named):
@@ -352,16 +420,37 @@ class Program:
                 return merge([self.evaluate(option, scope) for option in options])
         raise TypeError(f"not an expression form: {expr!r}")
 
-    def _bound(self, pairs) -> object:
-        """What bindings give together: the declared types if there are any, else every value."""
-        declared = [pair for pair in pairs if pair[0].declared]
-        return merge([self.evaluate(binding.expr, scope) for binding, scope in declared or pairs])
+    def _bound(self, bindings) -> object:
+        """What bindings give together. A declared type stands alone unless a value that disagrees with it is
+        assigned too."""
+        declared = merge([self.evaluate(b.expr, b.scope) for b in bindings if b.declared])
+        values = [self.evaluate(b.expr, b.scope) for b in bindings if not b.declared]
+        if not any(b.declared for b in bindings):
+            return merge(values)
+        return merge([declared, *(value for value in values if not self._agrees(value, declared))])
+
+    def _agrees(self, value, declared) -> bool:
+        """Whether `value` adds nothing to what `declared` says; a value we know nothing of does not."""
+        if isinstance(value, Several):
+            return all(self._agrees(option, declared) for option in value.options)
+        if isinstance(value, Mark) and value is not Mark.EXTERNAL:
+            return True
+        match declared:
+            case Several(options):
+                return any(self._agrees(value, option) for option in options)
+            case Instance(cls):
+                return isinstance(value, Instance) and cls in self.mro(value.cls)
+            case Collection() | Mark.EXTERNAL:
+                return value is Mark.EXTERNAL or isinstance(value, Collection)
+            case Results():
+                return isinstance(value, Results | Collection)
+        return declared in (Mark.UNKNOWN, Mark.MISSING)
 
     def _lookup(self, name, scope) -> object:
         each = scope
         while each:
             if name in each.names:
-                return self._bound([(binding, each) for binding in each.names[name]])
+                return self._bound(each.names[name])
             each = each.parent
         value = self._starred(scope.module, name)
         if value is not None:
@@ -377,6 +466,13 @@ class Program:
                 outside = True
             elif target is Mark.MISSING:
                 values.append(Mark.MISSING)
+            elif target.public_unknown:  # it may or may not be among the names the star takes
+                if self._exported(target, name) is not None:
+                    values.append(Mark.UNKNOWN)
+            elif target.public is not None:
+                if name in target.public:
+                    value = self._exported(target, name)
+                    values.append(Mark.UNKNOWN if value is None else value)
             elif not (target.private and name.startswith(target.private)):
                 value = self._exported(target, name)
                 if value is not None:
@@ -391,7 +487,7 @@ class Program:
 
     def _export(self, module, name) -> object:
         if name in module.top.names:
-            return self._bound([(binding, module.top) for binding in module.top.names[name]])
+            return self._bound(module.top.names[name])
         found = module.extractor.submodule(self, module, name)
         return found if found is not None else self._starred(module, name)
 
@@ -420,12 +516,22 @@ class Program:
                 return value
         return Mark.UNKNOWN
 
+    def _caught(self, value) -> object:
+        match value:
+            case ClassValue(cls):
+                return Instance(cls, True)
+            case Several(options):
+                return merge([self._caught(option) for option in options])
+            case Results(items):
+                return merge([self._caught(item) for item in items])
+        return Mark.RESULT if _is_outside(value) else Mark.UNKNOWN
+
     def _item(self, value, index) -> object:
         match value:
             case Results(items):
-                return items[index] if index < len(items) else Mark.UNKNOWN
-            case Collection(item):
-                return item
+                return items[index] if -len(items) <= index < len(items) else Mark.UNKNOWN
+            case Collection(_, each):  # unpacking iterates
+                return each
             case Several(options):
                 return _agreed([self._item(option, index) for option in options])
         return Mark.RESULT if value in _OUTSIDE else Mark.UNKNOWN
@@ -455,6 +561,8 @@ class Program:
         return Mark.RESULT if value in _OUTSIDE else Mark.UNKNOWN
 
     def _returned(self, function) -> object:
+        if function.wrapped:
+            return Mark.UNKNOWN
         if function.declared:
             return self.evaluate(*function.declared)
         if function.generator:
@@ -485,36 +593,68 @@ class Program:
 
     # Classes
 
-    def _read_bases(self, cls) -> tuple[list[model.Class], bool, bool]:
+    def _read_bases(self, cls) -> tuple[list, list[model.Class]]:
+        """The bases in order, `Mark.INHERITED` standing for one outside the repository and `Mark.UNKNOWN` for
+        one we cannot tell; then the classes that one may be, so that `cls` still counts among their subclasses."""
         if cls in self._bases:
             return self._bases[cls]
-        parents, outside, unknown = [], False, False
+        entries, maybe = [], []
         for base in cls.bases:
-            match self.evaluate(base, cls.scope):
-                case ClassValue(parent):
-                    parents.append(parent)
-                case Collection() | Mark.EXTERNAL | Mark.RESULT | Mark.MEMBER | Mark.INHERITED:
-                    outside = True
-                case _:
-                    unknown = True
-        return parents, outside, unknown
+            value = self.evaluate(base, cls.scope)
+            if isinstance(value, ClassValue):
+                entries.append(value.cls)
+            elif _is_outside(value):
+                entries.append(Mark.INHERITED)
+            else:
+                entries.append(Mark.UNKNOWN)
+                if isinstance(value, Several):
+                    maybe += [option.cls for option in value.options if isinstance(option, ClassValue)]
+                else:
+                    maybe += self._classes_named(base, cls)
+        return entries, maybe
 
-    def lineage(self, cls) -> tuple[list[model.Class], bool, bool]:
-        """`cls` and its bases, a class before its own bases and the bases left to right; then whether any of them
-        has a base outside the repository, or one that is unknown."""
-        order, seen, outside, unknown = [], set(), False, False
+    def _classes_named(self, base, cls) -> list[model.Class]:
+        """The classes an unresolved base may be, by the name it was imported or written as."""
+        if not isinstance(base, model.Name | model.Attribute):
+            return []
+        name, scope = base.name, cls.scope
+        while isinstance(base, model.Name) and scope:
+            imported = [b.expr.member for b in scope.names.get(base.name, []) if isinstance(b.expr, model.Import)]
+            name, scope = next(filter(None, imported), name), scope.parent
+        return [c for c in self.classes if c is not cls and c.definition.name.rpartition(".")[2] == name]
+
+    def mro(self, cls) -> list:
+        """`cls` and its bases, a class before its own bases and the bases left to right, with a mark where a
+        base is not a class of the repository."""
+        if cls in self._orders:
+            return self._orders[cls]
+        order, seen = [], set()
         stack = [(cls, False)]
         while stack:
             each, done = stack.pop()
-            if done:
+            if done or isinstance(each, Mark):
                 order.append(each)
             elif each not in seen:
                 seen.add(each)
-                parents, has_outside, has_unknown = self._read_bases(each)
-                outside, unknown = outside or has_outside, unknown or has_unknown
                 stack.append((each, True))
-                stack += [(parent, False) for parent in parents]
-        return order[::-1], outside, unknown
+                stack += [(parent, False) for parent in self._read_bases(each)[0]]
+        order.reverse()
+        if self._bases:
+            self._orders[cls] = order
+        return order
+
+    def _find(self, line, name) -> tuple[model.Class | None, bool, bool]:
+        """The first class along `line` whose body gives `name`, and whether an outside or an unknown base is
+        ahead of it."""
+        outside = unknown = False
+        for each in line:
+            if each is Mark.INHERITED:
+                outside = True
+            elif each is Mark.UNKNOWN:
+                unknown = True
+            elif name in each.methods or name in each.attributes:
+                return each, outside, unknown
+        return None, outside, unknown
 
     def subclasses(self, cls) -> list[model.Class]:
         found, seen = [cls], {cls}
@@ -530,7 +670,7 @@ class Program:
         if interface not in self._implemented:
 
             def has(cls):
-                return {name for each in self.lineage(cls)[0] for name in each.methods}
+                return {name for each in self.mro(cls) if isinstance(each, model.Class) for name in each.methods}
 
             wanted, family = has(interface), interface.scope.module.extractor.FAMILY
             self._implemented[interface] = [
@@ -540,34 +680,62 @@ class Program:
             ]
         return self._implemented[interface]
 
+    def _candidates(self, cls, name) -> list[model.Class]:
+        """Every class that what is typed as `cls` may be: itself, its subclasses, and for an interface the
+        classes that implement it."""
+        found = [cls, *self.subclasses(cls)]
+        for each in self.mro(cls):
+            if isinstance(each, model.Class) and each.interface and (each is cls or name in each.methods):
+                found += self._implementers(each)
+        return list(dict.fromkeys(found))
+
     def _attribute(self, cls, name, is_open, after) -> object:
-        """A method or field of `cls`; `is_open` when a subclass may be what is there."""
-        line, outside, unknown = self.lineage(cls)
-        if after:
-            line = line[1:]
-        subclasses = self.subclasses(cls) if is_open else []
-        owner = next((each for each in line if name in each.methods or name in each.fields), None)
-        own = owner.methods.get(name, []) if owner else []
-        overrides = [f for each in subclasses for f in each.methods.get(name, [])]
-        if is_open and (cls.interface or (owner and owner.interface)):
-            for each in self._implementers(cls if cls.interface else owner):
-                found = next((c for c in self.lineage(each)[0] if name in c.methods), None)
-                overrides += [f for f in (found.methods[name] if found else []) if f not in overrides]
-        functions = [*own, *overrides]
-        if any(f.accessor for f in functions):
-            return _agreed([self._returned(f) for f in functions if not f.abstract])
-        fields = []
-        if not owner or name in owner.fields:
-            fields = [pair for each in (*line, *subclasses) for pair in each.fields.get(name, [])]
-        values = [self._bound(fields)] if fields else []
-        if functions:
-            dispatch = is_open and (bool(overrides) or not owner or any(f.abstract for f in own))
-            concrete = tuple(dict.fromkeys(f for f in functions if not f.abstract))
+        """A method or field of `cls`, asked of every class the receiver may be (`is_open`), each along its own
+        bases. One definition is the answer only when all of them agree and nothing unseen can come first."""
+        owners, fields, attributes = {}, {}, {}
+        outside = missed = loose = False
+        for each in self._candidates(cls, name) if is_open else [cls]:
+            line = self.mro(each)
+            if after:
+                if after not in line:
+                    return Mark.NO_MEMBER
+                line = line[line.index(after) + 1 :]
+            owner, behind_outside, behind_unknown = self._find(line, name)
+            classes = [c for c in line if isinstance(c, model.Class)]
+            given = [] if after else [binding for c in classes for binding in c.fields.get(name, [])]
+            if behind_unknown and not given:
+                return Mark.NO_MEMBER
+            outside = outside or behind_outside
+            fields.update(dict.fromkeys(given))
+            if owner:
+                owners[owner] = None
+                values = owner.attributes.get(name, [])
+                attributes.update(dict.fromkeys(values))
+                # a body's value is only a default where construction may replace it
+                loose = loose or bool(values and (owner.defaults_only or Mark.INHERITED in line))
+            elif not behind_outside and not given:
+                missed = True
+        bindings = [*attributes, *fields]
+        values = [self._bound(bindings)] if bindings else []
+        if loose and not any(binding.declared for binding in attributes):
+            values.append(Mark.UNKNOWN)
+        methods = list(dict.fromkeys(f for owner in owners for f in owner.methods.get(name, [])))
+        concrete = tuple(f for f in methods if not f.abstract)
+        if any(f.accessor for f in methods):
+            values.append(_agreed([self._returned(f) for f in concrete]))
+            if outside:
+                values.append(Mark.RESULT)
+        elif methods:
             if not concrete:
                 return Mark.UNKNOWN
-            values += [Defined(concrete, True)] if dispatch else [Defined((f,)) for f in concrete]
+            if outside or missed or len(owners) > 1 or len(concrete) < len(methods):
+                values.append(Defined(concrete, True))
+            else:
+                values += [Defined((f,)) for f in concrete]
         if values:
             return merge(values)
+        if name == cls.class_member:
+            return ClassValue(cls, is_open)
         if name in cls.builtins:
             return Mark.EXTERNAL
-        return Mark.INHERITED if outside and not unknown else Mark.NO_MEMBER
+        return Mark.INHERITED if outside else Mark.NO_MEMBER

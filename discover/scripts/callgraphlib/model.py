@@ -87,11 +87,18 @@ class ClassRef(Expr):
 
 @dataclass(frozen=True)
 class InstanceRef(Expr):
-    """`self`, `this`, or with `after` set `super`: members are looked up past the class's own."""
+    """`self` or `this`. Not `open` when it can only be this class."""
 
     cls: "Class"
     open: bool = True
-    after: bool = False
+
+
+@dataclass(frozen=True)
+class Super(Expr):
+    """`self` of a method of `cls`, with members looked up after the class `start` names."""
+
+    cls: "Class"
+    start: Expr
 
 
 @dataclass(frozen=True)
@@ -107,6 +114,29 @@ class TypeOf(Expr):
     """A value declared to be of the type `type` names."""
 
     type: Expr
+
+
+@dataclass(frozen=True)
+class GenericOf(Expr):
+    """A declared generic type: an instance of the repository's class `head` names, else what `outside` stands
+    for when that name is from outside."""
+
+    head: Expr
+    outside: Expr
+
+
+@dataclass(frozen=True)
+class Caught(Expr):
+    """An exception caught as `type`, which may be an instance of any subclass."""
+
+    type: Expr
+
+
+@dataclass(frozen=True)
+class Operator(Expr):
+    """What an operator gives: outside when the first operand is and none is the repository's, else unknown."""
+
+    operands: tuple[Expr, ...]
 
 
 @dataclass(frozen=True)
@@ -163,6 +193,8 @@ class Module:
     package: bool = False  # has submodules
     private: str = ""  # a star import leaves out names with this prefix
     stars: list[str] = field(default_factory=list)
+    public: frozenset[str] | None = None  # the names a star import takes, when the module lists them
+    public_unknown: bool = False  # it lists them in a way the source does not give
     top: "Scope" = field(init=False)
 
     def __post_init__(self):
@@ -171,9 +203,10 @@ class Module:
 
 @dataclass(frozen=True)
 class Binding:
-    """One thing a name or field is given. A declared type outranks assigned values."""
+    """One thing a name or field is given: a value, or a declared type. `scope` is where its names are looked up."""
 
     expr: Expr
+    scope: "Scope"
     declared: bool = False
 
 
@@ -184,7 +217,7 @@ class Scope:
     names: dict[str, list[Binding]] = field(default_factory=dict)
 
     def bind(self, name: str, expr: Expr, declared: bool = False):
-        self.names.setdefault(name, []).append(Binding(expr, declared))
+        self.names.setdefault(name, []).append(Binding(expr, self, declared))
 
 
 @dataclass(eq=False)
@@ -195,6 +228,9 @@ class Function:
     accessor: bool = False  # reading the member calls it
     abstract: bool = False  # declares; another definition runs
     generator: bool = False
+    decorators: list[tuple[Expr, Scope]] = field(default_factory=list)  # those that may not keep the function
+    replaced: bool = False  # a decorator known to put something else in its place
+    wrapped: bool = False  # set by the engine: what the name reaches may not be this function
 
 
 @dataclass(eq=False)
@@ -203,7 +239,10 @@ class Class:
     scope: Scope  # where the bases are looked up
     bases: list[Expr] = field(default_factory=list)
     methods: dict[str, list[Function]] = field(default_factory=dict)
-    fields: dict[str, list[tuple[Binding, Scope]]] = field(default_factory=dict)
+    attributes: dict[str, list[Binding]] = field(default_factory=dict)  # given in the class's body
+    fields: dict[str, list[Binding]] = field(default_factory=dict)  # given to an instance, or from outside
+    defaults_only: bool = False  # the body's values may be replaced on construction
+    class_member: str | None = None  # the member of an instance that is its class
     interface: bool = False  # implemented by every class that has all its methods
     constructor: str | None = None  # the method that constructing runs
     call: str | None = None  # the method that calling an instance runs

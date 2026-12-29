@@ -30,14 +30,14 @@ _LITERALS = frozenset(
         "dictionary_comprehension",
         "set_comprehension",
         "generator_expression",
-        "comparison_operator",
         "not_operator",
-        "unary_operator",
         "ellipsis",
     ]
 )
-_COMPREHENSIONS = frozenset(
-    ["list_comprehension", "dictionary_comprehension", "set_comprehension", "generator_expression"]
+_OPERATORS = frozenset(["binary_operator", "unary_operator", "comparison_operator"])
+# decorators whose effect the walker knows
+_KNOWN_DECORATORS = frozenset(
+    ["property", "staticmethod", "classmethod", "abstractmethod", "overload", "setter", "getter", "deleter"]
 )
 _SEQUENCES = frozenset(
     [
@@ -123,6 +123,10 @@ def find_module(program, name: str, module):
             directory = posixpath.dirname(directory)
         return _at(program, posixpath.join(directory, *parts)) or model.Mark.MISSING
     standard = parts[0] in sys.stdlib_module_names
+    files = _index(program)[0]
+    # a package's own directories are not on the path: the search starts above the top package
+    while directory and posixpath.join(directory, "__init__.py") in files:
+        directory = posixpath.dirname(directory)
 
     def near(stem):
         where = directory
@@ -158,6 +162,7 @@ class _Context:
     this: model.Class | None = None  # whose method this is in
     self_name: str | None = None
     function: model.Function | None = None
+    home: model.Scope | None = None  # where `:=` binds: the scope outside any comprehension
 
 
 def extract(program, path: str, tree):
@@ -185,22 +190,27 @@ class _Walker:
 
     def __init__(self, program, path, module):
         self.program, self.path, self.module = program, path, module
-        self.redirects: dict[model.Scope, dict[str, model.Scope]] = {}  # `global` and `nonlocal`
+        self.redirects: dict[model.Scope, dict[str, model.Scope | None]] = {}  # `global`, and None: `nonlocal`
+        self.nonlocals: list[tuple[model.Scope, str, model.Binding]] = []  # placed once every scope is filled
         self.stack: list = []
 
     def walk(self, root):
         definition = self.program.define("module", "<module>", self.path, 1, _end(root))
-        self.stack.append((root, _Context(self.module.top, self.module.top, definition)))
+        top = self.module.top
+        self.stack.append((root, _Context(top, top, definition, home=top)))
         while self.stack:
             node, context = self.stack.pop()
             handler = getattr(self, f"_on_{node.type}", None)
-            if node.type in _COMPREHENSIONS:
-                scope = model.Scope(self.module, context.scope)
-                context = replace(context, scope=scope, outer=scope)
             if handler:
                 handler(node, context)
             else:
                 self._push(node.named_children, context)
+        for scope, name, binding in self.nonlocals:  # to the nearest enclosing function that binds the name
+            scope = scope.parent
+            while scope and scope.parent and name not in scope.names:
+                scope = scope.parent
+            if scope and scope.parent:
+                scope.names[name].append(binding)
 
     def _push(self, nodes, context):
         """Visit `nodes` next, in source order."""
@@ -208,27 +218,44 @@ class _Walker:
 
     def _bind(self, context, name: str, expr: model.Expr, declared: bool = False):
         scope = self.redirects.get(context.scope, {}).get(name, context.scope)
-        scope.bind(name, expr, declared)
+        if scope is None:
+            self.nonlocals.append((context.scope, name, model.Binding(expr, context.scope, declared)))
+            return
+        # the value's names are looked up where it is written, wherever the name it goes to lives
+        binding = model.Binding(expr, context.scope, declared)
+        scope.names.setdefault(name, []).append(binding)
         if context.cls and scope is context.scope:
-            context.cls.fields.setdefault(name, []).append((model.Binding(expr, declared), scope))
+            context.cls.attributes.setdefault(name, []).append(binding)
 
     def _target(self, node, context, expr, declared=False):
         """Bind what is on the left of an assignment."""
-        if node.type == "identifier":
-            self._bind(context, _text(node), expr, declared)
-        elif node.type == "attribute":
-            owner = node.child_by_field_name("object")
-            if context.this and owner.type == "identifier" and _text(owner) == context.self_name:
+        stack = [(node, expr, declared, 0)]
+        while stack:
+            node, expr, declared, depth = stack.pop()
+            if depth > _EXPRESSION:
+                expr = model.Unknown()
+            if node.type == "identifier":
+                self._bind(context, _text(node), expr, declared)
+            elif node.type == "attribute":
+                owner = node.child_by_field_name("object")
                 name = _text(node.child_by_field_name("attribute"))
-                pair = (model.Binding(expr, declared), context.scope)
-                context.this.fields.setdefault(name, []).append(pair)
-        elif node.type in ("pattern_list", "tuple_pattern", "list_pattern", "tuple", "list"):
-            for index, each in enumerate(_named(node)):
-                if each.type == "list_splat_pattern":
-                    for child in each.named_children:
-                        self._target(child, context, model.Literal())
+                binding = model.Binding(expr, context.scope, declared)
+                if context.this and owner.type == "identifier" and _text(owner) == context.self_name:
+                    context.this.fields.setdefault(name, []).append(binding)
                 else:
-                    self._target(each, context, model.Item(expr, index))
+                    self.program.writes.append((self._expr(owner, context), name, binding))
+            elif node.type in ("pattern_list", "tuple_pattern", "list_pattern", "tuple", "list"):
+                targets = _named(node)
+                star = next((i for i, each in enumerate(targets) if each.type == "list_splat_pattern"), len(targets))
+                parts = []
+                for index, each in enumerate(targets):
+                    if index == star:
+                        parts += [(child, model.Literal(), False, depth + 1) for child in each.named_children]
+                    else:  # past the starred target, positions count from the end
+                        position = index - len(targets) if index > star else index
+                        item = model.Item(expr, position) if depth < _EXPRESSION else model.Unknown()
+                        parts.append((each, item, False, depth + 1))
+                stack += reversed(parts)
 
     # Expressions
 
@@ -249,7 +276,12 @@ class _Walker:
             case "call":
                 function = node.child_by_field_name("function")
                 if function.type == "identifier" and _text(function) == "super":
-                    return model.InstanceRef(context.this, after=True) if context.this else model.Unknown()
+                    if not context.this:
+                        return model.Unknown()
+                    arguments = node.child_by_field_name("arguments")
+                    named = _named(arguments) if arguments else []
+                    start = inner(named[0]) if named else model.ClassRef(context.this)
+                    return model.Super(context.this, start)
                 return model.Invoke(inner(function))
             case "await" | "parenthesized_expression" | "type":
                 return inner(_named(node)[0]) if _named(node) else model.Unknown()
@@ -266,11 +298,8 @@ class _Walker:
             case "conditional_expression":
                 parts = _named(node)
                 return model.Either((inner(parts[0]), inner(parts[-1])))
-            case "binary_operator":
-                # some method of the left operand, under a name no definition can have: an outside operand gives an
-                # outside result, anything else an unknown one
-                left = inner(node.child_by_field_name("left"))
-                return model.Invoke(model.Attribute(left, "<operator>"))
+            case kind if kind in _OPERATORS:
+                return model.Operator(tuple(inner(child) for child in _named(node)))
             case "subscript":
                 value = inner(node.child_by_field_name("value"))
                 sliced = any(child.type == "slice" for child in node.children_by_field_name("subscript"))
@@ -314,8 +343,9 @@ class _Walker:
             case "binary_operator":
                 return either([node.child_by_field_name("left"), node.child_by_field_name("right")])
             case "generic_type":
-                head, parameters = _named(node)[:2]
-                return self._generic(head, _named(parameters), context, inner, either)
+                named = _named(node)
+                if len(named) > 1:
+                    return self._generic(named[0], _named(named[1]), context, inner, either)
             case "subscript":
                 arguments = node.children_by_field_name("subscript")
                 return self._generic(node.child_by_field_name("value"), arguments, context, inner, either)
@@ -337,14 +367,28 @@ class _Walker:
         return model.TypeOf(expr)
 
     def _generic(self, head, arguments, context, inner, either) -> model.Expr | None:
-        name = _text(head).rpartition(".")[2]
+        """A generic type: a class of the repository by that name comes before the meaning the name usually has."""
+        dotted = _text(head)
+        if not _DOTTED.fullmatch(dotted):
+            return None
+        usual = self._usual_generic(dotted, arguments, context, inner, either)
+        if usual is None:
+            return None
+        first, *rest = dotted.split(".")[:_EXPRESSION]
+        named = model.Name(first)
+        for part in rest:
+            named = model.Attribute(named, part)
+        return model.GenericOf(named, usual)
+
+    def _usual_generic(self, dotted, arguments, context, inner, either) -> model.Expr | None:
+        name = dotted.rpartition(".")[2]
 
         def argument(index):
             found = inner(arguments[index]) if index < len(arguments) else None
             return found if found is not None else model.Unknown()
 
         if name in ("Optional", "Annotated", "Final", "ClassVar", "Required", "NotRequired"):
-            return inner(arguments[0])
+            return inner(arguments[0]) if arguments else None
         if name == "Union":
             return either(arguments)
         if name in _SEQUENCES:
@@ -355,7 +399,7 @@ class _Walker:
             if any(_text(each) == "..." for each in arguments):
                 return model.CollectionOf(argument(0), argument(0))
             return model.TupleOf(tuple(argument(index) for index in range(len(arguments))))
-        return self._type_named(_text(head), context)
+        return self._type_named(dotted, context)
 
     # Definitions
 
@@ -364,6 +408,8 @@ class _Walker:
         qualified = context.prefix + name
         definition = self.program.define("class", qualified, self.path, node.start_point[0] + 1, _end(node))
         cls = model.Class(definition, context.outer, constructor="__init__", call="__call__", builtins=_OBJECT)
+        cls.class_member = "__class__"
+        cls.defaults_only = node.parent.type == "decorated_definition"  # a dataclass, or something like one
         superclasses = node.child_by_field_name("superclasses")
         for base in _named(superclasses) if superclasses else []:
             if base.type == "keyword_argument":
@@ -385,13 +431,13 @@ class _Walker:
         decorators = [child for child in node.named_children if child.type == "decorator"]
         definition = node.child_by_field_name("definition")
         if definition.type == "function_definition":
-            names = []
+            parts = []
             for decorator in decorators:
-                expr = _named(decorator)[0]
-                if expr.type == "call":
-                    expr = expr.child_by_field_name("function")
-                names.append(_text(expr))
-            self._function(definition, context, names)
+                for expr in _named(decorator)[:1]:
+                    if expr.type == "call":
+                        expr = expr.child_by_field_name("function")
+                    parts.append(expr)
+            self._function(definition, context, parts)
         else:
             self._push([definition], context)
         self._push(decorators, context)
@@ -407,15 +453,24 @@ class _Walker:
         is_lambda = node.type == "lambda"
         name = "<anonymous>" if is_lambda else _text(node.child_by_field_name("name"))
         cls = None if is_lambda else context.cls
-        last = {decorator.rpartition(".")[2] for decorator in decorators}
+        names = [_text(decorator) for decorator in decorators]
+        last = {each.rpartition(".")[2] for each in names}
         qualified = context.prefix + name
         kind = "method" if cls else "function"
         definition = self.program.define(kind, qualified, self.path, node.start_point[0] + 1, _end(node))
         function = model.Function(
             definition,
             accessor=bool(last & {"property", "cached_property"}),
-            abstract=any(each.endswith("abstractmethod") for each in last) or bool(cls and cls.interface),
+            abstract=any(each.endswith("abstractmethod") for each in last)
+            or bool(cls and cls.interface and self._is_stub(node.child_by_field_name("body"))),
+            replaced=bool(last & {"singledispatch", "singledispatchmethod"}),
         )
+        function.decorators = [
+            (self._expr(decorator, context), context.scope)
+            for decorator, text in zip(decorators, names, strict=True)
+            if text.rpartition(".")[2] not in _KNOWN_DECORATORS
+        ]
+        self.program.functions.append(function)
         inner = model.Scope(self.module, context.outer)
         body = replace(
             context,
@@ -447,6 +502,15 @@ class _Walker:
         self._push([content], body)
         self._push([parameters, return_type], context)  # defaults and annotations run where the `def` does
         return function
+
+    def _is_stub(self, body) -> bool:
+        """Whether a body only declares: a docstring, `...`, `pass` or raising NotImplementedError."""
+        for statement in _named(body) if body else []:
+            expression = _named(statement)[0].type if statement.type == "expression_statement" else None
+            declares = statement.type == "raise_statement" and "NotImplementedError" in _text(statement)
+            if not (declares or statement.type == "pass_statement" or expression in ("string", "ellipsis")):
+                return False
+        return True
 
     def _parameters(self, parameters, context, body, cls, function_name, decorators) -> _Context:
         for index, parameter in enumerate(_named(parameters) if parameters else []):
@@ -481,30 +545,67 @@ class _Walker:
     def _on_assignment(self, node, context):
         left = node.child_by_field_name("left")
         right = node.child_by_field_name("right")
-        declared = self._annotation(node.child_by_field_name("type"), context)
         kind = node.child_by_field_name("type")
+        declared = self._annotation(kind, context)
+        if context.scope is self.module.top and left.type == "identifier" and _text(left) == "__all__":
+            self._public(right)
+        if declared is not None:
+            self._target(left, context, declared, declared=True)
         if right is not None and right.type == "lambda":
             self._target(left, context, model.FunctionRef(self._function(right, context, [])))
             return self._push([left, kind], context)
-        if declared is not None:
-            self._target(left, context, declared, declared=True)
-        elif right is not None:
-            expr = self._expr(right, context)
-            if context.cls and self._is_enum(context.cls):
-                expr = model.InstanceRef(context.cls, open=False)  # a member of the enum, not its value
-            self._target(left, context, expr)
-        else:  # only annotated, with a type we cannot follow: there is such a name, holding nothing yet
+        if right is not None:
+            if context.cls and self._is_enum(context.cls):  # a member of the enum, not its value
+                self._target(left, context, model.InstanceRef(context.cls, open=False), declared=True)
+            else:
+                self._target(left, context, self._expr(right, context))
+        elif declared is None:  # only annotated, with a type we cannot follow: the name exists, holding nothing
             self._target(left, context, model.Nothing())
         self._push([left, kind, right], context)
+
+    def _public(self, value):
+        """`__all__`, when it is one list of strings; anything else leaves the public names unknown."""
+        listed = value is not None and value.type in ("list", "tuple") and self.module.public is None
+        if listed and all(each.type == "string" for each in _named(value)):
+            self.module.public = frozenset(_text(each).strip("rRbBuU").strip("\"'") for each in _named(value))
+        else:
+            self.module.public_unknown = True
+
+    def _on_augmented_assignment(self, node, context):
+        left = node.child_by_field_name("left")
+        if context.scope is self.module.top and _text(left) == "__all__":
+            self.module.public_unknown = True
+        self._target(left, context, model.Unknown())  # one more value, which we do not work out
+        self._push(node.named_children, context)
 
     def _is_enum(self, cls) -> bool:
         names = [base.name for base in cls.bases if isinstance(base, model.Name | model.Attribute)]
         return any(name.endswith(("Enum", "Flag")) for name in names)
 
     def _on_named_expression(self, node, context):
+        name = node.child_by_field_name("name")
         value = node.child_by_field_name("value")
-        self._target(node.child_by_field_name("name"), context, self._expr(value, context))
+        if context.home is context.scope:
+            self._target(name, context, self._expr(value, context))
+        else:  # out of a comprehension, whose own names the value may use
+            outside = replace(context, scope=context.home, cls=None)
+            self._target(name, outside, model.Unknown())
         self._push([value], context)
+
+    def _comprehension(self, node, context):
+        scope = model.Scope(self.module, context.outer)  # a class body's names are not seen inside
+        inner = replace(context, scope=scope, outer=scope, cls=None)
+        children = _named(node)
+        first = next((child for child in children if child.type == "for_in_clause"), None)
+        if context.cls and first:  # but for the first iterable, which runs in the class body
+            self._target(first.child_by_field_name("left"), inner, model.Unknown())
+            self._push([child for child in children if child != first], inner)
+            self._push([first.child_by_field_name("right")], context)
+        else:
+            self._push(children, inner)
+
+    _on_list_comprehension = _on_set_comprehension = _comprehension
+    _on_dictionary_comprehension = _on_generator_expression = _comprehension
 
     def _on_for_statement(self, node, context):
         right = node.child_by_field_name("right")
@@ -514,36 +615,44 @@ class _Walker:
     _on_for_in_clause = _on_for_statement
 
     def _on_as_pattern(self, node, context):
-        value = _named(node)[0]
+        values = _named(node)
         alias = node.child_by_field_name("alias")
-        if alias is not None:
+        if values and alias is not None:
+            value = values[0]
             target = _named(alias)[0] if alias.type == "as_pattern_target" and _named(alias) else alias
             parent = node.parent.type
             if parent == "with_item":
-                statement = node.parent.parent.parent
-                enter = "__aenter__" if statement.children[0].type == "async" else "__enter__"
+                statement = node.parent
+                while statement and statement.type != "with_statement":
+                    statement = statement.parent
+                asynchronous = statement is not None and statement.children[0].type == "async"
+                enter = "__aenter__" if asynchronous else "__enter__"
                 expr = model.Invoke(model.Attribute(self._expr(value, context), enter))
             elif parent == "except_clause":
                 caught = _named(value) if value.type == "tuple" else [value]
-                types = tuple(model.TypeOf(self._expr(each, context)) for each in caught)
-                expr = model.Either(types)
+                expr = model.Either(tuple(model.Caught(self._expr(each, context)) for each in caught))
             else:
                 expr = model.Unknown()
             self._target(target, context, expr)
         self._push(node.named_children, context)
 
-    def _on_case_pattern(self, node, context):
-        """A bare name in a pattern is bound by it."""
-        for child in _named(node):
-            if child.type == "dotted_name" and len(_named(child)) == 1 and node.parent.type != "class_pattern":
-                self._bind(context, _text(child), model.Unknown())
-            elif child.type == "splat_pattern":
-                for name in _named(child):
-                    self._bind(context, _text(name), model.Unknown())
-        if node.parent.type == "as_pattern":
-            for sibling in _named(node.parent):
-                if sibling.type == "identifier":
-                    self._bind(context, _text(sibling), model.Unknown())
+    def _on_case_clause(self, node, context):
+        """Every capture in a pattern is bound by it."""
+        stack = [child for child in _named(node) if child.type == "case_pattern"]
+        while stack:
+            pattern = stack.pop()
+            children = _named(pattern)
+            if pattern.type == "dotted_name":
+                if len(children) == 1:  # a dotted name is a value, a bare one a capture
+                    self._bind(context, _text(pattern), model.Unknown())
+                continue
+            if pattern.type in ("class_pattern", "keyword_pattern"):
+                children = children[1:]  # the class, or the keyword
+            elif pattern.type in ("splat_pattern", "as_pattern"):
+                for name in children:
+                    if name.type == "identifier":
+                        self._bind(context, _text(name), model.Unknown())
+            stack += children
         self._push(node.named_children, context)
 
     def _on_import_statement(self, node, context):
@@ -570,7 +679,7 @@ class _Walker:
 
     def _on_nonlocal_statement(self, node, context):
         for name in _named(node):
-            self.redirects.setdefault(context.scope, {})[_text(name)] = context.scope.parent
+            self.redirects.setdefault(context.scope, {})[_text(name)] = None
 
     def _on_return_statement(self, node, context):
         if context.function:
@@ -586,6 +695,8 @@ class _Walker:
 
     def _on_call(self, node, context):
         function = node.child_by_field_name("function")
+        if context.scope is self.module.top and _text(function).startswith("__all__."):
+            self.module.public_unknown = True
         callee = self._expr(function, context)
         name_node = function
         if function.type == "attribute":

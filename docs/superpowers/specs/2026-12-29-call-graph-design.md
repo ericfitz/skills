@@ -71,6 +71,10 @@ matches several files, a name that may come from outside), so its resolved share
 
 An ambiguous call with one target stays ambiguous: one known implementation is not proof.
 
+`resolved` means nothing else can run, assuming the following, none of which is seen: `setattr`; a write through a
+receiver of unknown type; replacing a module's or class's attribute from outside (a test's monkeypatch); and an outside
+decorator that swaps the function. A conditional definition that shadows a builtin is taken as the definition.
+
 ## How calls are resolved
 
 Each language has an extractor that turns a syntax tree into the same small model: modules, classes (bases, methods,
@@ -89,8 +93,9 @@ remembers each answer, so a cycle ends as unknown.
 Per language:
 
 - **Python:** `self`/`cls`, `super()`, properties, `with ... as`, relative and absolute imports. An
-  absolute import takes the file in the importing file's directory, else in the nearest directory above it, else the
-  only file in the repository it matches (never for a standard library name, which is then external), else
+  absolute import takes the file in the importing file's directory (in a package, a directory with `__init__.py`, the
+  search starts above the top package instead), else in the nearest directory above it, else the only file in the
+  repository it matches (never for a standard library name, which is then external), else
   `module-not-found`.
 - **Go:** packages by directory and every `go.mod`; `_test` packages apart; embedded structs and interfaces; an
   interface is implemented by each type that has all its methods. A type conversion is not a call.
