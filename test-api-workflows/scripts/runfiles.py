@@ -22,6 +22,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import sqlite3
 import stat
@@ -57,6 +58,10 @@ _COMMIT_PATTERN = r"[0-9a-f]{7,64}"
 
 class RunFilesError(Exception):
     """A resolver failure; the message names the run, the file and the remedy."""
+
+
+class _Locked(RunFilesError):
+    """A database another process held too long; ``join latest`` must not pass over it to an older run."""
 
 
 class Row(NamedTuple):
@@ -660,10 +665,21 @@ def _read_run(run_id: str, base: Path) -> Run:
     manifest_path = directory / _manifest_name(run_id)
     remedy = "update the plugin or start a new run"
     try:
-        manifest = parse_json(_read_regular(manifest_path))
+        text = _read_regular(manifest_path)
     except FileNotFoundError:
         raise RunFilesError(f"run {run_id} has no manifest at {manifest_path}; {remedy}") from None
-    except (OSError, ValueError, RecursionError) as exc:
+    except (OSError, ValueError) as exc:
+        raise RunFilesError(f"run {run_id}: manifest {manifest_path} is unreadable ({exc}); {remedy}") from exc
+    return _run_of(run_id, base, text, manifest_path)
+
+
+def _run_of(run_id: str, base: Path, text: str, manifest_path: Path) -> Run:
+    """The ``Run`` that the manifest ``text`` describes; ``manifest_path`` (its file or database) is for errors."""
+    directory = base / "runs" / run_id
+    remedy = "update the plugin or start a new run"
+    try:
+        manifest = parse_json(text)
+    except (ValueError, RecursionError) as exc:
         raise RunFilesError(f"run {run_id}: manifest {manifest_path} is unreadable ({exc}); {remedy}") from exc
     if not isinstance(manifest, dict) or not _is_layout(manifest.get("layout")) or manifest.get("run_id") != run_id:
         raise RunFilesError(f"run {run_id}: manifest {manifest_path} is another layout or names another run; {remedy}")
@@ -783,16 +799,21 @@ def not_ignored(path: Path) -> bool:
 
 def database_path(run: Run) -> Path:
     """``<target's .local/runs>/run.<run_id>.db``; nothing is checked or created."""
-    return local_dir(run.target, "runs") / f"run.{run.run_id}.db"
+    return local_dir(run.target, "runs") / _database_name(run.run_id)
+
+
+def _database_name(run_id: str) -> str:
+    return f"run.{run_id}.db"
 
 
 @contextlib.contextmanager
-def _database(run: Run, *, create: bool = False):
+def _database(run: Run, *, create: bool = False, path: Path | None = None):
     """A connection to the run's database, closed on exit; None without ``create`` when the file is missing or empty.
 
-    Only a regular file is opened, never a symlink. No ``sqlite3.Error`` leaves this function.
+    Only a regular file is opened, never a symlink. No ``sqlite3.Error`` leaves this function. A caller that already
+    knows ``database_path(run)`` passes it as ``path``.
     """
-    path = database_path(run)
+    path = database_path(run) if path is None else path
     where = f"run {run.run_id}: database {path}"
     try:
         if create:
@@ -817,12 +838,10 @@ def _database(run: Run, *, create: bool = False):
         finally:
             db.close()  # ``with db`` would not; closing rolls back what was not committed
     except sqlite3.Error as exc:
-        remedy = (
-            f"another process held it for over {_LOCK_WAIT} seconds; retry when it is done"
-            if "locked" in str(exc)
-            else "move it aside or start a new run"
-        )
-        raise RunFilesError(f"{where} cannot be used ({exc}); {remedy}") from exc
+        if "locked" in str(exc):
+            remedy = f"another process held it for over {_LOCK_WAIT} seconds; retry when it is done"
+            raise _Locked(f"{where} cannot be used ({exc}); {remedy}") from exc
+        raise RunFilesError(f"{where} cannot be used ({exc}); move it aside or start a new run") from exc
 
 
 def _has_tables(db: sqlite3.Connection) -> bool:
@@ -843,21 +862,24 @@ def _body(run: Run, db: sqlite3.Connection, key: str) -> str | None:
 
 def _check_database(run: Run, db: sqlite3.Connection) -> None:
     """Refuse a database of another layout, without the ``documents`` table, or of another run or target."""
-    where = f"run {run.run_id}: database {database_path(run)}"
     remedy = "update the plugin or start a new run"
+
+    def refuse(reason: str) -> RunFilesError:  # the path is asked of git only when something is wrong
+        return RunFilesError(f"run {run.run_id}: database {database_path(run)} {reason}; {remedy}")
+
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if version != LAYOUT:
-        raise RunFilesError(f"{where} is layout {version}, not {LAYOUT}; {remedy}")
+        raise refuse(f"is layout {version}, not {LAYOUT}")
     # a planted view of that name must not be queried
     if db.execute("SELECT type FROM sqlite_master WHERE name = 'documents'").fetchone() != ("table",):
-        raise RunFilesError(f"{where} has no documents table; {remedy}")
+        raise refuse("has no documents table")
     try:
         manifest = parse_json(_body(run, db, _MANIFEST_KEY) or "null")
     except (ValueError, RecursionError):
         manifest = None
     expected = (LAYOUT, run.run_id, str(run.target))
     if not isinstance(manifest, dict) or tuple(map(manifest.get, ("layout", "run_id", "target"))) != expected:
-        raise RunFilesError(f"{where} has a manifest that is unreadable or names another run or target; {remedy}")
+        raise refuse("has a manifest that is unreadable or names another run or target")
 
 
 def _create_tables(run: Run, db: sqlite3.Connection) -> None:
@@ -882,11 +904,29 @@ def _stored_body(run: Run, key: str) -> str | None:
         return _body(run, db, key)
 
 
+@contextlib.contextmanager
+def _documents(run: Run, path: Path):
+    """The manifest and stored documents of ``run`` in the database at ``path``, by key; empty when it holds none.
+
+    The database is checked first, and no writer can store until the block ends, so copies written from these are not
+    older than the database. Only keys of ``TABLE`` are read: a key is never taken from the file to name a copy.
+    """
+    with _database(run, path=path) as db:
+        if db is None or not _has_tables(db):
+            yield {}
+            return
+        db.execute("BEGIN IMMEDIATE")
+        _check_database(run, db)
+        keys = (_MANIFEST_KEY, *(row.key for row in TABLE.values() if is_stored(row)))
+        yield {key: body for key in keys if (body := _body(run, db, key)) is not None}
+
+
 def _store(run: Run, row: Row, data: bytes, *, replace: bool, freeze: bool, taken: str) -> Path:
     """Store ``data`` as ``row``'s document in one transaction, then write its copy and return the copy's path.
 
-    Without ``replace`` a stored key is refused with ``taken``; with ``freeze``, so is a document another was derived
-    from.
+    The old copy is removed before the commit, so a failure leaves a missing copy, which ``join`` restores, never an
+    old one. Without ``replace`` a stored key is refused with ``taken``; with ``freeze``, so is a document another was
+    derived from.
     """
     final = sealed_path(run, row.key)
     with _database(run, create=True) as db:
@@ -900,6 +940,13 @@ def _store(run: Run, row: Row, data: bytes, *, replace: bool, freeze: bool, take
         if not replace and _body(run, db, row.key) is not None:
             raise RunFilesError(taken)
         db.execute("INSERT OR REPLACE INTO documents (key, body) VALUES (?, ?)", (row.key, data.decode()))
+        try:
+            final.unlink(missing_ok=True)
+        except OSError as exc:
+            raise RunFilesError(
+                f"run {run.run_id}: {row.key} is not stored: its old copy {final} could not be removed ({exc}); "
+                "fix that directory"
+            ) from exc
         db.execute("COMMIT")
     path = database_path(run)
     if created and not_ignored(path):
@@ -913,7 +960,7 @@ def _store(run: Run, row: Row, data: bytes, *, replace: bool, freeze: bool, take
     except OSError as exc:
         raise RunFilesError(
             f"run {run.run_id}: {row.key} is stored in {path}, but its copy {final} could not be written ({exc}); "
-            "fix that directory"
+            f"fix that directory, then run `runfiles.py join {shlex.quote(str(run.target))} --run {run.run_id}`"
         ) from exc
     return final
 
@@ -1222,6 +1269,50 @@ def _describe(target: Path, ref: dict | None) -> str:
     return f"target {target}" + ("" if ref is None else f" at ref {ref.get('name')} ({ref.get('commit')})")
 
 
+def _database_ids(databases: Path) -> set[str]:
+    """The run ids that have a database in ``databases``."""
+    try:
+        names = os.listdir(databases)
+    except FileNotFoundError:
+        return set()
+    except OSError as exc:
+        raise RunFilesError(f"run databases in {databases} cannot be listed ({exc}); fix that directory") from exc
+    return {run_id for stem, run_id in map(key_of, names) if stem == "run.db" and run_id is not None}
+
+
+def _find_run(run_id: str, base: Path, target: Path, path: Path) -> Run | None:
+    """The run ``run_id`` from the manifest in its directory, else from its database at ``path``; None for neither.
+
+    A database is used only when its manifest names ``run_id`` and ``target``.
+    """
+    directory = base / "runs" / run_id
+    if os.path.lexists(directory / _manifest_name(run_id)):
+        return _read_run(run_id, base)
+    with _documents(Run(run_id, directory, target, None, target, base), path) as documents:
+        if not documents:
+            return None
+    return _run_of(run_id, base, documents[_MANIFEST_KEY], path)
+
+
+def _restore(run: Run, path: Path) -> None:
+    """Write what ``run``'s directory lacks of the manifest and the copies, from its database at ``path``."""
+    with _documents(run, path) as documents:
+        if not documents:
+            return
+        _vet_root(run.root, run.target, create=True)
+        _vet_runs(run.root, create=True)
+        try:
+            _mkdirs(run.directory)
+            for key, body in documents.items():  # the manifest first
+                copy = run.directory / _sealed_name(key, run.run_id)
+                if not copy.is_file():
+                    _write_atomic(copy, body.encode(), mode=0o600 if key == _MANIFEST_KEY else 0o400)
+        except OSError as exc:
+            raise RunFilesError(
+                f"run {run.run_id}: {run.directory} could not be restored from {path} ({exc}); fix that directory"
+            ) from exc
+
+
 def join_run(
     target, run: str, *, ref=None, need=(), lacks: str | None = None, kinds=(), script=None, root: Path | None = None
 ) -> Run:
@@ -1231,6 +1322,9 @@ def join_run(
     ``need``, holds neither a sealed file nor a draft of ``lacks`` (a rendering is exempt: it is rewritten in place)
     and, when ``kinds`` is not empty, holds a sealed file of one of those kinds. An explicit id ignores ``kinds`` as it
     ignores ``need``.
+
+    A run is in the temp directory, in the target's ``.local/runs/``, or both. Joining makes again whatever its
+    directory lacks of the manifest and the copies, from the database.
     """
     need = tuple(need)
     for key in need:
@@ -1252,33 +1346,49 @@ def join_run(
     ref_record = None
     if ref is not None:
         ref_record, _ = _resolve_ref(resolved, ref, base_path)
+    _refuse_root_inside(base_path, resolved)
+    runs = _runs_dir(base_path)
+    databases = local_dir(resolved, "runs")
     if run != "latest":
-        found = load_run(run, script=script, root=root)
+        path = databases / _database_name(run)
+        # in neither place: ``load_run`` says why
+        found = _find_run(run, base_path, resolved, path) or load_run(run, root=root)
         if found.target != resolved or (ref is not None and not _same_ref(found, ref_record)):
             raise RunFilesError(
                 f"run {found.run_id} belongs to {_describe(found.target, found.ref)}, "
                 f"not {_describe(resolved, ref_record)}; start a new run for it"
             )
+        _restore(found, path)
+        _record_plugin(found, script)
         return found
-    _refuse_root_inside(base_path, resolved)
-    runs = _runs_dir(base_path)
-    base = base_path
-    for name in sorted(os.listdir(runs) if runs is not None else (), reverse=True):
-        if not is_run_id(name) or not (runs / name).is_dir() or (runs / name).is_symlink():
-            continue
+    names = {
+        name
+        for name in (os.listdir(runs) if runs is not None else ())
+        if is_run_id(name) and (runs / name).is_dir() and not (runs / name).is_symlink()
+    }
+    for name in sorted(names | _database_ids(databases), reverse=True):
+        path = databases / _database_name(name)
         try:
-            candidate = _read_run(name, base)
+            candidate = _find_run(name, base_path, resolved, path)
+            if candidate is None or candidate.target != resolved or not _same_ref(candidate, ref_record):
+                continue
+            with _documents(candidate, path) as documents:
+                stored = set(documents)
+        except _Locked:
+            raise
         except RunFilesError:
-            continue  # not this resolver's run: skipped
-        if candidate.target != resolved or not _same_ref(candidate, ref_record):
+            continue  # not this resolver's run, or a database that cannot be used: skipped
+
+        def holds(key: str, run: Run = candidate, stored: set = stored) -> bool:
+            return key in stored if is_stored(TABLE[key]) else sealed_path(run, key).exists()
+
+        if not all(map(holds, need)):
             continue
-        if any(not is_sealed(candidate, key) for key in need):
+        if kind_rows and not any(holds(row.key) for row in kind_rows):
             continue
-        if kind_rows and not any(is_sealed(candidate, row.key) for row in kind_rows):
+        if own is not None and own.kind != "rendering" and (holds(own.key) or draft_path(candidate, own.key).exists()):
             continue
-        holds_own = own is not None and own.kind != "rendering"
-        if holds_own and (is_sealed(candidate, own.key) or draft_path(candidate, own.key).exists()):
-            continue
+        _restore(candidate, path)
         _record_plugin(candidate, script)
         return candidate
     clauses = [f"holds {', '.join(need)}"] if need else []
@@ -1608,7 +1718,7 @@ def _emit(document: dict, stream) -> None:
     stream.write(json.dumps(document) + "\n")
 
 
-def _emit_run(run: Run) -> None:
+def _emit_run(run: Run, **extra) -> None:
     info = {
         "run_id": run.run_id,
         "directory": str(run.directory),
@@ -1618,7 +1728,7 @@ def _emit_run(run: Run) -> None:
     }
     if run.unpruned:
         info["unpruned"] = list(run.unpruned)
-    _emit(info, sys.stdout)
+    _emit({**info, **extra}, sys.stdout)
 
 
 def _run_verb(args: argparse.Namespace) -> int:
@@ -1627,11 +1737,12 @@ def _run_verb(args: argparse.Namespace) -> int:
         _emit_run(open_run(args.target, skill=args.skill, ref=args.ref, script=script))
         return 0
     if args.verb == "join":
-        _emit_run(
-            join_run(
-                args.target, args.run, ref=args.ref, need=args.need, lacks=args.lacks, kinds=args.kind, script=script
-            )
+        joined = join_run(
+            args.target, args.run, ref=args.ref, need=args.need, lacks=args.lacks, kinds=args.kind, script=script
         )
+        database = database_path(joined)
+        stored = database.is_file() and database.stat().st_size > 0  # an empty file is a crash's leftover
+        _emit_run(joined, database=str(database) if stored else None)
         return 0
     given = resolve_target(args.target_arg, Path.cwd())
     run = load_run(args.run, script=script)
@@ -1653,6 +1764,8 @@ def _run_verb(args: argparse.Namespace) -> int:
             _emit({"note": "not published: the document differs only in its run id"}, sys.stderr)
     else:
         path = sealed_path(run, args.key)
+        if not path.is_file() and is_stored(TABLE[args.key]):
+            _restore(run, database_path(run))
         if not path.is_file():
             raise RunFilesError(
                 f"run {run.run_id}: {path.name} is not sealed in this run; produce it or start a new run"

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 import stat
 import subprocess
 import sys
+from datetime import datetime, timezone
 
 import pytest
 import runfiles
@@ -161,3 +163,157 @@ def test_creating_a_database_git_does_not_ignore_says_so_once(tmp_path, capsys, 
         assert first == ""
     else:
         assert "not ignored by git" in json.loads(first)["note"]
+
+
+# ---------- joining a run whose directory is gone ----------
+
+
+def stored_run(target, *, ref=None, keys=("stack.json", "topology.json")):
+    run = new_run(target, ref=ref)
+    for key in keys:
+        runfiles.write_json(run, key, {"k": key})
+    return run
+
+
+def cli(*args):
+    done = subprocess.run([sys.executable, runfiles.__file__, *map(str, args)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def git(cwd, *args):
+    command = ["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args]
+    subprocess.run(command, check=True, capture_output=True)
+
+
+def clock(monkeypatch, *seconds):
+    """Give the next opened runs these start seconds, so their ids sort in a known order."""
+    times = iter([datetime(2026, 12, 6, 14, 15, second, tzinfo=timezone.utc) for second in seconds])  # noqa: UP017
+    monkeypatch.setattr(runfiles, "_now", lambda: next(times))
+
+
+def test_join_by_id_restores_the_manifest_and_every_copy(tmp_path):
+    run = stored_run(tmp_path)
+    manifest = (run.directory / f"run.{run.run_id}.json").read_text(encoding="utf-8")
+    documents = [runfiles.read_json(run, key) for key in ("stack.json", "topology.json")]
+    shutil.rmtree(run.root)  # a reboot takes the whole root, not just the run
+    joined = runfiles.join_run(tmp_path, run.run_id)
+    assert joined == run
+    assert stat.S_IMODE(run.directory.stat().st_mode) == 0o700
+    assert (run.directory / f"run.{run.run_id}.json").read_text(encoding="utf-8") == manifest
+    loaded = runfiles.load_run(run.run_id)
+    for key, document in zip(("stack.json", "topology.json"), documents, strict=True):
+        copy = runfiles.sealed_path(run, key)
+        assert stat.S_IMODE(copy.stat().st_mode) == 0o400
+        assert json.loads(copy.read_text(encoding="utf-8")) == document
+        assert runfiles.read_json(loaded, key) == document
+
+
+def test_latest_finds_a_run_only_in_the_database_and_keeps_its_conditions(tmp_path):
+    run = stored_run(tmp_path)
+    shutil.rmtree(run.directory)
+    for conditions in ({"need": ["synthesis.json"]}, {"lacks": "stack.json"}, {"kinds": ("index",)}):
+        assert "start a new run" in refusal(runfiles.join_run, tmp_path, "latest", **conditions)
+    assert not run.directory.exists()  # a run that does not qualify is not restored
+    found = runfiles.join_run(tmp_path, "latest", need=["stack.json"], lacks="ids.json", kinds=("contract",))
+    assert found == run
+    assert runfiles.sealed_path(run, "stack.json").is_file()
+
+
+@pytest.mark.parametrize("gone", [0, 1])
+def test_latest_takes_the_newest_run_of_both_places(tmp_path, monkeypatch, gone):
+    clock(monkeypatch, 1, 2)
+    runs = [stored_run(tmp_path), stored_run(tmp_path)]
+    shutil.rmtree(runs[gone].directory)
+    assert runfiles.join_run(tmp_path, "latest").run_id == runs[1].run_id
+
+
+def test_two_joins_of_one_deleted_run_at_once_both_succeed(tmp_path):
+    run = stored_run(tmp_path)
+    shutil.rmtree(run.root)
+    command = [sys.executable, runfiles.__file__, "join", str(tmp_path), "--run", run.run_id]
+    joiners = [subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
+    for joiner in joiners:
+        _, errors = joiner.communicate()
+        assert joiner.returncode == 0, errors
+    assert runfiles.sealed_path(run, "stack.json").is_file()
+
+
+def test_an_id_in_neither_place_says_to_start_a_new_run(tmp_path):
+    new_run(tmp_path)
+    message = refusal(runfiles.join_run, tmp_path, runfiles.EXAMPLE_RUN_ID)
+    assert "has no manifest" in message and "start a new run" in message
+
+
+def test_a_ref_run_is_restored_with_its_ref_and_without_its_snapshot(tmp_path):
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "one")
+    run = stored_run(tmp_path, ref="HEAD")
+    shutil.rmtree(run.root)
+    assert "start a new run" in refusal(runfiles.join_run, tmp_path, "latest")
+    found = runfiles.join_run(tmp_path, "latest", ref="HEAD")
+    assert found.ref == run.ref and found.scan_root == run.scan_root
+    assert not found.scan_root.exists()
+    assert runfiles.read_json(found, "stack.json")["k"] == "stack.json"
+
+
+def test_join_prints_the_database_or_null(tmp_path):
+    run = stored_run(tmp_path)
+    printed = json.loads(cli("join", tmp_path, "--run", run.run_id))
+    assert printed["database"] == str(runfiles.database_path(run))
+    empty = new_run(tmp_path)
+    assert json.loads(cli("join", tmp_path, "--run", empty.run_id))["database"] is None
+    assert "database" not in json.loads(cli("open", tmp_path, "--skill", "discover:stack"))
+
+
+@pytest.mark.parametrize("verb", ["join", "path"])
+def test_a_missing_copy_is_written_again(tmp_path, verb):
+    run = stored_run(tmp_path)
+    copy = runfiles.sealed_path(run, "stack.json")
+    copy.unlink()
+    if verb == "path":
+        assert cli("path", tmp_path, "--run", run.run_id, "stack.json").strip() == str(copy)
+    else:
+        runfiles.join_run(tmp_path, run.run_id)
+    assert json.loads(copy.read_text(encoding="utf-8"))["k"] == "stack.json"
+
+
+@pytest.mark.parametrize("damage", [b"not a database", None])
+def test_a_damaged_database_is_named_by_id_and_skipped_by_latest(tmp_path, monkeypatch, damage):
+    clock(monkeypatch, 1, 2)
+    older, newer = stored_run(tmp_path), stored_run(tmp_path)
+    shutil.rmtree(newer.directory)
+    path = runfiles.database_path(newer)
+    path.write_bytes(path.read_bytes()[:600] if damage is None else damage)
+    assert str(path) in refusal(runfiles.join_run, tmp_path, newer.run_id)
+    assert runfiles.join_run(tmp_path, "latest").run_id == older.run_id
+    assert not newer.directory.exists()
+
+
+def test_latest_does_not_pass_over_a_locked_database(tmp_path, monkeypatch):
+    clock(monkeypatch, 1, 2)
+    stored_run(tmp_path)
+    newer = stored_run(tmp_path)
+    monkeypatch.setattr(runfiles, "_LOCK_WAIT", 0.1)
+    holder = sqlite3.connect(str(runfiles.database_path(newer)), isolation_level=None)
+    try:
+        holder.execute("BEGIN EXCLUSIVE")
+        assert "locked" in refusal(runfiles.join_run, tmp_path, "latest")
+    finally:
+        holder.close()
+
+
+def test_latest_in_a_linked_worktree_never_returns_the_other_checkouts_run(tmp_path, monkeypatch):
+    main, linked = tmp_path / "main", tmp_path / "linked"
+    main.mkdir()
+    git(main, "init", "-q")
+    git(main, "commit", "-q", "--allow-empty", "-m", "one")
+    git(main, "worktree", "add", "-q", str(linked))
+    (main / ".local").mkdir()
+    clock(monkeypatch, 1, 2)
+    mine, theirs = stored_run(linked), stored_run(main)
+    assert runfiles.database_path(mine).parent == runfiles.database_path(theirs).parent
+    shutil.rmtree(mine.root)
+    assert runfiles.join_run(linked, "latest").run_id == mine.run_id
+    assert "another run or target" in refusal(runfiles.join_run, linked, theirs.run_id)
+    assert not theirs.directory.exists()

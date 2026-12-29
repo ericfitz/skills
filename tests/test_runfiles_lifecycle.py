@@ -115,7 +115,7 @@ def test_join_by_id_checks_target_and_ref(tmp_path, repo):
     assert runfiles.join_run(repo, run.run_id).ref["commit"] == first
 
 
-def test_join_prints_what_open_prints(repo):
+def test_join_prints_what_open_prints_and_the_database(repo):
     run = new_run(repo)
     done = cli("join", repo, "--run", run.run_id)
     assert done.returncode == 0, done.stderr
@@ -125,6 +125,7 @@ def test_join_prints_what_open_prints(repo):
         "target": str(repo),
         "ref": None,
         "scan_root": str(repo),
+        "database": None,
     }
 
 
