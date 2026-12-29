@@ -9,6 +9,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import threading
 from datetime import datetime, timezone
 
 import pytest
@@ -153,19 +154,154 @@ def test_a_lock_that_is_not_released_is_one_error_naming_the_file(tmp_path, monk
 
 
 @pytest.mark.parametrize("ignored", [False, True])
-def test_creating_a_database_git_does_not_ignore_says_so_once(tmp_path, capsys, ignored):
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+def test_seal_and_join_say_whether_git_ignores_the_database_and_the_functions_print_nothing(tmp_path, capsys, ignored):
+    git(tmp_path, "init", "-q")
     if ignored:
         (tmp_path / ".gitignore").write_text(".local/\n", encoding="utf-8")
     run = new_run(tmp_path)
+    assert json.loads(cli("join", tmp_path, "--run", run.run_id))["ignored"] is None
     runfiles.write_json(run, "ids.json", {})
-    first = capsys.readouterr().err
+    assert capsys.readouterr().err == ""  # a script that stores promises one JSON line
+    assert json.loads(cli("join", tmp_path, "--run", run.run_id))["ignored"] is ignored
+    hand_write(run, "topology.json")
+    command = [sys.executable, runfiles.__file__, "seal", str(tmp_path), "--run", run.run_id, "topology.json"]
+    said = subprocess.run(command, capture_output=True, text=True, check=True).stderr
+    assert said == "" if ignored else "not ignored by git" in json.loads(said)["note"]
+
+
+def test_an_existing_database_is_made_private_when_it_is_written(tmp_path):
+    run = new_run(tmp_path)
+    runfiles.write_json(run, "ids.json", {})
+    path = runfiles.database_path(run)
+    path.chmod(0o644)
     runfiles.write_json(run, "stack.json", {})
-    assert capsys.readouterr().err == ""
-    if ignored:
-        assert first == ""
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_a_database_over_the_size_limit_is_refused_and_no_store_makes_one(tmp_path, monkeypatch):
+    run = new_run(tmp_path)
+    runfiles.write_json(run, "ids.json", {})
+    size = runfiles.database_path(run).stat().st_size
+    monkeypatch.setattr(runfiles, "_MAX_DATABASE_BYTES", size + 8192)
+    assert "full" in refusal(runfiles.write_json, run, "stack.json", {"a": "x" * 100000})
+    assert not runfiles.is_sealed(run, "stack.json") and not runfiles.sealed_path(run, "stack.json").exists()
+    monkeypatch.setattr(runfiles, "_MAX_DATABASE_BYTES", size - 1)
+    assert "over the limit" in refusal(runfiles.read_json, run, "ids.json")
+
+
+@pytest.mark.parametrize("kind", ["link", "fifo"])
+def test_a_journal_that_is_not_a_regular_file_is_refused_without_waiting(tmp_path, kind):
+    run = stored_run(tmp_path)
+    path = runfiles.database_path(run)
+    journal = path.with_name(path.name + "-journal")
+    if kind == "link":
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.write_bytes(b"kept")
+        journal.symlink_to(elsewhere)
     else:
-        assert "not ignored by git" in json.loads(first)["note"]
+        os.mkfifo(journal)
+    command = [sys.executable, runfiles.__file__, "join", str(tmp_path), "--run", run.run_id]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 2 and "cannot be checked" in done.stderr, done.stderr
+    if kind == "link":
+        assert elsewhere.read_bytes() == b"kept"
+
+
+def test_overlapping_replaces_leave_the_copy_of_the_document_that_stays(tmp_path, monkeypatch):
+    run = new_run(tmp_path)
+    write = runfiles._write_atomic
+    second = threading.Thread(target=runfiles.write_json, args=(run, "stack.json", {"k": 2}), kwargs={"force": True})
+
+    def overtaken(path, data, **options):
+        if second.ident is None:  # the first store's copy: give the second the time to get in ahead of it
+            second.start()
+            second.join(1)
+        write(path, data, **options)
+
+    monkeypatch.setattr(runfiles, "_write_atomic", overtaken)
+    copy = runfiles.write_json(run, "stack.json", {"k": 1})
+    second.join()
+    assert json.loads(copy.read_text(encoding="utf-8")) == runfiles.read_json(run, "stack.json")
+
+
+def test_a_local_directory_made_in_a_linked_worktree_during_a_run_does_not_hide_its_database(tmp_path):
+    main, linked = tmp_path / "main", tmp_path / "linked"
+    main.mkdir()
+    git(main, "init", "-q")
+    git(main, "commit", "-q", "--allow-empty", "-m", "one")
+    git(main, "worktree", "add", "-q", str(linked))
+    (main / ".local").mkdir()
+    run = stored_run(linked)
+    before = runfiles.database_path(run)
+    (linked / ".local").mkdir()
+    assert runfiles.database_path(run) == before
+    assert runfiles.read_json(run, "stack.json")["k"] == "stack.json"
+    shutil.rmtree(run.root)
+    assert runfiles.join_run(linked, run.run_id) == run
+    shutil.rmtree(run.root)
+    assert runfiles.join_run(linked, "latest") == run
+
+
+def test_a_script_given_only_the_id_of_a_run_that_is_gone_is_told_to_join(tmp_path):
+    run = stored_run(tmp_path)
+    for gone in (run.directory, run.root):
+        shutil.rmtree(gone)
+        assert f"runfiles.py join <target> --run {run.run_id}" in refusal(runfiles.load_run, run.run_id)
+
+
+# ---------- what latest looks at ----------
+
+
+def test_latest_says_which_newer_databases_it_passed_over_and_why(tmp_path, monkeypatch, capsys):
+    git(tmp_path, "init", "-q")
+    clock(monkeypatch, 1, 2, 3)
+    older, damaged, tracked = (stored_run(tmp_path) for _ in range(3))
+    runfiles.database_path(damaged).write_bytes(b"not a database")
+    git(tmp_path, "add", "-f", str(runfiles.database_path(tracked)))
+    for run in (damaged, tracked):
+        shutil.rmtree(run.directory)
+    capsys.readouterr()
+    assert runfiles.join_run(tmp_path, "latest").run_id == older.run_id
+    notes = [json.loads(line)["note"] for line in capsys.readouterr().err.splitlines()]
+    assert len(notes) == 2 and tracked.run_id in notes[0] and "git tracks" in notes[0]
+    assert damaged.run_id in notes[1] and "cannot be used" in notes[1]
+    shutil.rmtree(older.directory)
+    (tmp_path / ".git" / "index").write_bytes(b"not an index")
+    assert "no run for" in refusal(runfiles.join_run, tmp_path, "latest")
+    assert capsys.readouterr().err.count("git cannot say") == 3
+
+
+def test_latest_lists_the_index_once_and_reads_no_document_of_a_run_it_does_not_take(tmp_path, monkeypatch):
+    git(tmp_path, "init", "-q")
+    for run in (stored_run(tmp_path), stored_run(tmp_path)):
+        shutil.rmtree(run.directory)
+    listed, statements = [], []
+    real_run, real_connect = subprocess.run, sqlite3.connect
+
+    def counted(command, *args, **kwargs):
+        listed.extend(word for word in command if word == "ls-files")
+        return real_run(command, *args, **kwargs)
+
+    def traced(*args, **kwargs):
+        db = real_connect(*args, **kwargs)
+        db.set_trace_callback(statements.append)
+        return db
+
+    monkeypatch.setattr(runfiles.subprocess, "run", counted)
+    monkeypatch.setattr(runfiles.sqlite3, "connect", traced)
+    assert "no run for" in refusal(runfiles.join_run, tmp_path, "latest", need=["synthesis.json"])
+    assert listed == ["ls-files"]
+    assert not [text for text in statements if text.startswith("SELECT body") and "'run.json'" not in text]
+
+
+def test_lacks_considers_only_the_newest_runs_of_the_target(tmp_path, monkeypatch):
+    clock(monkeypatch, *range(1, runfiles.KEEP_RUNS + 2))
+    old = stored_run(tmp_path, keys=("stack.json",))
+    for _ in range(runfiles.KEEP_RUNS):
+        stored_run(tmp_path, keys=("topology.json",))
+    conditions = {"need": ["stack.json"], "lacks": "ids.json"}
+    assert f"newest {runfiles.KEEP_RUNS}" in refusal(runfiles.join_run, tmp_path, "latest", **conditions)
+    assert runfiles.join_run(tmp_path, "latest", need=["stack.json"]).run_id == old.run_id
 
 
 # ---------- joining a run whose directory is gone ----------
@@ -306,7 +442,7 @@ def test_latest_does_not_pass_over_a_locked_database(tmp_path, monkeypatch):
         holder.close()
 
 
-def test_latest_in_a_linked_worktree_never_returns_the_other_checkouts_run(tmp_path, monkeypatch):
+def test_latest_in_a_linked_worktree_never_returns_the_other_checkouts_run(tmp_path, monkeypatch, capsys):
     main, linked = tmp_path / "main", tmp_path / "linked"
     main.mkdir()
     git(main, "init", "-q")
@@ -317,7 +453,9 @@ def test_latest_in_a_linked_worktree_never_returns_the_other_checkouts_run(tmp_p
     mine, theirs = stored_run(linked), stored_run(main)
     assert runfiles.database_path(mine).parent == runfiles.database_path(theirs).parent
     shutil.rmtree(mine.root)
+    capsys.readouterr()
     assert runfiles.join_run(linked, "latest").run_id == mine.run_id
+    assert capsys.readouterr().err == ""  # the other checkout's newer run is not one passed over
     assert "another run or target" in refusal(runfiles.join_run, linked, theirs.run_id)
     assert not theirs.directory.exists()
 
