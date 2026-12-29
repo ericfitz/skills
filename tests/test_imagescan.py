@@ -192,7 +192,7 @@ def test_a_scan_whose_copy_cannot_be_written_keeps_the_reason_and_the_remedy(syf
     finally:
         run.directory.chmod(0o700)
     message = json.loads(err)["error"]
-    assert code == 2 and "start a new run" in message
+    assert code == 2 and "start a new run" not in message
     assert "could not be written" in message and f"--run {run.run_id}" in message
 
 

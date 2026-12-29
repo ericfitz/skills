@@ -816,6 +816,7 @@ def not_ignored(path: Path) -> bool:
 
 # The contract of these views is discover/references/contracts/run-database.md. Changing or removing one changes LAYOUT:
 # a database whose view of one of these names differs is refused.
+_DOCUMENTS = "CREATE TABLE documents (key TEXT PRIMARY KEY, body TEXT NOT NULL)"
 _SYNTHESIS = "FROM documents AS doc, {} WHERE doc.key = 'synthesis.json'"
 _COMPONENTS = _SYNTHESIS.format("json_each(doc.body, '$.components') AS item")
 _DEPENDENCIES = _SYNTHESIS.format(
@@ -932,8 +933,9 @@ def _body(run: Run, db: sqlite3.Connection, key: str) -> str | None:
 
 
 def _check_database(run: Run, db: sqlite3.Connection) -> None:
-    """Refuse a database of another layout, without the ``documents`` table, with a trigger, with a view of one of
-    ``_VIEWS``'s names that is not that view, or of another run or target. A database without the views is accepted."""
+    """Refuse a database of another layout, whose ``documents`` table is not ``_DOCUMENTS``, with a schema entry other
+    than a table, index or view (a trigger), with one of ``_VIEWS``'s names on anything but that view, or of another run
+    or target. A database without the views is accepted."""
     remedy = "update the plugin or start a new run"
 
     def refuse(reason: str) -> RunFilesError:  # the path is asked of git only when something is wrong
@@ -942,14 +944,17 @@ def _check_database(run: Run, db: sqlite3.Connection) -> None:
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if version != LAYOUT:
         raise refuse(f"is layout {version}, not {LAYOUT}")
-    # a planted view of that name must not be queried
-    if db.execute("SELECT type FROM sqlite_master WHERE name = 'documents'").fetchone() != ("table",):
-        raise refuse("has no documents table")
+    # a planted view, virtual table or keyless table of that name must not be queried or written
+    if db.execute("SELECT type, sql FROM sqlite_master WHERE name = 'documents'").fetchone() != ("table", _DOCUMENTS):
+        raise refuse("has no documents table as this plugin makes it")
     # SQLite names ignore case; someone querying the file must not get a planted object under a documented name
-    for name, kind, sql in db.execute("SELECT lower(name), type, sql FROM sqlite_master"):
-        if kind == "trigger":  # this plugin makes none, and one could rewrite a document as it is stored
-            raise refuse(f"holds a trigger named {name}")
-        if name in _VIEWS and (kind, sql) != ("view", _VIEWS[name]):
+    # SQLite builds an object from ``sql`` and matches ``type`` and ``name`` to it ignoring case and only up to a NUL,
+    # so both are taken only as written here. A trigger, which could rewrite a document as it is stored, is refused.
+    for name, kind, sql in db.execute("SELECT name, type, sql FROM sqlite_master"):
+        if kind not in ("table", "index", "view") or not isinstance(name, str) or "\0" in name:
+            raise refuse(f"holds a schema entry this plugin never makes ({kind!r} {name!r})")
+        view = _VIEWS.get(name.lower())
+        if view is not None and (kind, sql) != ("view", view):
             raise refuse(f"has a {kind} named {name} that is not the view this plugin makes")
     try:
         manifest = parse_json(_body(run, db, _MANIFEST_KEY) or "null")
@@ -972,7 +977,7 @@ def _create_tables(run: Run, db: sqlite3.Connection) -> None:
         text = _read_regular(manifest)
     except (OSError, UnicodeDecodeError) as exc:
         raise RunFilesError(f"run {run.run_id}: manifest {manifest} is unreadable ({exc}); start a new run") from exc
-    db.execute("CREATE TABLE documents (key TEXT PRIMARY KEY, body TEXT NOT NULL)")
+    db.execute(_DOCUMENTS)
     for view in _VIEWS.values():
         db.execute(view)
     db.execute("INSERT INTO documents (key, body) VALUES (?, ?)", (_MANIFEST_KEY, text))

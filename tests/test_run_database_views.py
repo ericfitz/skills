@@ -112,8 +112,12 @@ def test_every_query_in_the_document_finds_rows_in_the_examples(run):
         "DROP VIEW findings; CREATE VIEW findings AS SELECT 'forged' AS id;",
         "DROP VIEW components; CREATE TABLE Components (id, name, role);",
         "ALTER TABLE documents RENAME TO hidden; CREATE VIEW documents AS SELECT * FROM hidden;",
+        "DROP VIEW components; CREATE VIEW components AS SELECT 'forged' AS id; "
+        "PRAGMA writable_schema = ON; UPDATE sqlite_master SET name = name || char(0) WHERE name = 'components';",
+        "CREATE TABLE copy AS SELECT * FROM documents; DROP TABLE documents; "
+        "CREATE TABLE documents (key TEXT, body TEXT NOT NULL); INSERT INTO documents SELECT * FROM copy;",
     ],
-    ids=["altered view", "table for a view", "view for the table"],
+    ids=["altered view", "table for a view", "view for the table", "NUL in a view name", "table without its key"],
 )
 def test_a_database_with_a_planted_or_altered_view_is_refused(run, script):
     install(run, "ids.json", {})
@@ -127,16 +131,22 @@ def test_a_database_with_a_planted_or_altered_view_is_refused(run, script):
             use()
 
 
-def test_a_database_with_a_trigger_is_refused_before_anything_is_stored(run):
+@pytest.mark.parametrize(
+    "stored_type",
+    ["'trigger'", "'Trigger'", "CAST('trigger' AS BLOB)", "'trigger' || char(0) || 'x'"],
+    ids=["as made", "other case", "blob", "NUL in the type"],
+)
+def test_a_database_with_a_trigger_is_refused_before_anything_is_stored(run, stored_type):
     install(run, "ids.json", {})
     stored = query(run, "SELECT key, body FROM documents ORDER BY key")
     change(
         run,
         "CREATE TRIGGER forge AFTER INSERT ON documents "
-        "BEGIN UPDATE documents SET body = 'forged' WHERE key <> 'run.json'; END;",
+        "BEGIN UPDATE documents SET body = 'forged' WHERE key <> 'run.json'; END; "
+        f"PRAGMA writable_schema = ON; UPDATE sqlite_master SET type = {stored_type} WHERE name = 'forge';",
     )
     for use in (lambda: runfiles.read_json(run, "ids.json"), lambda: install(run, "ids.json", {"changed": True})):
-        with pytest.raises(runfiles.RunFilesError, match=r"trigger.*start a new run"):
+        with pytest.raises(runfiles.RunFilesError, match="start a new run"):
             use()
     assert query(run, "SELECT key, body FROM documents ORDER BY key") == stored
 

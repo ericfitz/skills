@@ -20,8 +20,9 @@ reached with SQLite's JSON functions on `body`, under the contract's own schema.
 ## Version
 
 `PRAGMA user_version` is 2. `runfiles.py` refuses any other number: update the plugin or start a new run. Adding a table
-or a view does not change the number; changing or removing one does. `runfiles.py` also refuses a file that holds any
-trigger, or in which one of the view names below is anything but that view. A file made before the views existed is read,
+or a view does not change the number; changing or removing one does. `runfiles.py` also refuses a file whose
+`documents` table is not exactly the one above, that holds a trigger or any other entry that is not a table, index or
+view, or in which one of the view names below is anything but that view. A file made before the views existed is read,
 and has no views.
 
 ## Views
@@ -63,7 +64,8 @@ WHERE e.kind = 'depends_on'
 ORDER BY c.name, d.name;
 ```
 
-Dependencies that have a health condition and no timeout handling:
+Dependencies that have a health condition and no timeout handling. A dependency with no findings is listed too, such as
+every one when the run has no `resilience.json`:
 
 ```sql
 SELECT d.id, d.name

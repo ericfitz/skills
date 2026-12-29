@@ -172,10 +172,10 @@ def _write(run, document):
     try:
         return runfiles.write_json(run, KEY, document)
     except runfiles.RunFilesError as exc:
-        if runfiles.is_sealed(run, KEY):  # another scan of this run finished first, or only the copy failed
-            # with a cause, the failure was not the refusal of a second image: its text names what to repair
-            raise ScanError(f"{_held(run)} ({exc})" if exc.__cause__ else _held(run)) from None
-        raise
+        # with a cause, the failure was not the refusal of a second image: its text names what to repair
+        if exc.__cause__ or not runfiles.is_sealed(run, KEY):
+            raise
+        raise ScanError(_held(run)) from None  # another scan of this run finished first
 
 
 def main(argv=None):
