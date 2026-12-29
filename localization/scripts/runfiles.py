@@ -849,6 +849,18 @@ def _not_the_top(top: Path) -> str | None:
     return None if os.path.samefile(own, top) else f"git puts its work tree at {own!r}"
 
 
+def _git_file_under_local(top: Path, path: Path) -> bool:
+    """True when ``top`` is the last ``.local`` in the real location of ``path``, or below it, and has a ``.git`` file.
+
+    What a removed submodule leaves there can still name a repository that calls ``top`` its own work tree.
+    """
+    parts = Path(os.path.realpath(path.parent), path.name).parts
+    if ".local" not in parts:
+        return False
+    local = len(parts) - 1 - parts[::-1].index(".local")
+    return len(top.parts) > local and not os.path.isdir(top / ".git")
+
+
 def not_ignored(path: Path) -> bool:
     """True when git says ``path`` is in a repository and not ignored; false when it is ignored or git cannot say."""
     top = _work_tree(path.parent)
@@ -1546,6 +1558,8 @@ def tracked_file(database: Path, listings: dict | None = None) -> str | None:
             tracked.setdefault((info.st_dev, info.st_ino), entry)
         listings[top] = (tracked, failure)
     tracked, failure = listings[top]
+    if failure is None and _git_file_under_local(top, database):
+        failure = "`.git` there is a file, as a submodule leaves one"
     if failure is not None:
         raise RunFilesError(f"git cannot say whether {database} is tracked in {top} ({failure}); fix that, then retry")
     return next((tracked[identity] for identity in wanted if identity in tracked), None)

@@ -730,6 +730,18 @@ def test_nothing_is_tracked_beside_a_git_directory_that_is_bare(tmp_path):
     assert runfiles.tracked_file(database) is None
 
 
+def test_a_linked_worktree_under_a_directory_called_local_is_not_refused(tmp_path):
+    main, wt = tmp_path / "main", tmp_path / ".local" / "src" / "wt"
+    main.mkdir()
+    git(main, "init", "-q")
+    git(main, "commit", "-q", "--allow-empty", "-m", "base")
+    git(main, "worktree", "add", "-q", str(wt))
+    database = wt / ".local" / "run.db"
+    database.parent.mkdir()
+    database.touch()
+    assert runfiles.tracked_file(database) is None and runfiles.tracked_file(database.parent) is None
+
+
 def test_a_runs_directory_shaped_like_a_repository_changes_nothing(tmp_path, tmp_path_factory):
     git(tmp_path, "init", "-q")
     run = new_run(tmp_path)

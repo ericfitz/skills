@@ -219,10 +219,17 @@ def test_control_characters_in_a_tracked_name_are_shown_not_printed(repo):
         "a link to .local/",
         "a link to .local/cats/",
         "a moved submodule",
+        "a moved, then removed submodule",
+        "a moved, returned, then removed submodule",
     ],
 )
 def test_a_configuration_git_tracks_is_refused(repo, how):
     config = repo / ".local" / "cats" / "config.yaml"
+    left = {
+        "a moved submodule": None,
+        "a moved, then removed submodule": "removed",
+        "a moved, returned, then removed submodule": "returned and removed",
+    }
     if how == "the configuration":
         tracked = config
     elif how == "a link to a tracked file":
@@ -233,14 +240,14 @@ def test_a_configuration_git_tracks_is_refused(repo, how):
         tracked = config.parent if how.endswith("cats/") else config.parent.parent
         tracked.rename(repo.with_name("elsewhere"))
         tracked.symlink_to(repo.with_name("elsewhere"))
-    elif how == "a moved submodule":
+    elif how in left:
         tracked = None
     else:
         tracked = config.with_name("fp.yaml")
         tracked.write_text(ONE_RULE)
         config.write_text(CONFIG.replace("fp.yaml", ".local/cats/fp.yaml"))
     if tracked is None:
-        moved_submodule(repo)
+        moved_submodule(repo, left[how])
         said = "git cannot say whether"
     else:
         git(repo, "add", "-f", str(tracked))
