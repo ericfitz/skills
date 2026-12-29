@@ -168,6 +168,13 @@ def only_via_pins(profile: Profile, text: str) -> set[str]:
     return {i for i, only_pins in pins.items() if only_pins}
 
 
+def _uv_members(text: str) -> list[str]:
+    """The workspace members uv.lock names: the repository's own packages."""
+    try:
+        members = _as_dict(tomllib.loads(text).get("manifest")).get("members")
+    except (ValueError, RecursionError):
+        return []
+    return [name for name in members if isinstance(name, str)] if isinstance(members, list) else []
 
 
 def _lock_edges(profile: Profile, lock: Lock, evidence: dict):
@@ -208,6 +215,8 @@ def read_profiles(syft: dict, root: Path, paths: list[str]) -> tuple[dict[str, P
                     text = read_capped(root, path)
                     lock = None if text is None else parse_lock(path, text)
                 names = [*([named] if named else []), *(lock.own if lock else ())]
+                if PurePosixPath(path).name == "uv.lock":
+                    names += _uv_members(read_capped(root, path) or "")
                 own = frozenset(match_key(ecosystem, n) for n in names)
                 found[path] = (ecosystem, unreadable, own, lock, {})
             *_, own, _, packages = found[path]

@@ -901,6 +901,15 @@ plain==1.0
     assert out["direct"] == ["asked", "both", "plain"]
 
 
+def test_uv_workspace_members_are_first_party():
+    lock = "uv.lock"
+    out = lifecycle_of(
+        {lock: '[manifest]\nmembers = ["app", "core_lib"]\n'},
+        [py("a", "app", lock), py("c", "core-lib", lock), py("r", "requests", lock)],
+    )
+    assert out["first_party"] == ["a", "c"]
+
+
 def test_only_the_crate_version_the_lock_resolved_is_direct():
     cargo = '[package]\nname = "app"\n\n[dependencies]\nrand = "0.8"\nserde = "1"\n'
     lock = '[[package]]\nname = "app"\nversion = "0.1.0"\ndependencies = ["rand 0.8.5", "serde"]\n'
