@@ -90,11 +90,10 @@ Per language:
 
 - **Python:** `self`/`cls`, `super()`, properties, `with ... as`, relative and absolute imports. An
   absolute import takes the file in the importing file's directory, else in the nearest directory above it, else the
-  only
-  file in the repository it matches, else `module-not-found`.
+  only file in the repository it matches (never for a standard library name, which is then external), else
+  `module-not-found`.
 - **Go:** packages by directory and every `go.mod`; `_test` packages apart; embedded structs and interfaces; an
-  interface
-  is implemented by each type that has all its methods. A type conversion is not a call.
+  interface is implemented by each type that has all its methods. A type conversion is not a call.
 - **JavaScript and TypeScript:** ES modules and CommonJS, `index` files, `paths` and `baseUrl` of the
   nearest `tsconfig.json` above the importing file (relative `extends` inside the repository is followed; the entries
   of a path are tried in order), constructor parameter properties, `inject(X)`, type aliases, accessors. An undeclared
