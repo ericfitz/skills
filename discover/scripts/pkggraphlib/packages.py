@@ -17,7 +17,7 @@ from repowalk import read_text
 
 from inventorylib.manifests import LOCKFILE_PM
 from pkggraphlib.lockfiles import READS, Lock, Pin, match_key, parse_lock
-from pkggraphlib.manifests import _PIN, _as_dict
+from pkggraphlib.manifests import _PIN, _as_dict, _load_toml
 
 # syft artifact type -> profile ecosystem
 ECOSYSTEMS = {"python": "python", "go-module": "go", "npm": "node"}
@@ -170,10 +170,7 @@ def only_via_pins(profile: Profile, text: str) -> set[str]:
 
 def _uv_members(text: str) -> list[str]:
     """The workspace members uv.lock names: the repository's own packages."""
-    try:
-        members = _as_dict(tomllib.loads(text).get("manifest")).get("members")
-    except (ValueError, RecursionError):
-        return []
+    members = _as_dict((_load_toml(text) or {}).get("manifest")).get("members")
     return [name for name in members if isinstance(name, str)] if isinstance(members, list) else []
 
 

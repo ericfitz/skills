@@ -231,6 +231,7 @@ def test_a_configuration_git_tracks_is_refused(repo, how):
         "a moved submodule": None,
         "a moved, then removed submodule": "removed",
         "a moved, returned, then removed submodule": "returned and removed",
+        "a live submodule": "live",
     }
     if how == "the configuration":
         tracked = config
@@ -242,18 +243,15 @@ def test_a_configuration_git_tracks_is_refused(repo, how):
         tracked = config.parent if how.endswith("cats/") else config.parent.parent
         tracked.rename(repo.with_name("elsewhere"))
         tracked.symlink_to(repo.with_name("elsewhere"))
-    elif how in left or how == "a live submodule":
+    elif how in left:
         tracked = None
     else:
         tracked = config.with_name("fp.yaml")
         tracked.write_text(ONE_RULE)
         config.write_text(CONFIG.replace("fp.yaml", ".local/cats/fp.yaml"))
-    if how == "a live submodule":
-        moved_submodule(repo, "live")
-        said = "git tracks .local,"
-    elif tracked is None:
+    if tracked is None:
         moved_submodule(repo, left[how])
-        said = "git cannot say whether"
+        said = "git tracks .local," if left[how] == "live" else "git cannot say whether"
     else:
         git(repo, "add", "-f", str(tracked))
         said = f"git tracks {tracked.relative_to(repo)}"

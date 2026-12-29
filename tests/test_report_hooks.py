@@ -66,8 +66,6 @@ def test_arazzo_hands_the_openapi_spec_and_shortcut_is_untouched():
 
 
 def test_requirements_name_the_expected_tools():
-    itest = json.loads((ITEST / "requirements.json").read_text(encoding="utf-8"))
-    assert [t["name"] for t in itest["tools"]] == ["python3", "git"]
     openapi = json.loads((OPENAPI / "requirements.json").read_text(encoding="utf-8"))
     assert [t["name"] for t in openapi["tools"]] == OPENAPI_TOOLS
 

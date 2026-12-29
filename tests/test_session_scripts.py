@@ -286,10 +286,9 @@ class TestSessionScripts(unittest.TestCase):
                     "a moved submodule": None,
                     "a moved, then removed submodule": "removed",
                     "a moved, returned, then removed submodule": "returned and removed",
+                    "a live submodule": "live",
                 }
-                if how == "a live submodule":
-                    moved_submodule(repo, "live")
-                elif how in left:
+                if how in left:
                     moved_submodule(repo, left[how])
                 else:
                     subprocess.run(["git", "-C", str(repo), "add", "-f", add], check=True)
@@ -297,7 +296,8 @@ class TestSessionScripts(unittest.TestCase):
                     (repo / ".git" / "index").write_bytes(b"not an index")
                 result = self._repo_state(repo, Path(d) / "home")
                 self.assertEqual(result.returncode, 0, result.stderr)
-                reason = "git cannot say whether" if how in ("git cannot say", *left) else "git tracks"
+                unsure = how == "git cannot say" or left.get(how, "live") != "live"
+                reason = "git cannot say whether" if unsure else "git tracks"
                 self.assertRegex(result.stdout, rf"STATE-CHECKS: FAILED \({reason} .*; not run\)")
                 self.assertFalse((repo / "ran").exists())
 

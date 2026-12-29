@@ -163,9 +163,9 @@ path.
    prints it: the fence's source goes in `fence.mmd` there. If `mmdc` can be run,
    verify the fence renders before writing the document:
 
-       (cd "$(mktemp -d)" && npx -y --registry=https://registry.npmjs.org/ -p @mermaid-js/mermaid-cli@12.2.0 mmdc -i <scratch>/fence.mmd -o <scratch>/graph.svg)
+       (cd / && npx -y --registry=https://registry.npmjs.org/ -p @mermaid-js/mermaid-cli@12.2.0 mmdc -i <scratch>/fence.mmd -o <scratch>/graph.svg)
 
-   Run it from that empty directory, with absolute paths: in the target, npm would take the
+   Run it from `/`, with absolute paths: in the target, npm would take the
    registry from its `.npmrc` and the program from its `node_modules`. If `mmdc`
    cannot be run (no network, `npx` unavailable), say so plainly in the graph section: the
    diagram was not render-verified. Only now, with every section assembled and the graph

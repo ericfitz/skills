@@ -9,6 +9,8 @@ import tomllib
 from itertools import count
 from typing import NamedTuple
 
+from pkggraphlib.manifests import _load_toml
+
 Pin = tuple[str, str]  # (name, version), as the lockfile writes them
 
 # A `key:` or `key: value` line of pnpm's regular YAML layout.
@@ -179,10 +181,7 @@ def _poetry(path: str, text: str, project: str) -> Lock:
         pins.setdefault(match_key("python", package["name"]), []).append((package["name"], package["version"]))
     # An optional dependency is needed only when the project or a package asks for an extra that names it.
     key = functools.partial(match_key, "python")
-    try:
-        asked = tomllib.loads(project)
-    except (ValueError, RecursionError):
-        asked = {}
+    asked = _load_toml(project) or {}
     wanted = {(key(n), key(e)) for n, e in _asked_extras([asked, *(p.get("dependencies", {}) for p in packages)])}
     links = set()
     collected = count()

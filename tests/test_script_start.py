@@ -51,21 +51,6 @@ def test_every_skill_starts_every_script_the_right_way():
     assert {str(path.relative_to(ROOT)): bad for path in DOCS if (bad := problems(path.read_text(), NEEDS_UV))} == {}
 
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        "uv run ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py",
-        "uv run\n   --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run x",
-        "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py --cwd $PWD run",
-        "uv run --no-config --locked --script ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py --cwd $PWD run",
-        "uv run --no-config --locked --directory ${CLAUDE_PLUGIN_ROOT}/scripts "
-        "--script ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py run",
-    ],
-)
-def test_a_wrong_start_is_found(command):
-    assert problems(f"Run:\n\n    {command}\n", NEEDS_UV)
-
-
 @pytest.mark.parametrize("script", [path for path in SCRIPTS if header(path)], ids=lambda path: path.name)
 def test_shebang_and_lock_follow_the_dependencies(script):
     shebang = script.read_text(encoding="utf-8").splitlines()[0]

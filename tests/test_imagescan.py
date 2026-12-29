@@ -290,8 +290,8 @@ def test_what_syft_started_does_not_outlive_the_scan(syft, tmp_path, monkeypatch
     )
     if stopped_by == "timeout":
         monkeypatch.setattr(imagescan, "TIMEOUT", 2)
-        _, (code, _, err) = scan(REF)
-        assert code == 2 and "did not finish" in json.loads(err)["error"]
+        run, (code, _, err) = scan(REF)
+        assert code == 2 and "did not finish" in json.loads(err)["error"] and not written(run)
     else:
         command = [sys.executable, str(SCRIPT), "--run", build_run().run_id, f"--image={REF}"]
         script = subprocess.Popen(
@@ -308,14 +308,6 @@ def test_what_syft_started_does_not_outlive_the_scan(syft, tmp_path, monkeypatch
         script.send_signal(stopped_by)
         assert script.wait(timeout=30) != 0
     assert gone(int(child.read_text(encoding="utf-8")))
-
-
-def test_a_syft_that_does_not_finish_is_killed_and_nothing_is_written(syft, tmp_path, monkeypatch):
-    syft()
-    (tmp_path / "bin" / "syft").write_text("#!/bin/sh\nexec sleep 5\n", encoding="utf-8")
-    monkeypatch.setattr(imagescan, "TIMEOUT", 0.2)
-    run, (code, _, err) = scan(REF)
-    assert code == 2 and "did not finish" in json.loads(err)["error"] and not written(run)
 
 
 @pytest.mark.parametrize(("field", "value"), [("name", "a b"), ("version", "1\n2"), ("purl", "pkg:apk/a\x1b[2J")])

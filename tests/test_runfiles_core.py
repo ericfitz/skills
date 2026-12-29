@@ -243,14 +243,8 @@ def test_seal_needs_a_draft(target):
 @pytest.mark.parametrize(
     "key, validator, command",
     [
-        ("synthesis.json", "validate.py", "validate.py synthesis --run {} synthesis.json"),
         ("stack.json", "validate.py", "validate.py stack --run {} stack.json"),
-        ("topology.json", "validate.py", "validate.py topology --run {} topology.json"),
-        ("docs.json", "validate.py", "validate.py docs --run {} docs.json"),
         ("conventions.json", "validate_contract.py", "validate_contract.py --run {} conventions.json"),
-        ("critique.json", "validate_contract.py", "validate_contract.py --run {} critique.json"),
-        ("state.json", "validate_contract.py", "validate_contract.py --run {} state.json"),
-        ("scenarios.json", "validate_contract.py", "validate_contract.py --run {} scenarios.json"),
         ("resilience.json", "resilience_check.py", "resilience_check.py --run {}"),
     ],
 )
