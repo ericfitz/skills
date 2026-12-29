@@ -413,7 +413,7 @@ def test_a_bullet_that_carries_its_own_run_id_form_passes():
 def test_no_old_name_is_left_in_prose():
     files = [p for p in skill_files() if _plugin_of(p) in LANDING_1]
     files.append("discover/references/running-discovery.md")
-    assert len(files) == 27
+    assert len(files) == 28
     banned = ("synthesis_sha256", "--synthesis", "--resilience", "--exposure", "--input")
     problems = []
     for path in files:

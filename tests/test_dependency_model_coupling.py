@@ -311,7 +311,7 @@ class TestRegistration(unittest.TestCase):
     def test_verify_script_declares_the_plugin_with_its_full_skill_list(self):
         text = (REPO / "scripts" / "verify-marketplace.sh").read_text(encoding="utf-8")
         self.assertIn(
-            '"discover:development:access-matrix,config,dependency-model,dependency-report,docs,journeys,network,package,personas,platform,'
+            '"discover:development:access-matrix,call-graph,config,dependency-model,dependency-report,docs,journeys,network,package,personas,platform,'
             'resilience,security,service,stack,synthesize,topology"',
             text,
         )

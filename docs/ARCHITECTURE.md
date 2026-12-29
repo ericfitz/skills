@@ -49,6 +49,7 @@ flowchart LR
     x_synth["synthesize"]
     x_report["dependency-report"]
     x_res["resilience"]
+    x_calls["call-graph"]
   end
 
   subgraph itest["test-integration — integration test design"]
@@ -217,6 +218,7 @@ it needs handed to it, blank when it needs nothing from another skill.
 | `personas` | The kinds of users the system has, human and automation, each with use cases and `file:line` evidence — **candidates for a human to confirm** | `personas` contract | `stack`, `docs` |
 | `journeys` | The workflows users actually perform, ranked, grouped into clusters, each naming a persona, with dependency edges; near-duplicates are marked `trimmed`, not dropped — **candidates for a human to confirm** | `journeys` contract | `stack`, `docs`, `personas` |
 | `access-matrix` | Which persona may perform which kept journey: each cell `allowed`, `denied`, `conditional` or `unknown`, with evidence and a flag where documents and code disagree | `access-matrix` contract | `stack`, `docs`, `personas`, `journeys` |
+| `call-graph` | Every call in Go, Python, JavaScript and TypeScript source with an outcome; callers and call paths come from SQL | `call-graph` contract as the run file `call-graph.json`, and the run database's `definitions`, `calls` and `call_targets` tables ([run-database.md](../discover/references/contracts/run-database.md#call-graph)) | — |
 | `package` | The libraries the system ships with, with declared/locked/installed resolution and the dependency edges between them, and the OS packages its Dockerfiles install, and with `--image <ref>` those of that image (`imagescan.py`) | `discovery` contract, `package` category; `syft-image.json` in the run with `--image`: `ref`, `digest` and `packages[]` (`name`, `version`, `ecosystem`, `purl`, `depends_on`) | `topology`, `ids.json`, `depscan.py` index (dynamic-loading sites; `os_packages` and `os_package_gaps`, the packages a Dockerfile's `RUN` lines install and the lines whose packages it cannot all list); `syft`; with `--image`, the named image, pulled if needed |
 | `service` | Out-of-project services — databases, caches, queues, object stores, search, APIs — with how each is brought up and how it is declared to fail | `discovery` contract, `service` category | `topology`, `ids.json`, `depscan.py` index |
 | `config` | The configuration the system must be supplied with, with what reads each key and what it declares as required or defaulted | `discovery` contract, `config` category | `topology`, `ids.json`, `depscan.py` index |

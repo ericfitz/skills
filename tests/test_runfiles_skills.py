@@ -29,6 +29,7 @@ SKILLS = [
             "personas",
             "journeys",
             "access-matrix",
+            "call-graph",
         ]
     ),
     *(
@@ -65,8 +66,8 @@ def usage_line(rel: str) -> str:
     raise AssertionError(f"{rel}: no usage line starting {prefix!r}")
 
 
-def test_there_are_23_skills():
-    assert len(SKILLS) == 23 == len(set(SKILLS))
+def test_there_are_24_skills():
+    assert len(SKILLS) == 24 == len(set(SKILLS))
     for rel in SKILLS:
         assert (ROOT / rel).is_file(), rel
 
