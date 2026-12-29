@@ -294,7 +294,13 @@ def test_what_syft_started_does_not_outlive_the_scan(syft, tmp_path, monkeypatch
         assert code == 2 and "did not finish" in json.loads(err)["error"]
     else:
         command = [sys.executable, str(SCRIPT), "--run", build_run().run_id, f"--image={REF}"]
-        script = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        script = subprocess.Popen(
+            command,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            # a shell's background job ignores SIGINT, and a child would inherit that
+            preexec_fn=lambda: signal.signal(stopped_by, signal.SIG_DFL),
+        )
         for _ in range(1000):
             if child.exists():
                 break
