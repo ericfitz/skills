@@ -1,5 +1,6 @@
 # tests/test_callgraph_python.py
 import sys
+import tracemalloc
 from pathlib import Path
 from textwrap import dedent
 
@@ -1642,7 +1643,62 @@ def test_too_many_targets_are_refused(monkeypatch):
         build({"m.py": source})
 
 
-def test_a_build_that_takes_too_long_is_refused(monkeypatch):
-    monkeypatch.setattr(engine, "_SECONDS", -1)
-    with pytest.raises(engine.TooLarge, match="seconds"):
-        build({"m.py": "f()\n"})
+def peak(files) -> int:
+    tracemalloc.start()
+    try:
+        build(files)
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+def test_bases_of_one_unknown_name_do_not_each_list_all_the_others():
+    assert peak({"a.py": "class B(q.B): pass\n" * 3000}) < 40_000_000
+
+
+@pytest.mark.parametrize(
+    "made",
+    [
+        "Base = declarative_base(cls=CustomBase)",
+        "Mixed = ext.mix(CustomBase)\nBase = Mixed",
+        "Base = ext.mix(CustomBase).using(Other)",
+        "Base = ext.mix(Other).using(CustomBase)",
+        "from made import Base",
+        "import made\nBase = made.Base",
+    ],
+)
+def test_a_base_that_is_a_name_made_by_a_call(made):
+    source = """
+import ext
+from ext import declarative_base
+from custom import CustomBase
+class Other: pass
+MADE
+class User(Base):
+    def label(self): pass
+User().describe()
+""".replace("MADE", made)
+    files = {
+        "m.py": source,
+        "custom.py": "class CustomBase:\n    def describe(self): self.label()\n    def label(self): pass\n",
+        "made.py": "import ext\nfrom custom import CustomBase\nBase = ext.mix(base=CustomBase)\n",
+    }
+    found = graph(files)
+    assert found["custom.py", 2, "label"] == ambiguous("dispatch", "CustomBase.label", "User.label")
+    line = source.split("\n").index("User().describe()") + 1
+    assert found["m.py", line, "describe"] == ambiguous("name-only", "CustomBase.describe")
+
+
+@pytest.mark.parametrize("base", ["ext.mix(Base)", "ext.mix(base=Base)", "Mixed", "gone.Base"])
+def test_an_unknown_base_may_bring_the_constructor(base):
+    found = calls(
+        f"""
+        import ext
+        class Base:
+            def __init__(self): pass
+        Mixed = ext.mix(Base)
+        class D({base}): pass
+        D()
+        """
+    )
+    assert found["D"] == ambiguous("several-values", "D")

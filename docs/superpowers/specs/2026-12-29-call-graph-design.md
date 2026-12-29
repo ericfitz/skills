@@ -69,7 +69,8 @@ infers what an expression is, without knowing the language:
 
 - names through scopes, then module names, imports (followed through re-exports), then builtins and globals;
 - members through a class and its bases, a field's declared type or every value assigned to it;
-- a call's result from the declared return type, else from the return statements when they all agree;
+- a call's result from the declared return type (in Python, with any returned value that is something else added),
+  else from the return statements when they all agree;
 - one level of collections: the element of a slice, list, array or map value.
 
 When a name can hold several things and one of them is unknown, the answer is unknown; an empty initial value (`None`,

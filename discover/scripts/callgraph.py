@@ -29,10 +29,14 @@ Exit codes:
     2  the run cannot be used or already holds a call graph, or the graph is over a limit; nothing is stored
 """
 
+import contextlib
 import json
 import os
+import resource
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path, PurePosixPath
 
 from repowalk import EXCLUDE_DIRS, GIT, walk_repo_and_links
@@ -46,6 +50,35 @@ from jsonargs import JsonErrorParser
 _MAX_BYTES = 2_000_000
 _SOURCES = frozenset(suffix for extractor in EXTRACTORS for suffix in extractor.SUFFIXES)
 _CONFIGS = frozenset(["go.mod", "go.work", "package.json", "jsconfig.json"])
+# shortcut: a build over either is refused; the largest measured one takes 6 seconds and 330 MB. Raise them when a real
+# repository needs more
+_SECONDS = 300
+_BYTES = 2 * 1024**3
+
+
+@contextlib.contextmanager
+def _watched():
+    """Raise ``TooLarge`` in what runs inside, once it has taken too long or too much memory.
+
+    A timer asks every second, so it also stops a loop that no count of the engine's reaches, and asks again should one
+    exception be lost.
+    """
+    started = time.monotonic()
+
+    def check(_signal, _frame):
+        if time.monotonic() - started > _SECONDS:
+            raise TooLarge(f"the build ran longer than {_SECONDS} seconds")
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        if peak * (1 if sys.platform == "darwin" else 1024) > _BYTES:  # Linux counts KiB
+            raise TooLarge(f"the build used more than {_BYTES / 1024**3:g} GiB of memory")
+
+    previous = signal.signal(signal.SIGALRM, check)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, 1, 1)
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def _shown(name):
@@ -131,8 +164,9 @@ def build(run):
     refused = prepared.refused
     if run.ref is not None:
         refused = (*refused, *_not_in_snapshot(run, prepared.scan_root))
-    files, left_out, reported = gather(prepared.scan_root, refused)
-    graph = Program(files, left_out=left_out).build()
+    with _watched():
+        files, left_out, reported = gather(prepared.scan_root, refused)
+        graph = Program(files, left_out=left_out).build()
     reported = sorted([*reported, *graph.skipped])
     document = {
         "contract_version": "1.0.0",

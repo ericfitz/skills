@@ -978,3 +978,46 @@ def test_the_type_of_a_value_that_is_not_a_class_says_nothing(value):
         """,
         {"info": ambiguous("name-only", "consoleLogger.info")},
     )
+
+
+@pytest.mark.parametrize(
+    "made",
+    [
+        "const M = mix(Base);",
+        "let M; M = mix(Base);",
+        "const M = mix(Other).with(Base);",
+        "import M from './made';",
+        "import { N as M } from './made';",
+        "const M = require('./common');",
+    ],
+)
+def test_a_base_that_is_a_name_made_by_a_call(made):
+    source = f"""
+    import {{ mix }} from 'ext';
+    import {{ Base }} from './base';
+    class Other {{}}
+    {made}
+    class C extends M {{ label() {{}} }}
+    new C().describe();
+    """
+    found = graph(
+        {
+            "m.ts": source,
+            "base.ts": "export class Base { describe() { this.label(); } label() {} }\n",
+            "made.ts": "import { mix } from 'ext';\nimport { Base } from './base';\n"
+            "export default mix(Base);\nexport const N = mix(Base);\n",
+            "common.js": "const { Base } = require('./base');\nmodule.exports = require('ext').mix(Base);\n",
+        }
+    )
+    assert found["base.ts", "label"] == ambiguous("dispatch", "Base.label", "C.label")
+    assert found["m.ts", "describe"] == ambiguous("name-only", "Base.describe")
+
+
+def test_a_base_written_as_a_chain_of_calls():
+    check(
+        """
+        class Base { foo() {} bar() { this.foo(); } }
+        class A extends mix(Base).with(Other) { foo() {} }
+        """,
+        {"foo": ambiguous("dispatch", "A.foo", "Base.foo")},
+    )

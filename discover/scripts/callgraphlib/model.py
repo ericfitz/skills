@@ -257,6 +257,7 @@ class Module:
     rebound: dict[str, int] = field(default_factory=dict)
     exports: "Scope | None" = None  # what others can import, where that is not every name of `top`
     value: "tuple[Expr, Scope] | None" = None  # the whole module is this one value
+    given: tuple[Expr, ...] = ()  # to the calls in that value
     modular: bool = False  # sees the shared names of script files, which may not be loaded
     partial: bool = False  # a file of it does not parse, so a declaration it lacks may be in what was lost
     top: "Scope" = field(init=False)
@@ -273,6 +274,7 @@ class Binding:
     scope: "Scope"
     declared: bool = False
     own: bool = False  # the value written in a declaration itself
+    given: tuple[Expr, ...] = field(default=(), compare=False)  # to the calls in the written value
 
 
 @dataclass(eq=False)

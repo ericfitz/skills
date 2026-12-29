@@ -6,9 +6,11 @@ import contextlib
 import json
 import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
 
@@ -26,7 +28,7 @@ sys.path.insert(0, str(SCRIPTS))
 import callgraph
 import depscan
 import repowalk
-from callgraphlib import engine
+from callgraphlib import engine, python
 
 TABLES = ("definitions", "calls", "call_targets")
 
@@ -290,6 +292,34 @@ def test_a_graph_over_a_limit_of_the_build_exits_2_and_stores_nothing(tmp_path, 
     assert not runfiles.database_path(run).exists()
 
 
+@pytest.mark.parametrize(("limit", "message"), [("_SECONDS", "0 seconds"), ("_BYTES", "0 GiB of memory")])
+def test_a_build_over_the_watchdogs_limits_is_stopped(tmp_path, capsys, monkeypatch, limit, message):
+    def forever(*_args):
+        while True:
+            with contextlib.suppress(Exception):  # as the engine does around each file
+                time.sleep(0.01)
+
+    monkeypatch.setattr(python, "extract", forever)
+    monkeypatch.setattr(callgraph, limit, 0)
+    before = signal.getsignal(signal.SIGALRM)
+    run = new_run(repository(tmp_path, {"a.py": "f()\n"}), skill="discover:call-graph")
+    assert message in build(run, capsys, expected=2)
+    assert not runfiles.database_path(run).exists()
+    assert signal.getitimer(signal.ITIMER_REAL) == (0, 0) and signal.getsignal(signal.SIGALRM) == before
+
+
+def test_the_watchdog_is_gone_before_the_graph_is_stored(tmp_path, capsys, monkeypatch):
+    seen, store = [], runfiles.write_json
+
+    def stored(*args, **kwargs):
+        seen.append(signal.getitimer(signal.ITIMER_REAL))
+        return store(*args, **kwargs)
+
+    monkeypatch.setattr(runfiles, "write_json", stored)
+    build(new_run(repository(tmp_path, {"a.py": "f()\n"}), skill="discover:call-graph"), capsys)
+    assert seen == [(0, 0)]
+
+
 def test_a_ref_run_is_refused_when_git_cannot_list_the_commit(tmp_path, capsys):
     target = repository(tmp_path, {"a.py": "f()\n"})
     commit(target)
@@ -319,5 +349,6 @@ def test_the_commands_let_the_analyzed_repository_decide_nothing():
     assert [line.strip() for line in skill.splitlines() if "uv run" in line] == [
         f"uv run --no-config --locked --directory {scripts} --script {scripts}/callgraph.py --run <run_id>"
     ]
+    assert "`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py`" in skill  # nor does uv run the resolver
     shebang = (SCRIPTS / "callgraph.py").read_text(encoding="utf-8").splitlines()[0]
     assert shebang == "#!/usr/bin/env -S uv run --no-config --locked --directory / --script"

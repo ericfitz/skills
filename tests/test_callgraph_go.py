@@ -1,5 +1,6 @@
 # tests/test_callgraph_go.py
 import sys
+import tracemalloc
 from pathlib import Path
 from textwrap import dedent
 
@@ -965,3 +966,13 @@ def test_a_file_left_out_may_have_declared_more(how):
         built = Program({k: v.encode() for k, v in files.items()}, left_out=["lost.go"]).build()
         assert built.skipped == []
     assert [row[6:] for row in built.calls] == [("ambiguous", "name-only")]
+
+
+def test_a_long_import_path_is_not_copied_once_per_element():
+    files = {"go.mod": b"module m\n", "a.go": ('package a\nimport "' + "x/" * 20_000 + 'y"\n').encode()}
+    tracemalloc.start()
+    try:
+        Program(files).build()
+        assert tracemalloc.get_traced_memory()[1] < 40_000_000
+    finally:
+        tracemalloc.stop()

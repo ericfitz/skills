@@ -3,7 +3,6 @@
 Nothing is guessed: a value that cannot be known is unknown, and unknown absorbs whatever it is combined with.
 """
 
-import time
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -31,18 +30,13 @@ _NESTING = 1000  # syntax tree levels; a deeper file is left out
 _DEPTH = 64
 _NO_CYCLE = float("inf")
 # shortcut: a graph with more target rows is refused (same-named methods times their calls); the largest measured
-# repository has 227,301. Raise it when a real one needs more
+# repository has 227,672. Raise it when a real one needs more
 _TARGETS = 5_000_000
-# shortcut: a build that runs longer is refused; the largest measured one takes 5 seconds
-_SECONDS = 300
 
 
-class TooLarge(Exception):
-    """The repository is past a limit of the build, so it has no graph."""
-
-
-class TooLarge(Exception):
-    """The build is over one of its limits; the message says which."""
+class TooLarge(BaseException):
+    """The build is over one of its limits; the message says which. Not an `Exception`: it may be raised at any
+    point of the build, by the caller's timer too, and no handler for what a file trips over may take it."""
 
 
 _OUTSIDE = (Mark.EXTERNAL, Mark.RESULT, Mark.MEMBER, Mark.INHERITED)
@@ -159,13 +153,13 @@ class Program:
         self.classes: list[model.Class] = []
         self.calls: list[model.Call] = []
         self.functions: list[model.Function] = []
-        self._named_classes: dict | None = None  # (family, last name) -> classes
         self.writes: list[tuple[model.Expr, str, model.Binding]] = []  # through a receiver that is not `self`
         self.cache: dict = {}  # an extractor's own indexes
         self.language = ""  # of the file being extracted
         # Inference
         self._bases: dict = {}  # class -> (its bases in order, the classes an unknown one may be)
         self._subclasses = defaultdict(list)
+        self._guessed = defaultdict(list)  # (family, name, static) -> classes with an unknown base of that name
         self._orders: dict = {}  # class -> its `mro`, kept once every class's bases are known
         self._implemented: dict = {}  # interface -> the classes that have its methods
         self._lines: dict = {}  # class -> its `_along`
@@ -186,7 +180,6 @@ class Program:
     # Building
 
     def build(self) -> Graph:
-        self._deadline = time.monotonic() + _SECONDS
         skipped, errors, files = [], [], Counter()
         suffixes = {suffix: (extractor, *how) for extractor in EXTRACTORS for suffix, how in extractor.SUFFIXES.items()}
         for path in sorted(self.files):
@@ -198,7 +191,6 @@ class Program:
             if path in self.left_out:
                 lose(self, path)
                 continue
-            self.check_time()
             parser = Parser(Language(grammar))
             tree = parser.parse(self.files[path])
             if tree.root_node.has_error and hasattr(extractor, "rewrite"):
@@ -232,10 +224,6 @@ class Program:
         definitions = [(d.id, d.language, d.kind, d.name, d.file, d.line, d.end_line) for d in self.definitions]
         return Graph(definitions, calls, targets, languages, skipped, errors)
 
-    def check_time(self):
-        if time.monotonic() > self._deadline:
-            raise TooLarge(f"the build ran longer than {_SECONDS} seconds")
-
     def _extract(self, extractor, path, tree) -> bool:
         """Fill the model from one file; a file that cannot be extracted leaves nothing behind."""
         filled = (self.definitions, self.classes, self.calls, self.functions, self.writes)
@@ -257,6 +245,8 @@ class Program:
             for parent in [*entries, *maybe]:
                 if isinstance(parent, model.Class):
                     self._subclasses[parent].append(cls)
+                elif isinstance(parent, tuple):  # every class of that family and name
+                    self._guessed[*parent, cls.static].append(cls)
             for expr in cls.implements:
                 named = self.evaluate(expr, cls.scope)
                 if isinstance(named, ClassValue):
@@ -323,7 +313,6 @@ class Program:
         calls, targets = [], []
         self.calls = [call for call in self.calls if not self._converts(call)]
         for number, call in enumerate(self.calls, 1):
-            self.check_time()
             family = call.scope.module.extractor.FAMILY
             holds_variable = getattr(call.scope.module.extractor, "holds_variable", None)
             if holds_variable and holds_variable(self, call):
@@ -421,8 +410,10 @@ class Program:
             constructors = owner.methods.get(cls.constructor, []) if owner else []
             reached += [f.definition for f in constructors] or [each.definition]
             doubt = doubt or bool(constructors and (outside or unknown)) or any(f.wrapped for f in constructors)
-            lost = any(isinstance(c, model.Class) and self._partial(c) for c in self.mro(each))
-            doubt = doubt or (lost and not constructors)
+            line = [c for c in self.mro(each) if isinstance(c, model.Class)]
+            # a base that is unknown, or lost with what did not parse, may have the constructor
+            hidden = any(self._partial(c) or Mark.UNKNOWN in self._read_bases(c)[0] for c in line)
+            doubt = doubt or (hidden and not constructors)
         if subclasses:
             return "ambiguous", "dispatch", reached
         if doubt or len(reached) > 1:
@@ -451,7 +442,6 @@ class Program:
         if budget <= self._cuts.get(key, 0):
             self._cut = True
             return Mark.UNKNOWN
-        self.check_time()
         position = self._lows[key] = len(self._open)
         self._open.append(key)
         outer_low, outer_height, outer_cut = self._low, self._height, self._cut
@@ -800,9 +790,10 @@ class Program:
 
     # Classes
 
-    def _read_bases(self, cls) -> tuple[list, list[model.Class]]:
+    def _read_bases(self, cls) -> tuple[list, list]:
         """The bases in order, `Mark.INHERITED` standing for one outside the repository and `Mark.UNKNOWN` for
-        one we cannot tell; then the classes that one may be, so that `cls` still counts among their subclasses."""
+        one we cannot tell; then the classes that one may be, so that `cls` still counts among their subclasses. A
+        (family, name) there stands for every class of the name."""
         if cls in self._bases:
             return self._bases[cls]
         entries, maybe = [], []
@@ -817,33 +808,78 @@ class Program:
                 if isinstance(value, Several):
                     maybe += [option.cls for option in value.options if isinstance(option, ClassValue)]
                 else:
-                    maybe += self._classes_named(base, cls)
-        for expr in cls.given:
-            value = self.evaluate(expr, cls.scope)
-            options = value.options if isinstance(value, Several) else (value,)
-            if classes := [option.cls for option in options if isinstance(option, ClassValue)]:
-                entries.append(Mark.UNKNOWN)
-                maybe += classes
+                    maybe += self._named_by(base, cls)
+        if classes := self._given_to(cls):
+            entries.append(Mark.UNKNOWN)
+            maybe += classes
         if cls.static:
             entries, maybe = ([getattr(each, "statics", None) or each for each in line] for line in (entries, maybe))
         return entries, maybe
 
-    def _classes_named(self, base, cls) -> list[model.Class]:
-        """The classes an unresolved base may be, by the name it was imported or written as."""
+    def _given_to(self, cls) -> list[model.Class]:
+        """The classes given to a call that a base of `cls` is written as, or that made what a base names. Each may
+        be a base too: a call may return a class of what it is given."""
+        found, seen = {}, set()
+        pending = [(base, cls.scope, False) for base in cls.bases] + [(each, cls.scope, True) for each in cls.given]
+        while pending:
+            expr, scope, given = step = pending.pop()
+            if step in seen:
+                continue
+            seen.add(step)
+            if given:
+                value = self.evaluate(expr, scope)
+                options = value.options if isinstance(value, Several) else (value,)
+                found.update(dict.fromkeys(o.cls for o in options if isinstance(o, ClassValue) and o.cls is not cls))
+            if isinstance(expr, model.Either):
+                pending += [(option, scope, given) for option in expr.options]
+            for binding in self._bindings(expr, scope):
+                pending.append((binding.expr, binding.scope, given))
+                pending += [(each, binding.scope, True) for each in binding.given]
+        return list(found)
+
+    def _bindings(self, expr, scope) -> list[model.Binding]:
+        """What the name `expr` reads was given: through scopes, imports and the members of modules and classes."""
+        match expr:
+            case model.Name(name):
+                while scope:
+                    if name in scope.names:
+                        return scope.names[name]
+                    scope = scope.parent
+                return []
+            case model.Attribute(value, name):
+                owner = self.evaluate(value, scope)
+                if isinstance(owner, ClassValue):
+                    return owner.cls.attributes.get(name, [])
+                return self._offered(owner, name)
+            case model.Import(module, member):
+                target = scope.module.extractor.find_module(self, module, scope.module)
+                if isinstance(target, model.Module) and target.value and member in (None, "default"):
+                    return [model.Binding(*target.value, given=target.given)]
+                return self._offered(target, member)
+        return []
+
+    def _offered(self, module, name) -> list[model.Binding]:
+        """What others get by `name` from `module` was given, through its star imports."""
+        pending, seen = [module], set()
+        for each in pending:  # which grows as it goes
+            if not isinstance(each, model.Module) or each in seen:
+                continue
+            seen.add(each)
+            offered = each.top if each.exports is None else each.exports
+            if name in offered.names:
+                return offered.names[name]
+            pending += [each.extractor.find_module(self, star, each) for star in each.stars]
+        return []
+
+    def _named_by(self, base, cls) -> list[tuple]:
+        """The (family, name) an unresolved base goes by, as it was imported or written; none when it has no name."""
         if not isinstance(base, model.Name | model.Attribute):
             return []
         name, scope = base.name, cls.scope
         while isinstance(base, model.Name) and scope:
             imported = [b.expr.member for b in scope.names.get(base.name, []) if isinstance(b.expr, model.Import)]
             name, scope = next(filter(None, imported), name), scope.parent
-        if self._named_classes is None:  # every class is declared by the time a base is read
-            self._named_classes = defaultdict(list)
-            for each in self.classes:
-                if not each.static:
-                    family = each.scope.module.extractor.FAMILY
-                    self._named_classes[family, each.definition.name.rpartition(".")[2]].append(each)
-        family = cls.scope.module.extractor.FAMILY
-        return [each for each in self._named_classes.get((family, name), []) if each is not cls]
+        return [(cls.scope.module.extractor.FAMILY, name)]
 
     def mro(self, cls) -> list:
         """`cls` and its bases in C3 order, with a mark where a base is not a class of the repository. Where the
@@ -952,11 +988,19 @@ class Program:
     def subclasses(self, cls) -> list[model.Class]:
         found, seen = [cls], {cls}
         for each in found:  # which grows as it goes
-            for sub in self._subclasses.get(each, []):
+            for sub in (*self._subclasses.get(each, []), *self._guessed_under(each)):
                 if sub not in seen:
                     seen.add(sub)
                     found.append(sub)
         return found[1:]
+
+    def _guessed_under(self, cls) -> list[model.Class]:
+        """The classes whose unknown base may be `cls`, by its name."""
+        key = cls.scope.module.extractor.FAMILY, cls.definition.name.rpartition(".")[2]
+        if cls.static:
+            return self._guessed.get((*key, True), [])
+        static = self._guessed.get((*key, True), []) if cls.statics is None else []  # both sides are this one
+        return [*self._guessed.get((*key, False), []), *static]
 
     def _implementers(self, interface) -> list[model.Class]:
         """The classes of the family that have every method of `interface`."""

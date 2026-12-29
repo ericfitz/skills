@@ -305,14 +305,21 @@ def _argument(call) -> object:
 
 
 def _arguments(node) -> list:
-    """What the call `node` is given, and what the calls among that are given."""
-    found, stack = [], [node]
-    while stack:
-        each = _bare(stack.pop())
-        if each is not None and each.type == "call_expression":
+    """The names given to the calls written in `node`, to a callee's calls too."""
+    found, pending = [], [node]
+    while pending:
+        each = _bare(pending.pop())
+        if each is None:
+            continue
+        if each.type in ("call_expression", "new_expression"):
             given = _named(each.child_by_field_name("arguments"))
-            found += given
-            stack += given
+            found += [a for a in map(_bare, given) if a.type in ("identifier", "member_expression")]
+            pending += given
+            pending.append(each.child_by_field_name("function") or each.child_by_field_name("constructor"))
+        elif each.type == "member_expression":
+            pending.append(each.child_by_field_name("object"))
+        elif each.type in ("binary_expression", "ternary_expression", "await_expression"):
+            pending += _named(each)
     return found
 
 
@@ -368,11 +375,14 @@ class _Walker(Walker):
                         if cls and cls.interface and not cls.bases:
                             cls.bases.append(model.Literal())
 
-    def _bind(self, scope, name: str, expr, declared=False, at=None):
-        scope.names.setdefault(name, []).append(model.Binding(expr, at or scope, declared))
+    def _given(self, node, context) -> tuple[model.Expr, ...]:
+        return tuple(self._expr(each, context) for each in _arguments(node))
 
-    def _export(self, context, name: str, expr, at=None):
-        self._bind(context.exports.exports, name, expr, at=at or context.scope)
+    def _bind(self, scope, name: str, expr, declared=False, at=None, given=()):
+        scope.names.setdefault(name, []).append(model.Binding(expr, at or scope, declared, given=given))
+
+    def _export(self, context, name: str, expr, at=None, given=()):
+        self._bind(context.exports.exports, name, expr, at=at or context.scope, given=given)
 
     def _define(self, kind, context, name, node) -> model.Definition:
         return self.program.define(kind, context.prefix + name, self.path, node.start_point[0] + 1, _end(node))
@@ -648,7 +658,7 @@ class _Walker(Walker):
                 binding = model.Binding(expr, body.scope, declared is not None)
                 constructing.fields.setdefault(_text(pattern), []).append(binding)
 
-    def _pattern(self, node, scope, expr, declared=False, at=None, assigning=None):
+    def _pattern(self, node, scope, expr, declared=False, at=None, assigning=None, given=()):
         """Bind what is on the left of a declaration or parameter; with `assigning`, the context of an assignment,
         whose members are written."""
         stack = [(node, expr, declared, 0)]
@@ -660,9 +670,10 @@ class _Walker(Walker):
             match node.type:
                 case "identifier" | "shorthand_property_identifier_pattern":
                     if assigning:
-                        self.later.append((scope, _text(node), model.Binding(expr, at or scope, declared), False))
+                        binding = model.Binding(expr, at or scope, declared, given=given)
+                        self.later.append((scope, _text(node), binding, False))
                     else:
-                        self._bind(scope, _text(node), expr, declared, at)
+                        self._bind(scope, _text(node), expr, declared, at, given)
                 case "member_expression" | "subscript_expression" if assigning:
                     self._write(node, model.Unknown(), assigning)
                 case "object_pattern":
@@ -736,7 +747,7 @@ class _Walker(Walker):
                         continue
                     value = clause.child_by_field_name("value") if clause.type == "extends_clause" else clause
                     cls.bases.append(self._expr(value, outer))
-                    cls.given += [self._expr(each, outer) for each in _arguments(value)]
+                    cls.given += self._given(value, outer)
                     pending.append((value, outer))
         inside = replace(outer, prefix=cls.definition.name + ".", this=model.InstanceRef(cls), cls=cls, strict=True)
         pending += self._members(node.child_by_field_name("body"), inside, cls)
@@ -963,7 +974,8 @@ class _Walker(Walker):
             if annotation is not None and not written:
                 self._pattern(target, scope, self._type(annotation, context), True, context.scope)
             if value is not None:
-                self._pattern(target, scope, self._expr(value, context, name=name), at=context.scope)
+                expr = self._expr(value, context, name=name)
+                self._pattern(target, scope, expr, at=context.scope, given=self._given(value, context))
             elif annotation is None:
                 self._pattern(target, scope, model.Nothing(), at=context.scope)
         self._push(_named(node), context)
@@ -1047,15 +1059,17 @@ class _Walker(Walker):
                 if self.module.value:
                     expr = model.Either((self.module.value[0], expr))
                 self.module.value = expr, context.scope
+                self.module.given += self._given(right, context)
                 self._commonjs()
             elif text.startswith(("exports.", "module.exports.", "exports[", "module.exports[")):
                 if named.type in ("property_identifier", "string"):
-                    self._export(context, name, expr)
+                    self._export(context, name, expr, given=self._given(right, context))
                 self._commonjs()
             else:
                 self._write(left, expr, context)
         else:
-            self._pattern(left, context.scope, self._expr(right, context, name=text), assigning=context)
+            expr = self._expr(right, context, name=text)
+            self._pattern(left, context.scope, expr, assigning=context, given=self._given(right, context))
         self._push(node.named_children, context)
 
     def _commonjs(self):
@@ -1162,7 +1176,7 @@ class _Walker(Walker):
             self._export_declaration(declaration, context, _has(node, "default"))
         elif value is not None:
             expr = self._expr(value, context, name="default")
-            self._export(context, "default", expr)
+            self._export(context, "default", expr, given=self._given(value, context))
             if value.type == "identifier":
                 self._export(context, "~default", model.Name("~" + _text(value)))
             elif isinstance(expr, model.ClassRef):

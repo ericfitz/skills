@@ -103,8 +103,8 @@ repository.
 | `outcome` | Meaning | Targets | `reason` |
 |---|---|---|---|
 | `resolved` | The one definition this call reaches, from declarations and imports ([assumptions](#what-resolved-and-external-assume)) | 1 | null |
-| `ambiguous` | It may reach any of these, or something outside the repository | 1 or more | `dispatch`, `several-values`, `name-only` |
-| `external` | The callee is outside the repository ([assumptions](#what-resolved-and-external-assume)) | 0 | `declared`, `inherited`, `no-such-name` |
+| `ambiguous` | It may reach any of these, or something outside the target | 1 or more | `dispatch`, `several-values`, `name-only` |
+| `external` | The callee is outside the target ([assumptions](#what-resolved-and-external-assume)) | 0 | `declared`, `inherited`, `no-such-name` |
 | `unresolved` | None of the above can be said | 0 | `unknown-receiver`, `function-value`, `module-not-found` |
 
 - `dispatch`: a method was found, but another implementation may run (an interface or abstract method, or one a
@@ -279,6 +279,11 @@ ORDER BY c.file, c.line, c."column", callee.file, callee.line, callee.name;
 - `name-only` lists methods, a function written in an object literal included, and, for `this` in an object literal,
   also a function that the literal's property of that name was given. A function held in an instance field, or one
   declared elsewhere and stored in a literal that another receiver calls, is not listed.
+- A class is taken as a possible subclass of a repository class when it names that class, or when the class is given,
+  by position or keyword, to a call that is written as its base or that made what its base names. A base made in any
+  other way is not seen (a list of bases built at run time, a factory in the repository that returns a class from its
+  argument through a variable that is not followed, a class passed inside an object or a list), so a call in the base
+  may be `resolved` although the subclass overrides it.
 - An import of one of the repository's own packages by its name, or of a directory whose `package.json` names an entry
   file, is `module-not-found`.
 - Only the files of the repository walk are read: not what git ignores, a submodule's files, or a directory such as
@@ -287,6 +292,6 @@ ORDER BY c.file, c.line, c."column", callee.file, callee.line, callee.name;
 - Left out, and listed in the document: a source or configuration file over 2 MB (`too-large`), with `.min.` in its
   name (`minified`), with a syntax tree nested more than 1,000 levels deep (`too-deep`), or that cannot be read,
   such as a link that leads outside the repository (`unreadable`).
-- A build over 5,000,000 target rows or 300 seconds is refused, and a graph that would take the database over 512 MiB
-  is not stored; in each case nothing is stored.
+- A build over 5,000,000 target rows, 300 seconds or 2 GiB of memory is refused, and a graph that would take the
+  database over 512 MiB is not stored; in each case nothing is stored.
 - Only Go, Python, JavaScript and TypeScript are read.

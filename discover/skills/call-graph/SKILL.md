@@ -29,9 +29,10 @@ available, say so and stop.
 
 Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `directory`
 and `scan_root` it prints; otherwise run `runfiles.py open [path] [--ref <branch>] --skill discover:call-graph`
-and use the same. Pass `--ref` only when asked to analyse a branch other than the working tree; it belongs to
-`open`, and a joined run keeps the ref it was opened with. If `open` prints a note on standard error, pass it on to
-the user.
+and use the same. Run it as `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py`, not through uv, for the same reason
+as under the command below: the repository being analyzed must not choose what runs. Pass `--ref` only when asked to
+analyse a branch other than the working tree; it belongs to `open`, and a joined run keeps the ref it was opened with.
+If `open` prints a note on standard error, pass it on to the user.
 
 ## Procedure
 

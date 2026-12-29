@@ -199,18 +199,39 @@ class _Walker(Walker):
             if scope and scope.parent:
                 scope.names[name].append(binding)
 
-    def _bind(self, context, name: str, expr: model.Expr, declared: bool = False, own: bool = False):
+    def _bind(self, context, name: str, expr: model.Expr, declared: bool = False, own: bool = False, given=()):
         scope = self.redirects.get(context.scope, {}).get(name, context.scope)
         if scope is None:
-            self.nonlocals.append((context.scope, name, model.Binding(expr, context.scope, declared, own)))
+            self.nonlocals.append((context.scope, name, model.Binding(expr, context.scope, declared, own, given)))
             return
         # the value's names are looked up where it is written, wherever the name it goes to lives
-        binding = model.Binding(expr, context.scope, declared, own)
+        binding = model.Binding(expr, context.scope, declared, own, given)
         scope.names.setdefault(name, []).append(binding)
         if context.cls and scope is context.scope:
             context.cls.attributes.setdefault(name, []).append(binding)
 
-    def _target(self, node, context, expr, declared=False, own=False):
+    def _given(self, node, context) -> tuple[model.Expr, ...]:
+        """The names given to the calls written in `node`: by position or keyword, to a callee's calls too."""
+        found, pending = [], [node]
+        while pending:
+            each = pending.pop()
+            if each is None:
+                continue
+            if each.type == "call":
+                for argument in _named(each.child_by_field_name("arguments")):
+                    if argument.type == "keyword_argument":
+                        argument = argument.child_by_field_name("value")
+                    if argument.type in ("identifier", "attribute"):
+                        found.append(self._expr(argument, context))
+                    pending.append(argument)
+                pending.append(each.child_by_field_name("function"))
+            elif each.type == "attribute":
+                pending.append(each.child_by_field_name("object"))
+            elif each.type in ("parenthesized_expression", "conditional_expression", "boolean_operator"):
+                pending += _named(each)
+        return tuple(found)
+
+    def _target(self, node, context, expr, declared=False, own=False, given=()):
         """Bind what is on the left of an assignment."""
         stack = [(node, expr, declared, 0)]
         while stack:
@@ -218,11 +239,11 @@ class _Walker(Walker):
             if depth > _EXPRESSION:
                 expr = model.Unknown()
             if node.type == "identifier":
-                self._bind(context, _text(node), expr, declared, own)
+                self._bind(context, _text(node), expr, declared, own, given)
             elif node.type == "attribute":
                 owner = node.child_by_field_name("object")
                 name = _text(node.child_by_field_name("attribute"))
-                binding = model.Binding(expr, context.scope, declared, own)
+                binding = model.Binding(expr, context.scope, declared, own, given)
                 if context.this and owner.type == "identifier" and _text(owner) == context.self_name:
                     context.this.fields.setdefault(name, []).append(binding)
                 else:
@@ -400,14 +421,7 @@ class _Walker(Walker):
                 continue
             if base.type == "subscript":
                 base = base.child_by_field_name("value")
-            stack = [base]  # of a base written as a call, each argument may be a base too
-            while stack:
-                each = stack.pop()
-                if each.type != "call":
-                    continue
-                arguments = _named(each.child_by_field_name("arguments"))
-                stack += arguments
-                cls.given += [self._expr(value, context) for value in arguments if value.type != "keyword_argument"]
+            cls.given += self._given(base, context)
             if _text(base) == "object":
                 continue
             if _text(base).rpartition(".")[2] == "Protocol":
@@ -551,7 +565,7 @@ class _Walker(Walker):
             if context.cls and self._is_enum(context.cls):  # a member of the enum, not its value
                 self._target(left, context, model.InstanceRef(context.cls, open=False), declared=True)
             else:
-                self._target(left, context, self._expr(right, context), own=own)
+                self._target(left, context, self._expr(right, context), own=own, given=self._given(right, context))
         elif declared is None:  # only annotated, with a type we cannot follow: the name exists, holding nothing
             self._target(left, context, model.Nothing())
         self._push([left, kind, right], context)
