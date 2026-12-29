@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env -S uv run --no-config --locked --directory / --script
 # /// script
 # requires-python = ">=3.11"
 # dependencies = ["pyyaml>=6.0"]
@@ -60,6 +60,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "target", nargs="?", default=None, help="the project the run is for (default: the current repo)"
     )
+    parser.add_argument("--cwd", metavar="DIR", help="the directory to work in (default: the current one)")
     parser.add_argument("--run", default="latest", help="run id, or latest (the newest run of the target; default)")
     parser.add_argument("--title", help="report title")
     parser.add_argument("--open", action="store_true", help="open the saved report in the default browser")
@@ -141,6 +142,7 @@ def _check_summaries(run: runfiles.Run) -> int:
 def _run(argv: list[str] | None) -> int:
     args = _parser().parse_args(argv)
     try:
+        runfiles.enter_project(args.cwd, __file__)
         target = runfiles.cli_target(args.target)
         run = runfiles.join_run(target, args.run, lacks=REPORT_KEY, kinds=("contract",), script=__file__)
         if args.check_summaries:

@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
 # dependencies = []
@@ -9,7 +9,7 @@ Reads the run's sealed topology contract and derives `component:<slug>` and `ser
 function depgraph.py uses, so every script and skill agrees on them. The list is the run's `ids.json`.
 
 Usage:
-    uv run --script idmap.py --run RUN_ID [--force]
+    python3 idmap.py --run RUN_ID [--force]
 
 Writes the run's ids file once and prints its path; a second write needs --force. Once an envelope or the
 synthesis is sealed, the ids it was derived from are frozen and even --force is refused.

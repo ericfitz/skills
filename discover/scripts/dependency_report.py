@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
 # dependencies = []
@@ -6,7 +6,7 @@
 """Render the run's synthesis and resilience contracts as the offline dependency HTML page.
 
 Usage:
-    uv run --script dependency_report.py --run RUN_ID
+    python3 dependency_report.py --run RUN_ID
 
 Reads the run's sealed synthesis.json and resilience.json, validates each against its schema and writes
 dependencies.html in the run (path printed; a second run replaces it). Nothing is written into the target.

@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
 # dependencies = []
@@ -9,7 +9,7 @@ Read-only toward the target: this reads the run's sealed envelopes, `topology.js
 in memory. It resolves no names, opens no sockets, boots no containers, and runs no build.
 
 Usage:
-    uv run --script depgraph.py --run RUN_ID [--indent N]
+    python3 depgraph.py --run RUN_ID [--indent N]
     python3 depgraph.py --run RUN_ID [--indent N]   # fallback; no deps
 
 Every input is a sealed file of the run, read through the resolver, which refuses a file whose `run_id` is not the

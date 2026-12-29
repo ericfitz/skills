@@ -49,7 +49,7 @@ Handed `--run <id>`, use it; otherwise run `runfiles.py open --skill localizatio
 Run the bundled dedupe script (`${CLAUDE_PLUGIN_ROOT}` is the root directory of this plugin):
 
 ```bash
-uv run "${CLAUDE_PLUGIN_ROOT}/scripts/find_duplicate_localizations.py" \
+uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/find_duplicate_localizations.py" --cwd "$PWD" \
   --skippolicy --reference --run <run_id>
 ```
 

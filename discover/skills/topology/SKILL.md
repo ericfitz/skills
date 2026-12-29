@@ -43,9 +43,9 @@ Emit the contract as your reply, with the run id and the sealed path. Claim the 
 `runfiles.py draft [path] --run <run_id> topology.json`, which prints its path; write the
 contract there with `run_id` set to the run's id, then validate and seal it:
 
-    uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py topology --run <run_id>
+    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py topology --run <run_id>
 
-Use `python3` in place of `uv run --script` when `uv` is unavailable. Exit 0 means valid and
+Exit 0 means valid and
 sealed, and prints the sealed path; fix what it names in the draft and run it again.
 Never write into the target repo yourself; storing the contract writes only the run
 database. A run holds one `topology.json`; a second pass needs a new run. A sealed

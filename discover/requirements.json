@@ -31,7 +31,7 @@
     {
       "name": "uv",
       "required": false,
-      "why": "stack runs dependency-free bundled scripts via uv run --script, docs runs docs_fanout.py and stack, topology, personas, journeys and access-matrix run validate.py the same way with the same python3 fallback, and the five file-scanning dependency skills run the bundled depscan.py the same way, and the resilience scripts run the same way with the same python3 fallback; each of these documents a python3 fallback when uv is unavailable; call-graph needs uv, with no fallback, because its parsers are compiled packages",
+      "why": "call-graph runs through uv, with no fallback, because its parsers are compiled packages; no other skill needs it",
       "probe": [
         "uv",
         "--version"
@@ -39,6 +39,16 @@
       "install": {
         "macos": "brew install uv",
         "docs": "https://docs.astral.sh/uv/getting-started/installation/"
+      }
+    },
+    {
+      "name": "python3",
+      "required": true,
+      "why": "every skill runs bundled scripts that need only the standard library (3.12 or later)",
+      "probe": ["python3", "--version"],
+      "install": {
+        "macos": "brew install python",
+        "docs": "https://www.python.org/downloads/"
       }
     },
     {

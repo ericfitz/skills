@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env -S uv run --no-config --locked --directory / --script
 # /// script
 # requires-python = ">=3.11"
 # dependencies = ["pyyaml"]
@@ -11,7 +11,11 @@ finding of a vacuum JSON report as known noise (an arazzo-parameter finding on a
 scheme of the step's target operation) or as "other". Anything it cannot positively attribute is "other".
 
 Usage:
-    uv run --script arazzo_lint.py [TARGET] --run RUN_ID [--force]
+    uv run --no-config --locked --directory SCRIPTS --script SCRIPTS/arazzo_lint.py --cwd "$PWD" [TARGET] \
+        --run RUN_ID [--force]
+
+SCRIPTS is this file's directory. Started that way, uv takes nothing from the project: not its package index, nor the
+interpreter of its .venv.
 
 The OpenAPI and Arazzo documents are the ``openapi_spec`` and ``arazzo_spec`` that the target's
 ``.local/openapi/config.yaml`` names (written by test-api-workflows:init). The vacuum report is the run's sealed
@@ -374,6 +378,7 @@ def _run(argv):
     parser.add_argument(
         "target", nargs="?", default=None, help="the project holding .local/openapi (default: this one)"
     )
+    parser.add_argument("--cwd", metavar="DIR", help="the directory to work in (default: the current one)")
     parser.add_argument(
         "--run", required=True, help="run id of the arazzo skill's run (latest is refused: name the run)"
     )
@@ -382,6 +387,7 @@ def _run(argv):
 
     if args.run == "latest":
         raise LintError("--run latest is not accepted here; pass the run id of the arazzo skill's run")
+    runfiles.enter_project(args.cwd, __file__)
     target = runfiles.cli_target(args.target)
     run = runfiles.join_run(target, args.run, script=__file__)
     if runfiles.is_sealed(run, FINDINGS_KEY) and not args.force:

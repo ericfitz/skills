@@ -65,7 +65,7 @@ None beyond the config file.
 ### 1. Run the bundled analyzer
 
 ```bash
-uv run "${CLAUDE_PLUGIN_ROOT}/scripts/check-i18n.py" -y
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/check-i18n.py" -y
 ```
 
 `${CLAUDE_PLUGIN_ROOT}/skills/coverage` is the absolute path to this skill's directory (provided by the harness at invocation). The script reads `.claude/i18n.config.json` at the top level.

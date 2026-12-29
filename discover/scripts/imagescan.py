@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
 # dependencies = []
@@ -9,7 +9,7 @@ Naming the image is the permission to pull it: syft asks docker, then podman, th
 from the image.
 
 Usage:
-    uv run --script imagescan.py --run RUN_ID --image REF
+    python3 imagescan.py --run RUN_ID --image REF
     python3 imagescan.py --run RUN_ID --image REF   # fallback; no deps
 
 The file holds the reference, the image's digest and its apk, deb and rpm packages with the links between them. A

@@ -331,6 +331,7 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
         ("--dry-run", "value"),
     ],
     "localization/scripts/find_duplicate_localizations.py": [
+        ("--cwd", "target"),
         ("--file", "project-file"),
         ("--run", "run"),
         ("--force", "value"),
@@ -340,12 +341,14 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
     ],
     "report/scripts/project_report.py": [
         ("target", "target"),
+        ("--cwd", "target"),
         ("--run", "run"),
         ("--title", "value"),
         ("--open", "value"),
         ("--check-summaries", "value"),
     ],
     "test-api-fuzzing/scripts/cats_tool.py": [
+        ("--cwd", "target"),
         ("--spec", "project-file"),
         ("--server", "value"),
         ("--health-url", "value"),
@@ -372,7 +375,12 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
         ("--keep", "value"),
         ("--dry-run", "value"),
     ],
-    "test-api-workflows/scripts/arazzo_lint.py": [("target", "target"), ("--run", "run"), ("--force", "value")],
+    "test-api-workflows/scripts/arazzo_lint.py": [
+        ("target", "target"),
+        ("--cwd", "target"),
+        ("--run", "run"),
+        ("--force", "value"),
+    ],
     "test-api-workflows/scripts/find_specs.py": [("root", "target")],
     "test-integration/scripts/chaos_plan.py": [
         ("target", "target"),

@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
 # dependencies = []
@@ -10,7 +10,7 @@ checker, and writes ``chaos-plan.<run_id>.html`` beside it. Nothing is executed 
 project data: this needs only the plan, so it works after the run that generated it is gone.
 
 Usage:
-    uv run --script chaos_report.py [TARGET] [--run RUN_ID|latest] [--title TEXT] [--force]
+    python3 chaos_report.py [TARGET] [--run RUN_ID|latest] [--title TEXT] [--force]
 
 Exit codes:
     0  the report was written (prints "Report saved: <path>").

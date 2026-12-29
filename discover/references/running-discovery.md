@@ -34,19 +34,17 @@ after it.
 
 ```bash
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py open [<repo>] [--ref <branch>] --skill <plugin:skill>
-uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>   # fallback, no deps
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>
 # then discover:topology on scan_root with --run <run_id>, sealed as topology.json in the run, then:
-uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/idmap.py --run <run_id>
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/idmap.py --run <run_id>
 # each of the six skills claims its draft and validates it into place:
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py discovery --run <run_id> <category>.json
 ```
 
-Use the `uv run --script` form when `uv` is available — it resolves the script's
-declared dependencies automatically. The `python3` fallback runs the same script
-with only the standard library, for environments where `uv` isn't installed;
-`depscan.py` is written to support both invocation paths without a code change
-between them.
+These scripts need only the standard library, so they run under `python3` (3.12 or later) and never through
+`uv run`: started in the repository being analyzed, uv would run the interpreter of its `.venv` and take packages
+from the index it names. A script that has dependencies is started with
+`uv run --no-config --locked --directory <scripts>`, which takes nothing from that repository.
 
 `open` prints the run as JSON: the `run_id`, the `directory` (the **run dir**), the
 `target`, the `ref` and the `scan_root`. `depscan.py --run <run_id>` saves the scan as

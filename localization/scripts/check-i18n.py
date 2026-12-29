@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run
+#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.9"
 # dependencies = []
@@ -42,19 +42,18 @@ relative to the root too, and must stay inside the repository.
 
 Dependencies
 ------------
-Standard library only (no third-party packages). PEP 723 inline metadata
-declares ``dependencies = []`` so ``uv run`` reuses the system Python.
+Standard library only (no third-party packages).
 
 Usage examples
 --------------
   # Explicit invocation:
-  uv run check-i18n.py src/assets/i18n/en-US.json --diff src/assets/i18n/* -y
+  python3 check-i18n.py src/assets/i18n/en-US.json --diff src/assets/i18n/* -y
 
   # Config-driven invocation (reads <root>/.claude/i18n.config.json):
-  uv run check-i18n.py -y
+  python3 check-i18n.py -y
 
   # Another pass inside the same run (keeps the first originals):
-  uv run check-i18n.py -y --run <run_id>
+  python3 check-i18n.py -y --run <run_id>
 """
 
 from __future__ import annotations

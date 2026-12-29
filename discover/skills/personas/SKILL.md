@@ -69,10 +69,9 @@ a new run.
    Record every source you used in `sources_read`.
 6. Draft the contract as Output location says and validate it:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py personas --run <run_id>
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py personas --run <run_id>
 
-   Exit 0 means valid and sealed; use `python3` in place of `uv run --script` when `uv` is
-   unavailable. Fix the draft and re-run until it exits 0. Then reply with the summary:
+   Exit 0 means valid and sealed. Fix the draft and re-run until it exits 0. Then reply with the summary:
    counts by kind, and the personas you are least sure of.
 
 ## Rules

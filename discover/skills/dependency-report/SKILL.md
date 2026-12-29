@@ -137,13 +137,14 @@ path.
    `to_mermaid`, the same renderer `depgraph.py` calls, applied to `graph`
    from the contract:
 
-       PYTHONPATH=${CLAUDE_PLUGIN_ROOT}/scripts python3 -c "
+       PYTHONPATH=${CLAUDE_PLUGIN_ROOT}/scripts python3 -P -c "
        import json
        from depgraphlib.mermaid import to_mermaid
        contract = json.load(open('CONTRACT.json'))  # substitute the path `runfiles.py path` printed for synthesis.json
        print(json.dumps(to_mermaid(contract['graph'])))
        "
 
+   Keep `-P`: without it, a module of the working directory would be imported in place of the real one.
    This returns `{"mermaid": ..., "degraded": ..., "node_count": ...,
    "reason": ..., "view": ..., "collapsed": ...}`. When `degraded` is
    `false`, embed `mermaid` in a ` ```mermaid ` fence. When `view` is
@@ -180,9 +181,8 @@ path.
    - Obtain `resilience.json`: the run's sealed one (the path `runfiles.py path [path]
      --run <run_id> resilience.json` prints), or, when the run has none, invoke
      `discover:resilience` by name with `--run <run_id>` and the target.
-   - Run `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/dependency_report.py --run
-     <run_id>` (where `uv` is unavailable, `python3`, 3.11 or later, runs the same
-     file). It reads and validates the run's sealed `synthesis.json` and
+   - Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/dependency_report.py --run
+     <run_id>` (Python 3.11 or later). It reads and validates the run's sealed `synthesis.json` and
      `resilience.json`, writes `dependencies.html` in the run (a second run replaces
      it) and prints `Report saved: <path>`. On failure it prints one `{"error": ...}`
      object on standard error, exits 2 and leaves any earlier page untouched.

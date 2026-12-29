@@ -3,16 +3,13 @@
   "plugin": "test-integration",
   "tools": [
     {
-      "name": "uv",
-      "required": false,
-      "why": "chaos-plan runs its bundled scripts via uv run --script; the skill documents a python3 fallback when uv is unavailable",
-      "probe": [
-        "uv",
-        "--version"
-      ],
+      "name": "python3",
+      "required": true,
+      "why": "chaos-plan runs its bundled scripts, which need only the standard library (3.11 or later)",
+      "probe": ["python3", "--version"],
       "install": {
-        "macos": "brew install uv",
-        "docs": "https://docs.astral.sh/uv/getting-started/installation/"
+        "macos": "brew install python",
+        "docs": "https://www.python.org/downloads/"
       }
     },
     {

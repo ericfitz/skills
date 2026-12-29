@@ -13,7 +13,7 @@ When you see `${CLAUDE_PLUGIN_ROOT}` below, it refers to this plugin's install r
 
 ## Bundled tool
 
-`scripts/check-i18n.py` is a self-contained Python 3.9+ script with PEP 723 inline metadata. Invoke it with `uv run` (recommended — no setup) or `python3` directly. It:
+`scripts/check-i18n.py` is a self-contained Python 3.9+ script with PEP 723 inline metadata. Invoke it with `python3`, never `uv run`, which would take the interpreter from the project's `.venv`. It:
 
 - Sorts the master and target JSON files in place. Each original is first copied into the run's scratch (`work/analyze/<path under the project root>`); the first copy made in a run is kept.
 - Reports keys present in master but missing in each target, and vice versa.
@@ -75,7 +75,7 @@ Locale codes follow BCP 47 / ISO 15897; human-readable language names are not pa
 From the user's project root:
 
 ```bash
-uv run "${CLAUDE_PLUGIN_ROOT}/scripts/check-i18n.py" -y
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/check-i18n.py" -y
 ```
 
 `${CLAUDE_PLUGIN_ROOT}/skills/analyze` is the absolute path to this skill's directory (the harness announces it when the skill is invoked). The script reads `.claude/i18n.config.json` at the top level and processes every locale file in `locales_dir`.

@@ -88,12 +88,12 @@ a new run.
    the public entry points they touch. An honest low number is useful information.
 8. **Validate.** Draft the contract as Output location says and validate it:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py journeys --run <run_id>
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py journeys --run <run_id>
 
    It reads the run's sealed `personas.json`. A journeys document may embed `personas`,
    but a run has one source of truth: embedded personas that differ from the sealed
-   `personas.json` are refused (exit 2, naming the difference). Exit 0 means valid and sealed; use `python3` in place of `uv run --script`
-   when `uv` is unavailable. Fix the draft and re-run until it exits 0.
+   `personas.json` are refused (exit 2, naming the difference). Exit 0 means valid and sealed.
+   Fix the draft and re-run until it exits 0.
 9. **Summary.** Reply with a short prose summary: kept and trimmed counts, the clusters,
    and the candidates you were least certain about.
 

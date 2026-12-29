@@ -12,7 +12,7 @@ do for you, and finishes with a `doctor` check.
 ## 1. Run init
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py init
+uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py" --cwd "$PWD" init
 ```
 
 `init` may be run from any directory of the repository. It never writes in
@@ -112,7 +112,7 @@ when no note was printed.
 ## 4. Verify with doctor
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py doctor
+uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py" --cwd "$PWD" doctor
 ```
 
 Show the output verbatim. `doctor` checks four things independently and

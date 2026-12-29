@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
 # dependencies = []
@@ -9,7 +9,7 @@ Read-only toward the target and deterministic: the same inputs always yield byte
 (correlation, requirements, coverage) are in resiliencelib/evidence.py.
 
 Usage:
-    uv run --script resilience_evidence.py --run RUN_ID [--indent N]
+    python3 resilience_evidence.py --run RUN_ID [--indent N]
     python3 resilience_evidence.py --run RUN_ID [--indent N]   # fallback
 
 Reads the run's sealed synthesis.json and depscan.json. Writes worklist.json in the resilience scratch

@@ -37,12 +37,12 @@ the ref it was opened with. The tree to read is `scan_root`. Scan it once per ru
 
     python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py join [<path>] --run <run_id>
     python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py open [<path>] [--ref <branch>] --skill discover:config
-    uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>
+    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>
 
 (`join` when handed `--run`, `open` otherwise.) `depscan.py` prints the path of
 the scan, `depscan.<run_id>.json` in the run dir, which also holds everything
 else this run writes, so two sessions on two branches never overwrite each
-other. Use `python3` in place of `uv run --script` if `uv` is unavailable. If
+other. If
 the run already holds a scan (`runfiles.py path [path] --run <run_id> depscan.json`
 prints its path), read that scan rather than scanning again.
 Put any scratch file (scripts, drafts, intermediates) in the directory that

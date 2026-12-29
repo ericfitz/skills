@@ -156,7 +156,7 @@ hint counts.
    `.local/openapi/config.yaml` itself, runs `vacuum`, and checks its own
    inputs:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/arazzo_lint.py [path] --run <run_id>
+       uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/arazzo_lint.py" --cwd "$PWD" [path] --run <run_id>
 
    When the repo has its own Arazzo ruleset (for example a spectral or vacuum
    ruleset file), run `vacuum lint --format json` with that ruleset yourself:

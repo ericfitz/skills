@@ -49,12 +49,12 @@ the ref it was opened with. The tree to read is `scan_root`. Scan it once per ru
 
     python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py join [<path>] --run <run_id>
     python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py open [<path>] [--ref <branch>] --skill discover:package
-    uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>
+    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py --run <run_id>
 
 (`join` when handed `--run`, `open` otherwise.) `depscan.py` prints the path of
 the scan, `depscan.<run_id>.json` in the run dir, which also holds everything
 else this run writes, so two sessions on two branches never overwrite each
-other. Use `python3` in place of `uv run --script` if `uv` is unavailable. If
+other. If
 the run already holds a scan (`runfiles.py path [path] --run <run_id> depscan.json`
 prints its path), read that scan rather than scanning again.
 Put any scratch file (scripts, drafts, intermediates) in the directory that
@@ -139,7 +139,7 @@ write into the target repo yourself; storing the contract writes only the run da
    `scan_root`, to derive `lifecycle`, the links between libraries and the libraries
    no lockfile pins:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/pkglifecycle.py --run <run_id>
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/pkglifecycle.py --run <run_id>
 
    It finds manifests through the same `repowalk.py` walk as `depscan.py`
    (`.gitignore` honored, same fixed exclusions), so it never classifies an
@@ -147,7 +147,7 @@ write into the target repo yourself; storing the contract writes only the run da
    `development`, `test`, `tests`, `testing`, `lint`, `docs` or `typing` is `build`, any
    other extra `run`; a library also asked for as `run` in that manifest stays `run`.
 
-   Use `python3` in place of `uv run --script` if `uv` is unavailable. It returns,
+   It returns,
    with libraries keyed by syft artifact id:
 
    - `lifecycle`: `build` or `run` for each artifact. Set each dependency's
@@ -259,9 +259,9 @@ write into the target repo yourself; storing the contract writes only the run da
    composing the command, stop if it holds a character outside `[A-Za-z0-9._:/@-]`. Pass
    it as one quoted argument, exactly as given:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/imagescan.py --run <run_id> --image='<ref>'
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/imagescan.py --run <run_id> --image='<ref>'
 
-   (`python3` in place of `uv run --script` if `uv` is unavailable.) It pulls the image if
+   It pulls the image if
    no local docker or podman holds it, writes `syft-image.json` in the run and prints its
    path. The scan can take up to 15 minutes: if your harness limits how long a command may
    run, run it in the background or give it a timeout of at least that. On exit 2, stop and

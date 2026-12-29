@@ -138,7 +138,7 @@ very bearer token the campaign is authenticating with. Put those in
 own instead:
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py run --path /me/logout
+uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py" --cwd "$PWD" run --path /me/logout
 ```
 
 An explicit `--path` wins over `skip_paths`, precisely so a skipped path can
@@ -183,8 +183,8 @@ Pruned 3 old run database(s), reclaimed 4.2 GB (keep_runs: 5)
 No line is printed if pruning is enabled but nothing was old enough to
 remove. Pass `--no-prune` to skip pruning for a single invocation without
 changing `keep_runs`. To prune outside of a run (e.g. to reclaim space
-between campaigns), use `uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py
-prune [--keep N] [--dry-run]` directly.
+between campaigns), use `uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py" --cwd "$PWD" prune [--keep N] [--dry-run]`
+directly.
 
 A crash can leave files that retention above does not reach, so two more
 cleanups run, with different gates. `run` removes the `cats-headers*` files of

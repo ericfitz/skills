@@ -35,8 +35,8 @@ VERIFY = REPO / "scripts" / "verify-marketplace.sh"
 ROOT_REF = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}(/[A-Za-z0-9_./-]+)")
 FLAG = re.compile(r"(?<![\w-])--[a-z][a-z-]*")
 COMMAND = re.compile(
-    r"^(?: {4,}|\t)(uv run --script \$\{CLAUDE_PLUGIN_ROOT\}/scripts/\S+ .*)$"
-    r"|`(uv run --script \$\{CLAUDE_PLUGIN_ROOT\}/scripts/[^`]+)`",
+    r"^(?: {4,}|\t)(python3 \$\{CLAUDE_PLUGIN_ROOT\}/scripts/\S+ .*)$"
+    r"|`(python3 \$\{CLAUDE_PLUGIN_ROOT\}/scripts/[^`]+)`",
     re.MULTILINE,
 )
 
@@ -212,12 +212,12 @@ def test_flags_in_the_skill_are_the_ones_the_parsers_accept():
     assert "--ref" in skill_flags and "--ref" not in generate | check | report
     assert skill_flags - {"--ref", "--skill"} <= generate
     for command in commands():
-        used = set(FLAG.findall(command)) - {"--script"}
+        used = set(FLAG.findall(command))
         script = re.search(r"scripts/(\w+\.py)", command).group(1)
         allowed = report if script == "chaos_report.py" else generate if " generate " in command else check
         assert used <= allowed, (command, used - allowed)
         assert "--ref" not in used and "--skill" not in used
-    every = set(FLAG.findall(raw())) - {"--script", "--ref", "--skill"}
+    every = set(FLAG.findall(raw())) - {"--ref", "--skill"}
     assert every <= generate | check | report, every - (generate | check | report)
     for gone in ("--resilience", "--synthesis", "--out"):
         assert gone not in raw(), gone
@@ -279,8 +279,8 @@ def _expand(command: str, w) -> list[str]:
     command = command.replace("[", "").replace("]", "")
     command = command.replace("${CLAUDE_PLUGIN_ROOT}", str(PLUGIN))
     argv = shlex.split(command)
-    assert argv[:3] == ["uv", "run", "--script"], argv
-    return [sys.executable, *argv[3:]]
+    assert argv[0] == "python3", argv
+    return [sys.executable, *argv[1:]]
 
 
 def _call(command: str, w) -> subprocess.CompletedProcess:
@@ -478,16 +478,16 @@ def test_skill_is_registered():
         assert f'"test-integration/scripts/{name}"' in scripts
 
 
-def test_requirements_declare_uv_and_git_as_optional_with_the_shared_uv_install():
+def test_requirements_declare_python3_and_an_optional_git():
     doc = json.loads((PLUGIN / "requirements.json").read_text(encoding="utf-8"))
     assert doc["requirements_version"] == "1.0.0" and doc["plugin"] == "test-integration"
-    assert [t["name"] for t in doc["tools"]] == ["uv", "git"]
+    assert [t["name"] for t in doc["tools"]] == ["python3", "git"]
     tool = doc["tools"][0]
     assert doc["tools"][1]["required"] is False
-    assert tool["required"] is False and tool["probe"] == ["uv", "--version"]
-    assert "chaos-plan" in tool["why"] and "python3" in tool["why"]
+    assert tool["required"] is True and tool["probe"] == ["python3", "--version"]
+    assert "chaos-plan" in tool["why"]
     discover = json.loads((REPO / "discover" / "requirements.json").read_text(encoding="utf-8"))
-    assert tool["install"] == next(t for t in discover["tools"] if t["name"] == "uv")["install"]
+    assert tool["install"] == next(t for t in discover["tools"] if t["name"] == "python3")["install"]
 
 
 def _doc_lines():

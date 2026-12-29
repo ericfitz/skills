@@ -63,7 +63,7 @@ separate command, because shell variables do not persist between commands.
 
 2. **Discover.** Run the bundled discovery script:
 
-       uv run python ${CLAUDE_PLUGIN_ROOT}/scripts/find_specs.py [path]
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/find_specs.py [path]
 
    It searches only `*.yaml`/`*.yml`/`*.json` files for strong spec markers,
    verifies every candidate — an OpenAPI one with `vacuum`, `redocly`, or

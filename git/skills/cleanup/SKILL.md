@@ -12,11 +12,11 @@ Find every worktree, local branch and origin branch in the current repository, r
 All the work is done by one script. Run it from inside the repository:
 
 ```bash
-uv run "${CLAUDE_PLUGIN_ROOT}/scripts/cleanup.py" [--target BRANCH]... [--apply [--remote]]
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/cleanup.py" [--target BRANCH]... [--apply [--remote]]
 ```
 
 - `${CLAUDE_PLUGIN_ROOT}` is this plugin's install root, typically `~/.claude/plugins/cache/estack/git/<version>/`. If Claude Code does not pre-substitute the variable when you read this file, resolve it yourself: locate the directory containing this SKILL.md and walk up two levels (`skills/cleanup/` to plugin root), then use that absolute path. Do **not** use a path relative to the user's project; `cleanup.py` lives inside the installed plugin, not the target repo.
-- The script is **stdlib-only**, so `uv run` needs no setup; if `uv` is unavailable, fall back to `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/cleanup.py" ...`.
+- The script is **stdlib-only**. Run it with `python3`, never `uv run`, which would take its interpreter from the repository's `.venv`.
 - It needs `git` and an authenticated `gh` on every run. A failed precondition exits 2 with a message naming the problem and changes nothing. Exit 1 means an action failed during `--apply`.
 
 ## Steps

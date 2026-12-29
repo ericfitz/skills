@@ -5,11 +5,21 @@
     {
       "name": "uv",
       "required": true,
-      "why": "init runs scripts/find_specs.py and arazzo runs scripts/arazzo_lint.py via `uv run`",
+      "why": "arazzo runs scripts/arazzo_lint.py through uv, which installs PyYAML; there is no python3 fallback",
       "probe": ["uv", "--version"],
       "install": {
         "macos": "brew install uv",
         "docs": "https://docs.astral.sh/uv/getting-started/installation/"
+      }
+    },
+    {
+      "name": "python3",
+      "required": true,
+      "why": "init runs scripts/find_specs.py, and the skills run scripts/runfiles.py (3.11 or later)",
+      "probe": ["python3", "--version"],
+      "install": {
+        "macos": "brew install python",
+        "docs": "https://www.python.org/downloads/"
       }
     },
     {

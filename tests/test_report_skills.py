@@ -64,12 +64,15 @@ def test_requirements_declare_uv_as_required():
 
 def test_project_flags_are_the_ones_the_parser_accepts():
     help_text = subprocess.run(
-        ["uv", "run", "--script", str(REPO / "report" / "scripts" / "project_report.py"), "--help"],
+        [sys.executable, str(REPO / "report" / "scripts" / "project_report.py"), "--help"],
         capture_output=True,
         text=True,
         check=True,
     ).stdout
-    accepted = set(re.findall(r"--[a-z][a-z-]*", help_text)) | {"--no-open", "--script", "--kind"}
+    accepted = set(re.findall(r"--[a-z][a-z-]*", help_text)) | {
+        *("--no-open", "--kind"),
+        *("--no-config", "--locked", "--directory", "--script"),  # uv's own
+    }
     used = set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", PROJECT.read_text(encoding="utf-8")))
     assert used and used <= accepted, used - accepted
     for removed in ("--input", "--schema", "--openapi", "--summaries", "--out"):
@@ -102,18 +105,18 @@ def expand(command, run):
     """Fill the skill's command line for ``run``: every placeholder and optional part resolved."""
     command = command.replace("[path]", str(run.target)).replace("<run_id>", run.run_id)
     command = command.replace("[--title <text>]", "--title Example").replace("[--open]", "")
-    tokens = command.split()
-    assert tokens[:4] == ["uv", "run", "--script", '"${CLAUDE_PLUGIN_ROOT}/scripts/project_report.py"'], tokens
-    argv = tokens[4:]
+    _start, argv = command.split('project_report.py" ')  # test_script_start.py checks what starts it
+    argv = argv.replace('"$PWD"', str(run.target)).split()
     assert not any("<" in token or "[" in token for token in argv), argv
     assert "--open" not in argv, "the Render command must write [--open] in brackets"
     return argv
 
 
 @pytest.mark.parametrize("heading", ["## Check", "## Render"])
-def test_project_command_parses_with_the_real_parser(heading, tmp_path):
+def test_project_command_parses_with_the_real_parser(heading, tmp_path, monkeypatch):
     target = tmp_path / "project"
     target.mkdir()
+    monkeypatch.chdir(tmp_path)  # --cwd leaves it: this restores it afterwards
     run = copy_full(new_run(target))
     if heading == "## Check":
         document = {**json.loads((FULL / "summaries.json").read_text(encoding="utf-8")), "run_id": run.run_id}
@@ -169,7 +172,8 @@ def too_long(lines: list[str], start: int, width: int) -> list[int]:
         if line.startswith("|"):
             continue
         if line.startswith("    ") and (
-            re.match(r"/[a-z0-9-]+:[a-z0-9-]+(?=\s|$)", stripped) or stripped.startswith(("uv run", "arazzo_spec:"))
+            re.match(r"/[a-z0-9-]+:[a-z0-9-]+(?=\s|$)", stripped)
+            or stripped.startswith(("uv run", "python3 ${CLAUDE_PLUGIN_ROOT}/", "arazzo_spec:"))
         ):
             continue
         if line.startswith("    ") and stripped in SNIPPET_LINES:
@@ -193,10 +197,12 @@ def test_the_width_exemption_is_narrow():
         f"    openapi_spec: {pad}",
         f"    /report:project [path] {pad}",
         f"    uv run {pad}",
+        f"    python3 ${{CLAUDE_PLUGIN_ROOT}}/{pad}",
+        f"    python3 {pad}",
         f"    arazzo_spec: {pad}",
         f"    /report:project.not-a-skill {pad}",  # the usage form ends at whitespace; a longer token is prose
     ]
-    assert too_long(lines, 0, 80) == [1, 2, 6]
+    assert too_long(lines, 0, 80) == [1, 2, 6, 8]
 
 
 def test_the_snippet_exemption_is_exact_lines_only():

@@ -37,8 +37,7 @@ When the invoking skill asks for this contract's schema, also reply with the
 absolute path of
 `${CLAUDE_PLUGIN_ROOT}/references/contracts/resilience.schema.json`.
 
-Run each script as `uv run --script <path> ...`; where `uv` is unavailable,
-`python3 <path> ...` runs the same file.
+Run each script as `python3 <path> ...`.
 A script failure prints one `{"error": ...}` JSON object on stderr and exits 2;
 the checker prints one error per line on stdout and exits 1.
 
@@ -69,7 +68,7 @@ directory holding this SKILL.md, two levels up).
    yourself and never run another plugin's scripts by path. Validate it with
    `validate.py synthesis --run <run_id>`.
 
-2. Scripted scan: run `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py
+2. Scripted scan: run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/depscan.py
    --run <run_id>` (skip it when `runfiles.py path [path] --run <run_id>
    depscan.json` already prints a scan). The scan is sealed in the run as
    `depscan.json`, and the tree to read is the `scan_root` that `open` or `join`
@@ -81,7 +80,7 @@ directory holding this SKILL.md, two levels up).
    directory (`runfiles.py scratch [path] --run <run_id> --skill
    discover:resilience` prints that directory) and prints its path:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_evidence.py --run <run_id>
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_evidence.py --run <run_id>
 
    Check the exit code; on a failure no worklist is left, so fix the cause and
    re-run before judging `worklist.json`.
@@ -142,8 +141,8 @@ directory holding this SKILL.md, two levels up).
    checker rejects any other value). Never edit the synthesis file the worklist
    was built from: the contract is paired with the run, not with a digest.
    Claim the draft with `runfiles.py draft [path] --run <run_id>
-   resilience.json`, write the contract into the path it prints, and run `uv run
-   --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_check.py --run <run_id>`.
+   resilience.json`, write the contract into the path it prints, and run
+   `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_check.py --run <run_id>`.
    It validates the draft and seals it as `resilience.json` in
    the run, printing the sealed path; a contract that fails stays a draft, with
    one error per line. Fix the document and run it again (a sealed contract is
@@ -155,7 +154,7 @@ directory holding this SKILL.md, two levels up).
    check again. When the document cannot pass without changing a status against
    the evidence, stop and report the checker's lines.
 
-9. `uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_report.py --run
+9. `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/resilience_report.py --run
    <run_id> [--title <text>]`. It checks the sealed contract again first, so the
    page states that the contract passed the checker, and writes
    `resilience.html` in the run (it prints the path; the page prints the run

@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
 # dependencies = []
@@ -10,7 +10,7 @@ contract against it and against the files under the run's scan root (lines are c
 printed). The rules are in resiliencelib/check.py.
 
 Usage:
-    uv run --script resilience_check.py --run RUN_ID
+    python3 resilience_check.py --run RUN_ID
     python3 resilience_check.py --run RUN_ID   # fallback
 
 A draft resilience.json (claimed with `runfiles.py draft`) that passes is sealed (validated by this script) and

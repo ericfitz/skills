@@ -52,7 +52,7 @@ invokes `discover:stack` with the same `--run <run_id>`, which seals `stack.json
 Never write either file yourself. Then write the shared id list the six skills read
 (`ids.json` in the run; it prints the path):
 
-    uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/idmap.py --run <run_id>
+    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/idmap.py --run <run_id>
 
 Then invoke the six discovery skills **by name** — `/discover:service`,
 `/discover:package`, `/discover:config`,
@@ -94,7 +94,7 @@ yourself; storing the contract writes only the run database. A new run is a new 
    `topology.json` and `ids.json` itself, so the system's own components become graph
    nodes; pass it no path:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/depgraph.py --run <run_id>
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/depgraph.py --run <run_id>
 
    It writes `depgraph.json` in the run's scratch directory for this skill, prints that
    path (read the file with the file tools), and the file holds `{"target": "...",
@@ -157,7 +157,7 @@ yourself; storing the contract writes only the run database. A new run is a new 
 
 3. Run `health.py` on the run, after depgraph.py's final run:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/health.py --run <run_id>
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/health.py --run <run_id>
 
    It reads `depgraph.json` from the scratch directory, writes `health.json` beside it
    and prints that path. The file holds `{"health": [...], "unattached": [...]}`, sorted, so two runs
@@ -238,7 +238,7 @@ yourself; storing the contract writes only the run database. A new run is a new 
 
    **Add the package graph** to the saved draft:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/pkggraph.py --run <run_id>
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/pkggraph.py --run <run_id>
 
    It reads the run's sealed `syft.json`, `topology.json`, `ids.json` and the sources,
    sets `package_graph` (component to file to pinned package to pinned package) in the
@@ -249,7 +249,7 @@ yourself; storing the contract writes only the run database. A new run is a new 
    exits 0. When `syft.json` is absent and the run's `package.json` has a status other than
    `failed`, the scan output went with the run directory: the script exits 2, so stop, do not seal, and report
    that a new run is needed. Never write any of them by hand, and do
-   not read the section into context. Without `uv`, `python3` must be 3.11 or later.
+   not read the section into context. `python3` must be 3.11 or later.
    If you save the draft again from your own copy, run the script again: the copy has
    none of them. Except in the case above, on exit 2 the draft is unchanged: fix what it names and run it again. If that
    cannot be fixed, record the error as an assumption yourself and seal without the

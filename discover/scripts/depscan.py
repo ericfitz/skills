@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.12"
 # dependencies = []
@@ -9,8 +9,8 @@ Read-only: this walks and reads files. It resolves no names, opens no
 sockets, boots no containers, and runs no build.
 
 Usage:
-    uv run --script depscan.py --run RUN_ID [--force]
-    uv run --script depscan.py [PATH] [--indent N]
+    python3 depscan.py --run RUN_ID [--force]
+    python3 depscan.py [PATH] [--indent N]
     python3 depscan.py ...   # fallback; no deps
 
 --run scans the target (and, for a --ref run, the snapshot of the commit) that

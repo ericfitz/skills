@@ -37,7 +37,7 @@ the endpoint under test.
 Check all three before clustering anything:
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --run latest --json --sql "
+uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py" --cwd "$PWD" query --run latest --json --sql "
   SELECT (SELECT COUNT(*) FROM responses WHERE response_code IN (953, 999)) AS connection_errors,
          (SELECT COUNT(*) FROM tests t JOIN responses r ON r.test_id = t.id
            WHERE r.response_code = 401 AND t.is_false_positive = 0)        AS unauthenticated,
@@ -115,7 +115,7 @@ the decoy itself is broken, not missing).
 ## 1. Resolve the database and the spec
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --run latest --json --sql "SELECT run_id, spec_path FROM run_meta"
+uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py" --cwd "$PWD" query --run latest --json --sql "SELECT run_id, spec_path FROM run_meta"
 ```
 
 `--run latest` is the default if the user doesn't name a specific run. Read
@@ -127,7 +127,7 @@ it.
 ## 2. Pull and cluster the true positives
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --run latest --json --sql "
+uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py" --cwd "$PWD" query --run latest --json --sql "
   SELECT path, contract_path, http_method, fuzzer, response_code,
          COUNT(*) AS count, MIN(test_id) AS example_test_id
   FROM true_positives_view
@@ -144,7 +144,7 @@ body — those live on `tests`/`requests`/`responses` — so join them explicitl
 rather than selecting `*` from the view:
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --run latest --json --sql "
+uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py" --cwd "$PWD" query --run latest --json --sql "
   SELECT t.test_id, t.scenario, t.result_reason, t.result_details,
          req.request_body, resp.response_body, resp.response_content_type
   FROM tests t

@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run
+#!/usr/bin/env -S uv run --no-config --locked --directory / --script
 # /// script
 # requires-python = ">=3.9"
 # dependencies = [
@@ -56,22 +56,28 @@ must stay inside the repository. A config that still carries
 Dependencies
 ------------
 Standard library plus ``pyyaml`` (declared in the PEP 723 inline metadata
-above) for optional YAML output. ``uv run`` installs ``pyyaml`` in an
-isolated environment automatically.
+above) for optional YAML output. ``uv run`` installs ``pyyaml``, at the version
+and hash of the committed lock file, in an isolated environment automatically.
 
 Usage examples
 --------------
+``$START`` is this command, with SCRIPTS this file's directory. Started that
+way, uv takes nothing from the project: not its package index, nor the
+interpreter of its ``.venv``.
+
+  uv run --no-config --locked --directory SCRIPTS --script SCRIPTS/find_duplicate_localizations.py --cwd "$PWD"
+
   # Config-derived master locale:
-  uv run find_duplicate_localizations.py --skippolicy --reference
+  $START --skippolicy --reference
 
   # Explicit master locale file:
-  uv run find_duplicate_localizations.py --file path/to/en-US.json --reference
+  $START --file path/to/en-US.json --reference
 
   # YAML output:
-  uv run find_duplicate_localizations.py --reference --format yaml
+  $START --reference --format yaml
 
   # Another pass in the same run (verify after applying the plan):
-  uv run find_duplicate_localizations.py --reference --run <run_id> --force
+  $START --reference --run <run_id> --force
 """
 
 from __future__ import annotations
@@ -323,6 +329,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Find duplicate localization strings and write a de-duplication plan to a run.",
         allow_abbrev=False,
     )
+    parser.add_argument("--cwd", metavar="DIR", help="the directory to work in (default: the current one)")
     parser.add_argument(
         "--file",
         help="Master locale JSON, relative to the repository top level. If omitted, derived from the config.",
@@ -375,6 +382,7 @@ def main() -> int:
     args = build_parser().parse_args()
     try:
         i18n_files.vet_run_arg(args.run)
+        runfiles.enter_project(args.cwd, __file__)
         root = i18n_files.project_root()
         locale_file = master_file(root, args.file)
         deduplicator = LocalizationDeDuplicator(

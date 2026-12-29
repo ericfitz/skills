@@ -315,6 +315,23 @@ def cli_target(path: str | None) -> Path:
     return resolve_target(path, Path.cwd())
 
 
+def enter_project(cwd: str | None, script: str | os.PathLike) -> None:
+    """Go to ``cwd``, the ``--cwd`` of a script that uv started in the script's own directory.
+
+    uv would take its interpreter and package index from the project's directory, so the skills start such a script
+    with ``--directory`` and pass the project's directory here; every relative path then means what it meant there.
+    """
+    if cwd is not None:
+        if not os.path.isabs(cwd):
+            raise RunFilesError(f"--cwd {cwd!r} is not an absolute path")
+        try:
+            os.chdir(cwd)
+        except OSError as exc:
+            raise RunFilesError(f"--cwd {cwd!r} cannot be entered: {exc.strerror}") from exc
+    elif Path.cwd() in (Path(script).resolve().parent, Path("/")):
+        raise RunFilesError('uv started this script outside the project; pass --cwd "$PWD"')
+
+
 def plugin_of(script: str | os.PathLike | None) -> str | None:
     """The plugin owning ``script``: ``<script's directory>/../.claude-plugin/plugin.json`` names it; else None."""
     if script is None:

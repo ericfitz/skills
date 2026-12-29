@@ -124,7 +124,7 @@ like an unresolved cite.
 
 Validate the draft and seal it:
 
-    uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/project_report.py" [path] --run <run_id> --check-summaries
+    uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/project_report.py" --cwd "$PWD" [path] --run <run_id> --check-summaries
 
 - Exit 0: the draft is sealed; go on to Render.
 - Exit 1 (the draft is missing, unreadable, not JSON, schema-invalid or not this run's;
@@ -138,7 +138,7 @@ Unresolved cites need no action: the renderer replaces them and lists each one.
 
 ## Render
 
-    uv run --script "${CLAUDE_PLUGIN_ROOT}/scripts/project_report.py" [path] --run <run_id> [--title <text>] [--open]
+    uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/project_report.py" --cwd "$PWD" [path] --run <run_id> [--title <text>] [--open]
 
 Pass `--open` unless the caller gave `--no-open`. Exit 2 means nothing was written:
 report the error and do not relocate the output. When the error starts with

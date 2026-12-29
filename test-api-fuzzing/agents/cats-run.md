@@ -16,7 +16,7 @@ not touch any file other than the command's own output.
 1. Run exactly one command, built from the flags you were given in the prompt:
 
    ```
-   uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py run <flags>
+   uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py" --cwd "$PWD" run <flags>
    ```
 
    Pass through only the flags the prompt tells you to: `--identity NAME`,

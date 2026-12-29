@@ -23,7 +23,7 @@ BUNDLED_PATH = re.compile(r"(?<![A-Za-z0-9_./${}-])((?:[A-Za-z0-9_.-]+/)+[A-Za-z
 # ${CLAUDE_PLUGIN_ROOT}/<path> (#167).
 PASSING_MENTIONS = {
     ("environment/skills/check/SKILL.md", "scripts/env_check.py"): (
-        2,
+        1,
         "prose naming the script the skill's runner wraps",
     ),
     ("localization/skills/analyze/SKILL.md", "scripts/check-i18n.py"): (3, "prose naming the checker"),

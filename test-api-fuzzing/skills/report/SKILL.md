@@ -56,7 +56,7 @@ its parse), the run's raw CATS report directory survives in
 change, without re-running the fuzzer:
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py parse --run <run_id>
+uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py" --cwd "$PWD" parse --run <run_id>
 ```
 
 `--run` is the id of the run whose raw report to read (`latest` is not
@@ -205,7 +205,7 @@ those.
 Run any of these with:
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --run latest --sql "<SQL>"
+uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py" --cwd "$PWD" query --run latest --sql "<SQL>"
 ```
 
 Add `--json` for machine-readable output — `--json` requires `--sql` (it
@@ -278,7 +278,7 @@ ORDER BY response_code;
 ## Generating the HTML report
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py report [--run <id>|latest] [--open]
+uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py" --cwd "$PWD" report [--run <id>|latest] [--open]
 ```
 
 `--run latest` is the default — it can be omitted. The report is written

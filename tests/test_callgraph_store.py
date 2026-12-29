@@ -357,24 +357,8 @@ def test_a_ref_run_is_refused_when_git_cannot_list_the_commit(tmp_path, capsys):
     assert not runfiles.is_sealed(run, "call-graph.json")
 
 
-def test_the_script_and_its_lock_pin_the_parsers_the_tests_use():
+def test_the_script_pins_the_parsers_the_tests_use():
     header = re.search(r"^# /// script\n(.*?)^# ///$", (SCRIPTS / "callgraph.py").read_text(), re.M | re.S)[1]
     pinned = tomllib.loads("".join(line.removeprefix("# ") for line in header.splitlines(keepends=True)))
     dev = tomllib.loads((ROOT / "pyproject.toml").read_text())["dependency-groups"]["dev"]
     assert sorted(pinned["dependencies"]) == sorted(each for each in dev if each.startswith("tree-sitter"))
-    lock = tomllib.loads((SCRIPTS / "callgraph.py.lock").read_text())
-    locked = {f"{each['name']}{each['specifier']}" for each in lock["manifest"]["requirements"]}
-    assert locked == set(pinned["dependencies"])
-
-
-def test_the_commands_let_the_analyzed_repository_decide_nothing():
-    """Run from the repository, uv would take its package index from uv.toml or pyproject.toml there, and run the
-    interpreter of its .venv: --no-config stops the first, --directory the second."""
-    skill = (ROOT / "discover" / "skills" / "call-graph" / "SKILL.md").read_text(encoding="utf-8")
-    scripts = "${CLAUDE_PLUGIN_ROOT}/scripts"
-    assert [line.strip() for line in skill.splitlines() if "uv run" in line] == [
-        f"uv run --no-config --locked --directory {scripts} --script {scripts}/callgraph.py --run <run_id>"
-    ]
-    assert "`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/runfiles.py`" in skill  # nor does uv run the resolver
-    shebang = (SCRIPTS / "callgraph.py").read_text(encoding="utf-8").splitlines()[0]
-    assert shebang == "#!/usr/bin/env -S uv run --no-config --locked --directory / --script"

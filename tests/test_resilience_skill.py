@@ -142,7 +142,7 @@ class TestSkillProse(unittest.TestCase):
     def test_every_script_step_shows_the_full_command(self):
         text = " ".join(SKILL.read_text(encoding="utf-8").split())
         for script in ("depscan.py", "resilience_evidence.py", "resilience_check.py", "resilience_report.py"):
-            self.assertIn(f"uv run --script ${{CLAUDE_PLUGIN_ROOT}}/scripts/{script} ", text, script)
+            self.assertIn(f"python3 ${{CLAUDE_PLUGIN_ROOT}}/scripts/{script} ", text, script)
 
     def test_sweep_entry_shape_and_checker_recovery_are_stated(self):
         flat = " ".join(SKILL.read_text(encoding="utf-8").split())
@@ -225,11 +225,9 @@ class TestArchitectureAndRequirements(unittest.TestCase):
         rows = [line for line in self.arch.splitlines() if "/discover:resilience" in line]
         self.assertTrue(any(line.startswith("| Find monitoring and resilience gaps |") for line in rows))
 
-    def test_requirements_uv_why_names_resilience(self):
+    def test_requirements_name_python3(self):
         reqs = json.loads((REPO / "discover" / "requirements.json").read_text(encoding="utf-8"))
-        tools = [t for t in reqs["tools"] if t["name"] == "uv"]
-        self.assertEqual(len(tools), 1)
-        self.assertIn("resilience", tools[0]["why"])
+        self.assertEqual([t["required"] for t in reqs["tools"] if t["name"] == "python3"], [True])
 
 
 if __name__ == "__main__":

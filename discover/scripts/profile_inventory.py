@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
 # dependencies = []
@@ -6,7 +6,7 @@
 """Emit a deterministic JSON inventory of a repository.
 
 Usage:
-    uv run --script profile_inventory.py [PATH] [--json] [--indent N]
+    python3 profile_inventory.py [PATH] [--json] [--indent N]
     python3 profile_inventory.py [PATH] [--json] [--indent N]   # fallback; no deps
 
 PATH defaults to the git top level of the current directory (the directory itself outside git).

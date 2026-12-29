@@ -15,11 +15,21 @@
     {
       "name": "uv",
       "required": false,
-      "why": "bump's CLI wrapper (scripts/bump.py) normally runs through uv; the skill documents a python3 fallback when uv is unavailable",
+      "why": "bump updates Python projects that have a uv.lock with uv; not needed for other ecosystems",
       "probe": ["uv", "--version"],
       "install": {
         "macos": "brew install uv",
         "docs": "https://docs.astral.sh/uv/getting-started/installation/"
+      }
+    },
+    {
+      "name": "python3",
+      "required": true,
+      "why": "bump runs its CLI wrapper, scripts/bump.py (3.10 or later)",
+      "probe": ["python3", "--version"],
+      "install": {
+        "macos": "brew install python",
+        "docs": "https://www.python.org/downloads/"
       }
     },
     {

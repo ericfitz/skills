@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
 # dependencies = []
@@ -9,7 +9,7 @@ Read-only and deterministic: the same depgraph document always yields byte-ident
 depgraphlib/health.py; synthesize's SKILL.md says which fields the skill may refine afterwards.
 
 Usage:
-    uv run --script health.py --run RUN_ID [--indent N]
+    python3 health.py --run RUN_ID [--indent N]
     python3 health.py --run RUN_ID [--indent N]   # fallback; no deps
 
 Reads `depgraph.json` from the run's `synthesize` scratch directory, where depgraph.py wrote it, and writes

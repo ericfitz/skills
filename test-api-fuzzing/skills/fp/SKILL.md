@@ -95,7 +95,7 @@ wrong, because nothing was changed that would need reverting. `--draft` without
    already exist):
 
    ```
-   uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py classify --run latest --dry-run --draft <<'EOF'
+   uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py" --cwd "$PWD" classify --run latest --dry-run --draft <<'EOF'
    - id: NEW_RULE_ID
      why: why this is not a real finding
      when: {response_code: 400}
@@ -139,7 +139,7 @@ wrong, because nothing was changed that would need reverting. `--draft` without
    reclassify the real database for real:
 
    ```
-   uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py classify --run latest
+   uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py" --cwd "$PWD" classify --run latest
    ```
 
    Report the "Newly suppressed" delta this produces (should match the dry
@@ -151,7 +151,7 @@ wrong, because nothing was changed that would need reverting. `--draft` without
 bug in their condition:
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --run latest --sql "
+uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py" --cwd "$PWD" query --run latest --sql "
   SELECT rule_id, why FROM fp_rules WHERE enabled = 1 AND match_count = 0
 "
 ```
@@ -162,7 +162,7 @@ the same 5% judgment call `add` uses when deciding which ones are worth a
 closer look — the query itself doesn't filter, it just ranks:
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py query --run latest --sql "
+uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py" --cwd "$PWD" query --run latest --sql "
   SELECT r.rule_id, r.why, r.match_count,
          ROUND(100.0 * r.match_count /
                ((SELECT COUNT(*) FROM true_positives_view) + r.match_count), 2) AS pct
@@ -182,7 +182,7 @@ For when the rules file changed outside this workflow (manual edit, merge
 from another branch) and the database needs to catch up:
 
 ```
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py classify --run latest
+uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py" --cwd "$PWD" classify --run latest
 ```
 
 This is a fast, re-runnable pass (seconds, unlike a 30-40 minute fuzz run —

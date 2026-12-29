@@ -135,7 +135,7 @@ class TestArazzoAuthLint(unittest.TestCase):
 
     def test_validation_runs_the_lint_script_and_requires_zero_other_findings(self):
         validation = _flat(_section(self.skill, "## Validation", "## Run report"))
-        command = "uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/arazzo_lint.py [path] --run <run_id>"
+        command = '/scripts/arazzo_lint.py" --cwd "$PWD" [path] --run <run_id>'
         self.assertIn(command, validation)
         self.assertIn("Fallback validators apply only on exit 3 (vacuum absent)", _flat(self.skill))
         self.assertTrue((REPO / "test-api-workflows" / "scripts" / "arazzo_lint.py").is_file())

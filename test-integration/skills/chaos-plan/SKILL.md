@@ -20,7 +20,7 @@ Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/chaos-plan.example
 Injection methods: `${CLAUDE_PLUGIN_ROOT}/references/injection-methods.json`
 Scripts: `${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py`, `${CLAUDE_PLUGIN_ROOT}/scripts/chaos_report.py`
 
-Run each script as `uv run --script <path> ...`; where `uv` is unavailable, `python3 <path> ...` runs the same file.
+Run each script as `python3 <path> ...`.
 Any failure prints one `{"error": ...}` JSON object on stderr and exits 2: fix the cause it names and re-run that step.
 `check` exits 1 with one error per line on stdout; exit 0 means the plan is valid.
 
@@ -88,7 +88,7 @@ and hyphens, never a path.
 
 4. **Generate.** Pass `--profile <name>` only when step 3 left a named profile to copy. Run:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py generate [path] --run <run_id> [--profile <name>]
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py generate [path] --run <run_id> [--profile <name>]
 
    It reads the run's sealed inputs and `profile.json` when the run holds one, and writes the plan to
    `.local/chaos/chaos-plan.<run_id>.json` (at the git top level of the `[path]` target; the main checkout's in a linked
@@ -103,21 +103,21 @@ and hyphens, never a path.
    explicitly accepts, re-run step 4 with `--accept-proposed <mode>[,<mode>...] --force` added, and without
    `--profile` (the run holds the profile by then), so the plan is replaced:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py generate [path] --run <run_id> --accept-proposed <mode>[,<mode>...] --force
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py generate [path] --run <run_id> --accept-proposed <mode>[,<mode>...] --force
 
    Never accept one on the user's behalf. An accepted proposed mode has no injection method in the table and its
    scenario says so. With nothing accepted, skip this step.
 
 6. **Check.** Run:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py check [path] --run <run_id>
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_plan.py check [path] --run <run_id>
 
    It must exit 0. The generator already ran these checks. Never edit the plan by hand to make it pass:
    fix the inputs and re-run step 4 with `--force` and without `--profile`.
 
 7. **Report.** Run (add `--force` after a re-run, or to refresh the report after results were filled in):
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_report.py [path] --run <run_id>
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/chaos_report.py [path] --run <run_id>
 
    It writes `.local/chaos/chaos-plan.<run_id>.html` in the same directory as the plan and prints the path.
 

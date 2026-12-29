@@ -5,11 +5,21 @@
     {
       "name": "uv",
       "required": true,
-      "why": "analyze and coverage run the bundled check-i18n.py analyzer via `uv run`, and backfill runs both check-i18n.py (through analyze) and find_duplicate_localizations.py the same way",
+      "why": "backfill runs find_duplicate_localizations.py through uv, which installs PyYAML; there is no python3 fallback",
       "probe": ["uv", "--version"],
       "install": {
         "macos": "brew install uv",
         "docs": "https://docs.astral.sh/uv/getting-started/installation/"
+      }
+    },
+    {
+      "name": "python3",
+      "required": true,
+      "why": "analyze, coverage and backfill run the bundled check-i18n.py analyzer (3.9 or later)",
+      "probe": ["python3", "--version"],
+      "install": {
+        "macos": "brew install python",
+        "docs": "https://www.python.org/downloads/"
       }
     },
     {

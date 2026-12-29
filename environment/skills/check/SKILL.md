@@ -33,21 +33,16 @@ Invoke when the user asks any of:
 
 ## Step 1: Run the checker
 
-`env_check.py` is invoked through `uv` (it declares `uv` as its own hard
-requirement — see `${CLAUDE_PLUGIN_ROOT}/requirements.json`):
+`env_check.py` needs only `python3` (3.11 or later):
 
 ```bash
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/env_check.py check --json
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/env_check.py check --json
 ```
-
-`scripts/env_check.py` is stdlib-only, so if `uv` itself is the thing
-missing, fall back to running it directly: `python3
-${CLAUDE_PLUGIN_ROOT}/scripts/env_check.py check --json`.
 
 To scope the check to one plugin, add `--plugin NAME`:
 
 ```bash
-uv run ${CLAUDE_PLUGIN_ROOT}/scripts/env_check.py check --json --plugin issues
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/env_check.py check --json --plugin issues
 ```
 
 Scoping to one plugin only restricts which plugin's `tools`/`config`/`auth`
@@ -186,7 +181,7 @@ For each eligible tool finding:
    code:
 
    ```bash
-   uv run ${CLAUDE_PLUGIN_ROOT}/scripts/env_check.py probe <plugin> <name>
+   python3 ${CLAUDE_PLUGIN_ROOT}/scripts/env_check.py probe <plugin> <name>
    ```
 
    Report the re-verified status (fixed / still failing) per item, not just

@@ -49,8 +49,8 @@ the same run is refused (`--force` replaces it in a fix loop), so a second pass 
 new run. In the no-subagent fallback, claim the draft with
 `runfiles.py draft [path] --run <run_id> docs.json`, which prints its path; write the
 contract there with `run_id` set to the run's id, then check and seal it with
-`uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py docs --run <run_id>`
-(`python3` when uv is unavailable), which prints the sealed path.
+`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py docs --run <run_id>`,
+which prints the sealed path.
 
 ## Procedure
 
@@ -83,14 +83,13 @@ contract there with `run_id` set to the run's id, then check and seal it with
 
 6. **Plan the batches.**
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/docs_fanout.py plan --run <run_id> [--budget N]
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/docs_fanout.py plan --run <run_id> [--budget N]
 
    Pass `--budget` only when the user gave one. The script assigns corpus ids, cuts the
    top `N` documents into batches of 10, writes `plan.json` and one `batch-<id>.json`
    manifest per batch, and puts everything below the line in the plan's deferred list.
    It prints one JSON line with each batch's `batch_id`, `manifest`, and `extract`.
-   If `uv` is not installed, run the same path under `python3` — this script declares no
-   dependencies — and mention the fallback in your summary. Exit 2 means the inputs are
+   Exit 2 means the inputs are
    unusable: stop and report the error it printed.
 
 7. **Dispatch the readers.** Start one `general-purpose` subagent per batch, at most
@@ -108,7 +107,7 @@ contract there with `run_id` set to the run's id, then check and seal it with
 
 8. **Merge.**
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/docs_fanout.py merge --run <run_id>
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/docs_fanout.py merge --run <run_id>
 
    It reads `plan.json` and the extracts in `<work_dir>`, writes the run's `docs.json`, and
    prints a one-line JSON summary (`out`, `found`, `read`, `deferred`,

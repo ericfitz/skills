@@ -68,10 +68,10 @@ writes only the run database. A run holds one `access-matrix.json`; a second pas
    set `access` to what the code enforces, and do not adjudicate.
 6. Draft the contract as Output location says and validate it:
 
-       uv run --script ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py access-matrix --run <run_id>
+       python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate.py access-matrix --run <run_id>
 
    It requires the run's sealed `personas.json` and `journeys.json`. Exit 0 means valid
-   and sealed; use `python3` in place of `uv run --script` when `uv` is unavailable. Fix
+   and sealed. Fix
    the draft and re-run until it exits 0. Then reply with the summary: counts per
    `access` value, the conflicts, and the share of cells that are `unknown`.
 

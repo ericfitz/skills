@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --no-config --locked --directory / --script
 # /// script
 # requires-python = ">=3.11"
 # dependencies = ["pyyaml"]
@@ -676,6 +676,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="cats_tool.py",
         description="Run, parse, classify, query and report CATS API fuzz results.",
     )
+    parser.add_argument("--cwd", metavar="DIR", help="the directory to work in (default: the current one)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_init = sub.add_parser("init", help="Create .local/cats/config.yaml for this repo")
@@ -749,6 +750,7 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
     try:
+        runfiles.enter_project(args.cwd, __file__)
         args.func(args)
     # sqlite3.Error closes this off at the class level rather than per call site.
     # open_results_db() already guards the call sites that go through it with a

@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
 # dependencies = []
@@ -10,9 +10,9 @@ memory, and writes the plan as project data under the target's ``.local/chaos/``
 environment.
 
 Usage:
-    uv run --script chaos_plan.py generate [TARGET] --run RUN_ID [--profile NAME]
+    python3 chaos_plan.py generate [TARGET] --run RUN_ID [--profile NAME]
         [--accept-proposed MODE[,MODE...]]... [--force]
-    uv run --script chaos_plan.py check [TARGET] [--run RUN_ID|latest]
+    python3 chaos_plan.py check [TARGET] [--run RUN_ID|latest]
 
 ``generate`` reads the run's sealed ``resilience.json`` and ``synthesis.json``, and ``profile.json`` when sealed (else
 the profile NAME from ``.local/chaos/profiles/NAME.json``, which becomes the run's ``profile.json``). A file that

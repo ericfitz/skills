@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
 # dependencies = []
@@ -14,7 +14,7 @@ over the lockfile's own links (syft's where no lockfile is read). A declared
 library that no lockfile pins is listed by itself.
 
 Usage:
-    uv run --script pkglifecycle.py --run RUN_ID [--indent N]
+    python3 pkglifecycle.py --run RUN_ID [--indent N]
     python3 pkglifecycle.py --run RUN_ID [--indent N]   # fallback; no deps
 
 Reads the run's sealed syft.json and classifies the manifests under the run's scan root (the working tree, or the

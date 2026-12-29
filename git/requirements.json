@@ -23,13 +23,13 @@
       }
     },
     {
-      "name": "uv",
-      "required": false,
-      "why": "cleanup's script (scripts/cleanup.py) normally runs through uv; the skill documents a python3 fallback when uv is unavailable",
-      "probe": ["uv", "--version"],
+      "name": "python3",
+      "required": true,
+      "why": "the cleanup skill runs scripts/cleanup.py (3.10 or later)",
+      "probe": ["python3", "--version"],
       "install": {
-        "macos": "brew install uv",
-        "docs": "https://docs.astral.sh/uv/getting-started/installation/"
+        "macos": "brew install python",
+        "docs": "https://www.python.org/downloads/"
       }
     }
   ],

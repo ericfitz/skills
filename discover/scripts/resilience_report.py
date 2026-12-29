@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
 # dependencies = []
@@ -6,7 +6,7 @@
 """Render the run's resilience contract as one offline HTML report.
 
 Usage:
-    uv run --script resilience_report.py --run RUN_ID [--title TEXT] [--open]
+    python3 resilience_report.py --run RUN_ID [--title TEXT] [--open]
 
 Reads the run's sealed resilience.json, validates it against the resilience schema and runs it through the
 resilience_check.py rules against the run's synthesis, scan and scan root, so the page can say it passed. Writes

@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
 # dependencies = []
@@ -9,7 +9,7 @@ Read-only toward the target: this reads the run's sealed `syft.json`, `topology.
 under its scan root. It resolves no names, opens no sockets, and runs no build.
 
 Usage:
-    uv run --script pkggraph.py --run RUN_ID
+    python3 pkggraph.py --run RUN_ID
     python3 pkggraph.py --run RUN_ID   # fallback; no deps
 
 Only `package_graph` and `scanned_image` of the draft and one entry of `assumptions`, which starts `package_graph: `
