@@ -1006,6 +1006,7 @@ def test_the_type_of_a_value_that_is_not_a_class_says_nothing(value):
         "const { S: M } = require('./object');",
         "const c = require('./object'); const M = c.S;",
         "import { M } from './object';",
+        "import { M } from './both';",
         "import M = require('./equals');",
         "import M from './equals';",
         "const ns = { M: mix(Base) }; const M = ns.M;",
@@ -1029,6 +1030,8 @@ def test_a_base_that_is_a_name_made_by_a_call(made):
             "common.js": "const { Base } = require('./base');\nmodule.exports = require('ext').mix(Base);\n",
             "object.js": "const { mix } = require('ext');\nconst { Base } = require('./base');\n"
             "const S = mix(Base);\nmodule.exports = { S, M: mix(Base) };\n",
+            "both.js": "const { mix } = require('ext');\nconst { Base } = require('./base');\n"
+            "module.exports = {};\nmodule.exports.M = mix(Base);\n",
             "equals.ts": "import { mix } from 'ext';\nimport { Base } from './base';\nexport = mix(Base);\n",
         }
     )

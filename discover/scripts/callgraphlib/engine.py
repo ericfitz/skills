@@ -862,7 +862,7 @@ class Program:
                 if isinstance(target, model.Module) and target.value:
                     if member in (None, "default"):
                         return [model.Binding(*target.value, given=target.given)]
-                    return self._held_as(self.evaluate(*target.value), member)
+                    return self._held_as(self.evaluate(*target.value), member) + self._offered(target, member)
                 return self._offered(target, member)
         return []
 
