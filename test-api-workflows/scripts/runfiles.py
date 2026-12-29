@@ -932,8 +932,8 @@ def _body(run: Run, db: sqlite3.Connection, key: str) -> str | None:
 
 
 def _check_database(run: Run, db: sqlite3.Connection) -> None:
-    """Refuse a database of another layout, without the ``documents`` table, with a view of one of ``_VIEWS``'s names
-    that is not that view, or of another run or target. A database without the views is accepted."""
+    """Refuse a database of another layout, without the ``documents`` table, with a trigger, with a view of one of
+    ``_VIEWS``'s names that is not that view, or of another run or target. A database without the views is accepted."""
     remedy = "update the plugin or start a new run"
 
     def refuse(reason: str) -> RunFilesError:  # the path is asked of git only when something is wrong
@@ -947,6 +947,8 @@ def _check_database(run: Run, db: sqlite3.Connection) -> None:
         raise refuse("has no documents table")
     # SQLite names ignore case; someone querying the file must not get a planted object under a documented name
     for name, kind, sql in db.execute("SELECT lower(name), type, sql FROM sqlite_master"):
+        if kind == "trigger":  # this plugin makes none, and one could rewrite a document as it is stored
+            raise refuse(f"holds a trigger named {name}")
         if name in _VIEWS and (kind, sql) != ("view", _VIEWS[name]):
             raise refuse(f"has a {kind} named {name} that is not the view this plugin makes")
     try:

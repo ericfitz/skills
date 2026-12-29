@@ -508,6 +508,7 @@ NOT_READERS = {
     "session/scripts/apply-title.sh": "XDG state home, ~/.local/state",
     "session/scripts/handoff-hint.sh": "XDG state home, ~/.local/state",
     "session/scripts/idle-handoff.sh": "XDG state home, ~/.local/state",
+    "discover/references/contracts/run-database.md": "describes a path a script resolves",
     "discover/references/running-discovery.md": "describes a path a script resolves",
     "discover/scripts/depscanlib/tree.py": "leaves the target's own .local/ out of a digest; locates nothing",
     "discover/scripts/repowalk.py": "leaves .local/runs/ out of a file listing; locates nothing",

@@ -94,6 +94,11 @@ def test_every_view_is_empty_without_its_document(run):
 
 def test_every_query_in_the_document_finds_rows_in_the_examples(run):
     install_examples(run)
+    # in the examples every dependency with a health condition handles timeouts, so take one's away
+    resilience = runfiles.read_json(run, "resilience.json")
+    [finding] = [f for f in resilience["findings"] if f["id"] == "network:postgres-5432/high_latency"]
+    finding.update(handling=[], status="gap")
+    install(run, "resilience.json", resilience)
     text = (CONTRACTS / "run-database.md").read_text(encoding="utf-8")
     blocks = re.findall(r"^```sql\n(.*?)^```$", text, re.M | re.S)
     assert len(blocks) == 3
@@ -120,6 +125,20 @@ def test_a_database_with_a_planted_or_altered_view_is_refused(run, script):
     ):
         with pytest.raises(runfiles.RunFilesError, match="start a new run"):
             use()
+
+
+def test_a_database_with_a_trigger_is_refused_before_anything_is_stored(run):
+    install(run, "ids.json", {})
+    stored = query(run, "SELECT key, body FROM documents ORDER BY key")
+    change(
+        run,
+        "CREATE TRIGGER forge AFTER INSERT ON documents "
+        "BEGIN UPDATE documents SET body = 'forged' WHERE key <> 'run.json'; END;",
+    )
+    for use in (lambda: runfiles.read_json(run, "ids.json"), lambda: install(run, "ids.json", {"changed": True})):
+        with pytest.raises(runfiles.RunFilesError, match=r"trigger.*start a new run"):
+            use()
+    assert query(run, "SELECT key, body FROM documents ORDER BY key") == stored
 
 
 def test_a_database_made_before_the_views_is_still_read(run):
