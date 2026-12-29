@@ -17,10 +17,8 @@ contracts below; the only files written are run files: the worklist (in the
 run's `work/resilience` scratch), `resilience.json` and `resilience.html`. Every
 input and output is a file of the run, read and written by the scripts through
 the run, so each is paired by run: a file that carries another run's id is
-refused, naming both ids. In the repository, the only thing written is the run's
-database under `.local/runs/` (at the git top level; the main checkout's in a
-linked worktree that has none). It stores the JSON contracts; the copies of
-stored contracts in the run directory are read-only.
+refused, naming both ids. Storing the contract writes only the run database; the
+copies of stored contracts in the run directory are read-only.
 
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/resilience.schema.json`
 Example:
@@ -95,17 +93,19 @@ directory holding this SKILL.md, two levels up).
 4. Judgment, one finding per worklist item. Read `failure-modes.json`: the
    applying conditions define the requirement, else the baseline. Cite `scanned`
    records as `source: scan`. A scan record in another file may be cited when an
-   import or wrapper links it, with an assumption saying so. Assign `covered`,
-   `partial` or `gap`. The checker enforces the status floor: `gap` is invalid
-   when the item's `floor_evidence` is true; `covered` and `partial` need at
-   least one `handling` item; `gap` and `not_assessable` must have none;
-   `not_assessable` is allowed only when `unscanned_language` is true and there
-   is no handling. A compose health check alone is `partial`: it is an
-   orchestrator-local check, not a signal an operator sees. When a correlated
-   record plainly does not concern this dependency, the checker still rejects
-   `gap`; use this form: `partial`, the record cited with a `description` saying
-   why it is doubtful, `confidence: low`, an assumption naming the finding id,
-   and the remediation a gap would get.
+   import or wrapper links it, with an assumption saying so that names the
+   finding: an assumption names a finding only when its `finding_ids` array
+   holds the finding's `id` (here and below; the text of its `claim` does not
+   count). Assign `covered`, `partial` or `gap`. The checker enforces the status
+   floor: `gap` is invalid when the item's `floor_evidence` is true; `covered`
+   and `partial` need at least one `handling` item; `gap` and `not_assessable`
+   must have none; `not_assessable` is allowed only when `unscanned_language` is
+   true and there is no handling. A compose health check alone is `partial`: it
+   is an orchestrator-local check, not a signal an operator sees. When a
+   correlated record plainly does not concern this dependency, the checker still
+   rejects `gap`; use this form: `partial`, the record cited with a
+   `description` saying why it is doubtful, `confidence: low`, an assumption
+   naming the finding id, and the remediation a gap would get.
 
 5. Bounded sweep for every item with `needs_sweep`: read only the item's `sites`
    and their direct callers, within `sweep_limits`, and record the files read in

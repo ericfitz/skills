@@ -116,10 +116,6 @@ PHRASE_FILES = [
     "test-api-fuzzing/skills/analyze/SKILL.md",
     "test-api-fuzzing/skills/run/SKILL.md",
     "report/skills/project/SKILL.md",
-    "discover/skills/resilience/SKILL.md",
-    "discover/skills/dependency-report/SKILL.md",
-    "discover/skills/personas/SKILL.md",
-    "discover/skills/access-matrix/SKILL.md",
 ]
 
 
@@ -498,10 +494,6 @@ READERS_BY_FILE = {
     "test-api-fuzzing/skills/run/SKILL.md": "prose reader, carries the phrase",
     "test-integration/skills/chaos-plan/SKILL.md": "prose reader, carries the phrase",
     "report/skills/project/SKILL.md": "prose reader (the chaos plan), carries the phrase",
-    "discover/skills/resilience/SKILL.md": "names the run database, carries the phrase",
-    "discover/skills/dependency-report/SKILL.md": "names the run database, carries the phrase",
-    "discover/skills/personas/SKILL.md": "names the run database, carries the phrase",
-    "discover/skills/access-matrix/SKILL.md": "names the run database, carries the phrase",
 }
 NOT_READERS = {
     ".claude-plugin/marketplace.json": "description",
