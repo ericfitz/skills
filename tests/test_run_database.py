@@ -154,19 +154,24 @@ def test_a_lock_that_is_not_released_is_one_error_naming_the_file(tmp_path, monk
 
 
 @pytest.mark.parametrize("ignored", [False, True])
-def test_seal_and_join_say_whether_git_ignores_the_database_and_the_functions_print_nothing(tmp_path, capsys, ignored):
+def test_open_says_when_git_would_show_the_database_and_nothing_else_does(tmp_path, capsys, monkeypatch, ignored):
     git(tmp_path, "init", "-q")
     if ignored:
         (tmp_path / ".gitignore").write_text(".local/\n", encoding="utf-8")
-    run = new_run(tmp_path)
-    assert json.loads(cli("join", tmp_path, "--run", run.run_id))["ignored"] is None
-    runfiles.write_json(run, "ids.json", {})
-    assert capsys.readouterr().err == ""  # a script that stores promises one JSON line
-    assert json.loads(cli("join", tmp_path, "--run", run.run_id))["ignored"] is ignored
+    monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "1")
+    command = [sys.executable, runfiles.__file__, "open", str(tmp_path), "--skill", "discover:stack"]
+    opened = subprocess.run(command, capture_output=True, text=True, check=True)
+    if ignored:
+        assert opened.stderr == ""
+    else:
+        assert "not ignored by git" in json.loads(opened.stderr)["note"]
+    run = runfiles.load_run(json.loads(opened.stdout)["run_id"])
     hand_write(run, "topology.json")
     command = [sys.executable, runfiles.__file__, "seal", str(tmp_path), "--run", run.run_id, "topology.json"]
-    said = subprocess.run(command, capture_output=True, text=True, check=True).stderr
-    assert said == "" if ignored else "not ignored by git" in json.loads(said)["note"]
+    assert subprocess.run(command, capture_output=True, text=True, check=True).stderr == ""
+    runfiles.write_json(run, "stack.json", {})
+    assert capsys.readouterr().err == ""
+    assert "ignored" not in json.loads(cli("join", tmp_path, "--run", run.run_id))
 
 
 def test_an_existing_database_is_made_private_when_it_is_written(tmp_path):
@@ -178,14 +183,10 @@ def test_an_existing_database_is_made_private_when_it_is_written(tmp_path):
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
-def test_a_database_over_the_size_limit_is_refused_and_no_store_makes_one(tmp_path, monkeypatch):
+def test_a_database_over_the_size_limit_is_refused(tmp_path, monkeypatch):
     run = new_run(tmp_path)
     runfiles.write_json(run, "ids.json", {})
-    size = runfiles.database_path(run).stat().st_size
-    monkeypatch.setattr(runfiles, "_MAX_DATABASE_BYTES", size + 8192)
-    assert "full" in refusal(runfiles.write_json, run, "stack.json", {"a": "x" * 100000})
-    assert not runfiles.is_sealed(run, "stack.json") and not runfiles.sealed_path(run, "stack.json").exists()
-    monkeypatch.setattr(runfiles, "_MAX_DATABASE_BYTES", size - 1)
+    monkeypatch.setattr(runfiles, "_MAX_DATABASE_BYTES", runfiles.database_path(run).stat().st_size - 1)
     assert "over the limit" in refusal(runfiles.read_json, run, "ids.json")
 
 
@@ -249,6 +250,52 @@ def test_a_script_given_only_the_id_of_a_run_that_is_gone_is_told_to_join(tmp_pa
         assert f"runfiles.py join <target> --run {run.run_id}" in refusal(runfiles.load_run, run.run_id)
 
 
+def test_a_copy_of_a_document_that_was_not_stored_is_not_handed_out_and_is_put_right(tmp_path):
+    run = stored_run(tmp_path, keys=("stack.json",))
+    kept, orphan = (runfiles.sealed_path(run, key) for key in ("stack.json", "topology.json"))
+    for copy in (kept, orphan):  # what a process killed between the copy and the commit leaves
+        copy.unlink(missing_ok=True)
+        copy.write_text(json.dumps({"k": "not stored", "run_id": run.run_id}), encoding="utf-8")
+    command = [sys.executable, runfiles.__file__, "path", str(tmp_path), "--run", run.run_id, "topology.json"]
+    done = subprocess.run(command, capture_output=True, text=True)
+    assert done.returncode == 2 and "is not sealed" in done.stderr, done.stderr
+    assert not orphan.exists()
+    assert json.loads(kept.read_text(encoding="utf-8"))["k"] == "stack.json"
+
+
+def test_the_copy_of_a_first_store_that_was_killed_is_removed_by_join(tmp_path):
+    run = new_run(tmp_path)
+    path = runfiles.database_path(run)
+    path.parent.mkdir(parents=True)
+    path.touch()  # the database of a first store that did not commit
+    orphan = runfiles.sealed_path(run, "stack.json")
+    orphan.write_text("{}", encoding="utf-8")
+    runfiles.join_run(tmp_path, run.run_id)
+    assert not orphan.exists()
+
+
+def test_an_empty_database_does_not_hide_the_other_and_two_full_ones_are_refused(tmp_path, capsys):
+    main, linked = tmp_path / "main", tmp_path / "linked"
+    main.mkdir()
+    git(main, "init", "-q")
+    git(main, "commit", "-q", "--allow-empty", "-m", "one")
+    git(main, "worktree", "add", "-q", str(linked))
+    (main / ".local").mkdir()
+    run = stored_run(linked)
+    held = runfiles.database_path(run)
+    own = linked / ".local" / "runs" / held.name
+    own.parent.mkdir(parents=True)
+    own.touch()
+    assert runfiles.database_path(run) == held
+    shutil.copyfile(held, own)
+    for call in (lambda: runfiles.read_json(run, "stack.json"), lambda: runfiles.join_run(linked, run.run_id)):
+        message = refusal(call)
+        assert str(own) in message and str(held) in message
+    capsys.readouterr()
+    refusal(runfiles.join_run, linked, "latest")  # it passes over the run and says why
+    assert "has two databases" in capsys.readouterr().err
+
+
 # ---------- what latest looks at ----------
 
 
@@ -269,6 +316,15 @@ def test_latest_says_which_newer_databases_it_passed_over_and_why(tmp_path, monk
     (tmp_path / ".git" / "index").write_bytes(b"not an index")
     assert "no run for" in refusal(runfiles.join_run, tmp_path, "latest")
     assert capsys.readouterr().err.count("git cannot say") == 3
+
+
+def test_latest_names_three_databases_and_counts_the_rest(tmp_path, capsys):
+    for run in [stored_run(tmp_path) for _ in range(5)]:
+        runfiles.database_path(run).write_bytes(b"not a database")
+    capsys.readouterr()
+    refusal(runfiles.join_run, tmp_path, "latest")
+    notes = [json.loads(line)["note"] for line in capsys.readouterr().err.splitlines()]
+    assert len(notes) == 4 and notes[3] == "latest passed over 2 more"
 
 
 def test_latest_lists_the_index_once_and_reads_no_document_of_a_run_it_does_not_take(tmp_path, monkeypatch):

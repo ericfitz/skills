@@ -126,7 +126,6 @@ def test_join_prints_what_open_prints_and_the_database(repo):
         "ref": None,
         "scan_root": str(repo),
         "database": None,
-        "ignored": None,
     }
 
 

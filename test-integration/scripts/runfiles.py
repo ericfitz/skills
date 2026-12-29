@@ -22,7 +22,6 @@ import json
 import os
 import re
 import secrets
-import shlex
 import shutil
 import sqlite3
 import stat
@@ -67,7 +66,7 @@ class _Locked(RunFilesError):
 
 
 class _Elsewhere(RunFilesError):
-    """A database of this run made for another checkout: not this target's run, so ``join latest`` says nothing."""
+    """A database made for another checkout: ``join latest`` does not report it."""
 
 
 class Row(NamedTuple):
@@ -624,10 +623,8 @@ def load_run(run_id: str, *, script=None, root: Path | None = None) -> Run:
         _vet_runs(_vet_root(base, None, create=False), create=False)
     manifest = base / "runs" / run_id / _manifest_name(run_id)
     if not os.path.lexists(manifest):
-        raise RunFilesError(
-            f"run {run_id} has no manifest at {manifest}; if a reboot or cleanup removed its directory, run "
-            f"`runfiles.py join <target> --run {run_id}` from the run's checkout first, else start a new run"
-        )
+        remedy = f"`runfiles.py join <target> --run {run_id}` restores a removed run; else start a new run"
+        raise RunFilesError(f"run {run_id} has no manifest at {manifest}; {remedy}")
     run = _read_run(run_id, base)
     _drop_stale_markers(run)
     _record_plugin(run, script)
@@ -726,10 +723,7 @@ def _run_of(run_id: str, base: Path, text: str, manifest_path: Path) -> Run:
 
 
 def _local_dirs(target: Path) -> list[Path]:
-    """The ``.local`` directories the rule of ``local_dir`` can give for ``target``, the one in use now first.
-
-    A linked worktree has two once its main checkout has one: its own may be created while a run is in progress.
-    """
+    """The ``.local`` directories ``local_dir``'s rule can give ``target``, the one in use first."""
     if _git(target, "rev-parse", "--is-inside-work-tree") != "true":
         if _git(target, "rev-parse", "--git-dir") is not None:
             raise RunFilesError(
@@ -844,8 +838,9 @@ def not_ignored(path: Path) -> bool:
     if top is None:
         return False
     real = os.path.join(os.path.realpath(path.parent), path.name)
+    env = {name: value for name, value in os.environ.items() if name != "GIT_LITERAL_PATHSPECS"}
     try:
-        done = subprocess.run(_git_at(top, "check-ignore", "-q", real), capture_output=True)
+        done = subprocess.run(_git_at(top, "check-ignore", "-q", real), capture_output=True, env=env)
     except OSError:
         return False
     return done.returncode == 1
@@ -912,9 +907,13 @@ _VIEWS = {
 
 
 def _database_in(places: list[Path], run_id: str) -> Path:
-    """The database of ``run_id`` in the first of ``places`` that has one, else where it goes in the first."""
+    """``run_id``'s database in ``places``, an empty one last; else where it goes. Two non-empty ones are refused."""
     paths = [place / "runs" / _database_name(run_id) for place in places]
-    return next((path for path in paths if os.path.lexists(path)), paths[0])
+    there = [path for path in paths if os.path.lexists(path)]
+    full = [path for path in there if os.lstat(path).st_size]
+    if len(full) > 1:
+        raise RunFilesError(f"run {run_id} has two databases, {full[0]} and {full[1]}; move one of them aside")
+    return (full or there or paths)[0]
 
 
 def database_path(run: Run) -> Path:
@@ -953,9 +952,8 @@ def check_journal(database: Path, where: str) -> None:
 def _database(run: Run, *, create: bool = False, path: Path | None = None):
     """A connection to the run's database, closed on exit; None without ``create`` when the file is missing or empty.
 
-    Only a regular file of at most ``_MAX_DATABASE_BYTES`` is opened, never a symlink, and no write grows it past that.
-    With ``create`` (to write) its mode is set to 0600. No ``sqlite3.Error`` leaves this function. A caller that already
-    knows ``database_path(run)`` passes it as ``path``.
+    Only a regular file of at most ``_MAX_DATABASE_BYTES`` is opened, never a symlink. With ``create`` (to write) its
+    mode is set to 0600. No ``sqlite3.Error`` leaves this function. ``path`` defaults to ``database_path(run)``.
     """
     path = database_path(run) if path is None else path
     where = f"run {run.run_id}: database {path}"
@@ -989,8 +987,6 @@ def _database(run: Run, *, create: bool = False, path: Path | None = None):
         db = sqlite3.connect(str(path), timeout=_LOCK_WAIT, isolation_level=None)
         try:
             db.execute("PRAGMA trusted_schema = OFF")
-            page = db.execute("PRAGMA page_size").fetchone()[0]
-            db.execute(f"PRAGMA max_page_count = {_MAX_DATABASE_BYTES // page}")
             yield db
         finally:
             db.close()  # ``with db`` would not; closing rolls back what was not committed
@@ -1073,16 +1069,14 @@ def _create_tables(run: Run, db: sqlite3.Connection) -> None:
 
 @contextlib.contextmanager
 def _checked(run: Run, *, path: Path | None = None, lock: bool = False):
-    """The checked connection to the run's database; None while it holds nothing.
-
-    With ``lock`` no writer can store until the block ends.
-    """
-    with _database(run, path=path) as db:
+    """The checked connection to the run's database, None while it holds nothing; ``lock`` keeps writers out."""
+    path = database_path(run) if path is None else path
+    with _database(run, path=path, create=lock and os.path.lexists(path)) as db:
+        if db is not None and lock:
+            db.execute("BEGIN IMMEDIATE")
         if db is None or not _has_tables(db):
             yield None
             return
-        if lock:
-            db.execute("BEGIN IMMEDIATE")
         _check_database(run, db)
         yield db
 
@@ -1094,12 +1088,11 @@ def _stored_body(run: Run, key: str) -> str | None:
 
 
 def _store(run: Run, row: Row, data: bytes, *, strict: bool, taken: str | None = None) -> Path:
-    """Store ``data`` as ``row``'s document in one transaction, write its copy, and return the copy's path.
+    """Store ``data`` as ``row``'s document and write its copy, both or neither; return the copy's path.
 
-    The copy is written before the commit releases the lock, so overlapping stores leave the copy of the document that
-    stays. The old copy is removed first, so a failure leaves a missing copy, which ``join`` restores, never an old one.
-    A stored key is replaced, or refused with ``taken`` when that is given. A document another was derived
-    from is not changed. ``strict`` (a script's write) makes both refusals even when nothing would change.
+    The copy is written under the write lock, so overlapping stores leave the copy of the document that stays. A stored
+    key is replaced, or refused with ``taken`` when that is given. A document another was derived from is not changed.
+    ``strict`` (a script's write) makes both refusals even when nothing would change.
     """
     final = sealed_path(run, row.key)
     with _database(run, create=True) as db:
@@ -1115,29 +1108,17 @@ def _store(run: Run, row: Row, data: bytes, *, strict: bool, taken: str | None =
             raise RunFilesError(taken)
         db.execute("INSERT OR REPLACE INTO documents (key, body) VALUES (?, ?)", (row.key, data.decode()))
         try:
-            final.unlink(missing_ok=True)
-        except OSError as exc:
-            raise RunFilesError(
-                f"run {run.run_id}: {row.key} is not stored: its old copy {final} could not be removed ({exc}); "
-                "fix that directory"
-            ) from exc
-        unwritten = None
-        try:
-            try:
-                _write_atomic(final, data, mode=0o400)
-            except OSError as exc:
-                unwritten = exc  # still stored: ``join`` writes the copy
+            _write_atomic(final, data, mode=0o400)
             db.execute("COMMIT")
-        except BaseException:
+        except BaseException as exc:
             with contextlib.suppress(OSError):
-                final.unlink(missing_ok=True)  # it holds a document that was not stored
-            raise
-    if unwritten is not None:
-        raise RunFilesError(
-            f"run {run.run_id}: {row.key} is stored in {database_path(run)}, but its copy {final} could not be written "
-            f"({unwritten}); fix that directory, then run "
-            f"`runfiles.py join {shlex.quote(str(run.target))} --run {run.run_id}`"
-        ) from unwritten
+                final.unlink(missing_ok=True)
+            if not isinstance(exc, OSError):
+                raise
+            raise RunFilesError(
+                f"run {run.run_id}: {row.key} is not stored: its copy {final} could not be written ({exc}); "
+                "fix that directory, then retry"
+            ) from exc
     return final
 
 
@@ -1581,31 +1562,33 @@ def _find_run(run_id: str, base: Path, target: Path, path: Path) -> Run | None:
     return _run_of(run_id, base, manifest, path)
 
 
-def _stored_keys(run: Run, path: Path) -> set[str]:
-    """The keys the database at ``path`` holds for ``run``; no document is read."""
-    with _checked(run, path=path) as db:
-        return set() if db is None else {key for (key,) in db.execute("SELECT key FROM documents")}
-
-
 def _restore(run: Run, path: Path) -> None:
-    """Write what ``run``'s directory lacks of the manifest and the copies, from its database at ``path``.
+    """Make ``run``'s copies agree with its database at ``path``, writers locked out; write a missing manifest.
 
-    No writer can store meanwhile, so the copies are not older than the database. Only keys of ``TABLE`` are read: a key
-    is never taken from the file to name a copy.
+    Only keys of ``TABLE`` are read: a key is never taken from the file to name a copy.
     """
+    if not os.path.lexists(path):
+        return
+    stored = [row.key for row in TABLE.values() if is_stored(row)]
     with _checked(run, path=path, lock=True) as db:
-        if db is None:
-            return
-        keys = (_MANIFEST_KEY, *(row.key for row in TABLE.values() if is_stored(row)))
+        keys = () if db is None else (_MANIFEST_KEY, *stored)  # the manifest first
         documents = {key: body for key in keys if (body := _body(run, db, key)) is not None}
         try:
-            _vet_root(run.root, run.target, create=True)
-            _vet_runs(run.root, create=True)
-            _mkdirs(run.directory)
-            for key, body in documents.items():  # the manifest first
-                copy = run.directory / _sealed_name(key, run.run_id)
-                if not copy.is_file():
-                    _write_atomic(copy, body.encode(), mode=0o600 if key == _MANIFEST_KEY else 0o400)
+            if documents:
+                _vet_root(run.root, run.target, create=True)
+                _vet_runs(run.root, create=True)
+                _mkdirs(run.directory)
+            for key in stored:
+                if key not in documents:
+                    (run.directory / _sealed_name(key, run.run_id)).unlink(missing_ok=True)
+            for key, body in documents.items():
+                copy, data = run.directory / _sealed_name(key, run.run_id), body.encode()
+                try:  # a manifest that is there stays: it is what the run was opened with
+                    kept = copy.is_file() if key == _MANIFEST_KEY else _read_regular(copy, binary=True) == data
+                except OSError:
+                    kept = False
+                if not kept:
+                    _write_atomic(copy, data, mode=0o600 if key == _MANIFEST_KEY else 0o400)
         except OSError as exc:
             raise RunFilesError(
                 f"run {run.run_id}: {run.directory} could not be restored from {path} ({exc}); fix that directory"
@@ -1626,8 +1609,8 @@ def join_run(
     directory lacks of the manifest and the copies, from the database. A run whose directory has no manifest is not
     taken from a database git tracks (``_refuse_tracked``).
 
-    ``latest`` says on stderr which newer databases it could not use, and why. With ``lacks`` (of a key that is not a
-    rendering) it considers only the ``KEEP_RUNS`` newest runs of the target.
+    ``latest`` names on stderr newer databases it could not use. With ``lacks`` (not a rendering) it considers only the
+    ``KEEP_RUNS`` newest runs of the target.
     """
     need = tuple(need)
     for key in need:
@@ -1676,10 +1659,11 @@ def join_run(
         names |= _database_ids(place / "runs")
     bounded = own is not None and own.kind != "rendering"
     listings: dict = {}
-    considered = 0
+    considered, passed, chosen = 0, [], None
     for name in sorted(names, reverse=True):
-        path = _database_in(places, name)
+        path = None
         try:
+            path = _database_in(places, name)
             _refuse_tracked(name, base_path, path, listings)
             candidate = _find_run(name, base_path, resolved, path)
             if candidate is None or candidate.target != resolved:
@@ -1689,12 +1673,13 @@ def join_run(
                 break
             if not _same_ref(candidate, ref_record):
                 continue
-            stored = _stored_keys(candidate, path)
+            with _checked(candidate, path=path) as db:  # keys only: no document is read to qualify a run
+                stored = set() if db is None else {key for (key,) in db.execute("SELECT key FROM documents")}
         except _Locked:
             raise
         except RunFilesError as exc:  # not this resolver's run, or a database that cannot be used: skipped
-            if not isinstance(exc, _Elsewhere) and os.path.lexists(path):
-                _emit({"note": f"latest passed over a run: {exc}"}, sys.stderr)
+            if path is None or (not isinstance(exc, _Elsewhere) and os.path.lexists(path)):
+                passed.append(f"latest passed over a run: {exc}")
             continue
 
         def holds(key: str, run: Run = candidate, stored: set = stored) -> bool:
@@ -1706,9 +1691,16 @@ def join_run(
             continue
         if bounded and (holds(own.key) or draft_path(candidate, own.key).exists()):
             continue
-        _restore(candidate, path)
-        _record_plugin(candidate, script)
-        return candidate
+        chosen = candidate
+        break
+    if len(passed) > 3:
+        passed[3:] = [f"latest passed over {len(passed) - 3} more"]
+    for note in passed:
+        _emit({"note": note}, sys.stderr)
+    if chosen is not None:
+        _restore(chosen, path)
+        _record_plugin(chosen, script)
+        return chosen
     clauses = [f"holds {', '.join(need)}"] if need else []
     if kinds:
         clauses.append(f"holds a sealed file of kind {' or '.join(kinds)}")
@@ -2054,7 +2046,15 @@ def _emit_run(run: Run, **extra) -> None:
 def _run_verb(args: argparse.Namespace) -> int:
     script = __file__
     if args.verb == "open":
-        _emit_run(open_run(args.target, skill=args.skill, ref=args.ref, script=script))
+        run = open_run(args.target, skill=args.skill, ref=args.ref, script=script)
+        _emit_run(run)
+        with contextlib.suppress(RunFilesError):  # no place for a database: storing will say why
+            if not_ignored(database := database_path(run)):
+                note = (
+                    f"{database.parent} is not ignored by git, so the run database will show as an untracked file; "
+                    "add `.local/` to .gitignore if that is not wanted (this tool never edits it)"
+                )
+                _emit({"note": note}, sys.stderr)
         return 0
     if args.verb == "join":
         joined = join_run(
@@ -2062,8 +2062,7 @@ def _run_verb(args: argparse.Namespace) -> int:
         )
         database = database_path(joined)
         stored = database.is_file() and database.stat().st_size > 0  # an empty file is a crash's leftover
-        ignored = not not_ignored(database) if stored else None
-        _emit_run(joined, database=str(database) if stored else None, ignored=ignored)
+        _emit_run(joined, database=str(database) if stored else None)
         return 0
     given = resolve_target(args.target_arg, Path.cwd())
     run = load_run(args.run, script=script)
@@ -2077,13 +2076,6 @@ def _run_verb(args: argparse.Namespace) -> int:
         print(revise(run, args.key))
     elif args.verb == "seal":
         print(seal(run, args.key))
-        # only here: the scripts that store through the functions promise one JSON line, and ``join`` reports it
-        if is_stored(TABLE[args.key]) and not_ignored(database := database_path(run)):
-            note = (
-                f"{database.parent} is not ignored by git, so the run database shows as an untracked file; "
-                "add `.local/` to .gitignore if that is not wanted (this tool never edits it)"
-            )
-            _emit({"note": note}, sys.stderr)
     elif args.verb == "publish":
         published = publish(run, args.key)
         if published is not None:
@@ -2094,9 +2086,9 @@ def _run_verb(args: argparse.Namespace) -> int:
             _emit({"note": "not published: the document differs only in its run id"}, sys.stderr)
     else:
         path = sealed_path(run, args.key)
-        if not path.is_file() and is_stored(TABLE[args.key]):
+        if is_stored(TABLE[args.key]):
             _restore(run, database_path(run))
-        if not path.is_file():
+        if not (is_sealed(run, args.key) and path.is_file()):
             raise RunFilesError(
                 f"run {run.run_id}: {path.name} is not sealed in this run; produce it or start a new run"
             )

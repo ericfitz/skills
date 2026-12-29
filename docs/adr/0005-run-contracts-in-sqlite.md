@@ -23,15 +23,16 @@ None of these is Eric's wording; each is a design call he can overrule.
   `--ref` snapshots, chaos plans and fuzzing results stay files.
 - **The file.** `.local/runs/run.<run_id>.db`, mode 0600, rollback journal, a 10-second wait for the lock, created
   when the run's first document is stored, and set to 0600 again by each store. `.local/` is found by the rule of
-  ADR-0004; a run keeps the database it has when a linked worktree gets its own `.local/` later. When git does not
-  ignore the file, `join` reports `ignored: false` and `runfiles.py seal` prints a note; the functions that scripts
-  store through print nothing. Nothing edits `.gitignore`. Databases are never deleted.
+  ADR-0004; a run keeps the database it has when a linked worktree gets its own `.local/` later, and two databases of
+  one run that both hold something are refused. When git would show the file, `runfiles.py open` prints a note; nothing
+  else does. Nothing edits `.gitignore`. Databases are never deleted.
 - **Contents.** `documents(key, body)` and seven views; the manifest is the document `run.json`; the layout number
   moves from 1 to 2. The table and views are described in `discover/references/contracts/run-database.md`. Runs made
   before this change are not converted.
 - **One source.** Scripts read stored documents from the database. The run directory holds read-only copies, which
-  no script reads back. A copy is written before its store commits, so overlapping stores leave the newest; a process
-  killed between the two leaves a copy of a document that was not stored, until the store is repeated.
+  no script reads back. A copy is written before its store commits, so overlapping stores leave the newest, and a
+  store that fails stores nothing. A process killed between the two leaves a copy of a document that was not stored;
+  `path` refuses it, and `join` and `path` rewrite or remove it.
 - **Changing a sealed contract** takes `runfiles.py revise`: edit the draft it writes, then seal it. It is refused
   for a contract a script writes and for one something was derived from.
 - **After the run directory is gone,** `join --run <id>` or `join --run latest` restores the manifest and the copies.
@@ -41,7 +42,7 @@ None of these is Eric's wording; each is a design call he can overrule.
 - **Trust.** `.local/runs/` can come with a cloned repository or an unpacked archive. Refused: a database that is not
   a regular file; one whose `-journal` is not a regular file, or ends with SQLite's journal magic (such a journal names
   a file that SQLite deletes on playback, and no run here writes one; any other journal is rolled back); one over
-  512 MiB, past which no store grows one either; at `join`,
+  512 MiB; at `join`,
   when the run directory has no manifest, one that git tracks, or whose `-journal`, `-wal` or `-shm` git tracks; one
   of another layout, with a schema refused below, or whose manifest names another run or target. `trusted_schema` is
   off, and the resolver queries only the `documents` table and SQLite's schema, never a view.
@@ -62,11 +63,11 @@ None of these is Eric's wording; each is a design call he can overrule.
 - A database is refused when it holds a trigger, an object SQLite did not record plainly, or a `documents` table or
   view that is not the one this plugin makes. Extra tables and views are allowed.
 - `join` refuses inside `.git/` or a bare repository, as ADR-0004 decision 5 (#179) already does for `.local/`.
-- The repository walk skips `.local/runs/`, so a scan does not count the run databases.
+- The repository walk skips the top level's `.local/runs/`, so a scan does not count the run databases.
 - Accepted: a `.local/runs` symlink that resolves is followed, so a cloned repository that carries one decides which
   directory the database is written to. One that does not resolve is refused when something is stored.
 - `join --run latest` stops with an error on a locked database instead of using an older run. It says on stderr which
-  newer databases it could not use and why; another checkout's run is not one of them.
+  newer databases it could not use and why (the first three, then a count); another checkout's run is not one of them.
 - With `--lacks` (of a key that is not a rendering), `latest` considers only the five newest runs of the target, as
   many as retention kept before the databases.
 
