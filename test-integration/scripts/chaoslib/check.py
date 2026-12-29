@@ -173,11 +173,7 @@ def _check_identity(sc: dict, path: str, plan: dict, out: _Errors) -> None:
             f"{path}.pass_criterion.description",
             "must be the standard text for this basis and limited flag (a hand edit may not change the criterion)",
         )
-    steps = sc["verify_steps"]
-    for i, step in enumerate(steps):
-        if not _nonempty(step):
-            out.add(sid, "verify", f"{path}.verify_steps[{i}]", "must not be empty")
-    if all(_nonempty(step) for step in steps) and steps != VERIFY_STEPS:
+    if sc["verify_steps"] != VERIFY_STEPS:
         out.add(sid, "verify", f"{path}.verify_steps", "must be the standard steps")
 
 

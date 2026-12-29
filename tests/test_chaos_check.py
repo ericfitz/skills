@@ -518,7 +518,7 @@ RULES = [
     ("category", ".dependency_name", m_dependency_name_empty),
     ("category", ".category", m_category_not_discovered),
     ("category", ".category", m_category_not_run),
-    ("verify", ".verify_steps[0]", m_verify_empty),
+    ("verify", ".verify_steps", m_verify_empty),
     ("signals", ".evidence", m_handling_no_evidence),
     ("signals", ".evidence", m_handling_bad_evidence),
     ("signals", ".evidence", m_remediation_evidence),

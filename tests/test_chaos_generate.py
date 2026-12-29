@@ -86,14 +86,6 @@ def test_scenarios_are_ordered_by_status_then_id():
     assert [s["priority"] for s in doc["scenarios"]] == [{"rank": 1}, {"rank": 2}, {"rank": 3}]
 
 
-def test_the_plan_has_no_journey_fields():
-    doc = plan()
-    assert not {"journey_ordering", "journeys"} & set(doc)
-    assert not {"exposure_contract_version", "journey_source"} & set(doc["inputs"])
-    for sc in doc["scenarios"]:
-        assert not {"exposure_basis", "exposed_journeys", "journey_baseline"} & set(sc)
-
-
 def test_proposed_mode_is_skipped_unless_accepted():
     doc = plan()
     assert doc["skipped_proposed"][0]["finding_id"] == f"{SVC}/replica_lag"

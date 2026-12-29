@@ -74,8 +74,6 @@ def _languages(sites: list[str]) -> dict:
 
 
 def _check_health(health: object) -> None:
-    if health is None:
-        raise EvidenceError("synthesis is not a synthesis document: missing 'health'")
     if not isinstance(health, list):
         raise EvidenceError(f"synthesis 'health' must be a list, not {type(health).__name__}")
     for i, entry in enumerate(health):

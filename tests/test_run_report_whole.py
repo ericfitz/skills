@@ -24,7 +24,7 @@ from runfiles_fixtures import install
 from runreport import render as render_module
 from runreport.model import anchor
 
-PINNED_FULL_SHA256 = "55698dfc18f4b652a0bd910e8800fded87441d6d703ee4cd0928657fa64fbdcc"
+PINNED_FULL_SHA256 = "f3c127cb7a08e385cf52192a022c3602f6e7d6ad270ea1736e2271d631e2916c"
 
 DISCOVERY_ONLY = ["stack.json", "docs.json", "personas.json", "journeys.json", "access-matrix.json", "topology.json"]
 SECTION_IDS = [

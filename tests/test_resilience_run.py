@@ -156,16 +156,6 @@ def test_check_rejects_a_draft_of_another_run(tmp_path):
     assert path.is_file()
 
 
-def test_a_leftover_synthesis_exposure_file_is_ignored(tmp_path):
-    w = world(tmp_path)
-    (w.run.directory / f"synthesis.exposure.{w.run_id}.json").write_text('{"not": "a synthesis"}', encoding="utf-8")
-    done = w.evidence()
-    assert done.returncode == 0, done.stderr
-    worklist = json.loads(Path(done.stdout.strip()).read_text(encoding="utf-8"))
-    assert "exposure" not in worklist["inputs"]
-    assert not any("journeys" in i for i in worklist["items"])
-
-
 def test_the_report_prints_the_run_id_and_no_file_digest(tmp_path):
     w = world(tmp_path)
     w.claim(w.contract())

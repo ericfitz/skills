@@ -69,7 +69,7 @@
   },
   "journeys": {
     "J1": {
-      "text": "The revenue path; reaches Postgres through the store.",
+      "text": "The revenue path.",
       "cites": [
         "service:postgres-primary"
       ]

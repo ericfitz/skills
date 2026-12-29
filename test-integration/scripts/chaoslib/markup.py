@@ -14,10 +14,9 @@ def e(value: object) -> str:
     return escape(str(value), quote=True).replace("\r", "&#13;")
 
 
-def plural(count: int, singular: str, plural_form: str | None = None) -> str:
-    """'1 scenario', '2 scenarios', or '2 dependencies' given the irregular form."""
-    word = singular if count == 1 else (plural_form if plural_form is not None else singular + "s")
-    return f"{count} {word}"
+def plural(count: int, singular: str) -> str:
+    """'1 scenario' or '2 scenarios'."""
+    return f"{count} {singular}" + ("" if count == 1 else "s")
 
 
 def details(summary_html: str, body_html: str) -> str:

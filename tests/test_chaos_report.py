@@ -271,13 +271,6 @@ def test_plural_helper(count, phrase):
     assert plural(count, "scenario") == phrase
 
 
-def test_irregular_plurals():
-    for one, many in (("dependency", "dependencies"), ("category", "categories"), ("journey", "journeys")):
-        assert plural(1, one, many) == f"1 {one}"
-        assert plural(2, one, many) == f"2 {many}"
-        assert plural(0, one, many) == f"0 {many}"
-
-
 def test_page_escapes_title_intro_keys_and_headings():
     hostile = "<script>alert(1)</script>\"'"
     html = page(title=hostile, intro=[hostile], sections=[(hostile, hostile, "<p>ok</p>")], style="b{}")
