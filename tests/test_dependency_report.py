@@ -238,6 +238,10 @@ DRIVER = r"""
     out.named = text("#detail").includes("a is named in server.js:1");
     cy.getElementById("grp:service").emit("tap");
     out.marked = document.querySelectorAll('.row[aria-current="true"]').length;
+    closePanel(); select("package:a@1.0.0"); cy.getElementById("T:package:a@1.0.0").emit("tap"); choose("#fGroup", "life");
+    out.regrouped = [...document.querySelectorAll("#detail .gbtn")].map(b => b.textContent).filter(t => t.includes("brings in"));
+    cy.getElementById("grp:runtime").emit("tap"); choose("#fGroup", "type");
+    out.boxPanel = $("detail").hidden;
     closePanel(); click("#gClose"); click("#gOpen");
     out.button = text("#gOpen");
     out.order = cy.nodes('[t="box"],[t="type"]').sort((a, b) => a.position("y") - b.position("y")).map(n => n.data("g"));
@@ -276,8 +280,12 @@ DRIVER = r"""
     [...document.querySelectorAll("#detail .gbtn")].find(b => b.textContent.includes("it brings in")).click();
     out.fromPanel = [has("package:a@1.0.0"), has("package:b@1.0.0")];
     closePanel(); click("#gClose");
-    // Too short a graph to fit whole, with its lowest box brought into view and then opened.
-    document.querySelector(".graph-box").style.cssText = "height:200px;min-height:0"; cy.resize();
+    // Too short a graph to fit whole, with every box open and then with its lowest box brought into view and opened.
+    const tall = h => { document.querySelector(".graph-box").style.cssText = `height:${h}px;min-height:0`; cy.resize(); };
+    tall(300); click("#gOpen"); fitAll();
+    out.parts = cy.nodes('[t="part"]').map(n => n.renderedPosition().y > 0 && n.renderedPosition().y < cy.height());
+    out.stack = [cy.nodes().boundingBox().h, cy.height(), cy.zoom(), ...cy.nodes('[t="part"]').map(n => n.renderedPosition().y)];
+    click("#gClose"); tall(200);
     const corner = () => cy.getElementById("grp:network").renderedBoundingBox({ includeLabels: false, includeOverlays: false });
     cy.panBy({ x: 0, y: 60 - corner().y1 });
     const was = corner(); cy.getElementById("grp:network").emit("tap");
@@ -365,6 +373,9 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
         "named": True,
         "marked": 0,
     }
+    assert out["regrouped"] == ["Show in the graph the 2 libraries it brings in"]
+    assert out["boxPanel"]
+    assert out["parts"] == [True, True], out["stack"]
     assert out["button"] == "Open every box"
     assert out["order"] == ["package", "ospkg", "buildtool", "service", "config", "security", "network"]
     assert out["counted"] and len(set(out["ends"])) == len(out["ends"])
