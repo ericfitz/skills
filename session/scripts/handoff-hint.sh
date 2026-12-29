@@ -7,7 +7,7 @@ HINT="HANDOFF.md exists in this repo. Before other work, invoke the /session:go 
 
 # field <json> <key>: print the string value of a top-level key, or nothing
 field() {
-  printf '%s' "$1" | python3 -c '
+  printf '%s' "$1" | python3 -I -c '
 import json, sys
 try:
     v = json.load(sys.stdin).get(sys.argv[1])

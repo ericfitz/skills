@@ -5,7 +5,7 @@
     {
       "name": "uv",
       "required": true,
-      "why": "project runs project_report.py via uv run --script, which installs PyYAML for the Arazzo and OpenAPI inputs; there is no python3 fallback",
+      "why": "project runs project_report.py through uv, which installs PyYAML for the Arazzo and OpenAPI inputs; there is no python3 fallback",
       "probe": ["uv", "--version"],
       "install": {
         "macos": "brew install uv",

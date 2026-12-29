@@ -427,8 +427,8 @@ def run(axis, name, verb, argv):
 So if you create `dependencies/scripts/bumplib/ecosystems/my_ecosystem.py` with a `handle()` function, it's automatically available as:
 
 ```bash
-python bump.py ecosystem my_ecosystem detect
-python bump.py ecosystem my_ecosystem outdated
+python3 bump.py ecosystem my_ecosystem detect
+python3 bump.py ecosystem my_ecosystem outdated
 # etc.
 ```
 
@@ -442,8 +442,8 @@ No registration needed beyond the file itself — and only `.bump-config.json` d
 
 ```bash
 cd /path/to/project
-python ../bump.py ecosystem my_ecosystem detect
-python ../bump.py ecosystem my_ecosystem outdated
+python3 ../bump.py ecosystem my_ecosystem detect
+python3 ../bump.py ecosystem my_ecosystem outdated
 ```
 
 ### Check Output Format
@@ -451,7 +451,7 @@ python ../bump.py ecosystem my_ecosystem outdated
 The CLI always emits JSON via `contracts.dump()`:
 
 ```bash
-python bump.py ecosystem python outdated | jq '.[0]'
+python3 bump.py ecosystem python outdated | jq '.[0]'
 # Should match UpdateRecord schema exactly
 ```
 

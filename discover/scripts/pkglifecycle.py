@@ -15,7 +15,6 @@ library that no lockfile pins is listed by itself.
 
 Usage:
     python3 pkglifecycle.py --run RUN_ID [--indent N]
-    python3 pkglifecycle.py --run RUN_ID [--indent N]   # fallback; no deps
 
 Reads the run's sealed syft.json and classifies the manifests under the run's scan root (the working tree, or the
 snapshot of a --ref run, which depscan.py extracts). Prints the result to stdout; nothing is written.

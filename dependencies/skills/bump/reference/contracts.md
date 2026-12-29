@@ -192,7 +192,7 @@ Adapters: `python`, `go`, `node`, or `none` (special case).
 
 **Example invocation & output:**
 ```bash
-python bump.py ecosystem python outdated
+python3 bump.py ecosystem python outdated
 # -> [{"name": "requests", "current": "2.28.0", "latest": "2.31.0", ...}]
 ```
 
@@ -212,7 +212,7 @@ Adapters: `github`, or `none` (special case).
 
 **Example invocation & output:**
 ```bash
-python bump.py codeHost github prs
+python3 bump.py codeHost github prs
 # -> {"issues": [], "pullRequests": [{"id": "#42", "title": "bump requests", ...}]}
 ```
 
@@ -227,7 +227,7 @@ Adapters: `github`, or `none` (special case).
 
 **Example invocation & output:**
 ```bash
-python bump.py issueTracker github issues
+python3 bump.py issueTracker github issues
 # -> {"issues": [{"id": "#42", "title": "Upgrade requests", ...}], "pullRequests": []}
 ```
 

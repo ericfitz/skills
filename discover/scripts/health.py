@@ -10,7 +10,6 @@ depgraphlib/health.py; synthesize's SKILL.md says which fields the skill may ref
 
 Usage:
     python3 health.py --run RUN_ID [--indent N]
-    python3 health.py --run RUN_ID [--indent N]   # fallback; no deps
 
 Reads `depgraph.json` from the run's `synthesize` scratch directory, where depgraph.py wrote it, and writes
 `health.json` beside it (replaced on a second run); the path is printed.

@@ -68,7 +68,7 @@ parse_session() {
 # but only when the rollout's first line names originator codex-tui and a source that is a
 # string (a subagent's is an object); for any other thread it prints skip. Prints nothing when there is no bucket or on any failure.
 probe() {
-  python3 -c '
+  python3 -I -c '
 import json, os, re, sys
 
 try:
@@ -187,7 +187,7 @@ active_since() {
 # hold a user or assistant entry with an ISO-8601 timestamp later than start + slack, 1 when
 # not (a missing file counts as no activity), anything else when python3 itself failed
 activity_check() {
-  python3 -c '
+  python3 -I -c '
 import json, sys
 from datetime import datetime, timezone
 

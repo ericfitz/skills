@@ -10,7 +10,6 @@ from the image.
 
 Usage:
     python3 imagescan.py --run RUN_ID --image REF
-    python3 imagescan.py --run RUN_ID --image REF   # fallback; no deps
 
 The file holds the reference, the image's digest and its apk, deb and rpm packages with the links between them. A
 run holds one; a second image needs a new run. syft runs in the run's scratch directory, so it reads no `.syft.yaml`

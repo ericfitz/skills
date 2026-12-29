@@ -160,9 +160,13 @@ path.
 
 4. Keep the working files in the run's scratch directory for this skill,
    `runfiles.py scratch [path] --run <run_id> --skill discover:dependency-report`, which
-   prints it: the fence's source goes in `fence.mmd` there. If `mmdc` can be run —
-   `npx -y -p @mermaid-js/mermaid-cli mmdc -i <scratch>/fence.mmd -o <scratch>/graph.svg` on
-   the fence's source — verify the fence renders before writing the document. If `mmdc`
+   prints it: the fence's source goes in `fence.mmd` there. If `mmdc` can be run,
+   verify the fence renders before writing the document:
+
+       (cd "$(mktemp -d)" && npx -y --registry=https://registry.npmjs.org/ -p @mermaid-js/mermaid-cli@12.2.0 mmdc -i <scratch>/fence.mmd -o <scratch>/graph.svg)
+
+   Run it from that empty directory, with absolute paths: in the target, npm would take the
+   registry from its `.npmrc` and the program from its `node_modules`. If `mmdc`
    cannot be run (no network, `npx` unavailable), say so plainly in the graph section: the
    diagram was not render-verified. Only now, with every section assembled and the graph
    verified (or its unverified status noted), write the document. Its header carries the

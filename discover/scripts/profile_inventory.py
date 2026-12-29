@@ -7,7 +7,6 @@
 
 Usage:
     python3 profile_inventory.py [PATH] [--json] [--indent N]
-    python3 profile_inventory.py [PATH] [--json] [--indent N]   # fallback; no deps
 
 PATH defaults to the git top level of the current directory (the directory itself outside git).
 

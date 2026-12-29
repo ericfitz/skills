@@ -11,7 +11,6 @@ sockets, boots no containers, and runs no build.
 Usage:
     python3 depscan.py --run RUN_ID [--force]
     python3 depscan.py [PATH] [--indent N]
-    python3 depscan.py ...   # fallback; no deps
 
 --run scans the target (and, for a --ref run, the snapshot of the commit) that
 `runfiles.py open` recorded for RUN_ID, writes the index as the run's depscan

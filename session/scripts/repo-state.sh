@@ -64,7 +64,7 @@ gather_github() {
 
 # pr_for_branch <branch>: "PR #N" or "no PR" (gh data already gathered)
 pr_for_branch() {
-  printf '%s' "$PRS_JSON" | python3 -c '
+  printf '%s' "$PRS_JSON" | python3 -I -c '
 import json, sys
 b = sys.argv[1]
 for pr in json.load(sys.stdin):
@@ -133,7 +133,7 @@ github_section() {
     echo "GITHUB: unavailable ($GH_STATUS)"
     return 0
   fi
-  printf '%s' "$PRS_JSON" | python3 -c '
+  printf '%s' "$PRS_JSON" | python3 -I -c '
 import json, sys
 prs = json.load(sys.stdin)
 if not prs:
@@ -167,7 +167,7 @@ for pr in prs:
     echo "MAIN CI: unavailable (gh run list failed)"
     return 0
   }
-  printf '%s' "$run" | python3 -c '
+  printf '%s' "$run" | python3 -I -c '
 import json, sys
 sha = sys.argv[1][:7]
 latest, dynamic = {}, {}

@@ -10,7 +10,6 @@ under its scan root. It resolves no names, opens no sockets, and runs no build.
 
 Usage:
     python3 pkggraph.py --run RUN_ID
-    python3 pkggraph.py --run RUN_ID   # fallback; no deps
 
 Only `package_graph` and `scanned_image` of the draft and one entry of `assumptions`, which starts `package_graph: `
 and says what the section does not cover, are set; a second run sets them again. `scanned_image` is the reference and

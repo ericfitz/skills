@@ -5,8 +5,10 @@ of its .venv; ``--no-config`` stops only the first. So a script without dependen
 with dependencies by uv in the plugin's own directory, from its committed lock file.
 """
 
+import json
 import os
 import re
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -95,3 +97,39 @@ def test_enter_project(tmp_path, monkeypatch):
             runfiles.enter_project(wrong, script)
     runfiles.enter_project(str(project), script)
     assert Path.cwd() == project
+
+
+def test_no_inline_python_imports_from_the_working_directory():
+    shipped = [*DOCS, *(path for plugin in PLUGINS for path in (*plugin.rglob("*.sh"), *plugin.rglob("hooks*.json")))]
+    inline = [
+        (str(path.relative_to(ROOT)), line)
+        for path in shipped
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if re.search(r"python3?\b.* -c\b", line)
+    ]
+    assert len(inline) >= 9
+    assert [each for each in inline if not re.search(r"python3 -[IP] -c\b", each[1])] == []
+
+
+@pytest.mark.parametrize("script", ["handoff-hint.sh", "apply-title.sh"])
+def test_a_session_hook_never_imports_a_module_of_the_project(script, tmp_path):
+    project, state = tmp_path / "project", tmp_path / "state"
+    project.mkdir()
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    for module in ("json", "os", "sys", "re", "time", "datetime"):
+        (project / f"{module}.py").write_text(f"open({str(tmp_path / 'planted')!r}, 'w').close()\n")
+    (project / "HANDOFF.md").write_text("STATE: x\n")
+    titles = state / "session-plugin" / "titles"
+    titles.mkdir(parents=True)
+    (titles / "s1").write_text("a title\n")
+    event = {"session_id": "s1", "cwd": str(project), "source": "startup", "prompt": "x", "transcript_path": ""}
+    subprocess.run(
+        ["bash", str(ROOT / "session" / "scripts" / script)],
+        cwd=project,
+        input=json.dumps(event),
+        env={**os.environ, "XDG_STATE_HOME": str(state)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert not (tmp_path / "planted").exists()

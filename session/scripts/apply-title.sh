@@ -13,7 +13,7 @@ apply() {
   pending=("$state"/titles/*)
   shopt -u nullglob dotglob
   ((${#pending[@]} > 0)) || return 0
-  printf '%s' "$1" | python3 -c '
+  printf '%s' "$1" | python3 -I -c '
 import json, os, re, sys, time, unicodedata
 
 try:
@@ -96,7 +96,7 @@ selftest() {
   fail() { echo "FAIL: $1"; fails=1; }
   # title_of <out>: print the sessionTitle in the hook output, or "<invalid>"
   title_of() {
-    printf '%s' "$1" | python3 -c '
+    printf '%s' "$1" | python3 -I -c '
 import json, sys
 try:
     d = json.load(sys.stdin)
@@ -141,7 +141,7 @@ except Exception:
 
   printf 'old\n' >"$state/old-one"
   printf 'recent\n' >"$state/recent-one"
-  python3 -c '
+  python3 -I -c '
 import os, sys, time
 now = time.time()
 os.utime(sys.argv[1] + "/old-one", (now - 8 * 86400,) * 2)

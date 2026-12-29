@@ -10,7 +10,6 @@ in memory. It resolves no names, opens no sockets, boots no containers, and runs
 
 Usage:
     python3 depgraph.py --run RUN_ID [--indent N]
-    python3 depgraph.py --run RUN_ID [--indent N]   # fallback; no deps
 
 Every input is a sealed file of the run, read through the resolver, which refuses a file whose `run_id` is not the
 run's: envelopes that came from another run, and so from another target or ref, never merge. The envelopes read are
