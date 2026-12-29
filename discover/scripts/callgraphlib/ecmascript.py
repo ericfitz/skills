@@ -39,6 +39,7 @@ _LITERALS = frozenset(["string", "template_string", "number", "array", "regex", 
 _SEQUENCES = frozenset(["Array", "ReadonlyArray", "Set", "ReadonlySet"])
 _SAME = frozenset(["Partial", "Readonly", "Required", "NonNullable"])  # the members are the argument's
 _MEMBERS_OF_FIRST = _SAME | {"Omit", "Pick"}  # as a base, the members come from the first argument
+_PACKAGE = re.compile(r"(@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9-][a-z0-9._~-]*(/|$)")
 # types that say nothing of what a value's members are
 _UNTYPED = frozenset(["any", "unknown", "object", "never", "Object", "Function", "Record"])
 _MOCKS = ("Mock", "Mocked", "MockedObject", "SpyObj", "Spy")  # a test double: the calls do not reach the type
@@ -107,16 +108,68 @@ def _config(program, directory: str):
     return found[directory]
 
 
+def _manifest(program, directory: str) -> dict:
+    """The `package.json` of a directory; empty when there is none or it cannot be read."""
+    found = program.cache.setdefault("manifests", {})
+    if directory not in found:
+        path = posixpath.join(directory, "package.json")
+        found[directory] = (_json(program, path) if path in program.files else None) or {}
+    return found[directory]
+
+
 def _packages(program) -> dict:
-    """The names the repository's own packages go by, each with its directory."""
+    """The names the repository's own packages go by, each with the directories that go by it."""
     if "packages" not in program.cache:
         found = program.cache["packages"] = {}
         for path in sorted(program.files):
             if posixpath.basename(path) == "package.json":
-                name = (_json(program, path) or {}).get("name")
+                name = _manifest(program, posixpath.dirname(path)).get("name")
                 if isinstance(name, str):
-                    found.setdefault(name, posixpath.dirname(path))
+                    found.setdefault(name, []).append(posixpath.dirname(path))
     return program.cache["packages"]
+
+
+def _above(directory: str):
+    """`directory` and those above it, the repository's top last."""
+    while directory:
+        yield directory
+        directory = posixpath.dirname(directory)
+    yield ""
+
+
+def _listed(program, directory: str) -> bool:
+    """Whether a `package.json` above `directory` lists it among its `workspaces`."""
+    for top in list(_above(directory))[1:]:
+        patterns = _manifest(program, top).get("workspaces")
+        patterns = patterns.get("packages") if isinstance(patterns, dict) else patterns
+        inside = posixpath.relpath(directory, top or ".")
+        for pattern in patterns if isinstance(patterns, list) else []:
+            if not isinstance(pattern, str):
+                continue
+            head, _, last = pattern.removeprefix("./").rstrip("/").rpartition("/")
+            if last == "**":
+                if not head or inside.startswith(head + "/"):
+                    return True
+            elif (posixpath.dirname(inside) == head) if last == "*" else inside == posixpath.join(head, last):
+                return True
+    return False
+
+
+def _workspace(program, name: str, importer: str) -> str | None:
+    """The directory of the repository's package `name`, when something says that an import from `importer` means
+    it: only one goes by the name, and it is a workspace or the importer's package asks for it by a local protocol."""
+    directories = _packages(program)[name]
+    if len(directories) != 1:
+        return None
+    if _listed(program, directories[0]):
+        return directories[0]
+    near = next((d for d in _above(importer) if posixpath.join(d, "package.json") in program.files), "")
+    for key in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
+        given = _manifest(program, near).get(key)
+        version = given.get(name) if isinstance(given, dict) else None
+        if isinstance(version, str) and version.startswith(("workspace:", "file:", "link:")):
+            return directories[0]
+    return None
 
 
 def _patterns(program) -> list[str]:
@@ -158,14 +211,10 @@ def _main(program, directory: str) -> str | None:
     config = _json(program, posixpath.join(directory, "package.json"))
     if config is None:
         return None
-    if "exports" in config:
-        entry = config["exports"]
-        entry = entry.get(".") if isinstance(entry, dict) else entry
-    elif "main" in config:
-        entry = config["main"]
-    else:
+    if "main" not in config:
         index = (posixpath.join(directory, "index" + each) for each in _CODE)
         return next((path for path in index if path in program.files), None)
+    entry = config["main"]
     return _file(program, posixpath.normpath(posixpath.join(directory, entry))) if isinstance(entry, str) else None
 
 
@@ -182,12 +231,17 @@ def _at(program, stem: str):
     return model.Mark.MISSING if stem in program.files else None
 
 
-def _package(program, name: str):
-    """A package of the repository imported by its name: its `source` or `main`, else MISSING."""
-    directory = _packages(program)[name]
-    config = _json(program, posixpath.join(directory, "package.json")) or {}
-    for key in ("source", "main"):
-        if isinstance(entry := config.get(key), str) and (found := _at(program, posixpath.join(directory, entry))):
+def _package(program, directory: str):
+    """A package of the repository imported by its name: its `exports` when it has them, else its `source` or
+    `main`; MISSING when that names no file of the repository."""
+    config = _manifest(program, directory)
+    if "exports" in config:
+        entry = config["exports"]
+        entries = [entry.get(".") if isinstance(entry, dict) else entry]
+    else:
+        entries = [config.get("source"), config.get("main")]
+    for entry in entries:
+        if isinstance(entry, str) and (found := _at(program, posixpath.join(directory, entry))):
             return found
     return model.Mark.MISSING
 
@@ -222,9 +276,12 @@ def find_module(program, name: str, module):
         return found
     own = "/".join(name.split("/")[: 2 if name.startswith("@") else 1])
     if own in _packages(program):
-        return _package(program, own) if own == name else model.Mark.MISSING
-    # `@/`, `~/` and `#` are aliases, never packages; so is what another configuration of the repository maps
-    alias = name.startswith(("@/", "~/", "#")) or any(_matched(each, name) is not None for each in _patterns(program))
+        found = _workspace(program, own, directory) if own == name else None
+        return model.Mark.MISSING if found is None else _package(program, found)
+    # what npm would not take as a package's name is an alias of a build tool (a `:` marks a runtime's own); so
+    # is what another configuration of the repository maps
+    alias = not (_PACKAGE.match(name) or ":" in name.partition("/")[0])
+    alias = alias or any(_matched(each, name) is not None for each in _patterns(program))
     return model.Mark.MISSING if alias else None
 
 
@@ -243,13 +300,6 @@ class _Context:
     function: model.Function | None = None
     ambient: bool = False  # `declare`: describes what is made elsewhere
     strict: bool = False  # a module or class: a function of a block stays in it
-
-
-@dataclass(frozen=True)
-class _LiteralThis(model.Unknown):
-    """`this` in an object literal's method: another object may run it, so only what it writes is followed."""
-
-    cls: model.Class
 
 
 def extract(program, path: str, tree):
@@ -363,6 +413,7 @@ class _Walker:
     def _place(self):
         """Give each assignment to the scope that declares the name; a signature counts where nothing else does."""
         shared = self.program.cache["globals"]
+        self.module.modular = self.modular
         for scope, name, binding, signature in self.later:
             if signature:
                 if name not in scope.names:
@@ -547,7 +598,7 @@ class _Walker:
                 found = [inner(part) for part in parts]
                 return _either(found) if found else model.Unknown()
             case "type_query":
-                return self._expr(parts[0], context, depth + 1) if parts else model.Unknown()
+                return model.Subclass(self._expr(parts[0], context, depth + 1)) if parts else model.Unknown()
             case "generic_type":
                 head = node.child_by_field_name("name")
                 arguments = _named(node.child_by_field_name("type_arguments"))
@@ -847,7 +898,7 @@ class _Walker:
         this = model.InstanceRef(cls, open=False)
         prefix = context.prefix if name == "<anonymous>" else f"{context.prefix}{name}."
         outside = replace(context, prefix=prefix)
-        own = _LiteralThis(cls)
+        own = model.LiteralThis(cls)
         inside = replace(outside, this=own, cls=None)
         pending = []
         for member in _named(node):
@@ -1064,7 +1115,7 @@ class _Walker:
             self.program.writes.append((self._expr(owner, context), name, binding))
         elif isinstance(this, model.ClassRef):
             (this.cls.statics or this.cls).fields.setdefault(name, []).append(binding)
-        elif isinstance(this, model.InstanceRef | _LiteralThis):
+        elif isinstance(this, model.InstanceRef | model.LiteralThis):
             this.cls.fields.setdefault(name, []).append(binding)
         elif this is None and context.function is None:  # `this` at the top of a script is the global object
             self.program.writes.append((model.Name("globalThis"), name, binding))

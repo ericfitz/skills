@@ -247,7 +247,7 @@ class Program:
                 if isinstance(named, ClassValue):
                     self._subclasses[named.cls].append(cls)
         self._forget()
-        written, rewritten = [], set()
+        written, outside = [], []
         for receiver, name, binding in self.writes:
             value = self.evaluate(receiver, binding.scope)
             for option in value.options if isinstance(value, Several) else (value,):
@@ -256,13 +256,19 @@ class Program:
                 elif isinstance(option, Instance):
                     written.append((option.cls, name, binding))
                 elif _is_outside(option) and _open_objects(binding.scope):
-                    given = self.evaluate(binding.expr, binding.scope)
-                    if not (_is_outside(given) or given is Mark.NOTHING):
-                        rewritten.add(name)  # what runs by this name may now be the repository's
+                    outside.append((name, binding))
         for cls, name, binding in written:
             cls.fields.setdefault(name, []).append(binding)
-        self._rewritten = rewritten
         self._forget()
+        # a name written so with what may be the repository's may run it; what is read back by such a name may too
+        while added := {
+            name
+            for name, binding in outside
+            if name not in self._rewritten
+            and not ((given := self.evaluate(binding.expr, binding.scope)) is Mark.NOTHING or _is_outside(given))
+        }:
+            self._rewritten |= added
+            self._forget()
         wrapped = [
             declaration
             for declaration in (*self.functions, *self.classes)
@@ -312,11 +318,15 @@ class Program:
                 value = self._member(receiver, call.callee.name, call.scope)
             else:
                 value = self.evaluate(call.callee, call.scope)
+                if isinstance(call.callee, model.Name) and self._of_a_script(call.callee.name, call.scope):
+                    value = merge([value, Mark.EXTERNAL])  # the script may not be loaded
             outcome, reason, reached = self._judge(value)
             if outcome is None:
                 if isinstance(call.callee, model.Attribute) and value in (Mark.NO_MEMBER, Mark.MEMBER):
                     # the attribute's name, which may say more than the row's (a Go name of one package)
                     reached = methods.get((family, call.callee.name), [])
+                    if isinstance(call.callee.value, model.LiteralThis):
+                        reached = reached + self._held(call.callee.value.cls, call.callee.name)
                     if reached:
                         outcome, reason = "ambiguous", "name-only"
                     elif value is Mark.MEMBER and call.name not in names[family]:
@@ -331,6 +341,20 @@ class Program:
             calls.append((number, call.caller.id, call.file, call.line, call.column, name, outcome, reason))
             targets += [(number, target) for target in sorted({d.id for d in reached})]
         return calls, targets
+
+    def _of_a_script(self, name, scope) -> bool:
+        """Whether a module reaches `name` only as what a script file shares."""
+        module = scope.module
+        while module.modular and scope:
+            if name in scope.names:
+                return scope.parent is None and scope is not module.top
+            scope = scope.parent
+        return False
+
+    def _held(self, cls, name) -> list[model.Definition]:
+        """What the values given to the field `name` of `cls` reach, each on its own."""
+        values = (self.evaluate(binding.expr, binding.scope) for binding in cls.fields.get(name, []))
+        return [definition for value in values for definition in self._judge(value)[2]]
 
     def _converts(self, call) -> bool:
         """Whether the call is a conversion: what is called is a type that converting is all calling does."""
@@ -453,6 +477,8 @@ class Program:
                 return Defined((function,))
             case model.ClassRef(cls, is_open):
                 return ClassValue(cls, is_open)
+            case model.Subclass(value):
+                return self._subclass(self.evaluate(value, scope))
             case model.InstanceRef(cls, is_open):
                 return Instance(cls, is_open)
             case model.Super(cls, start):
@@ -650,6 +676,14 @@ class Program:
                 return value
         return Mark.UNKNOWN
 
+    def _subclass(self, value) -> object:
+        match value:
+            case ClassValue(cls):
+                return ClassValue(cls, True)
+            case Several(options):
+                return merge([self._subclass(option) for option in options])
+        return value
+
     def _caught(self, value) -> object:
         match value:
             case ClassValue(cls):
@@ -838,10 +872,10 @@ class Program:
                 outside = True
             elif each is Mark.UNKNOWN:
                 unknown = True
-            elif name in each.methods or name in each.attributes:
+            elif name in each.attributes or any(not f.own for f in each.methods.get(name, [])):
                 return each, outside, unknown
             else:
-                unknown = unknown or self._partial(each)
+                unknown = unknown or each.computed or self._partial(each)
         return None, outside, unknown
 
     def _along(self, cls) -> tuple[dict, dict, tuple, bool]:
@@ -1120,7 +1154,10 @@ class Program:
         methods = []
         for owner in owners:
             given = owner.methods.get(name, [])
-            methods += [f for f in given if f.own] or given
+            if after:  # `super` finds what the classes declare, never what each instance is given
+                methods += [f for f in given if not f.own]
+            else:
+                methods += [f for f in given if f.own] or given
         methods = list(dict.fromkeys(methods))
         concrete = tuple(f for f in methods if not f.abstract)
         if any(f.accessor for f in methods):

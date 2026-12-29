@@ -698,9 +698,8 @@ def test_script_files_share_globals_types_and_namespaces():
     "config, expected",
     [
         ('{"main": "main.js"}', resolved("f")),
-        ('{"exports": "./main.js"}', resolved("f")),
-        ('{"exports": {".": "./main"}}', resolved("f")),
-        ('{"exports": {".": {"import": "./main.js"}}}', MODULE_NOT_FOUND),
+        ('{"exports": "./index.js", "main": "./main"}', resolved("f")),
+        ('{"exports": "./main.js"}', MODULE_NOT_FOUND),
         ('{"main": "dist/gone.js"}', MODULE_NOT_FOUND),
         ("{broken", MODULE_NOT_FOUND),
         ('{"name": "x"}', resolved("g")),
@@ -733,6 +732,7 @@ def test_aliases_and_workspace_packages():
         u__package_json='{"name": "@org/u", "source": "src/index.ts", "main": "dist/index.js"}',
         u__src__index_ts="export function b() {}",
         v__package_json='{"name": "@org/v"}',
+        package_json='{"workspaces": ["u", "v"]}',
     )
 
 
@@ -860,3 +860,141 @@ def test_what_a_file_that_does_not_parse_may_have_declared():
     )
     assert found["m.ts", "own"] == resolved("Sub.own")
     assert found["m.ts", "run"] == ambiguous("name-only", "Base.run")
+
+
+@pytest.mark.parametrize(
+    ("manifest", "expected"),
+    [
+        ('{"exports": "./neu.js", "main": "./old.js"}', resolved("neu")),
+        ('{"exports": {".": "./neu"}, "source": "old.js"}', resolved("neu")),
+        ('{"exports": {".": {"import": "./neu.js"}}, "main": "old.js"}', MODULE_NOT_FOUND),
+        ('{"main": "./old.js"}', resolved("old")),
+    ],
+)
+def test_a_package_imported_by_name_uses_exports_first(manifest, expected):
+    callee = expected[2][0] if expected[2] else "neu"
+    check(
+        f"import {{ {callee} }} from 'u'; {callee}();",
+        {callee: expected},
+        path="m.js",
+        p__neu_js="export function neu() {}",
+        p__old_js="export function old() {}",
+        p__package_json='{"name": "u", ' + manifest[1:],
+        package_json='{"workspaces": ["p"]}',
+    )
+
+
+@pytest.mark.parametrize(
+    ("root", "copies", "expected"),
+    [
+        ('{"workspaces": ["pkgs/a"]}', 1, resolved("f")),
+        ('{"workspaces": {"packages": ["./pkgs/*"]}}', 1, resolved("f")),
+        ('{"workspaces": ["**"]}', 1, resolved("f")),
+        ('{"dependencies": {"u": "workspace:*"}}', 1, resolved("f")),
+        ('{"devDependencies": {"u": "file:./pkgs/a"}}', 1, resolved("f")),
+        ('{"dependencies": {"u": "link:./pkgs/a"}}', 1, resolved("f")),
+        ('{"dependencies": {"u": "^1.0.0"}}', 1, MODULE_NOT_FOUND),
+        ('{"workspaces": ["other/*"]}', 1, MODULE_NOT_FOUND),
+        ("{}", 1, MODULE_NOT_FOUND),
+        ('{"workspaces": ["pkgs/*"]}', 2, MODULE_NOT_FOUND),
+    ],
+)
+def test_which_package_of_the_repository_a_name_means(root, copies, expected):
+    files = {f"pkgs__{each}__package_json": '{"name": "u", "main": "i.js"}' for each in "ab"[:copies]}
+    files.update({f"pkgs__{each}__i_js": "export function f() {}" for each in "ab"[:copies]})
+    check("import { f } from 'u'; f();", {"f": expected}, path="m.js", package_json=root, **files)
+
+
+@pytest.mark.parametrize("name", ["@/x", "~/x", "#x", "$lib/x", "Components/x", "@App/x", "_x"])
+def test_a_name_npm_does_not_allow_is_an_alias(name):
+    check(f"import {{ f }} from '{name}'; f();", {"f": MODULE_NOT_FOUND})
+
+
+@pytest.mark.parametrize("name", ["node:fs", "@scope/x/Sub", "lodash.get", "fs/promises"])
+def test_a_name_from_outside(name):
+    check(f"import {{ f }} from '{name}'; f();", {"f": DECLARED})
+
+
+@pytest.mark.parametrize(
+    ("literal", "expected"),
+    [
+        ("{ h: real, go() { this.h(); } }", ambiguous("name-only", "Z.h", "base.h", "real")),
+        ("{ h: base.h, go() { this.h(); } }", ambiguous("name-only", "Z.h", "base.h")),
+        ("{ real, go() { this.real(); } }", ambiguous("name-only", "real")),
+        ("{ h: real, set(x) { this.h = x; }, go() { this.h(); } }", ambiguous("name-only", "Z.h", "base.h", "real")),
+    ],
+)
+def test_this_in_a_literal_keeps_what_the_literal_holds(literal, expected):
+    source = "function real() {}\nconst base = { h() {} };\nclass Z { h() {} }\n"
+    callee = "real" if ".real()" in literal else "h"
+    check(f"{source}export const o = {literal};", {callee: expected}, path="m.js")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "window.go = function () {};\nwindow.run = window.go;\n",
+        "function real() {}\nwindow.run = window.go;\nwindow.go = window.on;\nwindow.on = real;\n",
+    ],
+)
+def test_writes_through_a_global_are_followed_to_the_end(source):
+    check("run();", {"run": FUNCTION_VALUE}, path="m.js", setup_js=source)
+
+
+def test_super_skips_what_each_instance_is_given():
+    check(
+        """
+        class P { m() {} }
+        class B extends P { m = () => 1; }
+        class A extends B { go() { super.m(); } }
+        class C extends P { m() {} n = 1; }
+        class D extends C { m = () => 2; go() { super.m(); } }
+        """,
+        {"m": resolved("P.m"), "m#2": resolved("C.m")},
+        path="m.js",
+    )
+    check(
+        """
+        class P { m() {} }
+        class B extends P { [key]() {} }
+        class A extends B { go() { super.m(); } }
+        """,
+        {"m": ("ambiguous", "name-only", ["P.m"])},
+        path="m.js",
+    )
+
+
+def test_a_value_of_a_script_may_not_be_there_for_a_module():
+    others = {"lib_js": "function load() {}\nclass A {}\n"}
+    check(
+        "load(); new A(); export {};",
+        {"load": ambiguous("several-values", "load"), "A": ambiguous("several-values", "A")},
+        path="m.js",
+        **others,
+    )
+    check("load(); new A();", {"load": resolved("load"), "A": resolved("A")}, path="m.js", **others)
+
+
+@pytest.mark.parametrize(
+    ("body", "parameter"),
+    [
+        ("f(C: typeof A) { C.m(); }", "m"),
+        ("f(c: unknown) { (c as typeof A).m(); }", "m"),
+    ],
+)
+def test_the_type_of_a_class_may_be_a_subclass(body, parameter):
+    source = f"class A {{ static m() {{}} }}\nclass B extends A {{ static m() {{}} }}\nfunction {body}"
+    check(source, {parameter: ambiguous("dispatch", "A.m", "B.m")})
+
+
+def test_the_constructor_of_this_may_be_a_subclass():
+    check(
+        """
+        class A {
+            static s() {}
+            go() { (this.constructor as typeof A).s(); this.constructor.s(); }
+        }
+        class B extends A { static s() {} }
+        """,
+        {"s": ambiguous("dispatch", "A.s", "B.s"), "s#2": ambiguous("dispatch", "A.s", "B.s")},
+    )
