@@ -767,7 +767,10 @@ def main() -> None:
         runfiles.RunFilesError,
         sqlite3.Error,
     ) as exc:
-        print(str(exc), file=sys.stderr)
+        # A message can hold a name from the repository (a tracked file): control characters are shown, not sent to
+        # the terminal. Each argument of the error is one line.
+        for line in map(str, exc.args):
+            print("".join(c if c.isprintable() else repr(c)[1:-1] for c in line), file=sys.stderr)
         sys.exit(2)
 
 

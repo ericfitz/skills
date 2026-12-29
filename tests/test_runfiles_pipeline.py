@@ -819,6 +819,7 @@ LIBRARY_MODULES = {
     "test-api-fuzzing/scripts/catslib/classify.py": "test-api-fuzzing/scripts/cats_tool.py: reaches the resolver through a sibling module",
     "test-api-fuzzing/scripts/catslib/parse.py": "test-api-fuzzing/scripts/cats_tool.py: reaches the resolver through a sibling module",
     "test-api-fuzzing/scripts/catslib/report.py": "test-api-fuzzing/scripts/cats_tool.py: reaches the resolver through a sibling module",
+    "test-api-fuzzing/scripts/catslib/config.py": "test-api-fuzzing/scripts/cats_tool.py: uses the resolver directly",
     "test-api-fuzzing/scripts/catslib/results.py": "test-api-fuzzing/scripts/cats_tool.py: uses the resolver directly",
     "test-api-fuzzing/scripts/catslib/runner.py": "test-api-fuzzing/scripts/cats_tool.py: uses the resolver directly",
     "test-integration/scripts/chaoslib/check.py": "test-integration/scripts/chaos_plan.py: reaches the resolver through a sibling module",

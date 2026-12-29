@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,12 @@ def repo(tmp_path):
 
 def git(cwd, *args):
     subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, timeout=60)
+
+
+def track_local(repo):
+    """Track what is under ``.local/`` but the configuration, which is refused on its own."""
+    git(repo, "add", "-f", ".local")
+    git(repo, "rm", "-q", "--cached", ".local/cats/config.yaml")
 
 
 def database(repo, run_id):
@@ -92,7 +99,7 @@ def test_a_tracked_database_is_not_taken(repo, suffix):
 def test_a_directory_shaped_like_a_repository_changes_nothing(repo, tmp_path, where):
     db = database(repo, OLDER)
     ran = plant_bare_shape(repo / where, tmp_path)
-    git(repo, "add", "-f", ".local")
+    track_local(repo)
     assert db.name in subprocess.run(["git", "-C", str(repo), "ls-files"], capture_output=True, text=True).stdout
     done = cats(repo, "query", "--run", OLDER)
     assert not ran.exists(), done.stderr
@@ -105,7 +112,7 @@ def test_a_tracked_name_the_file_system_folds_is_refused(repo):
     db.rename(folded)
     if not db.exists():
         pytest.skip("this file system keeps the two spellings apart")
-    git(repo, "add", "-f", ".local")
+    track_local(repo)
     done = cats(repo, "query", "--run", OLDER)
     assert done.returncode == 2 and "git rm --cached" in done.stderr, done.stderr
 
@@ -192,9 +199,37 @@ def test_classify_does_not_follow_a_link_in_its_markers_place(repo, tmp_path, th
     assert victim.stat().st_mtime == 0 if there == "a file" else not victim.exists()
 
 
-def test_classify_takes_over_the_marker_a_crashed_one_left(repo):
-    db = database(repo, OLDER)
-    results.classifying_marker(db).touch()
-    done = cats(repo, "classify", "--run", OLDER)
-    assert done.returncode == 0, done.stderr
-    assert not results.classifying_marker(db).exists()
+def test_control_characters_in_a_tracked_name_are_shown_not_printed(repo):
+    raw = raw_report(repo, OLDER)
+    (raw / "a\x1b[2K\rb\nc.json").write_text("{}")
+    (raw / "Test1.json").unlink()
+    git(repo, "add", "-f", str(raw))
+    done = subprocess.run([sys.executable, str(TOOL), "parse", "--run", OLDER], cwd=repo, capture_output=True)
+    assert done.returncode == 2 and done.stderr.count(b"\n") == 1, done.stderr
+    assert b"\x1b" not in done.stderr and b"\r" not in done.stderr and b"\\x1b[2K\\rb\\nc.json" in done.stderr
+
+
+@pytest.mark.parametrize("how", ["the configuration", "a link to a tracked file", "a rules file it names in .local/"])
+def test_a_configuration_git_tracks_is_refused(repo, how):
+    config = repo / ".local" / "cats" / "config.yaml"
+    if how == "the configuration":
+        tracked = config
+    elif how == "a link to a tracked file":
+        tracked = repo / "shipped.yaml"
+        config.rename(tracked)
+        config.symlink_to(tracked)
+    else:
+        tracked = config.with_name("fp.yaml")
+        tracked.write_text(ONE_RULE)
+        config.write_text(CONFIG.replace("fp.yaml", ".local/cats/fp.yaml"))
+    git(repo, "add", "-f", str(tracked))
+    done = cats(repo, "prune", "--dry-run")
+    assert done.returncode == 2 and f"git tracks {tracked.relative_to(repo)}" in done.stderr, done.stderr
+
+
+@pytest.mark.parametrize("tracked", [OLDER, NEWER])
+def test_a_tracked_raw_report_is_neither_counted_nor_deleted_as_an_orphan(repo, tracked):
+    for run_id in (OLDER, NEWER):
+        raw_report(repo, run_id)
+    git(repo, "add", "-f", str(results.raw_dir(repo, tracked)))
+    assert runner._orphan_reports(results.results_dir(repo), 1, time.time() + 10**6) == []

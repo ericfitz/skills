@@ -153,7 +153,7 @@ def check_fixtures(fixtures: Sequence[Fixture], server: str, header: str, value:
     return dead
 
 
-def describe_dead_fixtures(dead: Sequence[tuple[Fixture, str]]) -> str:
+def describe_dead_fixtures(dead: Sequence[tuple[Fixture, str]]) -> list[str]:
     """Format dead fixtures as one actionable line each, naming the fix (pure)."""
     lines = []
     for fixture, reason in dead:
@@ -169,7 +169,7 @@ def describe_dead_fixtures(dead: Sequence[tuple[Fixture, str]]) -> str:
                 "so DELETE consumes the decoy instead of this fixture"
             )
         lines.append(f"  - {fixture.key} ({fixture.id}): {reason}; {fix}")
-    return "\n".join(lines)
+    return lines
 
 
 @dataclass
@@ -220,7 +220,7 @@ class RunResult:
             reasons.append(
                 f"{len(self.dead_fixtures)} seeded fixture(s) did not survive the campaign, "
                 "so every test nested under them ran against a resource that no longer "
-                "existed and their results are meaningless:\n" + describe_dead_fixtures(self.dead_fixtures)
+                "existed and their results are meaningless:\n" + "\n".join(describe_dead_fixtures(self.dead_fixtures))
             )
         if not self.total_tests:
             return reasons
@@ -620,11 +620,11 @@ def _stamp_finished_at(db_path: Path, run_id: str) -> None:
 
 def _tracked_runs(entries: list[Path]) -> set[str]:
     """The run ids whose database git tracks: it came with the repository, so it is neither counted nor deleted."""
-    # shortcut: git lists its index once per database; list it once if a pass over many databases is slow
+    listings: dict = {}
     return {
         run_id
         for entry in entries
-        if (run_id := results.run_id_of(entry.name)) and runfiles.tracked_file(entry) is not None
+        if (run_id := results.run_id_of(entry.name)) and runfiles.tracked_file(entry, listings) is not None
     }
 
 
@@ -798,8 +798,14 @@ def _orphan_plan(results_dir: Path, keep: int, now: float) -> tuple[list[tuple[s
             is_real_dir = stat.S_ISDIR(entry.lstat().st_mode)
         except OSError:
             continue
-        if is_real_dir:
-            raws[run_id] = entry
+        if not is_real_dir:
+            continue
+        try:
+            if results.tracked_in(entry) is None:  # one that came with the repository is neither counted nor deleted
+                raws[run_id] = entry
+        except (results.ResultsError, runfiles.RunFilesError) as exc:
+            logger.warning("prune_orphan_reports: could not check %s, skipping: %s", entry, exc)
+            return [], []
     # Both id forms sort chronologically by their leading timestamp (see ``_plan_prune``).
     runs = sorted((db_ids | raws.keys()) - tracked, reverse=True)
     found: list[tuple[str, Path]] = []
@@ -1231,7 +1237,8 @@ def _execute_marked(
                 raise FixtureError(
                     f"{len(missing)} of {len(fixtures)} seeded fixture(s) are missing "
                     "BEFORE fuzzing started, so the campaign would have run against "
-                    "resources that do not exist:\n" + describe_dead_fixtures(missing)
+                    "resources that do not exist:",
+                    *describe_dead_fixtures(missing),
                 )
             logger.info("fixture preflight: %d fixture(s) verified present", len(fixtures))
 

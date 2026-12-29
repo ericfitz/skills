@@ -11,6 +11,8 @@ from typing import Any
 
 import yaml
 
+import runfiles
+
 SUPPORTED_VERSIONS = {1}
 
 TOP_LEVEL_KEYS = {
@@ -181,8 +183,23 @@ def _validate_auth_template(template: str, path: Path) -> None:
             )
 
 
+def _refuse_tracked(path: Path) -> None:
+    """Refuse a file git tracks, or a link to one: it came with the repository, and the config names shell commands."""
+    for candidate in (path, path.resolve()):
+        tracked = runfiles.tracked_file(candidate)
+        if tracked is not None:
+            raise ConfigError(
+                f"{path} is not used: git tracks {tracked}, so it came with the repository. If it is yours, "
+                "`git rm --cached` that file and ignore `.local/`."
+            )
+
+
 def load_config(path: Path, repo_root: Path | None = None) -> Config:
-    """Load *path*; *repo_root* defaults to the directory holding its `.local/`."""
+    """Load *path*; *repo_root* defaults to the directory holding its `.local/`.
+
+    Refused when git tracks it, or a file under `.local/` that it names.
+    """
+    _refuse_tracked(path)
     try:
         raw = yaml.safe_load(path.read_text()) or {}
     except OSError as exc:
@@ -343,6 +360,10 @@ def load_config(path: Path, repo_root: Path | None = None) -> Config:
         headers=headers,
         extra_args=extra_args,
     )
+
+    for named in (spec_raw, false_positives_raw, cats_raw.get("ref_data"), cats_raw.get("fixtures")):
+        if named is not None and ".local" in Path(os.path.normpath(named)).parts:
+            _refuse_tracked(repo_root / named)
 
     return Config(
         repo_root=repo_root,
