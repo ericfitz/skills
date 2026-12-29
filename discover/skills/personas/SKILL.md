@@ -46,8 +46,9 @@ Claim the draft with `runfiles.py draft [path] --run <run_id> personas.json`, wh
 its path, and write the contract there with `run_id` set to the run's id. Then run
 `validate.py personas --run <run_id>`: it seals a valid draft as `personas.<run_id>.json` in the
 run dir and prints that path, and leaves an invalid one a draft. Reply with the run id, the
-sealed path and the summary, not the JSON. Never write into the target repo. A run holds
-one `personas.json`; a second pass needs a new run.
+sealed path and the summary, not the JSON. Never write into the target repo yourself; storing
+the contract writes only the run database. A run holds one `personas.json`; a second pass needs
+a new run.
 
 ## Procedure
 
@@ -77,7 +78,8 @@ one `personas.json`; a second pass needs a new run.
 ## Rules
 
 - Read-only: execute nothing and modify nothing in the target repo; saving the contract writes only the
-  run's database under `.local/runs/`.
+  run's database under `.local/runs/` (at the git top level; the main checkout's in a linked
+  worktree that has none).
 - Never record a credential value. Record only that a credential is referenced, its
   name, and where it is read.
 - The output is for a human to confirm. The caller runs the confirmation gate.

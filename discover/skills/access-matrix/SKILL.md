@@ -47,8 +47,8 @@ Claim the draft with `runfiles.py draft [path] --run <run_id> access-matrix.json
 its path, and write the contract there with `run_id` set to the run's id. Then run
 `validate.py access-matrix --run <run_id>`: it seals a valid draft as `access-matrix.<run_id>.json` in the
 run dir and prints that path, and leaves an invalid one a draft. Reply with the run id, the
-sealed path and the summary, not the JSON. Never write into the target repo. A run holds
-one `access-matrix.json`; a second pass needs a new run.
+sealed path and the summary, not the JSON. Never write into the target repo yourself; storing the contract
+writes only the run database. A run holds one `access-matrix.json`; a second pass needs a new run.
 
 ## Procedure
 
@@ -91,7 +91,8 @@ one `access-matrix.json`; a second pass needs a new run.
   `conditional` also needs `condition` on the cell. Each `assumptions[]` entry needs a
   `claim` and a `why_unconfirmed`.
 - Read-only: execute nothing and modify nothing in the target repo; saving the contract writes only the
-  run's database under `.local/runs/`.
+  run's database under `.local/runs/` (at the git top level; the main checkout's in a linked
+  worktree that has none).
   No endpoint is called and no policy is evaluated against a live system.
 - Never record a credential value. Record only that a credential is referenced, its
   name, and where it is read.

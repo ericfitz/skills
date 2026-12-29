@@ -13,12 +13,12 @@ graph, its cycles, and the assumptions behind all of it.
 
 With `--html` it also writes `dependencies.html` in the run (step 5).
 
-**This skill writes its report and executes nothing against the target.**
-It reads the `synthesis` contract (and, for `--html`, the `resilience` contract);
-nothing is built, started, resolved, or queried at runtime. In the target it writes
-`docs/dependencies.md` (step 4); contracts produced on the way are stored in the run's
-database under `.local/runs/`, and the JSON files in the run directory are read-only
-copies (change one with `runfiles.py revise`, then seal it).
+**This skill writes its report and executes nothing against the target.** It reads the
+`synthesis` contract (and, for `--html`, the `resilience` contract); nothing is built,
+started, resolved, or queried at runtime. In the repository it writes `docs/dependencies.md`
+(step 4), and contracts produced on the way are stored in the run's database under
+`.local/runs/` (at the git top level; the main checkout's in a linked worktree that has
+none). The copies of stored contracts in the run directory are read-only.
 
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/synthesis.schema.json`
 Example: `${CLAUDE_PLUGIN_ROOT}/references/contracts/examples/synthesis.example.json`

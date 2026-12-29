@@ -1,7 +1,7 @@
 # ADR-0004: one run-id scheme for every file a skill writes or hands on
 
 Partly replaced by [ADR-0005](0005-run-contracts-in-sqlite.md): where a run's contracts live, how long they are kept
-and how they are read (calls 1 and 3).
+and how they are read (calls 1 and 3, and the consequences about pruning and reboots).
 
 Status: accepted (human decision, Eric Fitzgerald, 2026-12-05, #156). The section "Human decision" is
 Eric's; the section "Calls made by the design agent" applies it under his instruction to stop asking per-step

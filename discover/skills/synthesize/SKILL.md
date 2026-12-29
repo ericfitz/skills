@@ -70,8 +70,9 @@ Draft the contract with `runfiles.py draft [path] --run <run_id> synthesis.json`
 the path to write, in the run the six envelopes are sealed in, and seal it with
 `validate.py synthesis --run <run_id>` (step 6). Reply with the run id, the sealed path
 that prints and the summary, never the contract text. This skill always works in a run:
-handed the envelopes without `--run`, open one as Usage says. Never write into the target
-repo. A new run is a new file; a sealed `synthesis.json` is never replaced.
+handed the envelopes without `--run`, open one as Usage says. Never write into the target repo
+yourself; storing the contract writes only the run database. A new run is a new file; a sealed
+`synthesis.json` is never replaced.
 
 ## Procedure
 

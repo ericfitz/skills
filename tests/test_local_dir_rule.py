@@ -116,6 +116,10 @@ PHRASE_FILES = [
     "test-api-fuzzing/skills/analyze/SKILL.md",
     "test-api-fuzzing/skills/run/SKILL.md",
     "report/skills/project/SKILL.md",
+    "discover/skills/resilience/SKILL.md",
+    "discover/skills/dependency-report/SKILL.md",
+    "discover/skills/personas/SKILL.md",
+    "discover/skills/access-matrix/SKILL.md",
 ]
 
 
@@ -494,6 +498,10 @@ READERS_BY_FILE = {
     "test-api-fuzzing/skills/run/SKILL.md": "prose reader, carries the phrase",
     "test-integration/skills/chaos-plan/SKILL.md": "prose reader, carries the phrase",
     "report/skills/project/SKILL.md": "prose reader (the chaos plan), carries the phrase",
+    "discover/skills/resilience/SKILL.md": "names the run database, carries the phrase",
+    "discover/skills/dependency-report/SKILL.md": "names the run database, carries the phrase",
+    "discover/skills/personas/SKILL.md": "names the run database, carries the phrase",
+    "discover/skills/access-matrix/SKILL.md": "names the run database, carries the phrase",
 }
 NOT_READERS = {
     ".claude-plugin/marketplace.json": "description",
@@ -510,10 +518,6 @@ NOT_READERS = {
     "session/scripts/idle-handoff.sh": "XDG state home, ~/.local/state",
     "discover/references/contracts/run-database.md": "describes a path a script resolves",
     "discover/references/running-discovery.md": "describes a path a script resolves",
-    "discover/skills/resilience/SKILL.md": "describes a path a script resolves",
-    "discover/skills/dependency-report/SKILL.md": "describes a path a script resolves",
-    "discover/skills/personas/SKILL.md": "describes a path a script resolves",
-    "discover/skills/access-matrix/SKILL.md": "describes a path a script resolves",
     "discover/scripts/depscanlib/tree.py": "leaves the target's own .local/ out of a digest; locates nothing",
     "discover/scripts/repowalk.py": "leaves .local/runs/ out of a file listing; locates nothing",
     "test-integration/skills/integration-test-plan/SKILL.md": "describes a path a script resolves",

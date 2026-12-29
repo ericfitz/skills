@@ -43,9 +43,10 @@ Emit the contract as your reply, with the run id and the sealed path. Claim the 
 `runfiles.py draft [path] --run <run_id> topology.json`, which prints its path; write the
 contract there with `run_id` set to the run's id, then seal it with
 `runfiles.py seal [path] --run <run_id> topology.json`, which prints the sealed path.
-Never write it into the target repo. A run holds one `topology.json`; a second pass needs
-a new run. `discover:stack`, invoked with `--run <run_id>` and the target, saves its
-contract as `stack.json` in the same run.
+Never write into the target repo yourself; storing the contract writes only the run
+database. A run holds one `topology.json`; a second pass needs a new run.
+`discover:stack`, invoked with `--run <run_id>` and the target, saves its contract as
+`stack.json` in the same run.
 
 ## Procedure
 

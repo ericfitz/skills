@@ -54,11 +54,12 @@ between them.
 `<stem>.<run_id>.<ext>` once sealed) goes in the same run dir. It sits under the system
 temp dir in a directory of its own per run, so two sessions analysing two branches of one
 repo on the same machine never overwrite each other's output. The JSON files of a run, except
-tool output such as `syft.json`, are stored in the run's database, `.local/runs/run.<run_id>.db` in the target
-(see `contracts/run-database.md`); the ones in the run dir are read-only copies, changed through
-`runfiles.py revise` and sealing. If the run dir is gone, `runfiles.py join` makes the copies again.
-A run's scan is written
-once; `--force` replaces it until a draft written from it exists, then a new run is needed. The scan holds no path of its own (no `run_dir`, no `scan_root`): the scan root is the manifest's, which
+tool output such as `syft.json`, are stored in the run's database, `.local/runs/run.<run_id>.db`
+(at the git top level; the main checkout's in a linked worktree that has none); see
+`contracts/run-database.md`. The copies of stored contracts in the run dir are read-only. A contract that
+`seal` or a validator sealed, and that nothing was derived from, is changed with `runfiles.py revise` and
+sealing it again. If the run dir is gone, `runfiles.py join` makes the copies again.
+A run's scan is written once; `--force` replaces it until a draft written from it exists, then a new run is needed. The scan holds no path of its own (no `run_dir`, no `scan_root`): the scan root is the manifest's, which
 `open` and `join` print. Without `--run`, `depscan.py
 [path]` prints a working-tree scan on stdout and writes nothing.
 

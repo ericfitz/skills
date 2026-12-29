@@ -29,28 +29,36 @@ None of these is Eric's wording; each is a design call he can overrule.
   before this change are not converted.
 - **One source.** Scripts read stored documents from the database. The run directory holds read-only copies, which
   no script reads back.
-- **Changing a sealed contract** takes `runfiles.py revise`: edit the draft it writes, then seal it.
+- **Changing a sealed contract** takes `runfiles.py revise`: edit the draft it writes, then seal it. It is refused
+  for a contract a script writes and for one something was derived from.
 - **After the run directory is gone,** `join --run <id>` or `join --run latest` restores the manifest and the copies.
   Drafts, reports, raw tool output and `--ref` snapshots are not restored.
 - **The freeze rule** is checked in the storing transaction for stored documents. An existing chaos plan is a file,
   so its part of the check is not.
-- **Trust.** A database may be planted by a cloned repository: only a regular file is opened, `trusted_schema` is
-  off, the resolver queries only the `documents` table and SQLite's schema, never a view, and it refuses a file whose manifest names another run or
-  target.
+- **Trust.** A database may be planted by a cloned repository: the database file is opened only when it is a regular
+  file, never a symlink (the directories above it are not checked, see below), `trusted_schema` is off, the resolver
+  queries only the `documents` table and SQLite's schema, never a view, and it refuses a file whose manifest names
+  another run or target.
 
 ## Calls made during the build
 - A second `seal` replaces a stored contract only when `revise` left its marker file beside the draft; sealing
   identical text still succeeds. `summaries.json`, a rendering, is replaced by any draft. Limit: after `revise`, a
-  draft deleted and rewritten by hand, with no resolver command in between, still counts as the revision.
+  draft deleted and rewritten by hand still counts as the revision when no command loaded the run in between
+  (`join` does not drop a stale marker).
 - A database is refused when it holds a trigger, an object SQLite did not record plainly, or a `documents` table or
   view that is not the one this plugin makes. Extra tables and views are allowed.
 - `join` refuses inside `.git/` or a bare repository, as ADR-0004 decision 5 (#179) already does for `.local/`.
 - The repository walk skips `.local/runs/`, so a scan does not count the run databases.
+- Accepted: only the database file is refused when it is a symlink. A symlinked `.local/runs` directory is
+  followed, so a cloned repository that carries such a link decides which directory the database is written to.
+- `join --run latest` stops with an error on a locked database instead of using an older run.
 
 ## What this replaces in ADR-0004
-- **Call 1, where contracts live and how long they are kept.** A run's JSON contracts and indexes are in the
-  database, not only in the run directory, and are no longer pruned. The run directory and its other files are
-  pruned as before. Its consequence that a reboot makes earlier runs unreachable no longer holds for a run that has a
+- **Call 1, where contracts live.** A run's JSON contracts and indexes are in the database, not only in the run
+  directory.
+- **The first consequence, that old runs are pruned.** Run directories and their other files are pruned as before;
+  databases are not.
+- **The consequence that a reboot makes earlier runs unreachable.** It no longer holds for a run that has a
   database.
 - **Call 3, how run files are read.** A stored document is read from the database, not from a path in the run
   directory. Its `run_id` is still checked on every read.

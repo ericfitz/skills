@@ -43,9 +43,10 @@ documents, PRDs, or specifications live outside the repository, and accept "none
 ## Output location
 
 `merge` writes the run's `docs.json` and prints its path; reply with the run id, that path
-and the summary, not the JSON. Never write into the target repo. A run holds one
-`docs.json`: a second `merge` in the same run is refused (`--force` replaces it in a fix
-loop), so a second pass needs a new run. In the no-subagent fallback, claim the draft with
+and the summary, not the JSON. Never write into the target repo yourself; storing the
+contract writes only the run database. A run holds one `docs.json`: a second `merge` in
+the same run is refused (`--force` replaces it in a fix loop), so a second pass needs a
+new run. In the no-subagent fallback, claim the draft with
 `runfiles.py draft [path] --run <run_id> docs.json`, which prints its path; write the
 contract there with `run_id` set to the run's id, then seal it with
 `runfiles.py seal [path] --run <run_id> docs.json`, which prints the sealed path.

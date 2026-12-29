@@ -46,7 +46,8 @@ Handed `--run <id>`, run `runfiles.py join [path] --run <id>` and use the `direc
 and `scan_root` it prints; otherwise run
 `runfiles.py open [path] --skill test-integration:integration-test-plan` and use the same.
 The run's working files live outside the repository; its sealed JSON contracts are
-stored in `.local/runs/` in the target, with read-only copies in the run directory.
+stored in `.local/runs/` (at the git top level; the main checkout's in a linked worktree
+that has none), with read-only copies in the run directory.
 The run is the run of this phase and of every discovery phase below.
 
 Invoke `discover:stack` for the target path, and ask it for its schema path. Hand it

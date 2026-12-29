@@ -48,8 +48,8 @@ reports the disagreement rather than resolving it silently.
 Claim the draft with `runfiles.py draft [path] --run <run_id> critique.json`, which prints its path, and write
 the contract there with `run_id` set to the run's id. Then seal it with `runfiles.py seal [path] --run
 <run_id> critique.json`, which prints the sealed path. Reply with the run id, the sealed path and the
-summary, not the JSON. Never write into the target repo. A run holds one `critique.json`; a second run needs a
-new run.
+summary, not the JSON. Never write into the target repo yourself; storing the contract writes only the run
+database. A run holds one `critique.json`; a second run needs a new run.
 
 ## Procedure
 

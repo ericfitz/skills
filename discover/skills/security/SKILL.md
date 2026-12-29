@@ -79,7 +79,7 @@ its path, and write the envelope there with `run_id` set to the run's id. Then r
 draft. Reply with the run id, the sealed path and the summary, never the envelope text.
 This skill always has a run dir. An envelope whose `status` is `"failed"` is drafted and
 sealed the same way. A run holds one `security.json`; a second pass needs a new run. Never
-write into the target repo.
+write into the target repo yourself; storing the contract writes only the run database.
 
 ## Procedure
 

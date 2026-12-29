@@ -17,9 +17,10 @@ contracts below; the only files written are run files: the worklist (in the
 run's `work/resilience` scratch), `resilience.json` and `resilience.html`. Every
 input and output is a file of the run, read and written by the scripts through
 the run, so each is paired by run: a file that carries another run's id is
-refused, naming both ids. In the target, the only thing written is the
-run's database under `.local/runs/`, which stores the JSON contracts; the JSON
-files in the run directory are read-only copies.
+refused, naming both ids. In the repository, the only thing written is the run's
+database under `.local/runs/` (at the git top level; the main checkout's in a
+linked worktree that has none). It stores the JSON contracts; the copies of
+stored contracts in the run directory are read-only.
 
 Contract: `${CLAUDE_PLUGIN_ROOT}/references/contracts/resilience.schema.json`
 Example:
