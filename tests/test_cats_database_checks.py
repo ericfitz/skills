@@ -1,12 +1,14 @@
 """The checks made before an existing CATS results database is opened (#215)."""
 
+import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-from cats_fixtures import CONFIG, ONE_RULE, finished_wal_db
-from catslib import parse, results
+from cats_fixtures import CONFIG, ONE_RULE, cats_json, finished_wal_db
+from catslib import parse, results, runner
 from journal_fixture import plant_journal
 from planted_fixture import plant_bare_shape
 
@@ -135,3 +137,64 @@ def test_a_tracked_file_in_a_directory_that_cannot_be_searched_is_passed_over(re
     finally:
         kept.parent.chmod(0o700)
     assert done.returncode == 0, done.stderr
+
+
+def raw_report(repo, run_id):
+    raw = results.raw_dir(repo, run_id)
+    raw.mkdir(parents=True)
+    (raw / "Test1.json").write_text(json.dumps(cats_json()))
+    return raw
+
+
+def test_parse_refuses_a_raw_report_git_tracks(repo):
+    raw = raw_report(repo, OLDER)
+    git(repo, "add", "-f", str(raw / "Test1.json"))
+    done = cats(repo, "parse", "--run", OLDER)
+    assert done.returncode == 2 and not done.stdout, done.stdout
+    assert "git rm -r --cached" in done.stderr and "Test1.json" in done.stderr, done.stderr
+
+
+def test_parse_takes_an_untracked_raw_report(repo):
+    raw_report(repo, OLDER)
+    done = cats(repo, "parse", "--run", OLDER)
+    assert done.returncode == 0 and "processed: 1" in done.stdout, done.stderr
+
+
+def test_parse_refuses_a_tracked_link_as_the_raw_report(repo):
+    raw = raw_report(repo, NEWER)
+    link = raw.with_name(raw.name.replace(NEWER, OLDER))
+    link.symlink_to(raw.name)
+    git(repo, "add", "-f", str(link))
+    done = cats(repo, "parse", "--run", OLDER)
+    assert done.returncode == 2 and "git tracks" in done.stderr, done.stderr
+
+
+def test_a_tracked_database_neither_counts_nor_is_pruned(repo):
+    mine_old, mine_new = database(repo, OLDER), database(repo, NEWER)
+    planted = database(repo, "20991231T000000Z-cccccc")
+    planted_raw = raw_report(repo, "20991231T000000Z-cccccc")
+    git(repo, "add", "-f", str(planted))
+    directory = results.results_dir(repo)
+    assert runner.prune_orphan_reports(directory, 1) == []
+    assert runner.prune_run_dbs(directory, 1) == [mine_old]
+    assert mine_new.exists() and planted.exists() and planted_raw.exists()
+
+
+@pytest.mark.parametrize("there", ["a file", "nothing"])
+def test_classify_does_not_follow_a_link_in_its_markers_place(repo, tmp_path, there):
+    db, victim = database(repo, OLDER), tmp_path / "victim"
+    if there == "a file":
+        victim.write_text("x")
+        os.utime(victim, (0, 0))
+    results.classifying_marker(db).symlink_to(victim)
+    done = cats(repo, "classify", "--run", OLDER)
+    assert done.returncode == 2 and ".classifying" in done.stderr, done.stderr
+    assert victim.stat().st_mtime == 0 if there == "a file" else not victim.exists()
+
+
+def test_classify_takes_over_the_marker_a_crashed_one_left(repo):
+    db = database(repo, OLDER)
+    results.classifying_marker(db).touch()
+    done = cats(repo, "classify", "--run", OLDER)
+    assert done.returncode == 0, done.stderr
+    assert not results.classifying_marker(db).exists()

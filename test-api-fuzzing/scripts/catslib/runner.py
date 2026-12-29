@@ -618,6 +618,16 @@ def _stamp_finished_at(db_path: Path, run_id: str) -> None:
         conn.close()
 
 
+def _tracked_runs(entries: list[Path]) -> set[str]:
+    """The run ids whose database git tracks: it came with the repository, so it is neither counted nor deleted."""
+    # shortcut: git lists its index once per database; list it once if a pass over many databases is slow
+    return {
+        run_id
+        for entry in entries
+        if (run_id := results.run_id_of(entry.name)) and runfiles.tracked_file(entry) is not None
+    }
+
+
 def _plan_prune(
     results_dir: Path, keep: int, protect: frozenset[str], now: float
 ) -> tuple[list[tuple[str, Path]], list[str]]:
@@ -635,10 +645,14 @@ def _plan_prune(
     try:
         # Capture the run_id alongside the path: it is needed again for the report companions, and matching once
         # keeps the two in step.
+        entries = list(results_dir.iterdir())
+        tracked = _tracked_runs(entries)
         candidates = [
-            (run_id, p) for p in results_dir.iterdir() if p.is_file() and (run_id := results.run_id_of(p.name))
+            (run_id, p)
+            for p in entries
+            if p.is_file() and (run_id := results.run_id_of(p.name)) and run_id not in tracked
         ]
-    except OSError as exc:
+    except (OSError, runfiles.RunFilesError) as exc:
         logger.warning("prune_run_dbs: could not list %s, skipping: %s", results_dir, exc)
         return [], []
 
@@ -770,7 +784,8 @@ def _orphan_plan(results_dir: Path, keep: int, now: float) -> tuple[list[tuple[s
         return [], []
     try:
         entries = list(results_dir.iterdir())
-    except OSError as exc:
+        tracked = _tracked_runs(entries)
+    except (OSError, runfiles.RunFilesError) as exc:
         logger.warning("prune_orphan_reports: could not list %s, skipping: %s", results_dir, exc)
         return [], []
     db_ids = {run_id for entry in entries if (run_id := results.run_id_of(entry.name))}
@@ -786,7 +801,7 @@ def _orphan_plan(results_dir: Path, keep: int, now: float) -> tuple[list[tuple[s
         if is_real_dir:
             raws[run_id] = entry
     # Both id forms sort chronologically by their leading timestamp (see ``_plan_prune``).
-    runs = sorted(db_ids | raws.keys(), reverse=True)
+    runs = sorted((db_ids | raws.keys()) - tracked, reverse=True)
     found: list[tuple[str, Path]] = []
     spared: list[str] = []
     for rank, run_id in enumerate(runs):

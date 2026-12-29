@@ -13,6 +13,7 @@ import re
 import secrets
 import sqlite3
 import stat
+import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -93,8 +94,20 @@ def mark_running(directory: Path, run_id: str) -> Path:
     if is_legacy_id(_checked(run_id)):
         raise ResultsError(f"{run_id!r} is a legacy run id; only a new run is marked")
     marker = directory / _sealed(MARKER_KEY, run_id)
-    marker.touch()
+    touch_marker(marker)
     return marker
+
+
+def touch_marker(marker: Path) -> None:
+    """Create the empty file *marker*, or update the time of the one there (a crashed run's); no link is followed."""
+    try:
+        fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o666)
+        try:
+            os.utime(fd)
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        raise ResultsError(f"{marker} cannot be written as a marker ({exc}); remove what is there") from exc
 
 
 def marker_name(run_id: str) -> str:
@@ -323,6 +336,26 @@ def _check_run_meta(path: Path, run_id: str) -> None:
             f"{path.name} is named for run {run_id} but its run_meta carries run_id {row[0]!r}; "
             "it was copied or renamed; name the run that wrote it"
         )
+
+
+def tracked_in(directory: Path) -> str | None:
+    """A file git tracks in *directory*, or the tracked link that is *directory*; else None (#215).
+
+    Outside a repository nothing is tracked. Inside one, git not answering is an error.
+    """
+    link = runfiles.tracked_file(directory)
+    real = directory.resolve()
+    if link is not None or not any(os.path.lexists(top / ".git") for top in (real, *real.parents)):
+        return link
+    command = ["git", "-c", "safe.bareRepository=explicit", "-C", str(real), "ls-files", "-z"]
+    try:
+        done = subprocess.run(command, capture_output=True, check=False, timeout=runfiles.GIT_TIMEOUT)
+        failure = None if done.returncode == 0 else os.fsdecode(done.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        failure = str(exc)
+    if failure is not None:
+        raise ResultsError(f"git cannot say whether {directory} is tracked ({failure}); fix that, then retry")
+    return os.fsdecode(done.stdout.split(b"\0")[0]) or None
 
 
 def resolve(repo_root: Path, value: str | None) -> tuple[str, Path]:

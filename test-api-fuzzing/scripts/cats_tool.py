@@ -476,6 +476,13 @@ def cmd_parse(args: argparse.Namespace) -> None:
             "`retain_raw_report: true`, with `run --skip-parse`, or after a failed parse."
         )
 
+    tracked = results.tracked_in(report_dir)
+    if tracked is not None:
+        raise ResultsError(
+            f"{report_dir} is not from a run here: git tracks {tracked}, so it came with the repository. "
+            "If this report is yours, `git rm -r --cached` it and ignore `.local/`."
+        )
+
     # A concurrent prune spares a report that changed within 24 hours: mark this one in use before reading it (#160).
     with contextlib.suppress(OSError):
         os.utime(report_dir, follow_symlinks=False)

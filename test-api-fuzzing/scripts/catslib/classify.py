@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .results import classifying_marker, open_read_write, read_only_uri
+from .results import classifying_marker, open_read_write, read_only_uri, touch_marker
 from .rules import Rule, classify_record
 
 
@@ -160,9 +160,11 @@ def classify_db(db_path: Path, rules: list[Rule], *, allow_5xx: bool, dry_run: b
     result = ClassifyResult()
     counts = {rule.id: 0 for rule in rules}
     updates: list[tuple[int, str | None, int]] = []
+    marked = None
     try:
         if marker is not None:
-            marker.touch()  # new readers skip immutable while we write; a crashed run's leftover is reset here (#190)
+            touch_marker(marker)  # new readers skip immutable while we write; a crashed run's leftover is reset (#190)
+            marked = marker
         has_column = _ensure_classified_at_column(conn, db_path, alter=not dry_run)
         first_pass = _is_first_pass(conn) if has_column else True
         for row in conn.execute(SELECT_CANDIDATES, {"test_row_id": None}):
@@ -190,9 +192,9 @@ def classify_db(db_path: Path, rules: list[Rule], *, allow_5xx: bool, dry_run: b
         result.by_rule = {k: v for k, v in counts.items() if v}
     finally:
         conn.close()
-        if marker is not None:
+        if marked is not None:
             with contextlib.suppress(OSError):
-                marker.unlink(missing_ok=True)
+                marked.unlink(missing_ok=True)
     return result
 
 
