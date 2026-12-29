@@ -46,10 +46,10 @@ def draft_with(run, key: str, data: bytes) -> Path:
 
 def test_seal_names_a_draft_that_is_not_utf8(target):
     run = new_run(target)
-    draft_with(run, "stack.json", BAD)
-    done = script("scripts", "runfiles.py", args=["seal", "--run", run.run_id, "stack.json"], cwd=target)
-    one_json_error(done, "stack.", "draft")
-    assert not runfiles.sealed_path(run, "stack.json").exists()
+    draft_with(run, "profile.json", BAD)
+    done = script("scripts", "runfiles.py", args=["seal", "--run", run.run_id, "profile.json"], cwd=target)
+    one_json_error(done, "profile.", "draft")
+    assert not runfiles.sealed_path(run, "profile.json").exists()
 
 
 def test_the_validator_names_a_draft_that_is_not_utf8(target):

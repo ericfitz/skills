@@ -18,7 +18,7 @@ class TestCrossPluginCoupling(unittest.TestCase):
     def test_design_saves_the_scenario_set_with_conflicts_and_gaps(self):
         flat = " ".join(PLAN.read_text(encoding="utf-8").split())
         self.assertIn("`runfiles.py draft [path] --run <run_id> scenarios.json`", flat)
-        self.assertIn("`runfiles.py seal [path] --run <run_id> scenarios.json`", flat)
+        self.assertIn("validate_contract.py --run <run_id> scenarios.json`", flat)
         self.assertNotIn("<run_dir>", flat)
         self.assertIn("`coverage_gaps[]`", flat)
         self.assertIn('`contract_version` `"1.1.0"`', flat)
@@ -126,16 +126,19 @@ class TestCrossPluginCoupling(unittest.TestCase):
                 path = REPO / "test-integration" / "skills" / name / "SKILL.md"
                 text = " ".join(path.read_text(encoding="utf-8").split())
                 self.assertIn(f"`runfiles.py draft [path] --run <run_id> {name}.json`", text)
-                self.assertIn(f"`runfiles.py seal [path] --run <run_id> {name}.json`", text)
+                self.assertIn(f"validate_contract.py --run <run_id> {name}.json`", text)
                 self.assertIn("`run_id` set to the run's id", text)
                 self.assertIn("Never write into the target repo", text)
                 self.assertNotIn("<run_dir>", text)
                 self.assertLess(text.index("## Output location"), text.index("## Procedure"))
         plan = " ".join(PLAN.read_text(encoding="utf-8").split())
-        for key in ("scenarios.json", "journeys.md"):
+        for key, seal in (
+            ("scenarios.json", "validate_contract.py --run <run_id> scenarios.json`"),
+            ("journeys.md", "`runfiles.py seal [path] --run <run_id> journeys.md`"),
+        ):
             with self.subTest(skill="integration-test-plan", key=key):
                 self.assertIn(f"`runfiles.py draft [path] --run <run_id> {key}`", plan)
-                self.assertIn(f"`runfiles.py seal [path] --run <run_id> {key}`", plan)
+                self.assertIn(seal, plan)
 
     def test_the_plan_publishes_journeys_through_the_resolver(self):
         text = " ".join(PLAN.read_text(encoding="utf-8").split())

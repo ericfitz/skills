@@ -261,8 +261,9 @@ Work through these nine steps in order, presenting each and checking before movi
    carries `contract_version` `"1.1.0"`, `doc_code_conflicts[]` and `coverage_gaps[]`,
    and is always saved before the plan is printed: claim the draft with
    `runfiles.py draft [path] --run <run_id> scenarios.json`, write the set there with
-   `run_id` set to the run's id, and seal it with
-   `runfiles.py seal [path] --run <run_id> scenarios.json`. Print
+   `run_id` set to the run's id, and check and seal it with
+   `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate_contract.py --run <run_id>
+   scenarios.json` (on exit 1, fix what it names in the draft and run it again). Print
    the whole plan as one markdown document, then ask whether to save it and where; that
    question covers only the markdown plan.
 8. **Conflict disposition.** If `doc_code_conflicts[]` is non-empty, offer — never

@@ -263,6 +263,7 @@ class TestSessionScripts(unittest.TestCase):
             "a moved submodule",
             "a moved, then removed submodule",
             "a moved, returned, then removed submodule",
+            "a live submodule",
         ):
             with self.subTest(how=how), tempfile.TemporaryDirectory() as d:
                 repo = self._repo_with_checks(Path(d) / "repo", "echo RAN >&2\ntouch ran\n")
@@ -286,7 +287,9 @@ class TestSessionScripts(unittest.TestCase):
                     "a moved, then removed submodule": "removed",
                     "a moved, returned, then removed submodule": "returned and removed",
                 }
-                if how in left:
+                if how == "a live submodule":
+                    moved_submodule(repo, "live")
+                elif how in left:
                     moved_submodule(repo, left[how])
                 else:
                     subprocess.run(["git", "-C", str(repo), "add", "-f", add], check=True)

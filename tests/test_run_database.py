@@ -167,8 +167,8 @@ def test_open_says_when_git_would_show_the_database_and_nothing_else_does(tmp_pa
     else:
         assert "not ignored by git" in json.loads(opened.stderr)["note"]
     run = runfiles.load_run(json.loads(opened.stdout)["run_id"])
-    hand_write(run, "topology.json")
-    command = [sys.executable, runfiles.__file__, "seal", str(tmp_path), "--run", run.run_id, "topology.json"]
+    hand_write(run, "profile.json")
+    command = [sys.executable, runfiles.__file__, "seal", str(tmp_path), "--run", run.run_id, "profile.json"]
     assert subprocess.run(command, capture_output=True, text=True, check=True).stderr == ""
     runfiles.write_json(run, "stack.json", {})
     assert capsys.readouterr().err == ""
@@ -527,7 +527,7 @@ def test_a_revision_is_sealed_over_the_stored_document(tmp_path):
     document = json.loads(draft.read_text(encoding="utf-8"))
     assert document == runfiles.read_json(run, "topology.json")
     draft.write_text(json.dumps({**document, "k": "revised"}), encoding="utf-8")
-    copy = runfiles.seal(run, "topology.json")
+    copy = runfiles.seal(run, "topology.json", validated_by="validate.py")
     assert runfiles.read_json(run, "topology.json")["k"] == "revised"
     assert json.loads(copy.read_text(encoding="utf-8"))["k"] == "revised"
     assert stat.S_IMODE(copy.stat().st_mode) == 0o400
@@ -576,7 +576,7 @@ def test_a_revision_is_not_sealed_once_something_was_derived_meanwhile(tmp_path)
     draft = runfiles.revise(run, "topology.json")
     draft.write_text(json.dumps({"k": "revised", "run_id": run.run_id}), encoding="utf-8")
     runfiles.write_json(run, "ids.json", {})
-    assert "ids.json was derived from it" in refusal(runfiles.seal, run, "topology.json")
+    assert "ids.json was derived from it" in refusal(runfiles.seal, run, "topology.json", validated_by="validate.py")
     assert runfiles.read_json(run, "topology.json")["k"] == "topology.json"
     assert draft.is_file()
 
@@ -585,7 +585,7 @@ def test_sealing_an_unchanged_leftover_draft_changes_nothing(tmp_path):
     run = stored_run(tmp_path, keys=("topology.json",))
     draft = runfiles.revise(run, "topology.json")  # the same content a crash before the unlink leaves
     runfiles.write_json(run, "ids.json", {})
-    runfiles.seal(run, "topology.json")
+    runfiles.seal(run, "topology.json", validated_by="validate.py")
     assert not draft.exists()
     assert runfiles.read_json(run, "topology.json")["k"] == "topology.json"
 
@@ -630,7 +630,7 @@ def hand_write(run, key, **document):
 def test_a_hand_written_draft_does_not_replace_a_stored_document(tmp_path):
     run = stored_run(tmp_path, keys=("topology.json",))
     hand_write(run, "topology.json", k="by hand")
-    assert "already sealed" in refusal(runfiles.seal, run, "topology.json")
+    assert "already sealed" in refusal(runfiles.seal, run, "topology.json", validated_by="validate.py")
     assert runfiles.read_json(run, "topology.json")["k"] == "topology.json"
 
 
@@ -639,7 +639,7 @@ def test_the_marker_of_a_dropped_revision_does_not_authorize_a_hand_written_draf
     runfiles.revise(run, "topology.json").unlink()
     runfiles.load_run(run.run_id)  # any resolver command
     hand_write(run, "topology.json", k="by hand")
-    assert "already sealed" in refusal(runfiles.seal, run, "topology.json")
+    assert "already sealed" in refusal(runfiles.seal, run, "topology.json", validated_by="validate.py")
 
 
 def test_a_dropped_revision_can_be_revised_again(tmp_path):
@@ -647,10 +647,10 @@ def test_a_dropped_revision_can_be_revised_again(tmp_path):
     runfiles.revise(run, "topology.json").unlink()
     runfiles.revise(run, "topology.json")
     hand_write(run, "topology.json", k="revised")
-    runfiles.seal(run, "topology.json")
+    runfiles.seal(run, "topology.json", validated_by="validate.py")
     assert runfiles.read_json(run, "topology.json")["k"] == "revised"
     hand_write(run, "topology.json", k="again")  # a sealed revision leaves no marker
-    assert "already sealed" in refusal(runfiles.seal, run, "topology.json")
+    assert "already sealed" in refusal(runfiles.seal, run, "topology.json", validated_by="validate.py")
 
 
 # ---------- a database that came with the repository ----------

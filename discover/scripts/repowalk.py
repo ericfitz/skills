@@ -4,8 +4,10 @@ The one walk shared by the project inventory (inventorylib) and the
 dependency scanner (depscanlib), so both list the same files.
 """
 
+import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 # The single source of truth for what neither the inventory, the scanner, nor syft looks at.
@@ -151,6 +153,11 @@ def walk_repo_and_links(root):
     files = _git_files(root)
     if files is None:
         listed, method = _walk_files(root), "walk"
+        # without git's answer, nothing says which files are ignored: say so where there is a repository to ignore them
+        real = root.resolve()
+        if any(os.path.lexists(top / ".git") for top in (real, *real.parents)):
+            note = f"git could not list {root}, so every file there is listed, ignored ones included"
+            print(json.dumps({"note": note}), file=sys.stderr)
     else:
         listed, method = [f for f in files if not _excluded(f)], "git"
     unsafe = {f for f in listed if is_unsafe_link(root, f)}

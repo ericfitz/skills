@@ -54,7 +54,8 @@ None of these is Eric's wording; each is a design call he can overrule.
   `.git` file at or below `.local/`, even one of your own (a submodule, linked worktree or separate git directory). Git is asked from that top, never from inside
   `.local/`, and tracked entries are matched to the files by device and inode; a run whose directory
   has its manifest is already running with its database, tracked or not. The directories above the database are not
-  checked (see below).
+  checked (see below). Limit (#217): a submodule directory that git left behind above `.local/`, with the tool
+  started inside that directory, still counts as an ordinary repository, here and in `session`'s state-check guard.
 
 ## Calls made during the build
 - A second `seal` replaces a stored contract only when `revise` left its marker file beside the draft; sealing

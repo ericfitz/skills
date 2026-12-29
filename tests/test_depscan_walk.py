@@ -1,8 +1,13 @@
 # tests/test_depscan_walk.py
+import contextlib
+import io
+import json
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
@@ -80,10 +85,28 @@ class TestWalkRepo(unittest.TestCase):
             root = build_repo(Path(tmp) / "repo", {"app.py": "x\n"})
             git_init(root)
             ran = plant_bare_shape(root / "sub", Path(tmp))
-            files, method = walk_repo(root / "sub")
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                files, method = walk_repo(root / "sub")
+            self.assertIn("ignored ones included", json.loads(err.getvalue())["note"])
             self.assertFalse(ran.exists())
             self.assertEqual(method, "walk")  # git refuses it, and the listing says so
             self.assertIn("HEAD", files)
+
+    def test_a_listing_git_timed_out_on_says_ignored_files_are_in_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = build_repo(tmp, {".gitignore": "secret.env\n", "secret.env": "A=1\n"})
+            git_init(root)
+            slow = mock.patch("repowalk.subprocess.run", side_effect=subprocess.TimeoutExpired("git", 30))
+            with slow, contextlib.redirect_stderr(io.StringIO()) as err:
+                files, _ = walk_repo(root)
+            self.assertIn("secret.env", files)
+            self.assertIn("ignored ones included", json.loads(err.getvalue())["note"])
+
+    def test_a_directory_in_no_repository_is_walked_without_a_note(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                walk_repo(build_repo(tmp, {"a.py": "x\n"}))
+            self.assertEqual(err.getvalue(), "")
 
     def test_exclude_dirs_covers_the_trees_syft_would_otherwise_catalogue(self):
         for name in (".venv", "venv", "node_modules", "vendor", "site-packages", "dist", ".git"):
