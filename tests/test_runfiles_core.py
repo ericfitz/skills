@@ -268,10 +268,10 @@ def test_write_json_stamps_the_id_and_leaves_no_temporary_file(target, monkeypat
         raise OSError("disk full")
 
     monkeypatch.setattr(os, "replace", fail)
-    with pytest.raises(runfiles.RunFilesError, match=rf"disk full.*runfiles.py join .* --run {run.run_id}"):
+    with pytest.raises(runfiles.RunFilesError, match=r"not stored.*disk full.*then retry"):
         runfiles.write_json(run, "stack.json", {"a": 2}, force=True)
-    assert runfiles.read_json(run, "stack.json") == {"a": 2, "run_id": run.run_id}  # the database is committed
-    assert files_in(run.directory) == before - {path.name}  # a missing copy, never the old one
+    assert runfiles.read_json(run, "stack.json") == {"a": 1, "run_id": run.run_id}  # nothing was stored
+    assert files_in(run.directory) == before - {path.name}  # ``join`` writes the copy again
 
 
 def test_second_write_needs_force(target):

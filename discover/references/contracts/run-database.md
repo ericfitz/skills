@@ -5,9 +5,11 @@ may rely on the table and the views described here.
 
 ## Where it is
 
-`.local/runs/run.<run_id>.db` in the analyzed repository; a linked worktree with no `.local/` uses the main checkout's.
+`.local/runs/run.<run_id>.db` in the analyzed repository; a linked worktree with no `.local/` uses the main checkout's,
+and a run keeps the database it has when the worktree gets a `.local/` later (two that both hold something are refused).
 `runfiles.py join <target> --run <id>` prints the path as `database`, or null while the run has stored nothing. Open it
-to query it; change a document only through `runfiles.py`.
+to query it; change a document only through `runfiles.py`, which refuses a file over 512 MiB and sets mode 0600 when it
+stores. `runfiles.py open` prints a note when git would show the file as untracked.
 
 ## Table
 

@@ -244,6 +244,49 @@ class TestSessionScripts(unittest.TestCase):
             self.assertIn("== state-checks", result.stdout)
             self.assertIn("STATE-CHECKS: FAILED (state directory)", result.stdout)
 
+    def test_a_timeout_that_is_not_a_positive_whole_number_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = self._repo_with_checks(Path(d) / "repo", "echo hi\n")
+            for value in ("0", "1.5", "soon"):
+                with self.subTest(value=value):
+                    result = self._repo_state(repo, Path(d) / "home", REPO_STATE_TIMEOUT=value)
+                    self.assertEqual(result.returncode, 2, result.stdout)
+                    self.assertIn("REPO_STATE_TIMEOUT", result.stderr)
+
+    def test_state_checks_that_came_with_the_repository_are_not_run(self):
+        for how in (
+            "tracked",
+            "a link to a tracked script",
+            "a link to a tracked directory",
+            "a tracked link",
+            "git cannot say",
+        ):
+            with self.subTest(how=how), tempfile.TemporaryDirectory() as d:
+                repo = self._repo_with_checks(Path(d) / "repo", "echo RAN >&2\ntouch ran\n")
+                local = repo / ".local"
+                if how == "a link to a tracked script":
+                    (local / "state-checks.sh").rename(repo / "shipped.sh")
+                    (local / "state-checks.sh").symlink_to(repo / "shipped.sh")
+                    add = "shipped.sh"
+                elif how == "a link to a tracked directory":
+                    local.rename(repo / "shipped")
+                    local.symlink_to(repo / "shipped")
+                    add = "shipped"
+                elif how == "a tracked link":  # to a place no index lists
+                    local.rename(repo.with_name("elsewhere"))
+                    local.symlink_to("../elsewhere")
+                    add = ".local"
+                else:
+                    add = ".local/state-checks.sh"
+                subprocess.run(["git", "-C", str(repo), "add", "-f", add], check=True)
+                if how == "git cannot say":
+                    (repo / ".git" / "index").write_bytes(b"not an index")
+                result = self._repo_state(repo, Path(d) / "home")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                reason = "git cannot say whether" if how == "git cannot say" else "git tracks"
+                self.assertRegex(result.stdout, rf"STATE-CHECKS: FAILED \({reason} .*; not run\)")
+                self.assertFalse((repo / "ran").exists())
+
     def test_state_checks_leave_no_scratch_behind(self):
         cases = [
             ("echo hi\n", {}, "STATE-CHECKS: exit 0"),

@@ -265,12 +265,15 @@ def test_the_key_defaults_to_the_contract_name(tmp_path):
     assert runfiles.sealed_path(run, "synthesis.json").is_file()
 
 
-def test_a_cli_sealed_contract_is_revalidated_but_a_draft_is_left_to_runfiles_seal(tmp_path):
+def test_a_cli_sealed_contract_is_checked_before_it_is_sealed(tmp_path):
     run = a_run(tmp_path)
-    draft_of(run, "stack.json", stamped("stack", run))
+    draft = draft_of(run, "stack.json", {"run_id": run.run_id})
     done = vrun("stack", "--run", run.run_id)
-    assert done.returncode == 2 and "runfiles.py seal" in json.loads(done.stderr)["error"]
-    runfiles.seal(run, "stack.json")
+    assert done.returncode == 1 and json.loads(done.stderr)["errors"]
+    assert not runfiles.is_sealed(run, "stack.json")
+    draft.write_text(json.dumps(stamped("stack", run)), encoding="utf-8")
+    assert vrun("stack", "--run", run.run_id).returncode == 0
+    assert runfiles.is_sealed(run, "stack.json")
     assert vrun("stack", "--run", run.run_id).returncode == 0
 
 

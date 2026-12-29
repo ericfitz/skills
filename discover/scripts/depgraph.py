@@ -100,17 +100,12 @@ def main(argv=None):
         for stale in (graph_path(run), graph_path(run).with_name("health.json")):
             stale.unlink(missing_ok=True)
         drafts = [key for key in ENVELOPE_KEYS if runfiles.draft_path(run, key).exists()]
-        revisions = [key for key in drafts if runfiles.is_sealed(run, key)]
-        if revisions:
-            names = ", ".join(runfiles.draft_path(run, key).name for key in revisions)
-            return _fail(
-                f"run {run.run_id}: {', '.join(revisions)} has an unfinished revision; seal it with validate.py, "
-                f"or delete {names} to drop the change"
-            )
         if drafts:
+            names = ", ".join(runfiles.draft_path(run, key).name for key in drafts)
             return _fail(
-                f"run {run.run_id}: {', '.join(drafts)} is claimed but not sealed (a producer is still writing it, "
-                "or died); seal it with validate.py or start a new run"
+                f"run {run.run_id}: {', '.join(drafts)} has a draft that is not sealed; seal it with validate.py. "
+                f"To drop a revision of a sealed file, delete {names}; a first draft that cannot be finished "
+                "needs a new run"
             )
         sealed = [key for key in ENVELOPE_KEYS if runfiles.is_sealed(run, key)]
         if not sealed:

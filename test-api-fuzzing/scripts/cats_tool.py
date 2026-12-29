@@ -476,6 +476,13 @@ def cmd_parse(args: argparse.Namespace) -> None:
             "`retain_raw_report: true`, with `run --skip-parse`, or after a failed parse."
         )
 
+    tracked = results.tracked_in(report_dir)
+    if tracked is not None:
+        raise ResultsError(
+            f"{report_dir} is not from a run here: git tracks {tracked}, so it came with the repository. "
+            "If this report is yours, `git rm -r --cached` it and ignore `.local/`."
+        )
+
     # A concurrent prune spares a report that changed within 24 hours: mark this one in use before reading it (#160).
     with contextlib.suppress(OSError):
         os.utime(report_dir, follow_symlinks=False)
@@ -760,7 +767,10 @@ def main() -> None:
         runfiles.RunFilesError,
         sqlite3.Error,
     ) as exc:
-        print(str(exc), file=sys.stderr)
+        # A message can hold a name from the repository (a tracked file): control characters are shown, not sent to
+        # the terminal. Each argument of the error is one line.
+        for line in map(str, exc.args):
+            print("".join(c if c.isprintable() else repr(c)[1:-1] for c in line), file=sys.stderr)
         sys.exit(2)
 
 

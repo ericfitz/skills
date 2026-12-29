@@ -22,13 +22,17 @@ None of these is Eric's wording; each is a design call he can overrule.
   `summaries.json` and `arazzo.lint.json` included. Tool output, HTML, Markdown and text files, drafts, scratch,
   `--ref` snapshots, chaos plans and fuzzing results stay files.
 - **The file.** `.local/runs/run.<run_id>.db`, mode 0600, rollback journal, a 10-second wait for the lock, created
-  when the run's first document is stored. `.local/` is found by the rule of ADR-0004. When git does not ignore the
-  file, a note says so; nothing edits `.gitignore`. Databases are never deleted.
+  when the run's first document is stored, and set to 0600 again by each store, `join` and `path`.
+  `.local/` is found by the rule of ADR-0004; a run keeps the database it has when a linked worktree gets its own `.local/` later, and two databases of
+  one run that both hold something are refused. When git would show the file, `runfiles.py open` prints a note; nothing
+  else does. Nothing edits `.gitignore`. Databases are never deleted.
 - **Contents.** `documents(key, body)` and seven views; the manifest is the document `run.json`; the layout number
   moves from 1 to 2. The table and views are described in `discover/references/contracts/run-database.md`. Runs made
   before this change are not converted.
 - **One source.** Scripts read stored documents from the database. The run directory holds read-only copies, which
-  no script reads back.
+  no script reads back. A copy is written before its store commits, so overlapping stores leave the newest, and a
+  store that fails stores nothing. A process killed between the two leaves a copy of a document that was not stored;
+  `path` refuses it, and `join` and `path` rewrite or remove it.
 - **Changing a sealed contract** takes `runfiles.py revise`: edit the draft it writes, then seal it. It is refused
   for a contract a script writes and for one something was derived from.
 - **After the run directory is gone,** `join --run <id>` or `join --run latest` restores the manifest and the copies.
@@ -37,13 +41,17 @@ None of these is Eric's wording; each is a design call he can overrule.
   so its part of the check is not.
 - **Trust.** `.local/runs/` can come with a cloned repository or an unpacked archive. Refused: a database that is not
   a regular file; one whose `-journal` is not a regular file, or ends with SQLite's journal magic (such a journal names
-  a file that SQLite deletes on playback, and no run here writes one; any other journal is rolled back); at `join`,
+  a file that SQLite deletes on playback, and no run here writes one; any other journal is rolled back); one over
+  512 MiB; at `join`,
   when the run directory has no manifest, one that git tracks, or whose `-journal`, `-wal` or `-shm` git tracks; one
   of another layout, with a schema refused below, or whose manifest names another run or target. `trusted_schema` is
   off, and the resolver queries only the `documents` table and SQLite's schema, never a view.
   Not refused: an untracked database, such as one from an unpacked archive, whose manifest names the run and this
-  checkout's path is taken as a run; outside git, or when git cannot run or answers with an error, nothing counts as
-  tracked (a git call that does not finish is refused); a run whose directory
+  checkout's path is taken as a run, and so is one left by a checkout or pull that git reported as failed; outside a
+  repository (no directory at or above the database's real one has a `.git`) nothing counts as tracked,
+  and inside one a git that
+  cannot run, answers with an error or does not finish is refused. Git is asked from that top, never from inside
+  `.local/`, and tracked entries are matched to the files by device and inode; a run whose directory
   has its manifest is already running with its database, tracked or not. The directories above the database are not
   checked (see below).
 
@@ -55,10 +63,13 @@ None of these is Eric's wording; each is a design call he can overrule.
 - A database is refused when it holds a trigger, an object SQLite did not record plainly, or a `documents` table or
   view that is not the one this plugin makes. Extra tables and views are allowed.
 - `join` refuses inside `.git/` or a bare repository, as ADR-0004 decision 5 (#179) already does for `.local/`.
-- The repository walk skips `.local/runs/`, so a scan does not count the run databases.
+- The repository walk skips the top level's `.local/runs/`, so a scan does not count the run databases.
 - Accepted: a `.local/runs` symlink that resolves is followed, so a cloned repository that carries one decides which
   directory the database is written to. One that does not resolve is refused when something is stored.
-- `join --run latest` stops with an error on a locked database instead of using an older run.
+- `join --run latest` stops with an error on a locked database instead of using an older run. It says on stderr which
+  newer databases it could not use and why (the first three, then a count); another checkout's run is not one of them.
+- With `--lacks` (of a key that is not a rendering), `latest` considers only the five newest runs of the target, as
+  many as retention kept before the databases.
 
 ## What this replaces in ADR-0004
 - **Call 1, where contracts live.** A run's JSON contracts and indexes are in the database, not only in the run

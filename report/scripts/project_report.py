@@ -100,26 +100,27 @@ def _summaries(run: runfiles.Run, model) -> Prose:
     """The run's sealed summaries; a draft is never read, and another run's file is an error."""
     if not runfiles.is_sealed(run, SUMMARIES_KEY):
         return Prose("absent")
-    runfiles.read_json(run, SUMMARIES_KEY)  # refuses a summaries file of another run
-    return load_summaries(runfiles.read_sealed_bytes(run, SUMMARIES_KEY), model)
+    document = runfiles.read_json(run, SUMMARIES_KEY)  # refuses a summaries file of another run
+    return load_summaries(json.dumps(document), model)
 
 
 def _check_summaries(run: runfiles.Run) -> int:
     draft, sealed = runfiles.draft_path(run, SUMMARIES_KEY), runfiles.sealed_path(run, SUMMARIES_KEY)
-    path = draft if draft.exists() else sealed  # with no draft, the stored document is checked, not its copy
-    if path == sealed and not runfiles.is_sealed(run, SUMMARIES_KEY):
+    drafted = draft.exists()
+    path = draft if drafted else sealed  # with no draft, the stored document is checked, not its copy
+    if not drafted and not runfiles.is_sealed(run, SUMMARIES_KEY):
         errors = [f"run {run.run_id}: there is no draft {draft.name}; claim it with `runfiles.py draft` and write it"]
     else:
         try:
             # read once: what is checked below is what is sealed
-            if path == draft:
+            if drafted:
                 text = runfiles.read_regular_text(path)
             else:
                 text = runfiles.read_sealed_bytes(run, SUMMARIES_KEY).decode("utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             errors = [f"{path}: cannot be read ({exc})"]  # the one read failed: nothing is checked or sealed from it
         else:
-            errors = schema_errors(path, text)
+            errors = schema_errors(text)
             if not errors:
                 try:
                     runfiles.check_document(run, runfiles.TABLE[SUMMARIES_KEY], path, text)
@@ -130,8 +131,8 @@ def _check_summaries(run: runfiles.Run) -> int:
         sys.stderr.write("\n")
         return 1
     model = build_model(load_run_bundle(run))
-    cites = unresolved_cites(path, model, text)
-    if path == draft:
+    cites = unresolved_cites(text, model)
+    if drafted:
         runfiles.seal(run, SUMMARIES_KEY, validated_by=SEALED_BY, text=text)
     print(json.dumps({"summaries": "valid", "unresolved_cites": cites}))
     return 0

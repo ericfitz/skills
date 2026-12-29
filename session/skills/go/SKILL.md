@@ -44,7 +44,8 @@ root, and use that absolute path.
    `DEPLOYED <site>: <version>` / `IMAGE ...` lines; when it is missing the output says `STATE-CHECKS: not configured`.
    Degraded labels to recognize: `UPSTREAM: none`, `GITHUB: unavailable (<reason>)`,
    `OPEN PRS (mine): unavailable (...)`, `MAIN CI: unavailable (...)`, and
-   `STATE-CHECKS: not configured | FAILED (exit N) | TIMEOUT`.
+   `STATE-CHECKS: not configured | FAILED (exit N) | TIMEOUT`. A script that git tracks (it came with the repository)
+   is not run, nor is one git cannot answer about: `STATE-CHECKS: FAILED (<reason>; not run)`.
    Exit 2 means the cwd is not a git repo: report that and stop.
 
 3. **Compare** every claim in HANDOFF.md with the facts. List each mismatch as **drift**:

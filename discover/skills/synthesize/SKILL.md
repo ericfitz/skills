@@ -251,7 +251,7 @@ yourself; storing the contract writes only the run database. A new run is a new 
    that a new run is needed. Never write any of them by hand, and do
    not read the section into context. Without `uv`, `python3` must be 3.11 or later.
    If you save the draft again from your own copy, run the script again: the copy has
-   none of them. On exit 2 the draft is unchanged: fix what it names and run it again. If that
+   none of them. Except in the case above, on exit 2 the draft is unchanged: fix what it names and run it again. If that
    cannot be fixed, record the error as an assumption yourself and seal without the
    section, which is optional. `scanned_image` is not: when the run has a `syft-image.json`,
    never seal without it. If the draft lacks it, add that file's `ref` and `digest` as

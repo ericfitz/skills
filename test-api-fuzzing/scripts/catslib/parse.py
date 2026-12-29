@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .results import new_database
+
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 _TEST_NUM = re.compile(r"(\d+)")
 
@@ -332,10 +334,7 @@ def parse_report(
     """Load every Test*.json file in report_dir into a fresh SQLite database at db_path."""
     stats = ParseStats()
 
-    if db_path.exists():
-        db_path.unlink()
-
-    conn = sqlite3.connect(db_path)
+    conn = new_database(db_path)
     try:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = OFF")

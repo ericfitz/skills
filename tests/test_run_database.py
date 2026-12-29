@@ -7,13 +7,15 @@ import os
 import shutil
 import sqlite3
 import stat
-import struct
 import subprocess
 import sys
+import threading
 from datetime import datetime, timezone
 
 import pytest
 import runfiles
+from journal_fixture import plant_journal
+from planted_fixture import plant_bare_shape
 from runfiles_fixtures import install, new_run, plant
 
 
@@ -152,19 +154,210 @@ def test_a_lock_that_is_not_released_is_one_error_naming_the_file(tmp_path, monk
 
 
 @pytest.mark.parametrize("ignored", [False, True])
-def test_creating_a_database_git_does_not_ignore_says_so_once(tmp_path, capsys, ignored):
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+def test_open_says_when_git_would_show_the_database_and_nothing_else_does(tmp_path, capsys, monkeypatch, ignored):
+    git(tmp_path, "init", "-q")
     if ignored:
         (tmp_path / ".gitignore").write_text(".local/\n", encoding="utf-8")
-    run = new_run(tmp_path)
-    runfiles.write_json(run, "ids.json", {})
-    first = capsys.readouterr().err
+    monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "1")
+    command = [sys.executable, runfiles.__file__, "open", str(tmp_path), "--skill", "discover:stack"]
+    opened = subprocess.run(command, capture_output=True, text=True, check=True)
+    if ignored:
+        assert opened.stderr == ""
+    else:
+        assert "not ignored by git" in json.loads(opened.stderr)["note"]
+    run = runfiles.load_run(json.loads(opened.stdout)["run_id"])
+    hand_write(run, "topology.json")
+    command = [sys.executable, runfiles.__file__, "seal", str(tmp_path), "--run", run.run_id, "topology.json"]
+    assert subprocess.run(command, capture_output=True, text=True, check=True).stderr == ""
     runfiles.write_json(run, "stack.json", {})
     assert capsys.readouterr().err == ""
-    if ignored:
-        assert first == ""
+    assert "ignored" not in json.loads(cli("join", tmp_path, "--run", run.run_id))
+
+
+def test_an_existing_database_is_made_private_when_it_is_written(tmp_path):
+    run = new_run(tmp_path)
+    runfiles.write_json(run, "ids.json", {})
+    path = runfiles.database_path(run)
+    path.chmod(0o644)
+    runfiles.write_json(run, "stack.json", {})
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_a_database_over_the_size_limit_is_refused(tmp_path, monkeypatch):
+    run = new_run(tmp_path)
+    runfiles.write_json(run, "ids.json", {})
+    monkeypatch.setattr(runfiles, "_MAX_DATABASE_BYTES", runfiles.database_path(run).stat().st_size - 1)
+    assert "over the limit" in refusal(runfiles.read_json, run, "ids.json")
+
+
+@pytest.mark.parametrize("kind", ["link", "fifo"])
+def test_a_journal_that_is_not_a_regular_file_is_refused_without_waiting(tmp_path, kind):
+    run = stored_run(tmp_path)
+    path = runfiles.database_path(run)
+    journal = path.with_name(path.name + "-journal")
+    if kind == "link":
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.write_bytes(b"kept")
+        journal.symlink_to(elsewhere)
     else:
-        assert "not ignored by git" in json.loads(first)["note"]
+        os.mkfifo(journal)
+    command = [sys.executable, runfiles.__file__, "join", str(tmp_path), "--run", run.run_id]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 2 and "cannot be checked" in done.stderr, done.stderr
+    if kind == "link":
+        assert elsewhere.read_bytes() == b"kept"
+
+
+def test_overlapping_replaces_leave_the_copy_of_the_document_that_stays(tmp_path, monkeypatch):
+    run = new_run(tmp_path)
+    write = runfiles._write_atomic
+    second = threading.Thread(target=runfiles.write_json, args=(run, "stack.json", {"k": 2}), kwargs={"force": True})
+
+    def overtaken(path, data, **options):
+        if second.ident is None:  # the first store's copy: give the second the time to get in ahead of it
+            second.start()
+            second.join(1)
+        write(path, data, **options)
+
+    monkeypatch.setattr(runfiles, "_write_atomic", overtaken)
+    copy = runfiles.write_json(run, "stack.json", {"k": 1})
+    second.join()
+    assert json.loads(copy.read_text(encoding="utf-8")) == runfiles.read_json(run, "stack.json")
+
+
+def test_a_local_directory_made_in_a_linked_worktree_during_a_run_does_not_hide_its_database(tmp_path):
+    main, linked = tmp_path / "main", tmp_path / "linked"
+    main.mkdir()
+    git(main, "init", "-q")
+    git(main, "commit", "-q", "--allow-empty", "-m", "one")
+    git(main, "worktree", "add", "-q", str(linked))
+    (main / ".local").mkdir()
+    run = stored_run(linked)
+    before = runfiles.database_path(run)
+    (linked / ".local").mkdir()
+    assert runfiles.database_path(run) == before
+    assert runfiles.read_json(run, "stack.json")["k"] == "stack.json"
+    shutil.rmtree(run.root)
+    assert runfiles.join_run(linked, run.run_id) == run
+    shutil.rmtree(run.root)
+    assert runfiles.join_run(linked, "latest") == run
+
+
+def test_a_script_given_only_the_id_of_a_run_that_is_gone_is_told_to_join(tmp_path):
+    run = stored_run(tmp_path)
+    for gone in (run.directory, run.root):
+        shutil.rmtree(gone)
+        assert f"runfiles.py join <target> --run {run.run_id}" in refusal(runfiles.load_run, run.run_id)
+
+
+def test_a_copy_of_a_document_that_was_not_stored_is_not_handed_out_and_is_put_right(tmp_path):
+    run = stored_run(tmp_path, keys=("stack.json",))
+    kept, orphan = (runfiles.sealed_path(run, key) for key in ("stack.json", "topology.json"))
+    for copy in (kept, orphan):  # what a process killed between the copy and the commit leaves
+        copy.unlink(missing_ok=True)
+        copy.write_text(json.dumps({"k": "not stored", "run_id": run.run_id}), encoding="utf-8")
+    command = [sys.executable, runfiles.__file__, "path", str(tmp_path), "--run", run.run_id, "topology.json"]
+    done = subprocess.run(command, capture_output=True, text=True)
+    assert done.returncode == 2 and "is not sealed" in done.stderr, done.stderr
+    assert not orphan.exists()
+    assert json.loads(kept.read_text(encoding="utf-8"))["k"] == "stack.json"
+
+
+def test_the_copy_of_a_first_store_that_was_killed_is_removed_by_join(tmp_path):
+    run = new_run(tmp_path)
+    path = runfiles.database_path(run)
+    path.parent.mkdir(parents=True)
+    path.touch()  # the database of a first store that did not commit
+    orphan = runfiles.sealed_path(run, "stack.json")
+    orphan.write_text("{}", encoding="utf-8")
+    runfiles.join_run(tmp_path, run.run_id)
+    assert not orphan.exists()
+
+
+def test_an_empty_database_does_not_hide_the_other_and_two_full_ones_are_refused(tmp_path, capsys):
+    main, linked = tmp_path / "main", tmp_path / "linked"
+    main.mkdir()
+    git(main, "init", "-q")
+    git(main, "commit", "-q", "--allow-empty", "-m", "one")
+    git(main, "worktree", "add", "-q", str(linked))
+    (main / ".local").mkdir()
+    run = stored_run(linked)
+    held = runfiles.database_path(run)
+    own = linked / ".local" / "runs" / held.name
+    own.parent.mkdir(parents=True)
+    own.touch()
+    assert runfiles.database_path(run) == held
+    shutil.copyfile(held, own)
+    for call in (lambda: runfiles.read_json(run, "stack.json"), lambda: runfiles.join_run(linked, run.run_id)):
+        message = refusal(call)
+        assert str(own) in message and str(held) in message
+    capsys.readouterr()
+    refusal(runfiles.join_run, linked, "latest")  # it passes over the run and says why
+    assert "has two databases" in capsys.readouterr().err
+
+
+# ---------- what latest looks at ----------
+
+
+def test_latest_says_which_newer_databases_it_passed_over_and_why(tmp_path, monkeypatch, capsys):
+    git(tmp_path, "init", "-q")
+    clock(monkeypatch, 1, 2, 3)
+    older, damaged, tracked = (stored_run(tmp_path) for _ in range(3))
+    runfiles.database_path(damaged).write_bytes(b"not a database")
+    git(tmp_path, "add", "-f", str(runfiles.database_path(tracked)))
+    for run in (damaged, tracked):
+        shutil.rmtree(run.directory)
+    capsys.readouterr()
+    assert runfiles.join_run(tmp_path, "latest").run_id == older.run_id
+    notes = [json.loads(line)["note"] for line in capsys.readouterr().err.splitlines()]
+    assert len(notes) == 2 and tracked.run_id in notes[0] and "git tracks" in notes[0]
+    assert damaged.run_id in notes[1] and "cannot be used" in notes[1]
+    shutil.rmtree(older.directory)
+    (tmp_path / ".git" / "index").write_bytes(b"not an index")
+    assert "no run for" in refusal(runfiles.join_run, tmp_path, "latest")
+    assert capsys.readouterr().err.count("git cannot say") == 3
+
+
+def test_latest_names_three_databases_and_counts_the_rest(tmp_path, capsys):
+    for run in [stored_run(tmp_path) for _ in range(5)]:
+        runfiles.database_path(run).write_bytes(b"not a database")
+    capsys.readouterr()
+    refusal(runfiles.join_run, tmp_path, "latest")
+    notes = [json.loads(line)["note"] for line in capsys.readouterr().err.splitlines()]
+    assert len(notes) == 4 and notes[3] == "latest passed over 2 more"
+
+
+def test_latest_lists_the_index_once_and_reads_no_document_of_a_run_it_does_not_take(tmp_path, monkeypatch):
+    git(tmp_path, "init", "-q")
+    for run in (stored_run(tmp_path), stored_run(tmp_path)):
+        shutil.rmtree(run.directory)
+    listed, statements = [], []
+    real_run, real_connect = subprocess.run, sqlite3.connect
+
+    def counted(command, *args, **kwargs):
+        listed.extend(word for word in command if word == "ls-files")
+        return real_run(command, *args, **kwargs)
+
+    def traced(*args, **kwargs):
+        db = real_connect(*args, **kwargs)
+        db.set_trace_callback(statements.append)
+        return db
+
+    monkeypatch.setattr(runfiles.subprocess, "run", counted)
+    monkeypatch.setattr(runfiles.sqlite3, "connect", traced)
+    assert "no run for" in refusal(runfiles.join_run, tmp_path, "latest", need=["synthesis.json"])
+    assert listed == ["ls-files"]
+    assert not [text for text in statements if text.startswith("SELECT body") and "'run.json'" not in text]
+
+
+def test_lacks_considers_only_the_newest_runs_of_the_target(tmp_path, monkeypatch):
+    clock(monkeypatch, *range(1, runfiles.KEEP_RUNS + 2))
+    old = stored_run(tmp_path, keys=("stack.json",))
+    for _ in range(runfiles.KEEP_RUNS):
+        stored_run(tmp_path, keys=("topology.json",))
+    conditions = {"need": ["stack.json"], "lacks": "ids.json"}
+    assert f"newest {runfiles.KEEP_RUNS}" in refusal(runfiles.join_run, tmp_path, "latest", **conditions)
+    assert runfiles.join_run(tmp_path, "latest", need=["stack.json"]).run_id == old.run_id
 
 
 # ---------- joining a run whose directory is gone ----------
@@ -305,7 +498,7 @@ def test_latest_does_not_pass_over_a_locked_database(tmp_path, monkeypatch):
         holder.close()
 
 
-def test_latest_in_a_linked_worktree_never_returns_the_other_checkouts_run(tmp_path, monkeypatch):
+def test_latest_in_a_linked_worktree_never_returns_the_other_checkouts_run(tmp_path, monkeypatch, capsys):
     main, linked = tmp_path / "main", tmp_path / "linked"
     main.mkdir()
     git(main, "init", "-q")
@@ -316,7 +509,9 @@ def test_latest_in_a_linked_worktree_never_returns_the_other_checkouts_run(tmp_p
     mine, theirs = stored_run(linked), stored_run(main)
     assert runfiles.database_path(mine).parent == runfiles.database_path(theirs).parent
     shutil.rmtree(mine.root)
+    capsys.readouterr()
     assert runfiles.join_run(linked, "latest").run_id == mine.run_id
+    assert capsys.readouterr().err == ""  # the other checkout's newer run is not one passed over
     assert "another run or target" in refusal(runfiles.join_run, linked, theirs.run_id)
     assert not theirs.directory.exists()
 
@@ -438,13 +633,6 @@ def test_a_hand_written_draft_does_not_replace_a_stored_document(tmp_path):
     assert runfiles.read_json(run, "topology.json")["k"] == "topology.json"
 
 
-def test_an_identical_hand_written_draft_is_sealed_again(tmp_path):
-    run = stored_run(tmp_path, keys=("topology.json",))
-    runfiles.draft_path(run, "topology.json").write_bytes(runfiles.read_sealed_bytes(run, "topology.json"))
-    runfiles.seal(run, "topology.json")
-    assert not runfiles.draft_path(run, "topology.json").exists()
-
-
 def test_the_marker_of_a_dropped_revision_does_not_authorize_a_hand_written_draft(tmp_path):
     run = stored_run(tmp_path, keys=("topology.json",))
     runfiles.revise(run, "topology.json").unlink()
@@ -465,17 +653,6 @@ def test_a_dropped_revision_can_be_revised_again(tmp_path):
 
 
 # ---------- a database that came with the repository ----------
-
-JOURNAL_MAGIC = bytes.fromhex("d9d505f920a163d7")
-
-
-def plant_journal(database, victim):
-    """A hot journal for ``database`` with no page records that names ``victim`` as its super-journal."""
-    page = 4096
-    name = str(victim).encode()
-    header = JOURNAL_MAGIC + struct.pack(">IIIII", 0, 0x1234, database.stat().st_size // page, 512, page)
-    record = struct.pack(">I", 0x40000000 // page + 1) + name + struct.pack(">II", len(name), sum(name)) + JOURNAL_MAGIC
-    database.with_name(database.name + "-journal").write_bytes(header.ljust(512, b"\0") + record)
 
 
 def test_a_journal_that_names_a_file_to_delete_is_refused(tmp_path):
@@ -531,6 +708,21 @@ def test_join_does_not_adopt_a_database_git_tracks(tmp_path, monkeypatch, suffix
     if suffix:
         tracked.unlink()
     assert runfiles.join_run(tmp_path, "latest").run_id == newer.run_id
+
+
+def test_a_runs_directory_shaped_like_a_repository_changes_nothing(tmp_path, tmp_path_factory):
+    git(tmp_path, "init", "-q")
+    run = new_run(tmp_path)
+    directory = runfiles.database_path(run).parent
+    ran = plant_bare_shape(directory, tmp_path_factory.mktemp("outside"))
+    runfiles.write_json(run, "ids.json", {"a": 1})  # the first store asks git whether the database is ignored
+    assert not ran.exists()
+    git(tmp_path, "add", "-f", ".local")
+    shutil.rmtree(run.directory)
+    command = [sys.executable, runfiles.__file__, "join", str(tmp_path), "--run", run.run_id]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    assert not ran.exists(), done.stderr
+    assert done.returncode == 2 and "git rm --cached" in done.stderr, done.stderr
 
 
 def test_a_schema_error_that_says_locked_is_not_taken_for_a_lock(tmp_path, monkeypatch):

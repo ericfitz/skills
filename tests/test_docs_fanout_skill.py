@@ -29,6 +29,7 @@ def test_skill_names_the_fanout_cli_and_dispatch():
         "25-document",
         "runfiles.py scratch [path] --run <run_id> --skill discover:docs",
         "runfiles.py draft [path] --run <run_id> docs.json",
+        "validate.py docs --run <run_id>",  # the fallback's draft is checked before it is sealed
         "Never build a retrieval mechanism",
         "Never read source code",
     ):

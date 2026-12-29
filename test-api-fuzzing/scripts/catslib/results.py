@@ -12,6 +12,8 @@ import os
 import re
 import secrets
 import sqlite3
+import stat
+import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -92,8 +94,20 @@ def mark_running(directory: Path, run_id: str) -> Path:
     if is_legacy_id(_checked(run_id)):
         raise ResultsError(f"{run_id!r} is a legacy run id; only a new run is marked")
     marker = directory / _sealed(MARKER_KEY, run_id)
-    marker.touch()
+    touch_marker(marker)
     return marker
+
+
+def touch_marker(marker: Path) -> None:
+    """Create the empty file *marker*, or update the time of the one there (a crashed run's); no link is followed."""
+    try:
+        fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o666)
+        try:
+            os.utime(fd)
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        raise ResultsError(f"{marker} cannot be written as a marker ({exc}); remove what is there") from exc
 
 
 def marker_name(run_id: str) -> str:
@@ -160,6 +174,34 @@ def read_only_uri(db: Path) -> str:
     except OSError:
         pass
     return f"{uri}&immutable=1" if finished(resolved) else uri
+
+
+def open_read_write(db: Path) -> sqlite3.Connection:
+    """The one read-write open of a results database (#215): a ``.local/`` can come with a cloned repository.
+
+    Only an existing regular file is opened, never a link, and not one whose journal would have SQLite delete a file.
+    """
+    try:
+        regular = stat.S_ISREG(os.lstat(db).st_mode)
+    except OSError as exc:
+        raise ResultsError(f"{db} cannot be opened ({exc})") from exc
+    if not regular:
+        raise ResultsError(f"{db} is not a regular file; remove it")
+    runfiles.check_journal(db, str(db))  # before SQLite reads the database, which plays a journal back
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA trusted_schema = OFF")
+    return conn
+
+
+def new_database(db: Path) -> sqlite3.Connection:
+    """A connection to an empty database at *db*; the file there, its journal and its WAL files are removed first."""
+    try:
+        for suffix in ("", "-journal", "-wal", "-shm"):
+            db.with_name(db.name + suffix).unlink(missing_ok=True)
+        db.touch(mode=0o644, exist_ok=False)
+    except OSError as exc:
+        raise ResultsError(f"{db} cannot be made ({exc}); remove what is there") from exc
+    return open_read_write(db)
 
 
 def may_be_running(directory: Path, run_id: str, *, now: float, also: Sequence[Path] = ()) -> bool:
@@ -296,8 +338,31 @@ def _check_run_meta(path: Path, run_id: str) -> None:
         )
 
 
+def tracked_in(directory: Path) -> str | None:
+    """A file git tracks in *directory*, or the tracked link that is *directory*; else None (#215).
+
+    Outside a repository nothing is tracked. Inside one, git not answering is an error.
+    """
+    link = runfiles.tracked_file(directory)
+    real = directory.resolve()
+    if link is not None or not any(os.path.lexists(top / ".git") for top in (real, *real.parents)):
+        return link
+    command = ["git", "-c", "safe.bareRepository=explicit", "-C", str(real), "ls-files", "-z"]
+    try:
+        done = subprocess.run(command, capture_output=True, check=False, timeout=runfiles.GIT_TIMEOUT)
+        failure = None if done.returncode == 0 else os.fsdecode(done.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        failure = str(exc)
+    if failure is not None:
+        raise ResultsError(f"git cannot say whether {directory} is tracked ({failure}); fix that, then retry")
+    return os.fsdecode(done.stdout.split(b"\0")[0]) or None
+
+
 def resolve(repo_root: Path, value: str | None) -> tuple[str, Path]:
-    """The (run id, database) a ``--run`` value names: ``latest``/None is ``latest.db``, else the id's own file."""
+    """The (run id, database) a ``--run`` value names: ``latest``/None is ``latest.db``, else the id's own file.
+
+    A database git tracks, itself or a file SQLite reads with it, is never taken (#215).
+    """
     checked = check_run_arg(value)
     if checked == "latest":
         path = _latest_target(results_dir(repo_root))
@@ -311,6 +376,13 @@ def resolve(repo_root: Path, value: str | None) -> tuple[str, Path]:
                 f"No database for run {run_id}: {path} does not exist (or is not a regular file). "
                 "The ids are in the file names under .local/cats/results/."
             )
+    tracked = runfiles.tracked_file(path)
+    if tracked is not None:
+        raise ResultsError(
+            f"{path} is not from a run here: git tracks {tracked}, so it came with the repository. "
+            "`--run <id>` takes a run of your own; if this one is yours, `git rm --cached` that file and ignore "
+            "`.local/`."
+        )
     _check_run_meta(path, run_id)
     return run_id, path
 

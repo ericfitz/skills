@@ -42,6 +42,11 @@ Pass `--run <id>` to target a specific run's database instead. The id is the
 `.local/cats/results/` between `cats-results.` and `.db`; an id from before
 this change (`20260727T204514Z`, in `cats-results-<id>.db`) still works.
 
+A database that git tracks (or whose `-journal`, `-wal` or `-shm` it tracks)
+came with the repository and is never taken: `--run <id>` refuses it, and so
+does `latest` when `latest.db` points at one. No other run is picked in its
+place; pass `--run <id>` to name a run of your own.
+
 ## Re-parsing a retained report directory
 
 `/test-api-fuzzing:run` normally drives parse and classify for you. But if

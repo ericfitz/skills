@@ -193,7 +193,7 @@ def test_a_scan_whose_copy_cannot_be_written_keeps_the_reason_and_the_remedy(syf
         run.directory.chmod(0o700)
     message = json.loads(err)["error"]
     assert code == 2 and "start a new run" not in message
-    assert "could not be written" in message and f"--run {run.run_id}" in message
+    assert "is not stored" in message and "could not be written" in message and "retry" in message
 
 
 def test_a_scan_that_starts_while_another_runs_never_mixes_their_images(syft, tmp_path):
