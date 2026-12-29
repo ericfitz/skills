@@ -177,6 +177,13 @@ class Each(Expr):
 
 
 @dataclass(frozen=True)
+class Instantiated(Expr):
+    """`value[...]`, where `value` may be generic: a function or type stays itself, else an element of it."""
+
+    value: Expr
+
+
+@dataclass(frozen=True)
 class Either(Expr):
     options: tuple[Expr, ...]
 
@@ -247,6 +254,8 @@ class Class:
     constructor: str | None = None  # the method that constructing runs
     call: str | None = None  # the method that calling an instance runs
     builtins: frozenset[str] = frozenset()  # members every class of the language has
+    embeds: list[Expr] | None = None  # a list: members are promoted from these, by depth, and nothing inherits
+    converts: bool = False  # calling the class converts to it, which is not a call
 
 
 @dataclass(frozen=True)

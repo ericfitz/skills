@@ -1,0 +1,566 @@
+# tests/test_callgraph_go.py
+import sys
+from pathlib import Path
+from textwrap import dedent
+
+import pytest
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
+
+from callgraphlib.engine import Program
+
+
+def build(files):
+    return Program({path: dedent(source).encode() for path, source in files.items()}).build()
+
+
+def answers(files):
+    """(file, callee) -> (outcome, reason, sorted targets)."""
+    built = build({"go.mod": "module ex\n", **files})
+    names = {row[0]: row[3] for row in built.definitions}
+    targets = {}
+    for call, target in built.targets:
+        targets.setdefault(call, []).append(names[target])
+    return {
+        (file, callee): (outcome, reason, sorted(targets.get(id_, [])))
+        for id_, _, file, _, _, callee, outcome, reason in built.calls
+    }
+
+
+def resolved(*names):
+    return ("resolved", None, list(names))
+
+
+def ambiguous(reason, *names):
+    return ("ambiguous", reason, sorted(names))
+
+
+DECLARED = ("external", "declared", [])
+INHERITED = ("external", "inherited", [])
+NO_SUCH_NAME = ("external", "no-such-name", [])
+FUNCTION_VALUE = ("unresolved", "function-value", [])
+MODULE_NOT_FOUND = ("unresolved", "module-not-found", [])
+
+# One file of `package m`: source -> {callee: answer}. A callee is None when it has no name.
+CASES = {
+    "functions_and_builtins": (
+        """
+        func run() {}
+        func f(xs []int) {
+            run()
+            _ = len(xs)
+            panic("x")
+        }
+        """,
+        {"run": resolved("run"), "len": DECLARED, "panic": DECLARED},
+    ),
+    "conversions_are_not_calls": (
+        """
+        type Name string
+        type List[T any] []T
+        type Fn func()
+        func f[T ~int](x int, s string, p *Name) {
+            _ = Name(s)
+            _ = string(*p)
+            _ = []byte(s)
+            _ = (*Name)(&s)
+            _ = List[int](nil)
+            _ = T(x)
+            _ = Fn(nil)
+            _ = any(x)
+        }
+        """,
+        {},
+    ),
+    "shadowed_builtins_are_the_definitions": (
+        """
+        func len(x int) int { return x }
+        func f(string func()) {
+            len(1)
+            string()
+        }
+        """,
+        {"len": resolved("len"), "string": FUNCTION_VALUE},
+    ),
+    "a_local_that_holds_a_function": (
+        """
+        import "time"
+        type S struct{}
+        func (s S) Go() {}
+        func run() {}
+        type T struct {
+            hook func()
+        }
+        func f(t T, s S) {
+            x := func() {}
+            x()
+            y := run
+            y()
+            z := s.Go
+            z()
+            now := time.Now
+            now()
+            t.hook()
+        }
+        """,
+        dict.fromkeys(["x", "y", "z", "now", "hook"], FUNCTION_VALUE),
+    ),
+    "external_function_types_and_tables": (
+        """
+        import "context"
+        type T struct {
+            cancel context.CancelFunc
+            all []context.CancelFunc
+        }
+        type U struct{}
+        func (U) check() {}
+        func f(t T) {
+            t.cancel()
+            t.all[0]()
+            cases := []struct{ check func() }{}
+            for _, c := range cases {
+                c.check()
+            }
+        }
+        """,
+        {"cancel": FUNCTION_VALUE, "all": FUNCTION_VALUE, "check": FUNCTION_VALUE},
+    ),
+    "a_local_shadows_a_function_and_only_after_it_is_declared": (
+        """
+        type A struct{}
+        func (A) Do() {}
+        func mk() A { return A{} }
+        func g() {}
+        func f() {
+            mk := mk()
+            mk.Do()
+        }
+        func h(g func()) { g() }
+        """,
+        {"g": FUNCTION_VALUE, "mk": resolved("mk"), "Do": resolved("A.Do")},
+    ),
+    "a_block_ends_what_it_declares": (
+        """
+        func g() {}
+        func f(ok bool) {
+            if ok {
+                g := 1
+                _ = g
+            }
+            g()
+        }
+        """,
+        {"g": resolved("g")},
+    ),
+    "a_package_variable_of_function_type": (
+        """
+        func a() {}
+        func b() {}
+        var hook = a
+        func init() { hook = b }
+        func f() { hook() }
+        """,
+        {"hook": FUNCTION_VALUE},
+    ),
+    "methods_method_values_and_method_expressions": (
+        """
+        type A struct{ next *A }
+        func (a *A) One() { a.Two(); a.next.Three() }
+        func (a A) Two() {}
+        func (a A) Three() {}
+        func f(a *A) {
+            (*A).One(a)
+            A.Two(*a)
+        }
+        """,
+        {"One": resolved("A.One"), "Two": resolved("A.Two"), "Three": resolved("A.Three")},
+    ),
+    "embedded_structs_by_shallowest_depth": (
+        """
+        type Deep struct{}
+        func (Deep) M() {}
+        func (Deep) N() {}
+        type Mid struct{ Deep }
+        func (Mid) M() {}
+        type Top struct{ *Mid }
+        func f(t Top) {
+            t.M()
+            t.N()
+        }
+        """,
+        {"M": resolved("Mid.M"), "N": resolved("Deep.N")},
+    ),
+    "embedded_and_the_outer_type_does_not_override": (
+        """
+        type Base struct{}
+        func (b *Base) Run() { b.step() }
+        func (b *Base) step() {}
+        type Sub struct{ Base }
+        func (s *Sub) step() {}
+        func f(s Sub) { s.Run() }
+        """,
+        {"step": resolved("Base.step"), "Run": resolved("Base.Run")},
+    ),
+    "ambiguity_at_equal_depth": (
+        """
+        type L struct{}
+        func (L) M() {}
+        type R struct{}
+        func (R) M() {}
+        type Both struct{ L; R }
+        func f(b Both) { b.M() }
+        """,
+        {"M": ambiguous("name-only", "L.M", "R.M")},
+    ),
+    "an_embedded_outside_type": (
+        """
+        import "sync"
+        type Box struct{ sync.Mutex }
+        func (Box) Own() {}
+        type T struct{ *Box }
+        type Deeper struct{}
+        func (Deeper) Wait() {}
+        type inner struct{ Deeper }
+        type U struct{ sync.Mutex; inner }
+        func f(t T, u U) {
+            t.Lock()
+            t.Own()
+            u.Wait()
+        }
+        """,
+        # sync.Mutex is nearer than Deeper, so it may be what gives Wait
+        {"Lock": INHERITED, "Own": resolved("Box.Own"), "Wait": ambiguous("name-only", "Deeper.Wait")},
+    ),
+    "interface_calls_reach_every_implementation": (
+        """
+        type Shape interface{ Area() int; Name() string }
+        type Sq struct{}
+        func (Sq) Area() int { return 0 }
+        func (Sq) Name() string { return "" }
+        type Base struct{}
+        func (Base) Name() string { return "" }
+        type Circle struct{ Base }
+        func (*Circle) Area() int { return 0 }
+        type Line struct{}
+        func (Line) Area() int { return 0 }
+        func f(s Shape) {
+            s.Area()
+            s.Name()
+        }
+        """,
+        {
+            "Area": ambiguous("dispatch", "Sq.Area", "Circle.Area"),
+            "Name": ambiguous("dispatch", "Sq.Name", "Base.Name"),
+        },
+    ),
+    "a_type_that_embeds_an_interface": (
+        """
+        type Store interface{ Get() }
+        type Mem struct{}
+        func (Mem) Get() {}
+        type Cache struct{ Store }
+        type Wider interface{ Store; Put() }
+        type DB struct{}
+        func (DB) Get() {}
+        func (DB) Put() {}
+        func f(c Cache) { c.Get() }
+        func g(w Wider) { w.Put() }
+        """,
+        {"Get": ambiguous("dispatch", "Mem.Get", "DB.Get"), "Put": ambiguous("dispatch", "DB.Put")},
+    ),
+    "an_interface_nothing_implements_and_outside_interfaces": (
+        """
+        import "io"
+        type N interface{ Missing() }
+        type C interface{ io.Closer }
+        func f(n N, c C, w io.Writer, err error) {
+            n.Missing()
+            c.Close()
+            w.Write(nil)
+            err.Error()
+        }
+        """,
+        {"Missing": FUNCTION_VALUE, "Close": INHERITED, "Write": DECLARED, "Error": DECLARED},
+    ),
+    "generics": (
+        """
+        type Namer interface{ Name() }
+        type A struct{}
+        func (A) Name() {}
+        type Box[T any] struct{ v T }
+        func (b *Box[T]) Get() T { return b.v }
+        func mk[T any]() *Box[T] { return nil }
+        func use[T Namer](x T) { x.Name() }
+        func f() {
+            b := mk[int]()
+            b.Get()
+            use[A](A{})
+        }
+        """,
+        {
+            "Name": ambiguous("dispatch", "A.Name"),
+            "mk": resolved("mk"),
+            "Get": resolved("Box.Get"),
+            "use": resolved("use"),
+        },
+    ),
+    "type_switches_and_assertions": (
+        """
+        type I interface{ M() }
+        type A struct{}
+        func (A) M() {}
+        func (A) OnlyA() {}
+        type B struct{}
+        func (B) M() {}
+        func (B) OnlyB() {}
+        func (B) Asserted() {}
+        func f(i I, x any) {
+            switch v := i.(type) {
+            case A:
+                v.OnlyA()
+            case *B:
+                v.OnlyB()
+            default:
+                v.M()
+            }
+            if b, ok := x.(*B); ok {
+                b.Asserted()
+            }
+        }
+        """,
+        {
+            "OnlyA": resolved("A.OnlyA"),
+            "OnlyB": resolved("B.OnlyB"),
+            "Asserted": resolved("B.Asserted"),
+            "M": ambiguous("dispatch", "A.M", "B.M"),
+        },
+    ),
+    "a_type_switch_reads_what_its_initializer_declares": (
+        """
+        type A struct{}
+        func (A) M() {}
+        func mk() any { return nil }
+        var x int
+        func f() {
+            switch x := A{}; v := any(x).(type) {
+            default:
+                _ = v
+                x.M()
+            }
+            switch y := (A{}); z := y.(type) {
+            default:
+                z.M()
+            }
+        }
+        """,
+        {"M": resolved("A.M")},
+    ),
+    "results_collections_and_channels": (
+        """
+        type A struct{}
+        func (A) One() {}
+        func (A) Two() {}
+        func (A) Three() {}
+        func (A) Four() {}
+        func (A) Five() {}
+        func (A) Six() {}
+        func pair() (int, *A) { return 0, nil }
+        func named() (a, b A) { a.One(); return }
+        func f(m map[string]A, ch chan A, list []*A) {
+            _, p := pair()
+            p.Two()
+            v, ok := m["k"]
+            v.Three()
+            for _, e := range list {
+                e.Four()
+            }
+            select {
+            case r := <-ch:
+                r.Five()
+            }
+            s := append(make([]A, 0), *new(A))
+            s[0].Six()
+            _ = ok
+        }
+        """,
+        {
+            "One": resolved("A.One"),
+            "pair": resolved("pair"),
+            "Two": resolved("A.Two"),
+            "Three": resolved("A.Three"),
+            "Four": resolved("A.Four"),
+            "Five": resolved("A.Five"),
+            "append": DECLARED,
+            "make": DECLARED,
+            "new": DECLARED,
+            "Six": resolved("A.Six"),
+        },
+    ),
+    "function_literals": (
+        """
+        func g() {}
+        func f() {
+            defer func() { g() }()
+        }
+        """,
+        {None: resolved("f.<anonymous>"), "g": resolved("g")},
+    ),
+    "outside_results": (
+        """
+        import (
+            "net/http"
+            "github.com/redis/go-redis/v9"
+            "github.com/google/go-cmp/cmp"
+            "gopkg.in/yaml.v3"
+        )
+        type T struct{}
+        func (T) Close() {}
+        func f() {
+            r, _ := http.Get("")
+            r.Body.Close()
+            r.Body.Read(nil)
+            redis.NewClient(nil)
+            cmp.Diff(1, 2)
+            yaml.Marshal(1)
+        }
+        """,
+        {
+            "Get": DECLARED,
+            "Close": ambiguous("name-only", "T.Close"),
+            "Read": NO_SUCH_NAME,
+            "NewClient": DECLARED,
+            "Diff": DECLARED,
+            "Marshal": DECLARED,
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize("source,expected", CASES.values(), ids=CASES)
+def test_one_file(source, expected):
+    found = answers({"m.go": "package m\n" + dedent(source)})
+    assert {callee: answer for (_, callee), answer in found.items() if callee in expected or not expected} == expected
+
+
+def test_a_type_declared_inside_a_function_shadows_the_package_type():
+    built = build(
+        {
+            "m.go": """
+                package m
+                type A struct{}
+                func (A) Run() {}
+                func f() {
+                    type A struct{ Run func() }
+                    var a A
+                    a.Run()
+                }
+                func g(a A) { a.Run() }
+                """
+        }
+    )
+    assert [(row[6], row[7]) for row in built.calls] == [("unresolved", "function-value"), ("resolved", None)]
+
+
+def test_packages_and_imports():
+    found = answers(
+        {
+            "a/util/strings.go": "package text\nfunc Up() {}\n",
+            "a/util/strings_test.go": 'package text_test\nimport "ex/a/util"\nfunc t() { text.Up() }\n',
+            "a/other/o.go": "package other\nfunc Dot() {}\nvar Hook = Dot\n",
+            "m.go": """
+                package main
+                import (
+                    "ex/a/util"
+                    alias "ex/a/util"
+                    . "ex/a/other"
+                    _ "ex/a/other"
+                    gone "ex/a/nothing"
+                )
+                func f() {
+                    text.Up()
+                    alias.Up()
+                    Dot()
+                    Hook()
+                    gone.Lost()
+                }
+                """,
+        }
+    )
+    assert found == {
+        ("a/util/strings_test.go", "Up"): resolved("Up"),
+        ("m.go", "Up"): resolved("Up"),
+        ("m.go", "Dot"): resolved("Dot"),
+        ("m.go", "Hook"): FUNCTION_VALUE,
+        ("m.go", "Lost"): MODULE_NOT_FOUND,
+    }
+
+
+def test_methods_in_another_file_than_their_type_and_build_tagged_duplicates():
+    found = answers(
+        {
+            "a.go": "package m\nfunc (t T) Run() {}\nfunc f(t T) {\n t.Run()\n open()\n t.Sys()\n}\n",
+            "t.go": "package m\ntype T struct{}\n",
+            "open_linux.go": "//go:build linux\n\npackage m\nfunc open() {}\nfunc (T) Sys() {}\n",
+            "open_darwin.go": "//go:build darwin\n\npackage m\nfunc open() {}\nfunc (T) Sys() {}\n",
+        }
+    )
+    assert found == {
+        ("a.go", "Run"): resolved("T.Run"),
+        ("a.go", "open"): ambiguous("several-values", "open", "open"),
+        ("a.go", "Sys"): ambiguous("several-values", "T.Sys", "T.Sys"),
+    }
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"app/go.mod": "module ex/app\nrequire ex/lib v0.0.0\nreplace ex/lib => ../shared\n"},
+        {"app/go.mod": "module ex/app\nreplace (\n\tex/lib v0.0.0 => ../shared // local\n)\n"},
+        {"app/go.mod": "module ex/app\n", "go.work": "go 1.24\nuse ./app\nreplace ex/lib => ./shared\n"},
+        {"app/go.mod": "module ex/app\n", "shared/go.mod": "module ex/lib\n"},
+    ],
+    ids=["replace", "replace_block", "workspace_replace", "module_path"],
+)
+def test_two_modules(files):
+    found = answers(
+        {
+            "shared/pkg/p.go": "package pkg\nfunc Do() {}\n",
+            "app/main.go": 'package main\nimport "ex/lib/pkg"\nfunc main() { pkg.Do() }\n',
+            **files,
+        }
+    )
+    assert found == {("app/main.go", "Do"): resolved("Do")}
+
+
+def test_rows_definitions_and_languages():
+    built = build({"go.mod": "module ex\n", "m.go": "package m\ntype A struct{}\nfunc (a A) Run() { a.Run() }\n"})
+    assert built.definitions == [
+        (1, "go", "module", "<module>", "m.go", 1, 3),
+        (2, "go", "class", "A", "m.go", 2, 2),
+        (3, "go", "method", "A.Run", "m.go", 3, 3),
+    ]
+    assert built.calls == [(1, 3, "m.go", 3, 22, "Run", "resolved", None)]
+    outcomes = {"resolved": 1, "ambiguous": 0, "external": 0, "unresolved": 0}
+    assert built.languages == {"go": {"files": 1, "definitions": 3, "calls": outcomes}}
+
+
+def test_recursive_declarations_end():
+    found = answers(
+        {
+            "m.go": """
+                package m
+                type A struct{ *B }
+                type B struct{ *A }
+                type C = D
+                type D = C
+                type I interface{ I; M() }
+                func f(a A, c C, i I) {
+                    a.Gone()
+                    c.Gone()
+                    i.M()
+                }
+                """
+        }
+    )
+    assert found[("m.go", "M")] == FUNCTION_VALUE

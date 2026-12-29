@@ -10,12 +10,13 @@ from pathlib import PurePosixPath
 
 from tree_sitter import Language, Parser
 
-from callgraphlib import model, python
+from callgraphlib import golang, model, python
 from callgraphlib.model import Mark
 
 # An extractor module has SUFFIXES {suffix: (language, grammar)}, FAMILY, extract(program, path, tree),
-# find_module(program, name, module), submodule(program, module, name) and is_global(name).
-EXTRACTORS = (python,)
+# find_module(program, name, module), submodule(program, module, name) and is_global(name); it may have finish(program)
+# for what needs every file, and holds_variable(program, call) for a callee whose value is not to be followed.
+EXTRACTORS = (python, golang)
 
 OUTCOMES = ("resolved", "ambiguous", "external", "unresolved")
 _NESTING = 1000  # syntax tree levels; a deeper file is left out
@@ -176,6 +177,8 @@ class Program:
             if tree.root_node.has_error:
                 errors.append(path)
             files[self.language] += 1
+        for extractor in EXTRACTORS:
+            getattr(extractor, "finish", lambda program: None)(self)
         self._link()
         calls, targets = self._resolve()
         languages = {
@@ -249,9 +252,13 @@ class Program:
         for definition in self.definitions:
             names[families[definition.language]].add(definition.name.rpartition(".")[2])
         calls, targets = [], []
+        self.calls = [call for call in self.calls if not self._converts(call)]
         for number, call in enumerate(self.calls, 1):
             family = call.scope.module.extractor.FAMILY
-            if isinstance(call.callee, model.Attribute):
+            holds_variable = getattr(call.scope.module.extractor, "holds_variable", None)
+            if holds_variable and holds_variable(self, call):
+                value = Mark.UNKNOWN
+            elif isinstance(call.callee, model.Attribute):
                 # asked of the receiver, so that a cycle through the callee itself still leaves a name to go by
                 value = self.member(self.evaluate(call.callee.value, call.scope), call.callee.name)
             else:
@@ -271,6 +278,12 @@ class Program:
             calls.append((number, call.caller.id, call.file, call.line, call.column, call.name, outcome, reason))
             targets += [(number, target) for target in sorted({d.id for d in reached})]
         return calls, targets
+
+    def _converts(self, call) -> bool:
+        """Whether the call is a conversion: what is called is a type that converting is all calling does."""
+        value = self.evaluate(call.callee, call.scope)
+        options = value.options if isinstance(value, Several) else (value,)
+        return all(isinstance(option, ClassValue) and option.cls.converts for option in options)
 
     def _judge(self, value) -> tuple[str | None, str | None, list[model.Definition]]:
         """(outcome, reason, targets) of calling `value`; the outcome is None when the value does not say."""
@@ -416,6 +429,9 @@ class Program:
                 return self._element(self.evaluate(value, scope), "item")
             case model.Each(value):
                 return self._element(self.evaluate(value, scope), "each")
+            case model.Instantiated(value):
+                of = self.evaluate(value, scope)
+                return of if isinstance(of, Defined | ClassValue) else self._element(of, "item")
             case model.Either(options):
                 return merge([self.evaluate(option, scope) for option in options])
         raise TypeError(f"not an expression form: {expr!r}")
@@ -670,6 +686,8 @@ class Program:
         if interface not in self._implemented:
 
             def has(cls):
+                if cls.embeds is not None:
+                    return self._method_set(cls)
                 return {name for each in self.mro(cls) if isinstance(each, model.Class) for name in each.methods}
 
             wanted, family = has(interface), interface.scope.module.extractor.FAMILY
@@ -689,9 +707,92 @@ class Program:
                 found += self._implementers(each)
         return list(dict.fromkeys(found))
 
+    # Embedding
+
+    def _embedded(self, cls) -> tuple[list[model.Class], bool, bool]:
+        """The classes `cls` embeds, and whether one is outside the repository and whether one is unknown."""
+        found, outside, unknown = [], False, False
+        for expr in cls.embeds:
+            value = self.evaluate(expr, cls.scope)
+            for option in value.options if isinstance(value, Several) else (value,):
+                if isinstance(option, ClassValue):
+                    found.append(option.cls)
+                elif _is_outside(option):
+                    outside = True
+                else:
+                    unknown = True
+        return found, outside, unknown
+
+    def _method_set(self, cls) -> set[str]:
+        names, pending = set(), [cls]
+        for each in pending:  # which grows as it goes
+            names.update(each.methods)
+            pending += [c for c in self._embedded(each)[0] if c not in pending]
+        return names
+
+    def _promoted(self, cls, name) -> tuple[list[model.Class], bool, bool]:
+        """The classes at the shallowest depth of embedding that give `name` (twice when two ways lead to one), and
+        whether something outside, or unknown, may give it from no deeper."""
+        level, seen = [cls], set()
+        outside = unknown = nearer_outside = nearer_unknown = False
+        while level:
+            found = [each for each in level if name in each.methods or name in each.attributes]
+            if found:  # an outside type embedded beside them cannot give it too, or the call would not compile
+                return found, nearer_outside, nearer_unknown
+            nearer_outside, nearer_unknown = outside, unknown
+            seen.update(level)
+            below = []
+            for each in level:
+                embedded, out, unsure = self._embedded(each)
+                outside, unknown = outside or out, unknown or unsure
+                below += [c for c in embedded if c not in seen and below.count(c) < 2]
+            level = below
+        return [], outside, unknown
+
+    def _embedded_attribute(self, cls, name) -> object:
+        """`_attribute` where members are promoted by embedding and nothing overrides: asked of `cls`, and for an
+        interface, its own or a promoted one, of every class that implements it."""
+        owners, pending = {}, [cls, *(self._implementers(cls) if cls.interface else [])]
+        outside = unknown = False
+        for each in pending:  # which grows as it goes
+            found, out, unsure = self._promoted(each, name)
+            outside, unknown = outside or out, unknown or unsure
+            if len(found) > 1 or (found and (out or unsure)):
+                return Mark.NO_MEMBER
+            for owner in found:
+                if owner not in owners and owner.interface and owner is not each:
+                    pending += [c for c in self._implementers(owner) if c not in pending]
+                owners[owner] = None
+        methods = list(dict.fromkeys(f for owner in owners for f in owner.methods.get(name, [])))
+        if not methods:
+            bindings = [binding for owner in owners for binding in owner.attributes.get(name, [])]
+            if bindings:
+                return self._bound(bindings)
+            return Mark.INHERITED if outside and not unknown else Mark.NO_MEMBER
+        concrete = tuple(f for f in methods if not f.abstract)
+        if not concrete:
+            return Mark.UNKNOWN
+        if cls.interface or len(concrete) < len(methods):
+            return Defined(concrete, True)
+        return merge([Defined((f,)) for f in concrete])
+
+    def is_definition(self, expr, scope) -> bool:
+        return isinstance(self.evaluate(expr, scope), Defined | ClassValue)
+
+    def is_variable(self, value, name, constants) -> bool:
+        """Whether the member `name` of `value` is a field, or a module's name outside `constants`."""
+        if isinstance(value, model.Module):
+            return name in value.top.names and (value.top, name) not in constants
+        if not isinstance(value, ClassValue | Instance):
+            return False
+        owners = self._promoted(value.cls, name)[0]
+        return bool(owners) and all(name not in owner.methods for owner in owners)
+
     def _attribute(self, cls, name, is_open, after) -> object:
         """A method or field of `cls`, asked of every class the receiver may be (`is_open`), each along its own
         bases. One definition is the answer only when all of them agree and nothing unseen can come first."""
+        if cls.embeds is not None:
+            return self._embedded_attribute(cls, name)
         owners, fields, attributes = {}, {}, {}
         outside = missed = loose = False
         for each in self._candidates(cls, name) if is_open else [cls]:
