@@ -78,11 +78,11 @@ def test_cite_into_absent_contract_is_replaced():
 
 
 def test_schema_errors_and_unresolved_cites_helpers():
-    assert schema_errors(SUMMARIES / "malformed.json")
-    assert schema_errors(FULL / "summaries.json") == []
-    assert schema_errors(FULL / "nope.json")
-    assert unresolved_cites(SUMMARIES / "bad-cite.json", model) == ["journey:J99", "service:nope"]
-    assert unresolved_cites(FULL / "summaries.json", model) == []
+    assert schema_errors((SUMMARIES / "malformed.json").read_text())
+    good = (FULL / "summaries.json").read_text()
+    assert schema_errors(good) == []
+    assert unresolved_cites((SUMMARIES / "bad-cite.json").read_text(), model) == ["journey:J99", "service:nope"]
+    assert unresolved_cites(good, model) == []
 
 
 def _with(tmp_path, edit):
@@ -117,7 +117,7 @@ def _stray_finding_key(data):
     "edit", [_stray_top, _stray_section_key, _stray_journey_key, _stray_persona_key, _stray_finding_key]
 )
 def test_unrecognized_keys_are_rejected_at_every_level(tmp_path, edit):
-    assert schema_errors(_with(tmp_path, edit))
+    assert schema_errors(_with(tmp_path, edit).read_text())
     assert load_summaries(_with(tmp_path, edit).read_bytes(), model).status == "malformed"
 
 

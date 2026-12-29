@@ -6,8 +6,6 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import runfiles
-
 from .model import Model, resolve_cite
 from .schema import validate
 
@@ -47,13 +45,8 @@ class Prose:
     replaced: list[str] = field(default_factory=list)
 
 
-def _read(path: Path | None, text: str | bytes | None = None) -> tuple[object | None, list[str]]:
-    """Parse and schema-validate a summaries file (or ``text``, already read): (data, errors)."""
-    if text is None:
-        try:
-            text = runfiles.read_regular_text(path)
-        except (OSError, UnicodeDecodeError) as exc:
-            return None, [f"$: cannot read summaries: {exc}"]
+def _read(text: str | bytes) -> tuple[object | None, list[str]]:
+    """Parse and schema-validate the text of a summaries document: (data, errors)."""
     try:
         data = json.loads(text)
     except (ValueError, RecursionError) as exc:
@@ -66,9 +59,9 @@ def _read(path: Path | None, text: str | bytes | None = None) -> tuple[object | 
     return (None if errors else data), errors
 
 
-def schema_errors(path: Path, text: str | None = None) -> list[str]:
-    """Read (unless ``text`` is given), parse and schema-validate; [] when valid."""
-    return _read(path, text)[1]
+def schema_errors(text: str) -> list[str]:
+    """Parse and schema-validate; [] when valid."""
+    return _read(text)[1]
 
 
 def _entries(data: dict) -> list[tuple[str, str, str, list[str]]]:
@@ -84,9 +77,9 @@ def _entries(data: dict) -> list[tuple[str, str, str, list[str]]]:
     return out
 
 
-def unresolved_cites(path: Path, model: Model, text: str | None = None) -> list[str]:
-    """Cites that do not resolve, in document order, de-duplicated. [] when the file is not valid."""
-    data, errors = _read(path, text)
+def unresolved_cites(text: str, model: Model) -> list[str]:
+    """Cites that do not resolve, in document order, de-duplicated. [] when the document is not valid."""
+    data, errors = _read(text)
     if errors or not isinstance(data, dict):
         return []
     seen: dict[str, None] = {}
@@ -101,7 +94,7 @@ def load_summaries(text: str | bytes | None, model: Model) -> Prose:
     """The summaries in ``text``, the run's stored document; None when the run has none."""
     if text is None:
         return Prose("absent")
-    data, errors = _read(None, text)
+    data, errors = _read(text)
     if errors or not isinstance(data, dict):
         return Prose("malformed", note=errors[0] if errors else "$: not an object")
     prose = Prose("used", headline=data["headline"], lede=data["lede"])

@@ -1,8 +1,10 @@
 """The project_report.py command line: target and run, run-found inputs, the run's report, summaries and browser."""
 
 import json
+import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -362,6 +364,24 @@ def test_a_draft_summaries_file_is_never_rendered(full):
     assert report(full) == 0
     assert "Summaries were not used" not in page_of(full).read_text(encoding="utf-8")
     assert "summaries" not in {k.split(".")[0] for k in input_rows(full)}
+
+
+def test_a_summaries_draft_that_is_a_fifo_is_refused_without_blocking(full, capsys):
+    path = draft_summaries(full)
+    path.unlink()
+    os.mkfifo(path)
+
+    def _timeout(*_):
+        raise TimeoutError("read blocked on a FIFO")
+
+    previous = signal.signal(signal.SIGALRM, _timeout)
+    signal.alarm(5)
+    try:
+        assert report(full, "--check-summaries") == 1
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+    assert "not a regular file" in json.loads(capsys.readouterr().err)["errors"][0]
 
 
 def test_sealed_summaries_of_another_run_are_rejected(full, capsys):
