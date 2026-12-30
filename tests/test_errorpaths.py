@@ -1,0 +1,324 @@
+"""errorpaths.py: where a dependency's error goes, by the call graph (#204)."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import callgraph
+import resilience_fixtures as fixtures
+import runfiles
+from depscanlib.report import build_scan
+from pipeline_fixtures import elsewhere
+from repobuilder import git_commit_all, git_init
+from resilience_run import World
+from resiliencelib.errorpaths import build_errors
+from resiliencelib.evidence import EvidenceError
+from runfiles_fixtures import install, new_run
+
+
+def call(caller, line, to=None, fate=None, *, outcome=None, package=None, callee=None, at=None):
+    """A call in `caller`, which is a client call when it has a `package`; `at` is its fact's line."""
+    outcome = outcome or ("external" if package else "resolved")
+    targets = [to] if isinstance(to, str) else to or []
+    return caller, line, targets, outcome, callee, package, fate, at
+
+
+def client(caller, line, fate=None, package="lib", **more):
+    return call(caller, line, fate=fate, package=package, **more)
+
+
+def tables(definitions, calls):
+    """`definitions`: name -> line, or name -> (line, kind, file, language). A call is in its caller's file."""
+    spread = {}
+    for name, given in definitions.items():
+        line, kind, file, language = (*(given if isinstance(given, tuple) else (given,)), None, None, None)[:4]
+        spread[name] = (line, kind or "function", file or "app.py", language or "python")
+    ids = {name: number for number, name in enumerate(spread, 1)}
+    rows = {"definitions": [], "calls": [], "call_targets": [], "call_facts": []}
+    for name, (line, kind, file, language) in spread.items():
+        rows["definitions"].append((ids[name], language, kind, name, file, line, line))
+    for number, (caller, line, targets, outcome, callee, package, fate, at) in enumerate(calls, 1):
+        rows["calls"].append((number, ids[caller], spread[caller][2], line, 1, callee, outcome, None))
+        rows["call_targets"] += [(number, ids[target]) for target in targets]
+        if package or fate:
+            rows["call_facts"].append((number, package, fate, (at or line) if fate else None))
+    return rows
+
+
+def errors(definitions, calls, tmp_path, *dependencies):
+    """The entries for dependencies given as (id, client_library, cites); one of `lib` by default."""
+    dependencies = dependencies or [("d", "lib", [])]
+    listed = [{"id": i, "evidence": cites, "details": {"client_library": lib}} for i, lib, cites in dependencies]
+    synthesis = {"inventory": {"categories": {"service": {"dependencies": listed}}}}
+    worklist = {"items": [{"dependency_id": i} for i, _, _ in dependencies]}
+    return build_errors(synthesis, worklist, tables(definitions, calls), tmp_path)
+
+
+def told(entry):
+    """(paths as "kind step step", groups as (calls, paths, rest, reason))."""
+    paths = [f"{p['kind']} {' '.join(s.removeprefix('app.py:') for s in p['steps'])}" for p in entry["paths"]]
+    return paths, [(g["calls"], len(g["paths"]), g["rest"], g["reason"]) for g in entry["groups"]]
+
+
+CAUGHT = [(1, 0, "caught", None)]
+CALLER = [(1, 0, "not_determined", "unclear-caller")]
+HANDLING = [(1, 0, "not_determined", "unclear-handling")]
+OPEN = [(1, 1, "caught", None)]
+
+CASES = {
+    "a function nothing calls is a top": ({"f": 1}, [client("f", 2)], ["top 2 1"], OPEN),
+    "the call's own handler": ({"f": 1}, [client("f", 2, "caught")], [], CAUGHT),
+    "a caller's handler": ({"f": 1, "main": 10}, [client("f", 2), call("main", 11, "f", "caught")], [], CAUGHT),
+    "up to the top": (
+        {"f": 1, "g": 10, "main": 20},
+        [client("f", 2), call("g", 11, "f"), call("main", 21, "g")],
+        ["top 2 11 21 20"],
+        OPEN,
+    ),
+    "a module is a top": (
+        {"f": 1, "<module>": (30, "module")},
+        [client("f", 2), call("<module>", 31, "f")],
+        ["top 2 31 30"],
+        OPEN,
+    ),
+    "dropped at the call": ({"f": 1}, [client("f", 2, "ignored")], ["ignored 2"], OPEN),
+    "stopped after the call": ({"f": 1}, [client("f", 2, "stops", at=4)], ["stops 2 4"], OPEN),
+    "dropped at a caller": (
+        {"f": 1, "g": 10},
+        [client("f", 2), call("g", 11, "f", "ignored", at=12)],
+        ["ignored 2 11 12"],
+        OPEN,
+    ),
+    "the call's own handling is unclear": ({"f": 1}, [client("f", 2, "unclear")], [], HANDLING),
+    "a caller's handling is unclear": (
+        {"f": 1, "g": 10},
+        [client("f", 2), call("g", 11, "f", "unclear")],
+        [],
+        HANDLING,
+    ),
+    "an ambiguous call that catches": (
+        {"f": 1, "g": 10},
+        [client("f", 2), call("g", 11, "f", "caught", outcome="ambiguous")],
+        [],
+        CAUGHT,
+    ),
+    "an ambiguous call that does not": (
+        {"f": 1, "g": 10},
+        [client("f", 2), call("g", 11, "f", outcome="ambiguous")],
+        [],
+        CALLER,
+    ),
+    "an unresolved call of the name, no top": (
+        {"f": 1, "g": 10},
+        [client("f", 2), call("g", 11, outcome="unresolved", callee="f")],
+        [],
+        CALLER,
+    ),
+    "of another language": (
+        {"f": 1, "g": (10, None, "a.go", "go")},
+        [client("f", 2), call("g", 11, outcome="unresolved", callee="f")],
+        ["top 2 1"],
+        OPEN,
+    ),
+    "of a constructor's class": (
+        {"C.__init__": (1, "method"), "g": 10},
+        [client("C.__init__", 2), call("g", 11, outcome="unresolved", callee="C")],
+        [],
+        CALLER,
+    ),
+    "caller before handling": (
+        {"f": 1, "g": 10},
+        [client("f", 2), call("g", 11, "f", "unclear"), call("g", 12, "f", outcome="ambiguous")],
+        [],
+        CALLER,
+    ),
+    "a cycle nothing enters": ({"f": 1, "g": 10}, [client("f", 2), call("f", 3, "g"), call("g", 11, "f")], [], CALLER),
+    "a cycle that only catches itself": ({"f": 1}, [client("f", 2), call("f", 3, "f", "caught")], [], CALLER),
+    "a cycle entered from a top": (
+        {"f": 1, "g": 10, "main": 20},
+        [client("f", 2), call("f", 3, "g"), call("g", 11, "f"), call("main", 21, "g")],
+        ["top 2 11 21 20"],
+        OPEN,
+    ),
+    "a caller in a test file is none": (
+        {"f": 1, "t": (10, None, "tests/test_app.py")},
+        [client("f", 2), call("t", 11, "f", "caught")],
+        ["top 2 1"],
+        OPEN,
+    ),
+    "the shortest way, then the first line": (
+        {"f": 1, "a": 10, "b": 20, "main": 30},
+        [
+            client("f", 2),
+            call("b", 21, "f"),
+            call("a", 11, "f"),
+            call("main", 33, "b"),
+            call("main", 32, "a"),
+        ],
+        ["top 2 11 32 30"],
+        OPEN,
+    ),
+    "a way that is caught beside an open one": (
+        {"f": 1, "a": 10, "b": 20},
+        [client("f", 2), call("a", 11, "f", "caught"), call("b", 21, "f")],
+        ["top 2 21 20"],
+        OPEN,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_where_an_error_goes(tmp_path, case):
+    definitions, calls, paths, groups = CASES[case]
+    (entry,) = errors(definitions, calls, tmp_path)
+    assert told(entry) == (paths, groups)
+
+
+PACKAGES = {
+    "the client library and what continues it": ("lib", [], ["lib", "lib/v5"], 2),
+    "else the packages of the cited lines": ("Lib", ["app.py:4"], ["other"], 1),
+    "a standard one that stays inside does not count": (None, ["app.py:5"], [], 0),
+    "a standard one that reaches outside does": (None, ["app.py:6"], ["urllib.request"], 1),
+    "no call": (None, ["app.py:99"], [], 0),
+}
+
+
+@pytest.mark.parametrize("case", PACKAGES)
+def test_the_client_packages_of_a_dependency(tmp_path, case):
+    library, cites, packages, calls = PACKAGES[case]
+    named = ["lib", "lib/v5", "other", "json", "urllib.request", "library"]
+    made = [client("f", line, "caught", package) for line, package in enumerate(named, 2)]
+    (entry,) = errors({"f": 1}, made, tmp_path, ("d", library, cites))
+    expected = [(calls, 0, "caught", None)] if calls else [(0, 0, "not_determined", "no-client-call")]
+    assert (entry["packages"], told(entry)[1]) == (packages, expected)
+
+
+def test_a_shared_package_is_tied_by_the_file_one_dependency_alone_cites(tmp_path):
+    definitions = {name: (1, None, f"{name}.py") for name in ("one", "both", "none")}
+    made = [client(name, 2) for name in definitions]
+    first, second = errors(
+        definitions, made, tmp_path, ("a", "lib", ["one.py:9", "both.py:9"]), ("b", "lib", ["both.py:9"])
+    )
+    assert told(first) == (
+        ["top one.py:2 one.py:1"],
+        [(2, 0, "not_determined", "shared-package"), (1, 1, "caught", None)],
+    )
+    assert told(second) == ([], [(2, 0, "not_determined", "shared-package")])
+
+
+def test_paths_are_limited_per_dependency_and_per_run_by_the_calls_they_stand_for(tmp_path):
+    definitions = {f"f{n:02}": 10 * n + 10 for n in range(21)}
+    made = [client(name, line + 1) for name, line in definitions.items()]
+    made.append(client("f20", 212))  # two calls reach the last one, so it is kept
+    (entry,) = errors(definitions, made, tmp_path)
+    assert len(entry["paths"]) == 20
+    assert "d/app.py:210" in {path["id"] for path in entry["paths"]}
+    assert (1, 0, "not_determined", "limit") in told(entry)[1]
+
+    libraries = [(f"d{n:02}", f"lib{n}", []) for n in range(11)]
+    made = [client(name, line + 1, package=f"lib{n}") for n in range(11) for name, line in definitions.items()]
+    entries = errors(definitions, made, tmp_path, *libraries)
+    assert sum(len(e["paths"]) for e in entries) == 200
+    assert told(entries[-1]) == ([], [(21, 0, "not_determined", "limit")])
+
+
+@pytest.mark.parametrize(
+    "table,row",
+    [
+        ("definitions", (9, "rust", "function", "f", "app.py", 1, 1)),
+        ("definitions", (9, "python", "function", "f", "app.py", "1", 1)),
+        ("calls", (9, 1, "../secret", 1, 1, None, "external", None)),
+        ("calls", (9, 1, "app.py", 1, 1, None, "maybe", None)),
+        ("call_targets", (1, 99)),
+        ("call_facts", (9, "lib", "swallowed", 1)),
+        ("call_facts", (9, "lib", "caught", None)),
+    ],
+)
+def test_a_graph_with_a_wrong_cell_is_refused(tmp_path, table, row):
+    rows = tables({"f": 1}, [client("f", 2)])
+    rows[table].append(row)
+    with pytest.raises(EvidenceError, match="start a new run"):
+        build_errors({"inventory": {"categories": {}}}, {"items": []}, rows, tmp_path)
+
+
+SOURCE = """import requests
+
+
+def fetch():
+    return requests.get("http://orders")
+
+
+def handle():
+    fetch()
+
+
+def safe():
+    try:
+        requests.post("http://orders")
+    except Exception:
+        pass
+"""
+
+
+def world(tmp_path) -> World:
+    """A run of a small repository whose one service dependency is `requests`, with its scan and synthesis."""
+    root = git_init(tmp_path / "target")
+    (root / "app.py").write_text(SOURCE, encoding="utf-8")
+    git_commit_all(root)
+    root = root.resolve()
+    run = new_run(root, skill="discover:resilience")
+    document = fixtures.synthesis(root)
+    categories = document["inventory"]["categories"]
+    service = categories["service"]["dependencies"][0]
+    service["evidence"] = ["app.py:5"]
+    service["details"] |= {"client_library": "requests", "used_by": []}
+    service["resilience"] = dict.fromkeys(("timeout", "retry", "fallback", "health_check")) | {"on_path": ["request"]}
+    document["inventory"]["categories"] = {"service": categories["service"]}
+    document["health"] = []
+    install(run, "depscan.json", build_scan(run.scan_root, target=run.target))
+    install(run, "synthesis.json", document)
+    return World(run, root, elsewhere(tmp_path))
+
+
+def test_the_cli_writes_the_open_paths_of_a_built_graph(tmp_path):
+    w = world(tmp_path)
+    assert callgraph.main(["--run", w.run_id]) == 0
+    done = w.call("errorpaths.py", "--run", w.run_id)
+    assert done.returncode == 0, done.stderr
+    written = Path(done.stdout.strip())
+    assert written == runfiles.scratch(w.run, "resilience") / "errors.json"
+    first = written.read_bytes()
+    (entry,) = json.loads(first)
+    assert entry["packages"] == ["requests"]
+    assert entry["paths"] == [
+        {"id": "service:postgres-primary/app.py:8", "kind": "top", "steps": ["app.py:5", "app.py:9", "app.py:8"]}
+    ]
+    assert told(entry)[1] == [(1, 0, "caught", None), (1, 1, "caught", None)]
+    assert w.call("errorpaths.py", "--run", w.run_id).returncode == 0
+    assert written.read_bytes() == first
+
+
+@pytest.mark.parametrize(
+    "built,expected", [(False, "run discover:call-graph"), (True, "predates call_facts; start a new run")]
+)
+def test_the_cli_refuses_a_run_without_a_usable_graph_and_leaves_nothing(tmp_path, built, expected):
+    w = world(tmp_path)
+    stale = runfiles.scratch(w.run, "resilience") / "errors.json"
+    stale.write_text("[]", encoding="utf-8")
+    if built:
+        assert callgraph.main(["--run", w.run_id]) == 0
+        with contextlib.closing(sqlite3.connect(runfiles.database_path(w.run))) as db, db:
+            db.execute("DROP TABLE call_facts")
+    done = w.call("errorpaths.py", "--run", w.run_id)
+    assert done.returncode == 2, (done.stdout, done.stderr)
+    assert expected in json.loads(done.stderr)["error"]
+    assert not stale.exists()

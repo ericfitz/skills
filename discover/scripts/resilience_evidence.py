@@ -22,7 +22,6 @@ Exit codes:
 """
 
 import json
-import os
 import sys
 
 import runfiles
@@ -30,6 +29,7 @@ from depscanlib.tree import refuse_changed_tree
 from jsonargs import JsonErrorParser
 from resiliencelib.evidence import EvidenceError, build_worklist, load_run_inputs
 from resiliencelib.modes import load_modes
+from resiliencelib.scratch import write_scratch
 
 WORKLIST = "worklist.json"
 
@@ -48,18 +48,13 @@ def main(argv=None):
 
     try:
         run = runfiles.load_run(args.run, script=__file__)
-        path = runfiles.scratch(run, "resilience") / WORKLIST
-        path.unlink(missing_ok=True)  # a failure below must not leave an earlier worklist to be mistaken for this one
-        synthesis, scan = load_run_inputs(run)
-        refuse_changed_tree(run)
-        result = build_worklist(synthesis, scan, load_modes())
-        indent = args.indent if args.indent > 0 else None
-        temporary = path.with_name(f".{WORKLIST}.{os.getpid()}.tmp")
-        try:
-            temporary.write_text(json.dumps(result, indent=indent, sort_keys=True) + "\n", encoding="utf-8")
-            os.replace(temporary, path)
-        finally:
-            temporary.unlink(missing_ok=True)
+
+        def build():
+            synthesis, scan = load_run_inputs(run)
+            refuse_changed_tree(run)
+            return build_worklist(synthesis, scan, load_modes())
+
+        path = write_scratch(run, WORKLIST, build, args.indent if args.indent > 0 else None)
     except (runfiles.RunFilesError, EvidenceError) as exc:
         return _fail(str(exc))
     except OSError as exc:

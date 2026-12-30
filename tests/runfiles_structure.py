@@ -301,6 +301,7 @@ ARGUMENTS: dict[str, list[tuple[str, str]]] = {
         ("--run", "run"),
         ("--force", "value"),
     ],
+    "discover/scripts/errorpaths.py": [("--run", "run")],
     "discover/scripts/health.py": [("--run", "run"), ("--indent", "value")],
     "discover/scripts/idmap.py": [("--run", "run"), ("--force", "value")],
     "discover/scripts/imagescan.py": [("--run", "run"), ("--image", "value")],

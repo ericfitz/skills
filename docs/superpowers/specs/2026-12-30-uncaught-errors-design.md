@@ -123,10 +123,11 @@ therefore `unclear-handling`. If the measurement below shows that share to be la
 
     {"dependency_id", "packages": [...],
      "groups": [{"calls": n, "paths": ["<path id>", ...], "rest": "caught" | "not_determined", "reason": null}],
-     "paths": [{"id", "steps": ["file:line", ...],
+     "paths": [{"id", "kind": "top" | "ignored" | "stops", "steps": ["file:line", ...],
                 "result", "reason": null, "cite": "file:line", "stops": "request" | "job" | "process" | null}]}
 
 Everything but `result`, `reason`, `cite` and `stops` is copied from the worklist, and the report does the adding.
+`kind` says what the last step of a path is: a function nothing calls, or the line that drops the error or stops.
 `resilience_check.py` requires `errors` in a draft when the run's graph has `call_facts`; a sealed contract without it
 still passes, also when the graph was built after it. It refuses a copied value that differs, a path without a verdict,
 `uncaught` without `stops`, and an unknown reason.

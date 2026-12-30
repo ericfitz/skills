@@ -677,6 +677,7 @@ CONSUMERS = [
     ("discover", ["idmap.py", "--run", "RUN", "--force"], ("topology.json",)),
     ("discover", ["pkggraph.py", "--run", "RUN"], ("topology.json", "ids.json", "syft-image.json")),
     ("discover", ["resilience_evidence.py", "--run", "RUN"], SYNTH),
+    ("discover", ["errorpaths.py", "--run", "RUN"], SYNTH),
     ("discover", ["resilience_check.py", "--run", "RUN"], ("resilience.json", *SYNTH)),
     ("discover", ["resilience_report.py", "--run", "RUN"], ("resilience.json",)),
     ("discover", ["dependency_report.py", "--run", "RUN"], ("synthesis.json", "resilience.json")),
@@ -720,6 +721,7 @@ NOT_READ_BY_A_SCRIPT = {
 NOT_A_READ = {
     ("discover/scripts/callgraph.py", "call-graph.json"): "callgraph.py writes it",
     ("discover/scripts/callgraph.py", "package.json"): "the npm manifest name, not the run's envelope",
+    ("discover/scripts/errorpaths.py", "call-graph.json"): "only asks whether it is sealed, to word the refusal",
     ("discover/scripts/pkglifecycle.py", "package.json"): "the npm manifest name, not the run's envelope",
     ("discover/scripts/idmap.py", "ids.json"): "idmap.py writes it",
     ("discover/scripts/pkggraph.py", "package.json"): "the npm manifest name, not the run's envelope",
@@ -737,6 +739,10 @@ READER_SOURCES = {
     "discover/scripts/resilience_evidence.py": [
         "discover/scripts/resilience_evidence.py",
         "discover/scripts/resiliencelib",
+    ],
+    "discover/scripts/errorpaths.py": [
+        "discover/scripts/errorpaths.py",
+        "discover/scripts/resiliencelib/errorpaths.py",
     ],
     "discover/scripts/resilience_check.py": ["discover/scripts/resilience_check.py"],
     "discover/scripts/resilience_report.py": ["discover/scripts/resilience_report.py"],
@@ -836,8 +842,10 @@ LIBRARY_MODULES = {
     "discover/scripts/depscanlib/tree.py": "discover/scripts/validate.py: uses the resolver directly",
     "discover/scripts/reportlib/inputs.py": "discover/scripts/dependency_report.py: reaches the resolver through a sibling module (import validate)",
     "discover/scripts/resiliencelib/check.py": "discover/scripts/resilience_check.py: reaches the resolver through a sibling module (import validate)",
+    "discover/scripts/resiliencelib/errorpaths.py": "discover/scripts/errorpaths.py: reaches the resolver through a sibling module",
     "discover/scripts/resiliencelib/evidence.py": "discover/scripts/resilience_evidence.py: uses the resolver directly",
     "discover/scripts/resiliencelib/render.py": "discover/scripts/resilience_report.py: reaches the resolver through a sibling module",
+    "discover/scripts/resiliencelib/scratch.py": "discover/scripts/resilience_evidence.py: uses the resolver directly",
     "report/scripts/runreport/apis.py": "report/scripts/project_report.py: reaches the resolver through a sibling module",
     "report/scripts/runreport/findings.py": "report/scripts/project_report.py: reaches the resolver through a sibling module",
     "report/scripts/runreport/frame.py": "report/scripts/project_report.py: reaches the resolver through a sibling module",
