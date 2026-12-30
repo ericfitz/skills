@@ -170,23 +170,33 @@ Python limits, all of which can read as `caught` or as passing to the caller whe
 - an exception stored by a handler and raised after the `try` (`err = e`, then `raise err`).
 
 A Go call whose result is used as a plain value shows no sign of an error: an argument, an operand or condition, a
-`switch` or `case` value, an index, a composite literal's element, a `range`, or what one name is given that is not
-named like an error and that the function does not read `.Error` or `.Err` from, return, or store in a field, an element
-or a composite literal. Such a call keeps its row (`unclear`) when a function of the repository it may run declares
-`error` as its last result, when it is the only argument of a call that is not `external`, or is an argument of an exit
-(`Fatal*`, `Panic*`, `panic`, `Exit`). A bare statement, `defer` and `go` keep theirs.
+`switch` or `case` value, an index, a `range`, a builtin's result in a composite literal, or what one name is given that
+is not named like an error and that the function does not read `.Error` or `.Err` from, return, or store in a field, an
+element or a composite literal. A name is named like an error when it begins with `err` or ends in `err`, `Err` or
+`Error`. These keep their row (`unclear`): an operand compared with `nil`; an argument of `errors.Join` or of an exit
+(`Fatal*`, `Panic*`, `panic`, `Exit`), and the only argument of a call that is not `external`; a field or element of a
+composite literal; a value sent on a channel; a call that may run a function of the repository whose last result is
+`error`; a bare statement, `defer` and `go`.
 
-In Go, a fate is read when the last name on the left is `err`, `err...` or `...Err` and the right side is the call or
+In Go, a fate is read when the last name on the left is named like an error and the right side is the call or
 `<call>.Error`, or for `r := <call>` followed by `if r.Error != nil`. The first use of the name after the assignment
-decides: `if err != nil` alone, or `return ..., err`. A call directly in a `return`, and an error that a `return` in
-the body mentions, pass to the caller (null).
+decides: `if err != nil` alone, or `return ..., err`. A `return`, `break` or `continue` that can leave the block before
+it makes the fate unknown. A call directly in a `return` passes to the caller (null), and so does an error when a
+`return` in the body mentions it, or when the function's last result is `error` and that `return` gives something other
+than `nil` in its place (a function literal by its own results). Code after the check that reads the name again makes it
+`unclear`; `:=` gives it another value only where the name is already of the same block, and never in the initializer
+of an `if`. The `line` of a Go `unclear` is that of the first use of the name or of the check, when it was found, else of
+the call.
 
 Go limits, which can read as `caught` or as passing to the caller when the error goes elsewhere:
 
 - a function named like an exit (`Fatal*`, `Panic*`, `Exit`) that does not end the process reads as `stops`;
 - an outside call that is given the error may hand it back to the repository (a logging hook, a registered handler);
 - a `recover` elsewhere may stop what reads as `stops`;
-- an outside call whose only result is its error, used as a plain value (`if os.Remove(p) != nil`), has no row.
+- a `return` in the body that gives a value standing for success, other than `nil`, reads as passing the failure on;
+- these have no row, though an error may be in them: an outside call's only result compared with something other than
+  `nil`; a name not named like an error that is only compared or passed on (`e := f()`, `if e != nil`); an argument of
+  one of several, or of an `external` call other than `errors.Join`.
 
 In JavaScript and TypeScript the innermost `try` with a `catch` decides, passing over one whose `catch` always throws
 again. A `try` with only `finally` guards nothing, `catch` and `finally` are not guarded by their own `try`, and a

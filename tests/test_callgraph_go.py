@@ -1031,6 +1031,7 @@ def fates(body, head="func f() error {"):
     row is left out."""
     source = f'package m; import ("log"; "os"; "x.io/db"); {head}\n{body}\n}}\nfunc keep(err error) {{}}\n'
     built = build({"go.mod": "module ex\n", "m.go": source})
+    assert not built.skipped  # a file that is left out has no calls, which would read as no facts
     names = {row[0]: row[5] for row in built.calls}
     return {names[call]: (fate, line and line - 1) for call, _, fate, line in built.facts}
 
@@ -1075,7 +1076,7 @@ UNCLEAR, PASSED = "unclear", None
         ),
         ("r := db.Do()\nif r.Error != nil {\n\tlog.Print(r.Error)\n\treturn nil\n}", ("caught", 2)),
         ("r := db.Do()\nif r.Error != nil {\n\treturn r.Error\n}", (PASSED, None)),
-        ("r := db.Do()\nif r.Error != nil {\n\treturn r\n}", (UNCLEAR, 2)),
+        ("r := db.Do()\nif r.Error != nil {\n\treturn r\n}", (PASSED, None)),
         ("r := db.Do()\nuse(r)\nif r.Error != nil {\n}", (UNCLEAR, 2)),
         ('err := db.Do()\nif err != nil {\n\tlog.Fatalf("%v", err)\n}', ("stops", 3)),
         ("err := db.Do()\nif err != nil {\n\tpanic(err)\n}", ("stops", 3)),
@@ -1084,7 +1085,7 @@ UNCLEAR, PASSED = "unclear", None
         ('err := db.Do()\nif err != nil {\n\treturn fmt.Errorf("%w", err)\n}', (PASSED, None)),
         ("err := db.Do()\nif err != nil {\n\tif bad {\n\t\treturn err\n\t}\n}", (PASSED, None)),
         ("err := db.Do()\nif err != nil {\n\tif bad {\n\t\treturn nil\n\t}\n\tlog.Print(err)\n}", ("caught", 2)),
-        ('err := db.Do()\nif err != nil {\n\tw := fmt.Errorf("%w", err)\n\treturn w\n}', (UNCLEAR, 2)),
+        ('err := db.Do()\nif err != nil {\n\tw := fmt.Errorf("%w", err)\n\treturn w\n}', (PASSED, None)),
         ("err := db.Do()\nif err != nil {\n\tlast = err\n}", (UNCLEAR, 2)),
         ("err := db.Do()\nif err != nil {\n\terrs = append(errs, err)\n}", (UNCLEAR, 2)),
         ("err := db.Do()\nif err != nil {\n\tch <- err\n}", (UNCLEAR, 2)),
@@ -1107,6 +1108,24 @@ UNCLEAR, PASSED = "unclear", None
         ("switch {\ncase a:\n\terr := db.Do()\n\tif err != nil {\n\t}\n\tfallthrough\ndefault:\n}", (UNCLEAR, 4)),
         ("if err = db.Do(); err != nil {\n}", (UNCLEAR, 1)),  # `err` is the package's
         ("var err error\ndefer func() { keep(err) }()\nerr = db.Do()\nif err != nil {\n\treturn nil\n}", (UNCLEAR, 4)),
+        # a `:=` that declares another `err` leaves the old one to be seen
+        (
+            "err := db.Do()\nif err != nil {\n}\nif err := other(); err != nil {\n\treturn err\n}\nreturn err",
+            (UNCLEAR, 2),
+        ),
+        (
+            "var err error\nif a {\n\terr = db.Do()\n\tif err != nil {\n\t}\n\tx, err := other()\n\tuse(x, err)\n}\nreturn err",
+            (UNCLEAR, 4),
+        ),
+        # another error, or any value but `nil` in its place, is the failure passed on
+        ("err := db.Do()\nif err != nil {\n\treturn &E{}\n}", (PASSED, None)),
+        ("err := db.Do()\nif err != nil {\n\treturn nil\n}", ("caught", 2)),
+        # leaving the block before the check
+        ("for {\n\terr := db.Do()\n\tif stop {\n\t\tbreak\n\t}\n\tif err != nil {\n\t}\n}", (UNCLEAR, 2)),
+        ("for {\n\terr := db.Do()\n\tif stop {\n\t\tcontinue\n\t}\n\tif err != nil {\n\t}\n}", (UNCLEAR, 2)),
+        ("err := db.Do()\nfor {\n\tbreak\n}\nif err != nil {\n}", ("caught", 5)),
+        # named like an error
+        ("cerr := db.Do()\nif cerr != nil {\n}", ("caught", 2)),
     ],
 )
 def test_what_is_done_with_the_error_of_a_call(body, fate):
@@ -1147,7 +1166,6 @@ def test_the_receiver_of_another_call_has_no_fact():
         "switch db.Do() {\n}",
         "switch {\ncase db.Do():\n}",
         "_ = xs[db.Do()]",
-        "_ = T{x: db.Do()}",
         "_ = []byte(db.Do())",
         "if x := db.Do(); x != nil {\n}",
     ],
@@ -1170,6 +1188,13 @@ def test_a_plain_value_has_no_fact(body):
         "r := db.Do()\ns.last = r",
         "r := db.Do()\nreturn &T{r: r}",
         "s.last = db.Do()",
+        "_ = T{x: db.Do()}",
+        "ch <- db.Do()",
+        "_ = errors.Join(nil, db.Do())",
+        "if db.Do() != nil {\n}",
+        "ok := nil == db.Do()",
+        "cerr := db.Do()\nuse(cerr)",
+        "dbError := db.Do()\nuse(dbError)",
         "if check() != nil {\n}\n}\nfunc check() error { db.Do()",
     ],
 )
@@ -1180,3 +1205,17 @@ def test_what_may_still_hold_an_error_keeps_its_fact(body):
 @pytest.mark.parametrize("result", ["error", "(int, error)"])
 def test_a_function_that_declares_an_error_keeps_its_fact_as_a_plain_value(result):
     assert "load" in fates(f"if load() != nil {{\n}}\n}}\nfunc load() {result} {{ return nil")
+
+
+@pytest.mark.parametrize(
+    ("head", "body", "fate"),
+    [
+        ("func f() (int, error) {", "return 0, &E{}", (PASSED, None)),
+        ("func f() (int, error) {", "return 1, nil", ("caught", 2)),
+        ("func f() int {", "return 1", ("caught", 2)),
+        ("func f() error { g := func() int {", "return 1", ("caught", 2)),  # a literal has results of its own
+    ],
+)
+def test_what_a_return_in_the_check_passes_on(head, body, fate):
+    tail = "\n}\nreturn 0" if "g :=" in head else ""
+    assert fates(f"err := db.Do()\nif err != nil {{\n\t{body}\n}}{tail}", head)["Do"] == fate
