@@ -106,7 +106,7 @@ Files: `callgraphlib/ecmascript.py`, `callgraphlib/engine.py` if needed, `run-da
   by the handler rule; `subscribe` without one is `stops` at its line; an argument that is neither a function nor an
   object literal is `unclear`. Returned (guarded or not), or awaited through `firstValueFrom` or `lastValueFrom`:
   passes to the caller, or to the `try` around the `await`. Anything else is `unclear`.
-- A call returned by a function written as an argument of an operator (`switchMap(() => this.api.get(u))`) errors into
+- A call returned by a function written as an argument of a flattening operator (`switchMap(() => this.api.get(u))`) errors into
   that chain, not into its caller: it gets what the rest of the chain decides, and `unclear` where that is null.
 
 ## Task 4.1: Go calls that cannot fail (decided at the checkpoint)

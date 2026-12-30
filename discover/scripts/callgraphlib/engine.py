@@ -429,9 +429,10 @@ class Program:
                 fate = "unclear"  # the repository's code is given the error
             # a language whose extractor has `synchronous` defers the error of any call that may give a promise
             synchronous = getattr(call.scope.module.extractor, "synchronous", None)
-            eager = synchronous and not call.awaited and not synchronous(self, call)
+            unheard = call.dropped or not call.awaited
+            eager = synchronous and unheard and not synchronous(self, call)
             eager = eager and self._may_promise(call, reached[number])
-            if eager or (number in deferred and not call.awaited):
+            if eager or (number in deferred and unheard):
                 fate, line = "unclear", line or call.line  # what is around the call does not see its error
             if number in lazy and fate == "caught":  # it raises where it is iterated, maybe after the guard
                 fate = "unclear"
@@ -442,10 +443,15 @@ class Program:
 
     def _recovered(self, call) -> tuple[str, int] | None:
         """(fate, line) by the first of the call's named handlers that does not raise again; None when all do."""
-        for expr, line in call.recoveries:
+        for expr, line, promise in call.recoveries:
             value = self.evaluate(expr, call.scope)
-            one = isinstance(value, Defined) and not value.dispatch and len(value.functions) == 1
-            does = value.functions[0].recovers if one and not value.functions[0].wrapped else None
+            options = value.options if isinstance(value, Several) else (value,)
+            does = None
+            if promise and not any(isinstance(option, Defined) for option in options):
+                does = "takes"  # an outside or unknown name is taken to handle the error
+            elif isinstance(value, Defined) and not value.dispatch and len(value.functions) == 1:
+                function = value.functions[0]
+                does = None if function.wrapped else function.handles if promise else function.recovers
             if does != "raises":
                 return "caught" if does == "takes" else "unclear", line
         return None

@@ -142,7 +142,7 @@ stored by an earlier version of the plugin has no `call_facts` table.
 
 | `fate` | Python | JavaScript and TypeScript | Go |
 |---|---|---|---|
-| `caught` | Inside a `try` with a handler for every error (bare `except`, `Exception`, `BaseException`) in which neither it nor a named handler before it has a `raise` or ends the process, or inside `contextlib.suppress` of `Exception` or `BaseException` | Inside a `try` whose `catch` has no `throw` and no exit, or with such a function, or a name, given to `.catch`, second to `.then`, to `catchError` or as the error handler of `subscribe` in the call's own chain | `if err != nil` whose body neither returns the error nor ends the process, and uses it, if at all, only as an argument of outside calls that are statements of their own; nothing after the check sees it (`line`: the `if`) |
+| `caught` | Inside a `try` with a handler for every error (bare `except`, `Exception`, `BaseException`) in which neither it nor a named handler before it has a `raise` or ends the process, or inside `contextlib.suppress` of `Exception` or `BaseException` | Inside a `try` whose `catch` has no `throw` and no exit, or with such a function, or a name, given to `.catch`, second to `.then` or as the error handler of `subscribe` in the call's own chain, or a `catchError` there that takes it (below) | `if err != nil` whose body neither returns the error nor ends the process, and uses it, if at all, only as an argument of outside calls that are statements of their own; nothing after the check sees it (`line`: the `if`) |
 | `ignored` | | | The last name on the left of the call's assignment is `_` (`line`: the assignment) |
 | `stops` | | `subscribe` with no error handler: no argument, one function, or an object literal without `error`, spread or computed keys (`line`: the `subscribe`) | The body of the `if err != nil` has, at its top level, a call named `Fatal*`, `Panic*`, `panic` or `Exit` (`line`: that call) |
 | `unclear` | Only handlers or `suppress` for named types, a handler that raises on some paths, one that calls `sys.exit`, `exit`, `quit` or `os._exit` or raises `SystemExit`, `KeyboardInterrupt` or `GeneratorExit`, one with an `assert` or `os.abort`, a catch-all that takes next to a named handler that raises, a generator expression under a guard, or a promise neither awaited nor returned (below) | A `catch` or handler that throws on some paths, calls `process.exit`, `process.abort`, `exit`, `reject`, `throwError`, `observer.error` or `subscriber.error`, or makes a `new Promise`; a handler that is neither written there nor a name; another member (`.toPromise`) called on the call's result; a form of `pipe` or `subscribe` not read (below); or a promise or observable nothing waits for (below) | Every form not in this table |
@@ -204,23 +204,29 @@ along the call's own chain; the first link that decides, decides.
 - In `pipe`, an argument that is not a call of a plain name is `unclear`; operators other than `catchError` change
   nothing.
 - The function given to `catchError` raises again when every return is `throwError(...)`, or it ends in `throw`; it takes
-  when every return is `of(...)` or a written value, a name included. By name, or as the only call it returns, it is
+  when every return is `of(...)`, `EMPTY`, `NEVER`, a written value, a member (`this.fallback$`) or a parameter after
+  the first. By name, or as the only call it returns, it is
   judged by that one function of the repository. A handler that returns nothing, `null`, or on only some paths
   `throwError` is `unclear`.
 - A returned observable passes to the caller, inside a `try` too. `firstValueFrom` and `lastValueFrom` make it a promise.
-- A call returned by a function that an operator is given (`switchMap(() => this.api.get(u))`) errors into that chain: it
-  has what the rest of the chain decides, and is `unclear` where that says nothing.
+- A call returned by a function that a flattening operator is given (`switchMap(() => this.api.get(u))`; `mergeMap`,
+  `concatMap`, `exhaustMap`, `flatMap`, `expand`, `catchError`, `retryWhen`) errors into that chain: it has what the rest
+  of the chain decides, and is `unclear` where that says nothing. Another operator (`map`, `tap`, `filter`, `finalize`)
+  subscribes to nothing, so only a call that gives no promise or observable has the chain's fate there; any other is
+  `unclear`.
 
 JavaScript limits, all of which can read as `caught` or as passing to the caller when the error is raised elsewhere:
 
-- a handler given by name to `catch`, `then` or `subscribe` is taken to handle the error, whatever it does;
+- a handler given by name to `subscribe`, or to `catch` or `then` when it is not a function of the repository, is taken
+  to handle the error, whatever it does;
 - an error a handler hands on by other means (`subject$.error(e)`, an observer of another name), stores, or throws
   later;
 - an observable or another lazy value that fails after the `try` has ended;
 - a function that returns a promise on one path and a literal on another, with no type that says so.
 
 `stops` can be wrong where `subscribe` is not RxJS's (a store's listener), or where the chain's observable is never the
-one that runs (a call returned from `tap`).
+one that runs (a call returned from `tap`); and where an operator of the repository's or another library's swallows the
+error, as only `catchError` is read.
 
 ### What `resolved` and `external` assume
 
