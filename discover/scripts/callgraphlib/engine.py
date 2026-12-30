@@ -424,7 +424,7 @@ class Program:
                 )
             ):
                 continue
-            fate, line = call.fate, call.fate_line
+            fate, line = self._recovered(call) or (call.fate, call.fate_line)
             if fate == "caught" and any((call.file, *at) in inside for at in call.handed):
                 fate = "unclear"  # the repository's code is given the error
             # a language whose extractor has `synchronous` defers the error of any call that may give a promise
@@ -439,6 +439,16 @@ class Program:
             if package or fate:
                 rows.append((number, package, fate, line if fate else None))
         return rows
+
+    def _recovered(self, call) -> tuple[str, int] | None:
+        """(fate, line) by the first of the call's named handlers that does not raise again; None when all do."""
+        for expr, line in call.recoveries:
+            value = self.evaluate(expr, call.scope)
+            one = isinstance(value, Defined) and not value.dispatch and len(value.functions) == 1
+            does = value.functions[0].recovers if one and not value.functions[0].wrapped else None
+            if does != "raises":
+                return "caught" if does == "takes" else "unclear", line
+        return None
 
     def _may_promise(self, call, reached: list[model.Function]) -> bool:
         """Whether what the call gives may be a promise; `reached` are the repository's functions it may run."""

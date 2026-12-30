@@ -295,6 +295,7 @@ class Function:
     accessor: bool = False  # reading the member calls it
     abstract: bool = False  # declares; another definition runs
     generator: bool = False
+    recovers: str | None = None  # as an error handler: "takes", "raises" or "unclear"; None: not known
     asynchronous: bool = False  # calling it only makes what raises when awaited
     decorators: list[tuple[Expr, Scope]] = field(default_factory=list)  # those that may not keep the function
     replaced: bool = False  # a decorator known to put something else in its place
@@ -341,6 +342,8 @@ class Call:
     fate_line: int | None = None  # of the handler, or of the use
     handed: tuple[tuple[int, int], ...] = ()  # (line, column) of later calls that are given the error
     awaited: bool = False  # its errors arise here: awaited in place, or returned outside any guard
+    # handlers given by name, with their lines: each takes the error before `fate`, unless it raises it again
+    recoveries: tuple[tuple[Expr, int], ...] = ()
     # no error shows here, so it gets no fact: a link of another call's chain, where its error surfaces or is handled
     # (no fate), or a result used as a plain value (a fate, for when what it runs or is `handed` to shows one after all)
     chained: bool = False

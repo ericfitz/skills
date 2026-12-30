@@ -1089,15 +1089,15 @@ def test_the_package_of_an_outside_call():
     found = {row[0]: row[1] for row in built.facts}
     assert {row[5]: found.get(row[0]) for row in built.calls if row[6] == "external"} == {
         "inject": "@angular/core",
-        "get": "@angular/common",
-        "subscribe": "@angular/common",
-        "post": "@angular/common",
+        "get": "@angular/common/http",
+        "subscribe": None,
+        "post": "@angular/common/http",
         "readFileSync": "node:fs",
         "join": "node:path",
         "each": "lodash",
         "fetch": "<global>.fetch",
         "map": "<global>.Array",
-        "put": "@angular/common",
+        "put": "@angular/common/http",
         "forEach": None,
     }
 
@@ -1167,8 +1167,8 @@ def test_what_a_try_does_with_an_error_of_its_body(handler, fate):
         ("fetch(u).catch((e) => { throw e; });", ("unclear", 3)),
         ("await fetch(u).catch((e) => { throw e; });", ("caught", 3)),
         ("fetch(u).catch((e) => { throw e; }).catch(report);", ("caught", 2)),
-        ("await fetch(u).pipe(a);", ("unclear", 2)),
-        ("fetch(u).then(a).subscribe();", ("unclear", 2)),
+        ("await fetch(u).pipe(map(a));", ("unclear", 2)),
+        ("fetch(u).then(a).toPromise();", ("unclear", 2)),
         ("fetch(u)!.other().catch(report);", ("unclear", 2)),
     ],
 )
@@ -1203,7 +1203,6 @@ def test_the_links_of_a_chain_have_no_facts_of_their_own():
     assert sorted((names[call], package, fate) for call, package, fate, _ in built.facts) == [
         ("fetch", "<global>.fetch", "unclear"),
         ("get", "x", "caught"),
-        ("pipe", "<global>.fetch", "unclear"),
     ]
 
 
@@ -1243,3 +1242,89 @@ def test_whether_what_the_repository_gives_may_be_a_promise(definition, call, fa
 def test_which_outside_calls_surely_give_no_promise(call, fate):
     name = call.split("(")[-2].split(".")[-1].split()[-1]
     assert facts(f"try {{\n{call}\n}} catch {{}}\n").get(name) == fate
+
+
+@pytest.mark.parametrize(
+    ("chain", "fate"),
+    [
+        ("subscribe();", ("stops", 2)),
+        ("subscribe(r => r);", ("stops", 2)),
+        ("subscribe({ next: a, complete() {} });", ("stops", 2)),
+        ("subscribe(a);", ("unclear", 2)),
+        ("subscribe(...a);", ("unclear", 2)),
+        ("subscribe({ ...a });", ("unclear", 2)),
+        ("subscribe({ [a]: b });", ("unclear", 2)),
+        ("subscribe(a, b);", ("caught", 2)),
+        ("subscribe(null, e => log(e));", ("caught", 2)),
+        ("subscribe(a, undefined);", ("unclear", 2)),
+        ("subscribe({ error });", ("caught", 2)),
+        ("subscribe({ error: this.onError });", ("caught", 2)),
+        ("subscribe({ error: e => log(e) });", ("caught", 2)),
+        ("subscribe({ error(e) { log(e); } });", ("caught", 2)),
+        ("subscribe({ error: e => { throw e; } });", ("unclear", 2)),
+        ("subscribe({ error: e => observer.error(e) });", ("unclear", 2)),
+        ("subscribe(a, this.subscriber.error);", ("unclear", 2)),
+        ("subscribe({ error: e => this.logger.error(e) });", ("caught", 2)),
+        ("pipe(map(a), tap(b)).subscribe();", ("stops", 2)),
+        ("pipe(map(a), other).subscribe();", ("unclear", 2)),
+        ("pipe(...a).subscribe();", ("unclear", 2)),
+        ("pipe(catchError(() => of(1))).subscribe();", ("caught", 2)),
+        ("pipe(catchError(() => EMPTY)).subscribe();", ("caught", 2)),
+        ("pipe(catchError(e => { log(e); return []; })).subscribe();", ("caught", 2)),
+        ("pipe(catchError(e => throwError(() => e))).subscribe();", ("stops", 2)),
+        ("pipe(catchError(e => { throw e; })).subscribe();", ("stops", 2)),
+        ("pipe(catchError(e => { if (e) return of(1); return throwError(() => e); })).subscribe();", ("unclear", 2)),
+        ("pipe(catchError(e => { log(e); })).subscribe();", ("unclear", 2)),
+        ("pipe(catchError(() => null)).subscribe();", ("unclear", 2)),
+        ("pipe(catchError(make())).subscribe();", ("unclear", 2)),
+        ("pipe(catchError(this.rethrow)).subscribe();", ("stops", 2)),
+        ("pipe(catchError(e => this.rethrow(e))).subscribe();", ("stops", 2)),
+        ("pipe(catchError(e => this.branches(e))).subscribe();", ("stops", 2)),
+        ("pipe(catchError(this.swallow)).subscribe();", ("caught", 2)),
+        ("pipe(catchError(this.forward)).subscribe();", ("unclear", 2)),
+        ("pipe(catchError(this.missing)).subscribe();", ("unclear", 2)),
+        ("pipe(map(a));", ("unclear", 2)),
+    ],
+)
+def test_what_an_observable_chain_does_with_an_error(chain, fate):
+    source = f"""class A {{ f() {{ try {{
+this.api.get(u).{chain}
+}} catch {{}} }}
+rethrow(e) {{ return throwError(() => e); }}
+branches(e) {{ if (e) {{ return throwError(() => e); }} else {{ throw e; }} }}
+swallow(e) {{ return of(e); }}
+forward(e) {{ return this.swallow(e); }}
+}}
+"""
+    assert facts(source).get("get") == fate
+
+
+@pytest.mark.parametrize(
+    ("statement", "fate"),
+    [
+        # inside `try { ... } catch {}` on line 3
+        ("return get().pipe(map(a));", None),
+        ("await firstValueFrom(get());", ("caught", 3)),
+        ("await lastValueFrom(get().pipe(map(a)));", ("caught", 3)),
+        ("firstValueFrom(get()).catch(log);", ("caught", 2)),
+        ("firstValueFrom(get());", ("unclear", 3)),
+        ("of(1).pipe(switchMap(() => get())).subscribe();", ("stops", 2)),
+        ("of(1).pipe(switchMap(() => { return get(); }), catchError(() => of(2))).subscribe();", ("caught", 2)),
+        ("this.items$.pipe(mergeMap(x => get())).subscribe({ error: log });", ("caught", 2)),
+        ("return of(1).pipe(switchMap(() => get()));", ("unclear", 2)),
+        ("await firstValueFrom(of(1).pipe(switchMap(() => get())));", ("caught", 3)),
+        ("a().pipe(map(x => b().pipe(concatMap(() => get())))).subscribe();", ("stops", 2)),
+    ],
+)
+def test_where_an_observable_takes_its_error(statement, fate):
+    assert facts(f"async function f() {{ try {{\n{statement}\n}} catch {{}} }}\n").get("get") == fate
+
+
+def test_a_pipe_of_what_is_no_call_reads_its_own_operators():
+    source = "this.a$.pipe(catchError(() => of(1))).subscribe();\nthis.b$.subscribe();\n"
+    assert facts(source) == {
+        "pipe": ("caught", 1),
+        "of": ("stops", 1),
+        "catchError": ("unclear", 1),
+        "subscribe": ("unclear", 2),
+    }
