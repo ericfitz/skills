@@ -33,12 +33,19 @@ not come from a dependency.
 - (Eric, at the checkpoint) A Go call that shows no sign of an error is left out of the count: one whose single result
   is used as a plain value (an argument, a condition, or a variable that is not named like an error and that no
   `.Error` or `.Err()` is read from). A bare statement, which drops the result, stays `unclear`.
+- (Eric, after the trial of the path script) An error that leaves a function written as an argument of a call is taken
+  to come out of that call, and is followed on. The helper may swallow it, so a way that then ends at a handler is not
+  determined, never caught. In Go only for a function that returns an error, given to a call whose result is used as
+  one. Before that, 217 of the 415 GORM calls of `tmi` that pass their error on ended at such a function.
+- (Eric, after the same trial) Calls through an interface (`ambiguous`, reason `dispatch`) are followed, as the graph
+  lists every implementation. The model checks that the implementation is the one used before it confirms a claim. A
+  guess by name (`name-only`, `several-values`) is not followed.
 
 ## Results
 
 | Result | Claimed when |
 |---|---|
-| `uncaught` | `resolved` calls lead from the dependency call to an entry point, or in Go to a line that stops the process, with no handler on the way, and the model confirmed it |
+| `uncaught` | `resolved` or `dispatch` calls, or a callback, lead from the dependency call to an entry point, or in Go to a line that stops the process, with no handler on the way, and the model confirmed it |
 | `ignored` | Go only: the error is dropped, at the call or at a caller it is returned to, and the model confirmed that it is an error |
 | `caught` | Every path ends at a handler, and no caller is unclear |
 | `not_determined` | Anything else, with a reason |
@@ -47,13 +54,13 @@ When a call has several paths, the first of `uncaught`, `ignored`, `not_determin
 result. One open path is enough for `uncaught`, so an unseen caller cannot make that claim wrong; `caught` needs all
 paths.
 
-Reasons for `not_determined`: `unclear-caller` (an `ambiguous` call reaches the function, or an `unresolved` one has its
-name), `unclear-handling`, `shared-package`, `unseen-handler`, `not-an-entry-point`, `limit`, and `no-client-call` (no
+Reasons for `not_determined`: `unclear-caller` (an `ambiguous` call other than `dispatch` reaches the function, an
+`unresolved` one has its name, or a handler lies beyond a callback), `unclear-handling`, `shared-package`, `unseen-handler`, `not-an-entry-point`, `limit`, and `no-client-call` (no
 call into a client package was found; the item's `unscanned_language` says when that is why).
 
 ## What the call graph gains
 
-One table, stored with the graph. The existing tables, outcomes and measured accuracy do not change.
+Two tables, stored with the graph. The existing tables, outcomes and measured accuracy do not change.
 
     call_facts(call_id INTEGER PRIMARY KEY, package, fate, line)
 
@@ -78,6 +85,13 @@ One table, stored with the graph. The existing tables, outcomes and measured acc
 - In Go, "returned" means the error, a value made from it, or in a function whose last result is an `error` any other
   value than `nil` in that place, is in a `return` of the function. The failure leaves the function either way, as it
   does when a Python handler raises another exception.
+
+    callbacks(definition_id, call_id, PRIMARY KEY (definition_id, call_id)) WITHOUT ROWID
+
+A row says that the function `definition_id` is written as an argument of the call `call_id` and that its error may come
+out of that call: in Go as decided above; in Python, JavaScript and TypeScript when the call is awaited or returned, or
+is no promise and not a statement of its own. Any other function given to a call (`setTimeout`, an event handler) has no
+row and stays the top of its path.
 
 ## Following the errors
 
@@ -123,7 +137,7 @@ therefore `unclear-handling`. If the measurement below shows that share to be la
 
     {"dependency_id", "packages": [...],
      "groups": [{"calls": n, "paths": ["<path id>", ...], "rest": "caught" | "not_determined", "reason": null}],
-     "paths": [{"id", "kind": "top" | "ignored" | "stops", "steps": ["file:line", ...],
+     "paths": [{"id", "through": ["callback" | "interface"], "kind": "top" | "ignored" | "stops", "steps": ["file:line", ...],
                 "result", "reason": null, "cite": "file:line", "stops": "request" | "job" | "process" | null}]}
 
 Everything but `result`, `reason`, `cite` and `stops` is copied from the worklist, and the report does the adding.
@@ -145,7 +159,7 @@ found". The column's status and the filters do not change. A contract without `e
   script. The model sees it when it confirms the path.
 - A client call whose receiver has no known type (`def f(session): session.query()`) is not found, so a dependency can
   have more calls than are shown.
-- A function passed as a value (`retry(fetch)`) has a caller the script does not see. This can make `caught` wrong.
+- A function passed by name (`retry(fetch)`) has a caller the script does not see. This can make `caught` wrong.
 - Thread, task and goroutine boundaries are not calls: the path ends there and the model judges the top.
 
 ## Done when

@@ -133,6 +133,19 @@ Files: new `errorpaths.py`, new `resiliencelib/errorpaths.py`, new `tests/test_e
 - The CLI takes `--run` only and writes `errors.json` beside `worklist.json`, through one `resiliencelib` helper for the
   temporary-file-and-replace write that `resilience_evidence.py` then uses too. No graph, or one without `call_facts`: exit 2 with what to do.
 
+## Task 5.1: Callbacks and interfaces (decided after the trial)
+
+Files: `callgraphlib/{engine,golang,ecmascript,python}.py`, `callgraph.py`, `runfiles.py` (source and copies),
+`run-database.md`, `resiliencelib/errorpaths.py`, and their tests.
+
+- The table `callbacks` of the spec, filled by the extractors and stored like `call_facts`; `read_tables` wants both.
+- The walk: a function with rows in `callbacks` is no top; each row is a caller with the fate of that call. An outcome
+  also says whether any way is caught; through a callback a caught way becomes `unclear-caller`.
+- `dispatch` calls are followed as `resolved` ones are.
+- A path says what it goes through, `callback` or `interface`, for the model.
+- From the review: a path's end is told apart by kind and by function, not by its line alone. The id is
+  `<dependency_id>/<kind>:<file>:<line>`, with `:2` and so on for further tops on one line.
+
 ## Task 6: Contract, checker and skill
 
 Files: `discover/references/contracts/resilience.schema.json` and its example, `resiliencelib/check.py`,
