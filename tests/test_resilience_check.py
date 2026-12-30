@@ -759,6 +759,16 @@ class TestErrorPaths(Base):
             "no cite": (path(0, cite=None), f"{ignored}: errors: ignored needs a cite"),
             "a cite of no line": (path(1, cite="internal/db/pool.go:999"), f"{stops}: citation:"),
             "dropped, cited elsewhere": (path(0, cite="internal/db/pool.go:47"), f"{ignored}: errors: a path of kind"),
+            "dropped called uncaught": (
+                path(0, result="uncaught"),
+                f"{ignored}: errors: a path of kind ignored cannot",
+            ),
+            "stopping called ignored": (path(1, result="ignored"), f"{stops}: errors: a path of kind stops cannot"),
+            "no error, but not a drop": (path(2, reason="not-an-error"), f"{top}: errors: not-an-error is for"),
+            "no error, no cite": (
+                path(0, result="not_determined", reason="not-an-error", cite=None),
+                f"{ignored}: errors: not-an-error needs a cite",
+            ),
             "stopping, cited elsewhere": (path(1, cite="internal/db/pool.go:47"), f"{stops}: errors: a path of kind"),
         }
         good = self.w.contract

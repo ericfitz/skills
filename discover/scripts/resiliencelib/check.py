@@ -24,6 +24,8 @@ LINE_RE = re.compile(r"(.*):(-?[0-9]{1,9})")
 CONTRACT_VERSION = "1.0.0"
 # What the model adds to a path of errorpaths.py; everything else in `errors` is copied from it.
 VERDICT = ("result", "reason", "cite", "stops")
+# A dropped error reaches nothing that would catch it or stop; a line that stops the process drops nothing.
+RESULTS_NOT_OF_KIND = {("ignored", "uncaught"), ("stops", "ignored")}
 
 
 def _path_problem(scan_root: Path, rel: str) -> str | None:
@@ -295,9 +297,14 @@ def _verdict(path, scan_root, errors):
         errors.append(f"{pid}: errors: not_determined needs a reason and every other result has null, got {result}")
     if (path["stops"] is not None) != (result == "uncaught"):
         errors.append(f"{pid}: errors: uncaught needs stops and every other result has null, got {result}")
+    if (path["kind"], result) in RESULTS_NOT_OF_KIND:
+        errors.append(f"{pid}: errors: a path of kind {path['kind']} cannot be {result}")
+    not_an_error = path["reason"] == "not-an-error"
+    if not_an_error and path["kind"] != "ignored":
+        errors.append(f"{pid}: errors: not-an-error is for a path of kind ignored, not {path['kind']}")
     if cite is None:
-        if result != "not_determined":
-            errors.append(f"{pid}: errors: {result} needs a cite")
+        if result != "not_determined" or not_an_error:
+            errors.append(f"{pid}: errors: {path['reason'] if not_an_error else result} needs a cite")
         return
     problem = resolve_citation(scan_root, cite)
     if problem:

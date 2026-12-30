@@ -700,7 +700,7 @@
                 "result": { "enum": ["uncaught", "ignored", "caught", "not_determined"] },
                 "reason": {
                   "type": ["string", "null"],
-                  "enum": [null, "unseen-handler", "not-an-entry-point"],
+                  "enum": [null, "unseen-handler", "not-an-entry-point", "not-an-error"],
                   "description": "Why the result is `not_determined`; null for any other result."
                 },
                 "cite": {

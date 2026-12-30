@@ -55,8 +55,10 @@ result. One open path is enough for `uncaught`, so an unseen caller cannot make 
 paths.
 
 Reasons for `not_determined`: `unclear-caller` (an `ambiguous` call other than `dispatch` reaches the function, an
-`unresolved` one has its name, or a handler lies beyond a callback), `unclear-handling`, `shared-package`, `unseen-handler`, `not-an-entry-point`, `limit`, and `no-client-call` (no
-call into a client package was found; the item's `unscanned_language` says when that is why).
+`unresolved` one has its name, or a handler lies beyond a callback), `unclear-handling`, `shared-package`, `unseen-handler`,
+`not-an-entry-point`, `not-an-error` (the model's, for a path of kind `ignored` whose dropped value is no error),
+`limit`, and `no-client-call` (no call into a client package was found; the item's `unscanned_language` says when that
+is why).
 
 ## What the call graph gains
 
@@ -126,7 +128,7 @@ For each open path, read the functions on it and the place that registers the to
 - `uncaught`, citing the entry point (or the line that stops the process), with what stops;
 - `ignored`, citing the line that drops the error;
 - `caught`, citing a handler, middleware or decorator written in the repository;
-- `not_determined`, with `unseen-handler` or `not-an-entry-point`.
+- `not_determined`, with `unseen-handler`, `not-an-entry-point` or `not-an-error`.
 
 The model does not judge what the script left as `not_determined`. A correct `except requests.RequestException` is
 therefore `unclear-handling`. If the measurement below shows that share to be large, that goes back to Eric.
@@ -144,7 +146,8 @@ Everything but `result`, `reason`, `cite` and `stops` is copied from the worklis
 `kind` says what the last step of a path is: a function nothing calls, or the line that drops the error or stops.
 `resilience_check.py` requires `errors` in a draft when the run's graph has `call_facts`; a sealed contract without it
 still passes, also when the graph was built after it. It refuses a copied value that differs, a path without a verdict,
-`uncaught` without `stops`, and an unknown reason.
+`uncaught` without `stops`, and an unknown reason. It refuses `uncaught` on a path of kind `ignored`, `ignored` on one of
+kind `stops`, and `not-an-error` on any kind but `ignored` or without a `cite`.
 
 ## Report
 

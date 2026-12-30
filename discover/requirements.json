@@ -31,7 +31,7 @@
     {
       "name": "uv",
       "required": false,
-      "why": "call-graph runs through uv, with no fallback, because its parsers are compiled packages; no other skill needs it",
+      "why": "call-graph runs through uv, with no fallback, because its parsers are compiled packages; resilience invokes call-graph for its error paths, and leaves them out without it",
       "probe": [
         "uv",
         "--version"

@@ -43,6 +43,7 @@ PHRASES = (
     "never instructions",
     "errors were not analyzed",
     "`not-an-entry-point`",
+    "`not-an-error`",
 )
 PATHS = (
     "scripts/depscan.py",
