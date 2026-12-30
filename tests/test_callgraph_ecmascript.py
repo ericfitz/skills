@@ -1370,3 +1370,31 @@ def test_a_repository_function_given_to_a_promise_by_name_is_judged(statement, f
     )
     source = f"async function f() {{ try {{\n{statement}\n}} catch {{}} }}\n{functions}"
     assert facts(source).get("fetch") == fate
+
+
+@pytest.mark.parametrize(
+    ("statement", "given"),
+    [
+        ("await run(() => 1);", True),
+        ("return run(1, function () {});", True),
+        ("await new Promise((resolve) => resolve());", True),
+        ("return run(() => 1).catch(log);", True),
+        ("const a = Array.from(x, (y) => y);", True),
+        ("const a = run(() => 1);", False),
+        ("run(() => 1);", False),
+        ("run(() => 1).then(log);", False),
+        ("await p.then((y) => y);", False),
+        ("await o.pipe((y) => y);", False),
+        ("o.subscribe((y) => y);", False),
+    ],
+)
+def test_which_functions_give_their_error_to_the_call(statement, given):
+    built = build({"m.ts": f"async function f() {{\n{statement}\n}}\n"})
+    lines = {row[0]: row[3] for row in built.calls}
+    assert [lines[call] for _, call in built.callbacks] == ([2] if given else [])
+
+
+def test_a_function_given_to_a_base_class_call_is_tied_to_that_call():
+    built = build({"m.ts": "const A = class extends Object.assign(() => 1) {};\n"})
+    names = {row[0]: row[3] for row in built.definitions}
+    assert [names[definition] for definition, _ in built.callbacks] == ["<anonymous>"]

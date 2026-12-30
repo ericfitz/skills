@@ -42,6 +42,7 @@ class Walker:
     def __init__(self, program, path, module):
         self.program, self.path, self.module = program, path, module
         self.stack: list = []
+        self.literals: dict = {}  # node id of a function still to be defined -> the `callbacks` it joins
 
     def _push(self, nodes, context):
         """Visit `nodes` next, in source order."""

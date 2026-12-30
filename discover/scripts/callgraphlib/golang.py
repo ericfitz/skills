@@ -358,6 +358,7 @@ def holds_variable(program, call) -> bool:
 
 _PASSED_ON = (None, None, ())
 _JUMPS = ("break_statement", "continue_statement", "goto_statement")
+_UNREAD = ("expression_statement", "defer_statement", "go_statement")  # the result of a call that is one is dropped
 _FUNCTION_NODES = ("function_declaration", "method_declaration", "func_literal")
 # what stands between a call and the member of its result that another call is of
 _RECEIVER_NODES = (
@@ -1135,6 +1136,8 @@ class _Walker(Walker):
         qualified = block.prefix + name
         line = node.start_point[0] + 1
         definition = self.program.define(kind, qualified, self.path, line, _end(node))
+        if (given := self.literals.pop(node.id, None)) is not None:
+            given.append(definition)
         inner = self._child(block, caller=definition, prefix=qualified + ".")
         for argument in type_arguments:
             self._parameter_type(inner, argument)
@@ -1281,8 +1284,14 @@ class _Walker(Walker):
         if not chained and node.id not in self.fates and (plain := self._plain(node)) is not None:
             chained, handed = True, plain
         where = (self.path, row + 1, column + 1, block.caller)
-        call = model.Call(block.scope, callee, name, *where, fate, line, handed, chained=chained)
+        call = model.Call(block.scope, callee, name, *where, fate, line, handed, chained=chained, settled=True)
         self.program.calls.append(call)
+        # what a helper's function returns may come out of the helper, unless nothing is read of what that gives
+        arguments = node.child_by_field_name("arguments")
+        if not chained and arguments is not None and node.parent.type not in _UNREAD:
+            for each in _named(arguments):
+                if each.type == "func_literal" and _last_result_is_error(each):
+                    self.literals[each.id] = call.callbacks
 
 
 for _kind in _BLOCKS:

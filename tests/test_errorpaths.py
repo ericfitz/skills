@@ -25,11 +25,12 @@ from resiliencelib.evidence import EvidenceError
 from runfiles_fixtures import install, new_run
 
 
-def call(caller, line, to=None, fate=None, *, outcome=None, package=None, callee=None, at=None):
-    """A call in `caller`, which is a client call when it has a `package`; `at` is its fact's line."""
+def call(caller, line, to=None, fate=None, *, outcome=None, package=None, callee=None, at=None, reason=None, given=()):
+    """A call in `caller`, which is a client call when it has a `package`; `at` is its fact's line, `given` the
+    functions written as its arguments."""
     outcome = outcome or ("external" if package else "resolved")
     targets = [to] if isinstance(to, str) else to or []
-    return caller, line, targets, outcome, callee, package, fate, at
+    return caller, line, targets, outcome, callee, package, fate, at, reason, given
 
 
 def client(caller, line, fate=None, package="lib", **more):
@@ -43,11 +44,12 @@ def tables(definitions, calls):
         line, kind, file, language = (*(given if isinstance(given, tuple) else (given,)), None, None, None)[:4]
         spread[name] = (line, kind or "function", file or "app.py", language or "python")
     ids = {name: number for number, name in enumerate(spread, 1)}
-    rows = {"definitions": [], "calls": [], "call_targets": [], "call_facts": []}
+    rows = {"definitions": [], "calls": [], "call_targets": [], "call_facts": [], "callbacks": []}
     for name, (line, kind, file, language) in spread.items():
         rows["definitions"].append((ids[name], language, kind, name, file, line, line))
-    for number, (caller, line, targets, outcome, callee, package, fate, at) in enumerate(calls, 1):
-        rows["calls"].append((number, ids[caller], spread[caller][2], line, 1, callee, outcome, None))
+    for number, (caller, line, targets, outcome, callee, package, fate, at, reason, given) in enumerate(calls, 1):
+        rows["calls"].append((number, ids[caller], spread[caller][2], line, 1, callee, outcome, reason))
+        rows["callbacks"] += [(ids[function], number) for function in given]
         rows["call_targets"] += [(number, ids[target]) for target in targets]
         if package or fate:
             rows["call_facts"].append((number, package, fate, (at or line) if fate else None))
@@ -64,8 +66,10 @@ def errors(definitions, calls, tmp_path, *dependencies):
 
 
 def told(entry):
-    """(paths as "kind step step", groups as (calls, paths, rest, reason))."""
-    paths = [f"{p['kind']} {' '.join(s.removeprefix('app.py:') for s in p['steps'])}" for p in entry["paths"]]
+    """(paths as "kind step step (what it goes through)", groups as (calls, paths, rest, reason))."""
+    paths = [
+        " ".join([p["kind"], *(s.removeprefix("app.py:") for s in p["steps"]), *p["through"]]) for p in entry["paths"]
+    ]
     return paths, [(g["calls"], len(g["paths"]), g["rest"], g["reason"]) for g in entry["groups"]]
 
 
@@ -167,6 +171,54 @@ CASES = {
         ["top 2 11 32 30"],
         OPEN,
     ),
+    "a function written as an argument of a call that passes on": (
+        {"<anonymous>": 1, "g": 10},
+        [client("<anonymous>", 2), call("g", 11, outcome="external", given=["<anonymous>"])],
+        ["top 2 11 10 callback"],
+        OPEN,
+    ),
+    "a handler beyond a callback is never called caught": (
+        {"<anonymous>": 1, "g": 10, "main": 20},
+        [client("<anonymous>", 2), call("g", 11, given=["<anonymous>"]), call("main", 21, "g", "caught")],
+        [],
+        CALLER,
+    ),
+    "nor the call that the function is given to": (
+        {"<anonymous>": 1, "g": 10},
+        [client("<anonymous>", 2), call("g", 11, fate="caught", outcome="external", given=["<anonymous>"])],
+        [],
+        CALLER,
+    ),
+    "nor one beyond a cycle behind a callback": (
+        {"<anonymous>": 1, "g": 10, "h": 20, "main": 30},
+        [
+            client("<anonymous>", 2),
+            call("g", 11, given=["<anonymous>"]),
+            call("h", 21, "g"),
+            call("g", 12, "h"),
+            call("main", 31, "h", "caught"),
+        ],
+        [],
+        CALLER,
+    ),
+    "dropped by the call that the function is given to": (
+        {"<anonymous>": 1, "g": 10},
+        [client("<anonymous>", 2), call("g", 11, fate="ignored", outcome="external", given=["<anonymous>"])],
+        ["ignored 2 11 callback"],
+        OPEN,
+    ),
+    "a call through an interface is followed": (
+        {"f": 1, "g": 10},
+        [client("f", 2), call("g", 11, "f", outcome="ambiguous", reason="dispatch")],
+        ["top 2 11 10 interface"],
+        OPEN,
+    ),
+    "of a subclass's base constructor": (
+        {"C.__init__": (1, "method"), "g": 10},
+        [client("C.__init__", 2), call("g", 11, outcome="unresolved", callee="__init__")],
+        [],
+        CALLER,
+    ),
     "a way that is caught beside an open one": (
         {"f": 1, "a": 10, "b": 20},
         [client("f", 2), call("a", 11, "f", "caught"), call("b", 21, "f")],
@@ -181,6 +233,15 @@ def test_where_an_error_goes(tmp_path, case):
     definitions, calls, paths, groups = CASES[case]
     (entry,) = errors(definitions, calls, tmp_path)
     assert told(entry) == (paths, groups)
+
+
+def test_ends_on_one_line_are_told_apart_by_kind_and_function(tmp_path):
+    definitions = {"f": 1, "g": 1, "h": 10}
+    made = [client("f", 1), client("g", 1), client("h", 11), call("h", 12, "f", "stops", at=1)]
+    (entry,) = errors(definitions, made, tmp_path)
+    assert [p["id"] for p in entry["paths"]] == ["d/stops:app.py:1", "d/top:app.py:1", "d/top:app.py:10"]
+    (entry,) = errors({"f": 1, "g": 1}, [client("f", 1), client("g", 1)], tmp_path)
+    assert [p["id"] for p in entry["paths"]] == ["d/top:app.py:1", "d/top:app.py:1:2"]
 
 
 PACKAGES = {
@@ -221,7 +282,7 @@ def test_paths_are_limited_per_dependency_and_per_run_by_the_calls_they_stand_fo
     made.append(client("f20", 212))  # two calls reach the last one, so it is kept
     (entry,) = errors(definitions, made, tmp_path)
     assert len(entry["paths"]) == 20
-    assert "d/app.py:210" in {path["id"] for path in entry["paths"]}
+    assert "d/top:app.py:210" in {path["id"] for path in entry["paths"]}
     assert (1, 0, "not_determined", "limit") in told(entry)[1]
 
     libraries = [(f"d{n:02}", f"lib{n}", []) for n in range(11)]
@@ -241,6 +302,7 @@ def test_paths_are_limited_per_dependency_and_per_run_by_the_calls_they_stand_fo
         ("call_targets", (1, 99)),
         ("call_facts", (9, "lib", "swallowed", 1)),
         ("call_facts", (9, "lib", "caught", None)),
+        ("callbacks", (99, 1)),
     ],
 )
 def test_a_graph_with_a_wrong_cell_is_refused(tmp_path, table, row):
@@ -300,7 +362,12 @@ def test_the_cli_writes_the_open_paths_of_a_built_graph(tmp_path):
     (entry,) = json.loads(first)
     assert entry["packages"] == ["requests"]
     assert entry["paths"] == [
-        {"id": "service:postgres-primary/app.py:8", "kind": "top", "steps": ["app.py:5", "app.py:9", "app.py:8"]}
+        {
+            "id": "service:postgres-primary/top:app.py:8",
+            "kind": "top",
+            "through": [],
+            "steps": ["app.py:5", "app.py:9", "app.py:8"],
+        }
     ]
     assert told(entry)[1] == [(1, 0, "caught", None), (1, 1, "caught", None)]
     assert w.call("errorpaths.py", "--run", w.run_id).returncode == 0
@@ -308,7 +375,7 @@ def test_the_cli_writes_the_open_paths_of_a_built_graph(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "built,expected", [(False, "run discover:call-graph"), (True, "predates call_facts; start a new run")]
+    "built,expected", [(False, "run discover:call-graph"), (True, "of an earlier version; start a new run")]
 )
 def test_the_cli_refuses_a_run_without_a_usable_graph_and_leaves_nothing(tmp_path, built, expected):
     w = world(tmp_path)
@@ -317,7 +384,7 @@ def test_the_cli_refuses_a_run_without_a_usable_graph_and_leaves_nothing(tmp_pat
     if built:
         assert callgraph.main(["--run", w.run_id]) == 0
         with contextlib.closing(sqlite3.connect(runfiles.database_path(w.run))) as db, db:
-            db.execute("DROP TABLE call_facts")
+            db.execute("DROP TABLE callbacks")
     done = w.call("errorpaths.py", "--run", w.run_id)
     assert done.returncode == 2, (done.stdout, done.stderr)
     assert expected in json.loads(done.stderr)["error"]

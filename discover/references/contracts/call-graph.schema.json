@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "discover:call-graph contract",
-  "description": "What `call-graph` built: counts per language, the files it did not read and the files whose syntax it could not fully parse. The graph itself is in the run database's `definitions`, `calls`, `call_targets` and `call_facts` tables (run-database.md), stored in the same transaction as this document.",
+  "description": "What `call-graph` built: counts per language, the files it did not read and the files whose syntax it could not fully parse. The graph itself is in the run database's `definitions`, `calls`, `call_targets`, `call_facts` and `callbacks` tables (run-database.md), stored in the same transaction as this document.",
   "type": "object",
   "additionalProperties": false,
   "required": ["contract_version", "target", "ref", "languages", "left_out", "syntax_errors"],

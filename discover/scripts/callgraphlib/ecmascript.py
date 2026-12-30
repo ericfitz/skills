@@ -302,6 +302,34 @@ def _is_pipe(call) -> bool:
     return _text(function.child_by_field_name("property")) == "pipe"
 
 
+def _callbacks(node) -> tuple[list, bool]:
+    """The functions written as arguments of the call `node` whose errors may come out of it, and whether it, or the
+    chain it starts, is awaited or returned. None of a chain's links, whose functions the chain rules place, and none
+    of a statement of its own."""
+    function = _bare(node.child_by_field_name("function") or node.child_by_field_name("constructor"))
+    link = function is not None and function.type == "member_expression"
+    if link and _text(function.child_by_field_name("property")) in _LINKS:
+        return [], False
+    arguments = node.child_by_field_name("arguments")
+    given = [_bare(each) for each in _named(arguments)] if arguments is not None else []
+    literals = [each for each in given if each.type in ("arrow_function", "function_expression")]
+    if not literals:
+        return [], False
+    current = _wrapped(node)
+    while current.parent.type == "member_expression" and current == current.parent.child_by_field_name("object"):
+        member = _wrapped(current.parent)
+        if _text(current.parent.child_by_field_name("property")) not in _LINKS:
+            break
+        if member.parent.type != "call_expression" or member.parent.child_by_field_name("function") != member:
+            break
+        current = _wrapped(member.parent)
+    outer = current.parent
+    settled = outer.type in ("await_expression", "return_statement") or (
+        outer.type == "arrow_function" and current == outer.child_by_field_name("body")
+    )
+    return literals if settled or outer.type != "expression_statement" else [], settled
+
+
 def _errors(node, guard, around, pipes: dict) -> dict:
     """What the caller does with an error of the call `node`, as the fields of its `model.Call`; `guard` is that of the
     `try` around it, `around` those around each function it is written in. `recoveries` holds nodes, not expressions."""
@@ -714,7 +742,7 @@ class _Walker(Walker):
     def _define(self, kind, context, name, node) -> model.Definition:
         return self.program.define(kind, context.prefix + name, self.path, node.start_point[0] + 1, _end(node))
 
-    def _call(self, scope, callee, name, node, context, errors: dict):
+    def _call(self, scope, callee, name, node, context, errors: dict, literals=(), settled=False):
         row, column = node.start_point
         if errors.get("recoveries"):
             errors["recoveries"] = tuple(
@@ -722,8 +750,15 @@ class _Walker(Walker):
             )
         if errors.get("fate"):
             errors["fate_line"] = errors.get("fate_line") or row + 1
-        call = model.Call(scope, callee, name, self.path, row + 1, column + 1, context.caller, **errors)
+        call = model.Call(
+            scope, callee, name, self.path, row + 1, column + 1, context.caller, settled=settled, **errors
+        )
         self.program.calls.append(call)
+        for each in literals:
+            if each.id in self.made:  # defined already, as what a base class is given is
+                call.callbacks.append(self.made[each.id][0].function.definition)
+            else:
+                self.literals[each.id] = call.callbacks
 
     # Expressions
 
@@ -930,6 +965,8 @@ class _Walker(Walker):
 
     def _function(self, node, context, name, kind, this, cls) -> tuple[model.Function, list, _Context]:
         definition = self._define(kind, context, name, node)
+        if (given := self.literals.pop(node.id, None)) is not None:
+            given.append(definition)
         function = model.Function(definition)
         self.program.functions.append(function)
         outer = self._type_parameters(node, context).scope
@@ -1464,6 +1501,7 @@ class _Walker(Walker):
                 self._expr(function, context),
                 context,
                 _errors(node, context.guard, context.around, self.pipes),
+                *_callbacks(node),
             )
         self._push(node.named_children, context)
 
@@ -1474,10 +1512,11 @@ class _Walker(Walker):
             self._expr(constructor, context),
             context,
             _errors(node, context.guard, context.around, self.pipes),
+            *_callbacks(node),
         )
         self._push(node.named_children, context)
 
-    def _called(self, node, callee, context, errors):
+    def _called(self, node, callee, context, errors, literals=(), settled=False):
         while node.type in _TRANSPARENT and _named(node):
             node = _named(node)[-1]
         if node.type == "member_expression":
@@ -1485,7 +1524,7 @@ class _Walker(Walker):
         named = node.type in ("identifier", "property_identifier", "private_property_identifier", "import")
         if node.type == "import":
             callee = model.Name("import")
-        self._call(context.scope, callee, _text(node) if named else None, node, context, errors)
+        self._call(context.scope, callee, _text(node) if named else None, node, context, errors, literals, settled)
 
     # Imports and exports
 

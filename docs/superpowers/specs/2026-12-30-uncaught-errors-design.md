@@ -159,6 +159,7 @@ found". The column's status and the filters do not change. A contract without `e
   script. The model sees it when it confirms the path.
 - A client call whose receiver has no known type (`def f(session): session.query()`) is not found, so a dependency can
   have more calls than are shown.
+- Callers in generated or vendored code are not looked at, as tests' are not: a function only they call is a top.
 - A function passed by name (`retry(fetch)`) has a caller the script does not see. This can make `caught` wrong.
 - Thread, task and goroutine boundaries are not calls: the path ends there and the model judges the top.
 

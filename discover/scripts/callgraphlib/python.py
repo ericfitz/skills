@@ -556,6 +556,8 @@ class _Walker(Walker):
         qualified = context.prefix + name
         kind = "method" if cls else "function"
         definition = self.program.define(kind, qualified, self.path, node.start_point[0] + 1, _end(node))
+        if (given := self.literals.pop(node.id, None)) is not None:
+            given.append(definition)
         if cls and name in ("__getattr__", "__getattribute__"):
             cls.computed = True  # any name may be answered, one that a base gives included
         function = model.Function(
@@ -852,11 +854,33 @@ class _Walker(Walker):
         row, column = name_node.start_point
         fate, line = context.guard or (None, None)
         awaited = _awaited(node) or (context.guard is None and _returned(node))
+        settled = _awaited(node) or _returned(node)
         call = model.Call(
-            context.scope, callee, name, self.path, row + 1, column + 1, context.caller, fate, line, awaited=awaited
+            context.scope,
+            callee,
+            name,
+            self.path,
+            row + 1,
+            column + 1,
+            context.caller,
+            fate,
+            line,
+            awaited=awaited,
+            settled=settled,
         )
         self.program.calls.append(call)
         arguments, given = node.child_by_field_name("arguments"), context
+        outer = node.parent
+        while outer.type == "parenthesized_expression":
+            outer = outer.parent
+        if outer.type != "expression_statement":
+            for each in _named(arguments):
+                if each.type == "keyword_argument":
+                    each = each.child_by_field_name("value")
+                while each.type == "parenthesized_expression" and _named(each):
+                    each = _named(each)[0]
+                if each.type == "lambda":
+                    self.literals[each.id] = call.callbacks
         if _spawns(node) and (_keeps(node) or not _awaited(node)):  # their errors are not raised here
             given = replace(context, guard=("unclear", node.start_point[0] + 1))
         self._push_pending([(child, given if child == arguments else context) for child in node.named_children])

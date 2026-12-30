@@ -350,3 +350,6 @@ class Call:
     # no error shows here, so it gets no fact: a link of another call's chain, where its error surfaces or is handled
     # (no fate), or a result used as a plain value (a fate, for when what it runs or is `handed` to shows one after all)
     chained: bool = False
+    # the functions written as arguments whose errors may come out of this call; filled as each is defined
+    callbacks: list[Definition] = field(default_factory=list, compare=False)
+    settled: bool = False  # of one with callbacks: they come out of it whether or not it gives a promise

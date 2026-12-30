@@ -2052,3 +2052,19 @@ def packages(files):
     built = build(files)
     found = {row[0]: row[1] for row in built.facts}
     return {row[5]: found.get(row[0]) for row in built.calls if row[6] == "external"}
+
+
+@pytest.mark.parametrize(
+    ("source", "given"),
+    [
+        ("def f():\n    return run(lambda: g())", True),
+        ("def f():\n    x = run(key=(lambda: g()))", True),
+        ("async def f():\n    await run(lambda: g())", True),
+        ("def f():\n    run(lambda: g())", False),
+        ("async def run(a):\n    pass\ndef f():\n    x = run(lambda: g())", False),
+    ],
+)
+def test_which_lambdas_give_their_error_to_the_call(source, given):
+    built = build({"m.py": source + "\n"})
+    names = {row[0]: row[3] for row in built.definitions}
+    assert [names[definition] for definition, _ in built.callbacks] == (["f.<anonymous>"] if given else [])

@@ -27,6 +27,20 @@ or a view does not change the number; changing or removing one does. `runfiles.p
 view, or in which one of the view names or call graph table names below is anything but that view or table. A file made
 before the views existed is read, and has no views.
 
+### Callbacks
+
+A row of `callbacks` says that the function `definition_id` is written as an argument of the call `call_id`, and that
+its error may come out of that call. Such a function has no edge in `call_targets` from it. Which functions have a row:
+
+- Go: a function literal whose last declared result is `error`, given to a call whose result is used as one: not a
+  statement of its own, `defer`, `go`, a plain value or the receiver of another call. `g.Go(func() error {...})` has
+  none.
+- JavaScript and TypeScript: an arrow function or function expression given to a call that is, or starts a chain that
+  is, awaited or returned, or to one that is not a statement of its own and surely gives no promise (as above). Not the
+  functions of `then`, `catch`, `finally`, `pipe` and `subscribe`, nor of a `pipe` operator that is none of these.
+- Python: a `lambda` given to a call that is not a statement of its own, unless it runs an `async def` of the
+  repository that is neither awaited nor returned.
+
 ## Views
 
 They read `synthesis.json` and `resilience.json` only. A view over a document the run lacks is empty.
@@ -84,13 +98,14 @@ ORDER BY d.id;
 
 ## Call graph
 
-`discover:call-graph` stores four tables with the document `call-graph.json`, in one transaction, and only then. A run
+`discover:call-graph` stores five tables with the document `call-graph.json`, in one transaction, and only then. A run
 holds one graph.
 
     definitions(id INTEGER PRIMARY KEY, language, kind, name, file, line, end_line)
     calls(id INTEGER PRIMARY KEY, caller_id, file, line, "column", callee, outcome, reason)
     call_targets(call_id, target_id, PRIMARY KEY (call_id, target_id)) WITHOUT ROWID
     call_facts(call_id INTEGER PRIMARY KEY, package, fate, line)
+    callbacks(definition_id, call_id, PRIMARY KEY (definition_id, call_id)) WITHOUT ROWID
 
 `kind` is `function`, `method`, `class` or `module`. `name` is qualified in its file: `Class.method`, `outer.inner`,
 `<module>` for code outside any function, `<anonymous>` in place of a missing name. A constructor call targets the
@@ -124,7 +139,7 @@ An `ambiguous` call with one target stays ambiguous: one known implementation is
 ### Call facts
 
 `call_facts` says what a calling function does with an error of a call. A call with no fact has no row, and a graph
-stored by an earlier version of the plugin has no `call_facts` table.
+stored by an earlier version of the plugin lacks `call_facts` or `callbacks`.
 
 - `package`: the outside package an `external` call goes to, as imported: in Python the first part of the module's
   name (`sqlalchemy`), the whole name for the standard library (`urllib.request`); in JavaScript and TypeScript without

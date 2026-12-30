@@ -33,7 +33,7 @@ import depscan
 import repowalk
 from callgraphlib import engine, python
 
-TABLES = ("definitions", "calls", "call_targets", "call_facts")
+TABLES = ("definitions", "calls", "call_targets", "call_facts", "callbacks")
 
 
 def repository(tmp_path, files) -> Path:
@@ -114,6 +114,7 @@ ROWS = {
     "calls": [],
     "call_targets": [],
     "call_facts": [],
+    "callbacks": [],
 }
 
 
@@ -198,7 +199,7 @@ def test_read_tables_gives_every_table_and_nothing_for_a_graph_without_one(tmp_p
     assert rows == {table: query(run, f"SELECT * FROM {table}") for table in TABLES}
     assert rows["call_facts"] == [(1, None, "caught", 3)]
     with contextlib.closing(sqlite3.connect(str(runfiles.database_path(run)))) as db:
-        db.execute("DROP TABLE call_facts")  # a graph stored before there were facts
+        db.execute("DROP TABLE callbacks")  # a graph stored before there were callbacks
     assert runfiles.join_run(run.target, run.run_id).run_id == run.run_id
     assert runfiles.read_tables(run) is None
 
@@ -215,7 +216,7 @@ def test_join_restores_the_copy_of_the_document(tmp_path, capsys):
 def test_a_repository_without_these_languages_has_a_graph_with_no_rows(tmp_path, capsys):
     run, document = graph_of(tmp_path, capsys, {"README.md": "hello\n", "main.rs": "fn main() {}\n"})
     assert (document["languages"], document["left_out"], document["syntax_errors"]) == ({}, [], [])
-    assert [query(run, f"SELECT count(*) FROM {table}") for table in TABLES] == [[(0,)]] * 4
+    assert [query(run, f"SELECT count(*) FROM {table}") for table in TABLES] == [[(0,)]] * len(TABLES)
 
 
 def test_every_file_left_out_is_named_and_the_rest_is_built(tmp_path, capsys):

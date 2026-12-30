@@ -140,6 +140,7 @@ class Graph:
     skipped: list[tuple[str, str]] = field(default_factory=list)  # file, reason
     syntax_errors: list[str] = field(default_factory=list)
     facts: list[tuple] = field(default_factory=list)  # call_id, package, fate, line
+    callbacks: list[tuple] = field(default_factory=list)  # definition_id, call_id
 
 
 def _too_deep(tree) -> bool:
@@ -262,7 +263,7 @@ class Program:
         for call, row in zip(self.calls, calls, strict=True):
             languages[call.caller.language]["calls"][row[6]] += 1
         definitions = [(d.id, d.language, d.kind, d.name, d.file, d.line, d.end_line) for d in self.definitions]
-        return Graph(definitions, calls, targets, languages, skipped, errors, self._facts(calls, targets))
+        return Graph(definitions, calls, targets, languages, skipped, errors, *self._facts(calls, targets))
 
     def _extract(self, extractor, path, tree) -> bool:
         """Fill the model from one file; a file that cannot be extracted leaves nothing behind."""
@@ -390,8 +391,9 @@ class Program:
             targets += [(number, target) for target in found]
         return calls, targets
 
-    def _facts(self, calls, targets) -> list[tuple]:
-        """The rows of `call_facts`, numbered as `_resolve` numbers the calls it leaves in `self.calls`."""
+    def _facts(self, calls, targets) -> tuple[list[tuple], list[tuple]]:
+        """The rows of `call_facts` and `callbacks`, numbered as `_resolve` numbers the calls it leaves in
+        `self.calls`."""
         packages = self._packages(
             {
                 number: self._package_root(call, reason)
@@ -413,7 +415,7 @@ class Program:
         for number, target in targets:
             if target in functions:
                 reached[number].append(functions[target])
-        rows = []
+        rows, callbacks = [], []
         for number, call in enumerate(self.calls, 1):
             # no error shows in the syntax, unless what it runs or what it is given to says otherwise
             if call.chained and not (
@@ -425,6 +427,11 @@ class Program:
             ):
                 continue
             fate, line = self._recovered(call) or (call.fate, call.fate_line)
+            # an error of a function given to a call that may defer is not known to come out of it
+            if call.callbacks and not call.chained:
+                sure = getattr(call.scope.module.extractor, "synchronous", None)
+                if call.settled or (sure(self, call) if sure else number not in deferred):
+                    callbacks += [(definition.id, number) for definition in call.callbacks]
             if fate == "caught" and any((call.file, *at) in inside for at in call.handed):
                 fate = "unclear"  # the repository's code is given the error
             # a language whose extractor has `synchronous` defers the error of any call that may give a promise
@@ -439,7 +446,7 @@ class Program:
             package = packages.get(number)
             if package or fate:
                 rows.append((number, package, fate, line if fate else None))
-        return rows
+        return rows, sorted(callbacks)
 
     def _recovered(self, call) -> tuple[str, int] | None:
         """(fate, line) by the first of the call's named handlers that does not raise again; None when all do."""

@@ -1221,3 +1221,29 @@ def test_a_function_that_declares_an_error_keeps_its_fact_as_a_plain_value(resul
 def test_what_a_return_in_the_check_passes_on(head, body, fate):
     tail = "\n}\nreturn 0" if "g :=" in head else ""
     assert fates(f"err := db.Do()\nif err != nil {{\n\t{body}\n}}{tail}", head)["Do"] == fate
+
+
+@pytest.mark.parametrize(
+    ("body", "given"),
+    [
+        ("err := keep2(func() error { return db.Do() })\nreturn err", True),
+        ("return keep2(1, func() (int, error) { return 0, nil })", True),
+        ("if err := keep2(func() error { return nil }); err != nil {\nreturn err\n}\nreturn nil", True),
+        ("_ = db.Transaction(func(tx int) error { return nil })", True),
+        ("err := db.Transaction(func(tx int) error { return nil }).Error\nreturn err", True),
+        ("g.Go(func() error { return nil })", False),
+        ("defer keep2(func() error { return nil })", False),
+        ("go keep2(func() error { return nil })", False),
+        ("return keep2(func() { })", False),
+        ("return keep2(func() (error, int) { return nil, 0 })", False),
+        ("use(keep2(func() error { return nil }))", False),
+        ("return keep2(func() error { return nil }).Wrap()", False),
+    ],
+)
+def test_which_function_literals_give_their_error_to_the_call(body, given):
+    source = (
+        f'package m; import "x.io/db"; func f() error {{\n{body}\n}}\nfunc keep2(x ...any) error {{ return nil }}\n'
+    )
+    built = build({"go.mod": "module ex\n", "m.go": source})
+    names = {row[0]: row[3] for row in built.definitions}
+    assert [names[definition] for definition, _ in built.callbacks] == (["f.<anonymous>"] if given else [])

@@ -978,6 +978,10 @@ _TABLES = {
         "PRIMARY KEY (call_id, target_id)) WITHOUT ROWID"
     ),
     "call_facts": "CREATE TABLE call_facts(call_id INTEGER PRIMARY KEY, package TEXT, fate TEXT, line INTEGER)",
+    "callbacks": (
+        "CREATE TABLE callbacks(definition_id INTEGER NOT NULL, call_id INTEGER NOT NULL, "
+        "PRIMARY KEY (definition_id, call_id)) WITHOUT ROWID"
+    ),
 }
 _TABLE_INDEXES = (
     "CREATE INDEX calls_caller ON calls(caller_id)",

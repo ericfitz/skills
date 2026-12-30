@@ -21,8 +21,8 @@ SCRIPTS is this file's directory. Run from the repository under analysis, uv wou
 second. --locked takes the parsers, by hash, from callgraph.py.lock (`uv lock --no-config --script callgraph.py`).
 
 RUN_ID is from `runfiles.py open` or `join`; the run names the target and, with --ref, the commit whose snapshot is
-read. It writes the run's call-graph.json and the tables `definitions`, `calls`, `call_targets` and `call_facts` in one
-transaction, and prints {"document": path, "database": path}. A run holds one call graph.
+read. It writes the run's call-graph.json and the tables `definitions`, `calls`, `call_targets`, `call_facts` and
+`callbacks` in one transaction, and prints {"document": path, "database": path}. A run holds one call graph.
 
 Exit codes:
     0  stored (files left out are listed in the document)
@@ -181,6 +181,7 @@ def build(run):
         "calls": graph.calls,
         "call_targets": graph.targets,
         "call_facts": graph.facts,
+        "callbacks": graph.callbacks,
     }
     return runfiles.write_json(run, "call-graph.json", document, tables=tables)
 

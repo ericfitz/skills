@@ -41,6 +41,7 @@ _COLUMNS = {
     "calls": (_INT, _INT, _TEXT, _INT, _INT, _OPTIONAL_TEXT, _TEXT, _OPTIONAL_TEXT),
     "call_targets": (_INT, _INT),
     "call_facts": (_INT, _OPTIONAL_TEXT, _OPTIONAL_TEXT, (int, type(None))),
+    "callbacks": (_INT, _INT),
 }
 
 
@@ -59,6 +60,7 @@ class _Call(NamedTuple):
     line: int
     callee: str | None
     outcome: str
+    reason: str | None
     package: str | None
     fate: str | None
     fate_line: int | None
@@ -80,8 +82,8 @@ def _rows(tables: dict, name: str) -> list[tuple]:
     return tables[name]
 
 
-def _load(tables: dict, scan_root) -> tuple[dict[int, _Definition], list[_Call], dict[int, list[int]]]:
-    """The definitions, the calls in first-party files and each call's targets."""
+def _load(tables: dict, scan_root) -> tuple[dict[int, _Definition], list[_Call], dict, dict]:
+    """The definitions, the calls in first-party files, each call's targets and each call's callbacks."""
     definitions = {}
     for number, language, kind, name, file, line, _ in _rows(tables, "definitions"):
         if language not in _FAMILIES:
@@ -97,8 +99,14 @@ def _load(tables: dict, scan_root) -> tuple[dict[int, _Definition], list[_Call],
         if target not in definitions:
             raise _bad("a target that is no definition")
         targets[number].append(target)
+    callbacks = defaultdict(list)
+    numbers = {row[0] for row in _rows(tables, "calls")}
+    for definition, number in _rows(tables, "callbacks"):
+        if definition not in definitions or number not in numbers:
+            raise _bad("a callback of no definition or no call")
+        callbacks[number].append(definition)
     first_party, calls = {}, []
-    for number, caller, file, line, _, callee, outcome, _ in _rows(tables, "calls"):
+    for number, caller, file, line, _, callee, outcome, reason in _rows(tables, "calls"):
         if outcome not in _OUTCOMES or caller not in definitions:
             raise _bad("a call with an unknown outcome or caller")
         if file not in first_party:
@@ -106,59 +114,65 @@ def _load(tables: dict, scan_root) -> tuple[dict[int, _Definition], list[_Call],
                 raise _bad("a file that is not a path in the repository")
             first_party[file] = classify_path(scan_root, file) == "first-party"
         if first_party[file]:
-            calls.append(_Call(number, caller, file, line, callee, outcome, *facts.get(number, (None, None, None))))
-    return definitions, calls, targets
+            fact = facts.get(number, (None, None, None))
+            calls.append(_Call(number, caller, file, line, callee, outcome, reason, *fact))
+    return definitions, calls, targets, callbacks
 
 
-def _called_as(definition: _Definition) -> str:
-    """The name a call of the definition would use: of a constructor, the class's."""
+def _called_as(definition: _Definition) -> set[str]:
+    """The names a call of the definition would use: of a constructor, the class's, and a subclass's for its base's."""
     parts = definition.name.split(".")
     if definition.kind == "method" and len(parts) > 1 and parts[-1] in _CONSTRUCTORS:
-        return parts[-2]
-    return parts[-1]
+        return {parts[-2], "__init__", "constructor", "super"}
+    return {parts[-1]}
 
 
 class _Graph:
     """What becomes of an error that leaves each function, and the ways up to each open end."""
 
-    def __init__(self, definitions, calls, targets):
-        self.ends: dict[tuple[str, int], int] = {}  # (file, line) of an open end -> its bit
-        self.tops = defaultdict(list)  # end -> the functions it is, as ones nothing calls
-        self.stopped = defaultdict(list)  # end -> (call, function) where the call ignores or stops its error
-        self.passed = defaultdict(list)  # caller -> (call, function): the function's error goes on to the caller
-        self.above = defaultdict(list)  # function -> the callers its error goes on to
+    def __init__(self, definitions, calls, targets, callbacks):
+        self.ends: dict[tuple, int] = {}  # (kind, file, line, function) of an open end -> its bit
+        self.tops = {}  # end -> the function it is, as one nothing calls
+        self.stopped = defaultdict(list)  # end -> (call, function, through) where the call drops or stops its error
+        self.passed = defaultdict(list)  # caller -> (call, function, through): the error goes on to the caller
         incoming, below, unresolved = defaultdict(list), defaultdict(list), set()
         for call in calls:
             if call.outcome == "unresolved" and call.callee:
                 unresolved.add((definitions[call.caller].family, call.callee))
             elif call.outcome in ("resolved", "ambiguous"):
+                dispatch = call.outcome == "ambiguous" and call.reason == "dispatch"
+                through = "interface" if dispatch else None
+                followed = dispatch or call.outcome == "resolved"
                 for target in targets.get(call.id, ()):
-                    incoming[target].append(call)
+                    incoming[target].append((call, followed, through))
                     below[call.caller].append(target)
+            for function in callbacks.get(call.id, ()):  # the call the function is written in gets its error
+                incoming[function].append((call, True, "callback"))
+                below[call.caller].append(function)
         self.mask, roots = {}, []
         for number, definition in definitions.items():
             callers = incoming.get(number, ())
-            named = (definition.family, _called_as(definition)) in unresolved
+            named = any((definition.family, name) in unresolved for name in _called_as(definition))
             mask = _CALLER if named else 0
             if definition.kind == "module" or not (callers or named):
-                key = definition.file, definition.line
+                key = "top", definition.file, definition.line, number
                 mask |= self.end(key)
-                self.tops[key].append(number)
+                self.tops[key] = number
             if named or not callers:
                 roots.append(number)
-            for call in callers:
-                if call.fate == "caught":
-                    mask |= _CAUGHT
-                elif call.outcome == "ambiguous":
+            for call, followed, through in callers:
+                if call.fate == "caught":  # beyond a callback, the helper may have swallowed it
+                    mask |= _CALLER if through == "callback" else _CAUGHT
+                elif not followed:
                     mask |= _CALLER
                 elif call.fate in ("ignored", "stops"):
-                    mask |= self.end((call.file, call.fate_line))
-                    self.stopped[call.file, call.fate_line].append((call, number))
+                    key = call.fate, call.file, call.fate_line, call.caller
+                    mask |= self.end(key)
+                    self.stopped[key].append((call, number, through))
                 elif call.fate == "unclear":
                     mask |= _HANDLING
                 else:
-                    self.passed[call.caller].append((call, number))
-                    self.above[number].append(call.caller)
+                    self.passed[call.caller].append((call, number, through))
             self.mask[number] = mask
         entered = set(roots)
         while roots:
@@ -171,12 +185,15 @@ class _Graph:
         pending = list(definitions)
         while pending:
             caller = pending.pop()
-            for _, number in self.passed.get(caller, ()):
-                if (mask := self.mask[number] | self.mask[caller]) != self.mask[number]:
+            for _, number, through in self.passed.get(caller, ()):
+                above = self.mask[caller]
+                if through == "callback" and above & _CAUGHT:
+                    above = above & ~_CAUGHT | _CALLER
+                if (mask := self.mask[number] | above) != self.mask[number]:
                     self.mask[number] = mask
                     pending.append(number)
 
-    def end(self, key: tuple[str, int]) -> int:
+    def end(self, key: tuple) -> int:
         return 1 << self.ends.setdefault(key, _FIRST_END + len(self.ends))
 
     def ways(self, call: _Call) -> int:
@@ -184,42 +201,45 @@ class _Graph:
         if call.fate is None:
             return self.mask[call.caller]
         if call.fate in ("ignored", "stops"):
-            return self.end((call.file, call.fate_line))
+            return self.end((call.fate, call.file, call.fate_line, call.caller))
         return _CAUGHT if call.fate == "caught" else _HANDLING
 
-    def path(self, key, calls: list[_Call], relevant: set[int]) -> tuple[list[tuple[str, int]], str]:
-        """(steps, kind) of the shortest way from one of ``calls`` to the end ``key``; ties go by file and line."""
-        step = {number: None for number in self.tops.get(key, ()) if number in relevant}  # function -> (call, caller)
+    def path(self, key: tuple, calls: list[_Call]) -> tuple[list[tuple[str, int]], list[str]]:
+        """(steps, what they go through) of the shortest way from one of ``calls`` to the end ``key``; ties go by file
+        and line."""
+        step = {self.tops[key]: None} if key in self.tops else {}  # function -> (call, caller, through)
         frontier = list(step)
-        seeds = [(number, call, None) for call, number in self.stopped.get(key, ())]
-        while frontier or seeds:
+        seeds = [(number, call, None, through) for call, number, through in self.stopped.get(key, ())]
+        wanted = {call.caller for call in calls if call.fate is None}
+        while (frontier or seeds) and not wanted & step.keys():
             found = {}
-            upward = [(number, call, above) for above in frontier for call, number in self.passed.get(above, ())]
-            for number, call, above in seeds + upward:
-                if number not in relevant or number in step:
-                    continue
-                if number not in found or _at(call) < _at(found[number][0]):
-                    found[number] = call, above
+            upward = [
+                (number, call, above, through)
+                for above in frontier
+                for call, number, through in self.passed.get(above, ())
+            ]
+            for number, call, above, through in seeds + upward:
+                if number not in step and (number not in found or _at(call) < _at(found[number][0])):
+                    found[number] = call, above, through
             step.update(found)
             frontier, seeds = list(found), []
         paths = []
         for first in calls:
-            steps, kind, number = [(first.file, first.line)], first.fate, first.caller
+            steps, through, number = [(first.file, first.line)], set(), first.caller
             if first.fate is None:
                 if number not in step:
                     continue
-                kind = "top"
                 while step[number]:
-                    call, number = step[number]
+                    call, number, via = step[number]
                     steps.append((call.file, call.line))
+                    through.add(via)
                     if number is None:
-                        kind = call.fate
                         break
-            if steps[-1] != key:
-                steps.append(key)
-            paths.append((len(steps), steps, first.id, kind))
-        _, steps, _, kind = min(paths)
-        return steps, kind
+            if steps[-1] != key[1:3]:
+                steps.append(key[1:3])
+            paths.append((len(steps), steps, first.id, sorted(through - {None})))
+        _, steps, _, through = min(paths)
+        return steps, through
 
 
 def _bits(mask: int):
@@ -263,8 +283,8 @@ def _packages(dependency, by_package, by_line, definitions) -> set[str]:
 
 def build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> list[dict]:
     """One entry per dependency of ``worklist``: its client packages, its calls in groups and their open paths."""
-    definitions, calls, targets = _load(tables, scan_root)
-    graph = _Graph(definitions, calls, targets)
+    definitions, calls, targets, callbacks = _load(tables, scan_root)
+    graph = _Graph(definitions, calls, targets, callbacks)
     wanted = {item["dependency_id"] for item in worklist["items"]}
     dependencies = {
         dependency["id"]: dependency
@@ -301,9 +321,14 @@ def build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> li
         client[identifier], counts[identifier] = rows, count
 
     ends = {bit: key for key, bit in graph.ends.items()}
+    names, sharing = {}, defaultdict(int)  # end -> "kind:file:line", with ":2" and on for further ones on that line
+    for key in sorted(graph.ends):
+        sharing[key[:3]] += 1
+        number = sharing[key[:3]]
+        names[key] = f"{key[0]}:{key[1]}:{key[2]}" + (f":{number}" if number > 1 else "")
     candidates = []  # (-calls, path id, dependency id, end bit)
     for identifier, count in counts.items():
-        mine = sorted((-n, f"{identifier}/{ends[b][0]}:{ends[b][1]}", identifier, b) for b, n in count.items())
+        mine = sorted((-n, f"{identifier}/{names[ends[b]]}", identifier, b) for b, n in count.items())
         candidates += mine[:PATHS_PER_DEPENDENCY]
 
     kept = defaultdict(dict)  # dependency id -> end bit -> path id
@@ -313,18 +338,12 @@ def build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> li
     result = []
     for identifier in sorted(dependencies):
         rows = client[identifier]
-        relevant = {call.caller for call, _, shared in rows if not shared and call.fate is None}
-        pending = list(relevant)
-        while pending:
-            for caller in graph.above.get(pending.pop(), ()):
-                if caller not in relevant:
-                    relevant.add(caller)
-                    pending.append(caller)
         paths = []
         for bit, path in kept[identifier].items():
             reaching = [call for call, ways, _ in rows if ways >> bit & 1]
-            steps, kind = graph.path(ends[bit], reaching, relevant)
-            paths.append({"id": path, "kind": kind, "steps": [f"{file}:{line}" for file, line in steps]})
+            steps, through = graph.path(ends[bit], reaching)
+            steps = [f"{file}:{line}" for file, line in steps]
+            paths.append({"id": path, "kind": ends[bit][0], "through": through, "steps": steps})
         groups = defaultdict(int)
         for _, ways, shared in rows:
             ids = tuple(sorted(kept[identifier][b] for b in _bits(ways) if b in kept[identifier]))

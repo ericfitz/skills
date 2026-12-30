@@ -40,7 +40,7 @@ def _errors(run):
     tables = runfiles.read_tables(run)
     if tables is None:
         if runfiles.is_sealed(run, "call-graph.json"):
-            raise EvidenceError(f"run {run.run_id}: its call graph predates call_facts; start a new run")
+            raise EvidenceError(f"run {run.run_id}: its call graph is of an earlier version; start a new run")
         raise EvidenceError(f"run {run.run_id}: it has no call graph; run discover:call-graph in this run first")
     return build_errors(synthesis, worklist, tables, run.scan_root)
 
