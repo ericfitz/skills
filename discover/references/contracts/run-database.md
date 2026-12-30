@@ -200,7 +200,7 @@ names the body declares, and returned from a function without an error result it
 an error. It is `unclear` when the error or such a value goes to a name from outside the body, a field, an element, a
 stored composite literal, `append` or a channel, or is used in a function literal, `go` or `defer`; and when a call
 given it is `unresolved` or may run a function of the repository that can end the process. A function can end the process
-when it holds a call named as an exit, or holds or may run, by any target of the graph, a function that can.
+when it holds a call named as an exit, or holds a function that can, or runs one by a `resolved` call.
 
 An assignment whose branch of an `if`, `else` or `switch` case ends without a use is followed to the first use after
 that statement, when the name is declared outside the branch.
@@ -222,7 +222,9 @@ the call.
 Go limits, which can read as `caught` or as passing to the caller when the error goes elsewhere:
 
 - a function named like an exit (`Fatal*`, `Panic*`, `Exit`) that does not end the process reads as `stops`, and makes
-  every function that may run it `unclear` to hand an error to;
+  every function that certainly runs it `unclear` to hand an error to;
+- a function that ends the process, reached only through an interface or an uncertain call further down, is missed, and
+  the function given the error reads as handling it;
 - a function of the repository that is given the error may store it, and reads as handling it, as does a method that
   collects errors (`list.Add(err)`);
 - an outside call that is given the error may hand it back to the repository (a logging hook, a registered handler);

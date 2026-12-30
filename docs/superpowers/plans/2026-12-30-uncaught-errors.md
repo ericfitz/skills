@@ -151,7 +151,8 @@ Files: `callgraphlib/{engine,golang,ecmascript,python}.py`, `callgraph.py`, `run
 Files: `callgraphlib/{golang,engine}.py`, `run-database.md`, `tests/test_callgraph_go.py`.
 
 - The body of the check by the rule decided in the spec, nested `if`, `else` and `switch` included.
-- A function "can end the process" when it holds an exit, or calls, by any target the graph gives, one that can.
+- A function "can end the process" when it holds an exit, or calls one that can by a `resolved` call (Eric, after
+  measuring: by any target, 8,571 of the 22,161 functions of `tmi` counted).
 - An assignment in a branch of an `if` or `switch` is followed to the first use of the name after that statement.
 - `_` as the last name on the left is `ignored` only when that result may be an error: not when the repository's function
   declares another type last.

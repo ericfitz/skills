@@ -450,7 +450,7 @@ def _fails(statement) -> bool:
 
 def ending(program, targets) -> set[int]:
     """The ids of the definitions that can end the process: those that hold a call named as an exit, and those that
-    hold or may run one of them."""
+    hold one of them or run it by one of `targets`."""
     own = [call.scope.module.extractor.FAMILY == FAMILY for call in program.calls]
     callers = defaultdict(list)
     for number, target in targets:

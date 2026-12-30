@@ -43,7 +43,10 @@ not come from a dependency.
 - (Eric, after the trial of callbacks and interfaces) In Go a checked error is `caught` when the check only compares it,
   or gives it, or an error made from it, to functions, on every path. It stays `unclear` when it is stored in a variable
   from outside the check, a field, a list or a channel, or when a function of the repository it is given to can end the
-  process. A function that stores the error it is given is a limit. Before that, an unclear check further up held back
+  process. That is followed through `resolved` calls only, though every target of the call that is given the error is
+  judged: counted by any target, 8,571 of the 22,161 functions of `tmi` could end the process (Eric, after measuring).
+  A function that stores the error it is given is a limit, and so is an exit reached only through an interface or an
+  uncertain call further down. Before that, an unclear check further up held back
   367 of the 558 GORM calls of `tmi`; most only log the error or answer the request with it.
 
 ## Results

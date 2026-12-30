@@ -416,8 +416,10 @@ class Program:
             if target in functions:
                 reached[number].append(functions[target])
         ends = set()  # the definitions that can end the process
+        # through `resolved` calls only: by every target an interface may reach, much of a repository could
+        certain = [(number, target) for number, target in targets if calls[number - 1][6] == "resolved"]
         for extractor in EXTRACTORS:
-            ends |= getattr(extractor, "ending", lambda *_: set())(self, targets)
+            ends |= getattr(extractor, "ending", lambda *_: set())(self, certain)
         fatal = {number for number, target in targets if target in ends}
         unsafe = {  # the calls an error is not safely given to: what they run is not known, or can end the process
             (call.file, call.line, call.column)

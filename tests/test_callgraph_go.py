@@ -1255,6 +1255,7 @@ def check(body, tail=""):
 
 
 DIE = "func die(e error) { log.Fatal(e)"
+STOPPER = "type S interface{ Stop(error) }\ntype s struct{}\nfunc (s) Stop(e error) { os.Exit(1) }\n"
 LOGGER = (
     "type L interface {\n Error(error)\n Stop(error)\n }\ntype l struct{}\nfunc (l) Error(e error) {}\n"
     "func (l) Stop(e error) { os.Exit(1)"
@@ -1286,6 +1287,9 @@ LOGGER = (
         (check("relay(err)", "func relay(e error) { die(e) }\n" + DIE), "unclear"),
         (check("wait(err)", "func wait(e error) { once.Run(func() { panic(e) }) }\nfunc other() {"), "unclear"),
         (check("handler := pick()\n\thandler(err)", "func other() {"), "unclear"),
+        # an exit further down counts through calls that are certain
+        (check("report(err)", STOPPER + "func report(e error) { var x S = s{}; x.Stop(e) }\nfunc other() {"), "caught"),
+        (check("report(err)", STOPPER + "func report(e error) { pick().Stop(e) }\nfunc other() {"), "caught"),
         (check("var out L = l{}\n\tout.Error(err)", LOGGER), "caught"),
         (check("var out L = l{}\n\tout.Stop(err)", LOGGER), "unclear"),
     ],
