@@ -196,6 +196,10 @@ def _directory(program, name: str, importer: str):
     return None
 
 
+def package(name: str) -> str:
+    return name  # an import path names its package
+
+
 def find_module(program, name: str, module):
     directory = _directory(program, name, module.path.partition("\0")[0])
     if directory is None or directory is model.Mark.MISSING:

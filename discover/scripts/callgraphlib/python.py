@@ -90,6 +90,12 @@ def is_global(name: str) -> bool:
 # Imports
 
 
+def package(name: str) -> str:
+    """The package an outside module is of: of the standard library, the module itself."""
+    head = name.partition(".")[0]
+    return name if head in sys.stdlib_module_names else head
+
+
 def _index(program) -> tuple[dict, set, dict]:
     """The repository's Python files, its directories that hold any, and both by every dotted tail."""
     if FAMILY not in program.cache:

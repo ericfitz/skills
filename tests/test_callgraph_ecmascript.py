@@ -1060,3 +1060,43 @@ def test_a_base_written_as_a_chain_of_calls():
         """,
         {"foo": ambiguous("dispatch", "A.foo", "Base.foo")},
     )
+
+
+def test_the_package_of_an_outside_call():
+    source = """
+        import { inject } from '@angular/core';
+        import { HttpClient } from '@angular/common/http';
+        import * as fs from 'fs';
+        import { join } from 'node:path';
+        import each from 'lodash/each';
+        class S {
+          private other = inject(HttpClient);
+          constructor(private http: HttpClient) {}
+          run(items: Array<HttpClient>) {
+            this.http.get('x').subscribe();
+            this.other.post('x');
+            fs.readFileSync('x');
+            join();
+            each();
+            fetch('x');
+            items.map(x => x);
+            for (const i of items) { i.put('x'); }
+            [1].forEach(x => x);
+          }
+        }
+    """
+    built = build({"m.ts": source})
+    found = {row[0]: row[1] for row in built.facts}
+    assert {row[5]: found.get(row[0]) for row in built.calls if row[6] == "external"} == {
+        "inject": "@angular/core",
+        "get": "@angular/common",
+        "subscribe": "@angular/common",
+        "post": "@angular/common",
+        "readFileSync": "node:fs",
+        "join": "node:path",
+        "each": "lodash",
+        "fetch": "<global>.fetch",
+        "map": "<global>.Array",
+        "put": "@angular/common",
+        "forEach": None,
+    }

@@ -1750,8 +1750,7 @@ def facts(source):
     """callee -> (fate, the line of what gives it), for the calls of `m.py` that have one."""
     built = build({"m.py": source})
     names = {row[0]: row[5] for row in built.calls}
-    assert all(package is None for _, package, _, _ in built.facts)
-    return {names[call]: (fate, line) for call, _, fate, line in built.facts}
+    return {names[call]: (fate, line) for call, _, fate, line in built.facts if fate}
 
 
 @pytest.mark.parametrize(
@@ -1976,3 +1975,80 @@ def test_what_a_try_does_with_an_error_of_its_body(handlers, fate):
 )
 def test_which_calls_a_guard_covers(source, expected):
     assert facts(source) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("import requests\nrequests.get()\n", {"get": "requests"}),
+        ("from sqlalchemy.orm import Session\ndef f(db: Session):\n    db.commit()\n", {"commit": "sqlalchemy"}),
+        (
+            "from urllib.request import urlopen\nurlopen().read()\n",
+            dict.fromkeys(["urlopen", "read"], "urllib.request"),
+        ),
+        # a field a base class sets, and a method of a base outside the repository
+        (
+            """
+            import requests
+            class Base:
+                def __init__(self):
+                    self.session = requests.Session()
+            class Api(Base):
+                def fetch(self):
+                    self.session.get_it()
+            class Client(requests.Session):
+                def go(self):
+                    self.mount()
+            """,
+            {"Session": "requests", "get_it": "requests", "mount": "requests"},
+        ),
+        # what a function of the repository returns, one of several too
+        (
+            """
+            import requests, subprocess
+            def make() -> requests.Session: ...
+            def pair():
+                return subprocess.Popen(), requests.Session()
+            make().send()
+            a, b = pair()
+            a.kill()
+            b.close()
+            """,
+            {
+                "send": "requests",
+                "Popen": "subprocess",
+                "Session": "requests",
+                "kill": "subprocess",
+                "close": "requests",
+            },
+        ),
+        (
+            """
+            import requests
+            items: list[requests.Session] = []
+            items.append(1)
+            for each in items:
+                each.commit()
+            """,
+            {"append": None, "commit": "requests"},
+        ),
+        # two packages, and no package
+        (
+            """
+            import requests, subprocess
+            (requests.a() if q else subprocess.run()).mixed()
+            print()
+            """,
+            {"a": "requests", "run": "subprocess", "mixed": None, "print": None},
+        ),
+    ],
+)
+def test_the_package_of_an_outside_call(source, expected):
+    assert packages({"m.py": dedent(source)}) == expected
+
+
+def packages(files):
+    """callee -> package, for the external calls."""
+    built = build(files)
+    found = {row[0]: row[1] for row in built.facts}
+    return {row[5]: found.get(row[0]) for row in built.calls if row[6] == "external"}

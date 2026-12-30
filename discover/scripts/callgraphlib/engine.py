@@ -20,7 +20,8 @@ from callgraphlib.model import Mark
 # same length that the grammar parses where it does not parse the source; and OPEN_OBJECTS where any object's property
 # may be given anything: an outside object's too, and a field may stand in for a method. It may have lose(program, path)
 # for a file that is left out, where other files' answers may rest on what that one declares, and
-# submodule(program, module, name) where a package has modules under it.
+# submodule(program, module, name) where a package has modules under it. package(name) is the package that the
+# outside module `name` is of, and GLOBAL_PACKAGES is set where a global stands for what a package would.
 EXTRACTORS = (python, golang, ecmascript)
 
 OUTCOMES = ("resolved", "ambiguous", "external", "unresolved")
@@ -255,7 +256,7 @@ class Program:
         for call, row in zip(self.calls, calls, strict=True):
             languages[call.caller.language]["calls"][row[6]] += 1
         definitions = [(d.id, d.language, d.kind, d.name, d.file, d.line, d.end_line) for d in self.definitions]
-        return Graph(definitions, calls, targets, languages, skipped, errors, self._facts(targets))
+        return Graph(definitions, calls, targets, languages, skipped, errors, self._facts(calls, targets))
 
     def _extract(self, extractor, path, tree) -> bool:
         """Fill the model from one file; a file that cannot be extracted leaves nothing behind."""
@@ -383,8 +384,15 @@ class Program:
             targets += [(number, target) for target in found]
         return calls, targets
 
-    def _facts(self, targets) -> list[tuple]:
+    def _facts(self, calls, targets) -> list[tuple]:
         """The rows of `call_facts`, numbered as `_resolve` numbers the calls it leaves in `self.calls`."""
+        packages = self._packages(
+            {
+                number: self._package_root(call, reason)
+                for (number, *_, outcome, reason), call in zip(calls, self.calls, strict=True)
+                if outcome == "external"
+            }
+        )
         later = {f.definition.id for f in self.functions if f.asynchronous and not f.generator}
         deferred = {number for number, target in targets if target in later}
         iterated = {f.definition.id for f in self.functions if f.generator}
@@ -396,9 +404,140 @@ class Program:
                 fate, line = "unclear", line or call.line
             if number in lazy and fate == "caught":  # it raises where it is iterated, maybe after the guard
                 fate = "unclear"
-            if fate:
-                rows.append((number, None, fate, line))
+            package = packages.get(number)
+            if package or fate:
+                rows.append((number, package, fate, line if fate else None))
         return rows
+
+    # The package of an outside call: a walk of its own over what was bound, which changes no answer. A node is
+    # (kind, a, b, slot); `slot` says which value is asked for: the value itself (None), result `slot` of several,
+    # or an element of it ("in").
+
+    def _package_root(self, call, reason) -> tuple:
+        if reason == "inherited" and isinstance(call.callee, model.Attribute):
+            return "inherited", self.evaluate(call.callee.value, call.scope), None, None
+        return "expr", call.callee, call.scope, None
+
+    def _packages(self, roots: dict) -> dict:
+        """For each key of `roots`, the one package its node leads to; none when there is no package or are several.
+
+        Every node is expanded once and takes at most two packages, so the walk is linear however often a name is
+        read, and a cycle needs no special case."""
+        pending = list(dict.fromkeys(roots.values()))
+        seen, before, found, level = set(pending), defaultdict(list), defaultdict(set), []
+        for node in pending:  # which grows as it goes
+            package, after = self._package_step(*node)
+            if package:
+                found[node].add(package)
+                level.append((node, package))
+            for each in after:
+                before[each].append(node)
+                if each not in seen:
+                    seen.add(each)
+                    pending.append(each)
+        for _ in range(_DEPTH):  # back from the imports, so the nearest come first whatever was asked first
+            above = []
+            for node, package in level:
+                for each in before.get(node, ()):
+                    if len(found[each]) < 2 and package not in found[each]:
+                        found[each].add(package)
+                        above.append((each, package))
+            level = above
+        return {key: next(iter(found[node])) for key, node in roots.items() if len(found.get(node, ())) == 1}
+
+    def _package_step(self, kind, a, b, slot) -> tuple[str | None, list]:
+        """The package a node names itself, and the nodes it leads to."""
+        match kind:
+            case "expr":
+                return self._package_of(a, b, slot)
+            case "name":  # `a` is the scope that has the name `b`, or the top of the module that does not
+                bindings = self._bindings(model.Name(b), a)
+                extractor = a.module.extractor
+                if not bindings and getattr(extractor, "GLOBAL_PACKAGES", False) and not a.module.partial:
+                    return f"<global>.{b.removeprefix('~')}", []
+            case "member":  # `a` is what has the member `b`
+                owners = list(a.options if isinstance(a, Several) else (a,))
+                for owner in list(owners):  # what a base class gives it too
+                    if isinstance(owner, Instance | ClassValue):
+                        line = self.mro(owner.cls)[1:]
+                        owners += [type(owner)(each) for each in line if isinstance(each, model.Class)]
+                bindings = self._held_as(Several(tuple(owners)), b)
+            case "inherited":
+                options = a.options if isinstance(a, Several) else (a,)
+                return None, [("base", o.cls, None, None) for o in options if isinstance(o, Instance | ClassValue)]
+            case "base":  # the outside bases of the class `a`, and those of the classes it has in the repository
+                after = []
+                for expr, scope in [(base, a.scope) for base in a.bases] + [(e.expr, e.scope) for e in a.embeds or []]:
+                    value = self.evaluate(expr, scope)
+                    if isinstance(value, ClassValue):
+                        after.append(("base", value.cls, None, None))
+                    elif _is_outside(value):
+                        after.append(("expr", expr, scope, None))
+                return None, after
+        return None, [("expr", binding.expr, binding.scope, slot) for binding in bindings]
+
+    def _package_of(self, expr, scope, slot) -> tuple[str | None, list]:
+        def to(*exprs, as_=slot, where=scope):
+            return None, [("expr", each, where, as_) for each in exprs]
+
+        match expr:
+            case model.Import(module):
+                extractor = scope.module.extractor
+                if extractor.find_module(self, module, scope.module) is None:
+                    return extractor.package(module), []
+                return None, [("expr", b.expr, b.scope, slot) for b in self._bindings(expr, scope)]
+            case model.Name(name):
+                holder = scope
+                while holder and name not in holder.names:
+                    holder = holder.parent
+                return None, [("name", holder or scope.module.top, name, slot)]
+            case model.Attribute(value, name):
+                _, after = to(value, as_=None)
+                owner = self.evaluate(value, scope)
+                if not isinstance(owner, Mark):
+                    after.append(("member", owner, name, slot))
+                return None, after
+            case model.Invoke(callee) | model.New(callee):
+                return self._package_of_result(callee, scope, slot)
+            case model.TypeOf(named) | model.Shaped(named) | model.Caught(named) | model.Subclass(named):
+                return to(named, as_=None)
+            case model.GenericOf(head, outside):
+                _, after = to(outside)
+                return None, after if slot == "in" else [*after, ("expr", head, scope, None)]
+            case model.Awaited(value) | model.PromiseOf(value):
+                return to(value)
+            case model.Instantiated(value):
+                return to(value, as_=slot if self.is_definition(value, scope) else "in")
+            case model.Element(value) | model.Each(value):
+                return to(value, as_="in")
+            case model.Item(value, index):
+                return to(value, as_=index)
+            case model.Either(options):
+                return to(*options)
+            case model.TupleOf(items):
+                if isinstance(slot, int):
+                    return to(*items[slot : slot + 1 or None], as_=None)
+                return to(*items, as_=None) if slot == "in" else (None, [])
+            case model.CollectionOf(item, each):
+                return to(item, each, as_=None) if slot == "in" else (None, [])
+        return None, []
+
+    def _package_of_result(self, callee, scope, slot) -> tuple[str | None, list]:
+        """A function of the repository is followed through what it declares or returns, anything else through
+        what is called."""
+        value = self.evaluate(callee, scope)
+        options = value.options if isinstance(value, Several) else (value,)
+        after, followed = [], False
+        for option in options:
+            if isinstance(option, Defined):
+                for function in option.declares or option.functions:
+                    returned = [function.declared] if function.declared else function.returns
+                    after += [("expr", expr, where, slot) for expr, where in returned]
+            elif not isinstance(option, ClassValue):
+                followed = True
+        if followed:
+            after.append(("expr", callee, scope, None))
+        return None, after
 
     def _of_a_script(self, name, scope) -> bool:
         """Whether a module reaches `name` only as what a script file shares."""

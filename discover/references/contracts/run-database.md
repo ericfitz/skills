@@ -126,10 +126,16 @@ An `ambiguous` call with one target stays ambiguous: one known implementation is
 `call_facts` says what a calling function does with an error of a call. A call with no fact has no row, and a graph
 stored by an earlier version of the plugin has no `call_facts` table.
 
-- `package`: null; not filled yet.
+- `package`: the outside package an `external` call goes to, as imported: in Python the first part of the module's
+  name (`sqlalchemy`), the whole name for the standard library (`urllib.request`); in JavaScript and TypeScript without
+  a path into it (`lodash`, `@angular/common`), `node:` before Node's own (`node:fs`), and `<global>.fetch` for a call
+  on a global; in Go the import path. It is found from the syntax: through imports, names, fields, declared types and
+  what the repository's functions return. Null for another outcome, when nothing leads to an import (a builtin, a
+  literal), when it leads to several, or when the way is longer than 64 steps (about 16 reassignments).
 - `fate`, with `line` the line of the handler or, with no handler, of the call that defers the error. It is read from
   the syntax and, for coroutines, the targets of the call; only in Python so far. A null
-  fate, or no row, means the error passes to the caller (in Go, JavaScript and TypeScript: not looked at yet).
+  fate, or no row, means the error passes to the caller (in Go, JavaScript and TypeScript: not looked at yet). `line`
+  is null without a fate.
 
 | `fate` | Python |
 |---|---|

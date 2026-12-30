@@ -53,6 +53,22 @@ def is_global(name: str) -> bool:
     return True  # an undeclared name is a global
 
 
+GLOBAL_PACKAGES = True  # a call on one is recorded as of the package `<global>.name`
+_NODE = frozenset(
+    """assert async_hooks buffer child_process cluster console constants crypto dgram diagnostics_channel dns domain
+    events fs http http2 https inspector module net os path perf_hooks process punycode querystring readline repl
+    stream string_decoder sys timers tls trace_events tty url util v8 vm wasi worker_threads zlib""".split()  # noqa: SIM905
+)
+
+
+def package(name: str) -> str:
+    """The package of an outside module, without the path into it."""
+    parts = name.split("/")
+    if name.startswith("@"):
+        return "/".join(parts[:2])
+    return f"node:{parts[0]}" if parts[0] in _NODE else parts[0]
+
+
 # Imports
 
 

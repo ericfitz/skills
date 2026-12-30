@@ -983,3 +983,44 @@ def test_a_go_mod_of_blank_lines_is_read_in_linear_time():
     started = time.monotonic()
     build({"go.mod": "\n" * 200_000, "m.go": 'package m\nimport "ex/a"\n'})
     assert time.monotonic() - started < 5
+
+
+def test_the_package_of_an_outside_call():
+    source = """
+        package m
+        import (
+            "context"
+            "database/sql"
+            "net/http"
+            "github.com/jackc/pgx/v5/pgxpool"
+        )
+        type Server struct { db *sql.DB; pool *pgxpool.Pool }
+        type Wrapped struct{ *http.Client }
+        func open() (*pgxpool.Pool, error) { return nil, nil }
+        func (s *Server) Run(ctx context.Context, w Wrapped) {
+            s.db.Query("x")
+            s.pool.Exec(ctx)
+            opened, err := open()
+            opened.Ping(ctx)
+            err.Error()
+            made, _ := pgxpool.New(ctx, "")
+            made.Close()
+            w.Do(nil)
+            for _, c := range []*http.Client{} { c.Head("") }
+            _ = len("")
+        }
+    """
+    built = build({"go.mod": "module ex\n", "m.go": source})
+    found = {row[0]: row[1] for row in built.facts}
+    pgx = "github.com/jackc/pgx/v5/pgxpool"
+    assert {row[5]: found.get(row[0]) for row in built.calls if row[6] == "external"} == {
+        "Query": "database/sql",
+        "Exec": pgx,
+        "Ping": pgx,
+        "Error": None,
+        "New": pgx,
+        "Close": pgx,
+        "Do": "net/http",
+        "Head": "net/http",
+        "len": None,
+    }
