@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 import tree_sitter_python
 
 from callgraphlib import model
-from callgraphlib.walker import Walker
+from callgraphlib.walker import Walker, handled
 from callgraphlib.walker import end as _end
 from callgraphlib.walker import named as _named
 from callgraphlib.walker import text as _text
@@ -176,28 +176,22 @@ def find_module(program, name: str, module):
 # Errors
 
 
+def _ends(node) -> bool:
+    """Whether the process may end here: the error is neither taken nor passed on."""
+    if node.type == "call":
+        return _text(node.child_by_field_name("function")) in _EXITS
+    if node.type == "raise_statement" and _named(node):
+        raised = _named(node)[0]
+        raised = raised.child_by_field_name("function") if raised.type == "call" else raised
+        return _text(raised) in _ENDS
+    return node.type == "assert_statement"
+
+
 def _handler(block) -> str:
     """What an `except` does with its error: "takes" it, always "raises" it again, or "unclear"."""
     if block is None:
         return "unclear"
-    kinds, exits, pending = set(), False, [block]
-    while pending:
-        node = pending.pop()
-        if node.type not in ("function_definition", "lambda"):  # theirs run elsewhere
-            kinds.add(node.type)
-            pending += node.named_children
-            if node.type == "call":
-                exits = exits or _text(node.child_by_field_name("function")) in _EXITS
-            elif node.type == "raise_statement" and _named(node):
-                raised = _named(node)[0]
-                raised = raised.child_by_field_name("function") if raised.type == "call" else raised
-                exits = exits or _text(raised) in _ENDS
-    if exits or "assert_statement" in kinds:  # the process may end: the error is neither taken nor passed on
-        return "unclear"
-    if "raise_statement" not in kinds:
-        return "takes"
-    leaves = kinds & {"return_statement", "break_statement", "continue_statement"}
-    return "raises" if _named(block)[-1].type == "raise_statement" and not leaves else "unclear"
+    return handled(block, "raise_statement", ("function_definition", "lambda"), _ends)
 
 
 def _try_guard(node) -> tuple[str, int] | None:

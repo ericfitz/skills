@@ -341,4 +341,4 @@ class Call:
     fate_line: int | None = None  # of the handler, or of the use
     handed: tuple[tuple[int, int], ...] = ()  # (line, column) of later calls that are given the error
     awaited: bool = False  # its errors arise here: awaited in place, or returned outside any guard
-    chained: bool = False  # the receiver of another call, where its error surfaces: it gets no fact
+    chained: bool = False  # a link of another call's chain, where its error surfaces or is handled: it gets no fact

@@ -14,7 +14,7 @@ import tree_sitter_javascript
 import tree_sitter_typescript
 
 from callgraphlib import model
-from callgraphlib.walker import Walker
+from callgraphlib.walker import Walker, handled
 from callgraphlib.walker import end as _end
 from callgraphlib.walker import named as _named
 from callgraphlib.walker import text as _text
@@ -47,6 +47,13 @@ _PACKAGE = re.compile(r"(@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9-][a-z0-9._~-]*(/|$)"
 # types that say nothing of what a value's members are
 _UNTYPED = frozenset(["any", "unknown", "object", "never", "Object", "Function", "Record"])
 _MOCKS = ("Mock", "Mocked", "MockedObject", "SpyObj", "Spy")  # a test double: the calls do not reach the type
+_WRAPPERS = _TRANSPARENT | {"as_expression", "satisfies_expression", "type_assertion"}  # they only say a type
+_LINKS = frozenset(["then", "catch", "finally"])  # a promise's own members
+_ELSEWHERE = _FUNCTIONS | _DECLARED_FUNCTIONS | {"method_definition"}  # their code does not run where it is written
+_EXITS = frozenset(["process.exit", "process.abort", "exit"])
+_FORWARDS = frozenset(["reject", "throwError"])  # what is given one of these fails something else with it
+# the language's own globals that give no promise, themselves or by a member
+_SYNCHRONOUS = frozenset("Array Boolean console Date Error JSON Map Math Number Object Set String".split())  # noqa: SIM905
 
 
 def is_global(name: str) -> bool:
@@ -67,6 +74,93 @@ def package(name: str) -> str:
     if name.startswith("@"):
         return "/".join(parts[:2])
     return f"node:{parts[0]}" if parts[0] in _NODE else parts[0]
+
+
+# Errors
+
+
+def synchronous(program, call) -> bool:
+    """Whether the call surely gives no promise, by its name or as one of the language's own."""
+    if call.name and call.name.endswith("Sync"):
+        return True
+    callee, member = call.callee, None
+    if isinstance(callee, model.Attribute):
+        callee, member = callee.value, callee.name
+    if not isinstance(callee, model.Name) or callee.name not in _SYNCHRONOUS or member == "fromAsync":
+        return False
+    scope = call.scope
+    while scope and callee.name not in scope.names:
+        scope = scope.parent
+    return scope is None  # not a name the repository binds
+
+
+def _ends(node) -> bool:
+    """Whether the error is then neither taken nor passed on: the process ends, or something else fails with it."""
+    if node.type == "new_expression":
+        return _text(node.child_by_field_name("constructor")) == "Promise"
+    if node.type != "call_expression":
+        return False
+    name = _text(node.child_by_field_name("function")).replace("?", "")
+    return name in _EXITS or name.rpartition(".")[2] in _FORWARDS
+
+
+def _handler(block) -> str:
+    """What a `catch` block or a handler's body does with its error."""
+    return handled(block, "throw_statement", _ELSEWHERE, _ends)
+
+
+def _rejection(handler) -> str:
+    """What the function given to `.catch`, or second to `.then`, does with the error."""
+    handler = _bare(handler)
+    if handler.type in _FUNCTIONS:
+        return _handler(handler.child_by_field_name("body"))
+    if handler.type in ("identifier", "member_expression"):
+        return "unclear" if _text(handler).rpartition(".")[2] in _FORWARDS else "takes"
+    return "unclear"
+
+
+def _wrapped(node):
+    """`node` with what is written around it that changes nothing of its value."""
+    while node.parent.type in _WRAPPERS:
+        node = node.parent
+    return node
+
+
+def _errors(node, guard) -> dict:
+    """What the caller does with an error of the call `node`, as the fields of its `model.Call`."""
+    function = _bare(node.child_by_field_name("function"))
+    if function is not None and function.type == "member_expression":
+        owner = _bare(function.child_by_field_name("object"))
+        chains = _text(function.child_by_field_name("property")) in _LINKS
+        if chains and owner.type in ("call_expression", "new_expression"):
+            return {"chained": True}  # the call the chain starts from carries its fate
+    current, chained = _wrapped(node), False
+    while current.parent.type == "member_expression" and current == current.parent.child_by_field_name("object"):
+        member = _wrapped(current.parent)
+        invoked = member.parent
+        if invoked.type != "call_expression" or invoked.child_by_field_name("function") != member:
+            break
+        named = current.parent.child_by_field_name("property")
+        name, line = _text(named), named.start_point[0] + 1
+        if name not in _LINKS:
+            return {"fate": "unclear", "fate_line": line, "awaited": True}
+        given = _named(invoked.child_by_field_name("arguments"))
+        if name == "catch" and not given:
+            return {"fate": "unclear", "fate_line": line, "awaited": True}
+        for handler in given[:1] if name == "catch" else given[1:2] if name == "then" else []:
+            does = _rejection(handler)
+            if does != "raises":
+                return {"fate": "caught" if does == "takes" else "unclear", "fate_line": line, "awaited": True}
+        current, chained = _wrapped(invoked), True
+    outer = current.parent
+    returned = outer.type == "return_statement" or (
+        outer.type == "arrow_function" and current == outer.child_by_field_name("body")
+    )
+    awaited = outer.type == "await_expression" or (guard is None and returned)
+    if chained and not awaited:  # a promise, whose error arises where nothing here sees it
+        return {"fate": "unclear", "fate_line": guard[1] if guard else None, "awaited": True}
+    fate, line = guard or (None, None)
+    return {"fate": fate, "fate_line": line, "awaited": awaited}
 
 
 # Imports
@@ -260,6 +354,7 @@ class _Context:
     function: model.Function | None = None
     ambient: bool = False  # `declare`: describes what is made elsewhere
     strict: bool = False  # a module or class: a function of a block stays in it
+    guard: tuple[str, int] | None = None  # (fate, line) by the innermost `catch` that keeps errors
 
 
 def extract(program, path: str, tree):
@@ -403,9 +498,12 @@ class _Walker(Walker):
     def _define(self, kind, context, name, node) -> model.Definition:
         return self.program.define(kind, context.prefix + name, self.path, node.start_point[0] + 1, _end(node))
 
-    def _call(self, scope, callee, name, node, context):
+    def _call(self, scope, callee, name, node, context, errors: dict):
         row, column = node.start_point
-        self.program.calls.append(model.Call(scope, callee, name, self.path, row + 1, column + 1, context.caller))
+        if errors.get("fate"):
+            errors["fate_line"] = errors.get("fate_line") or row + 1
+        call = model.Call(scope, callee, name, self.path, row + 1, column + 1, context.caller, **errors)
+        self.program.calls.append(call)
 
     # Expressions
 
@@ -625,9 +723,10 @@ class _Walker(Walker):
             this=this,
             cls=cls,
             function=function,
+            guard=None,
             strict=context.strict or _strict(node.child_by_field_name("body")),
         )
-        asynchronous = _has(node, "async")
+        asynchronous = function.asynchronous = _has(node, "async")
         function.generator = _has(node, "*") or node.type.startswith("generator")
         return_type = node.child_by_field_name("return_type")
         if return_type is not None:
@@ -766,6 +865,7 @@ class _Walker(Walker):
                     cls.given += self._given(value, outer)
                     pending.append((value, outer))
         inside = replace(outer, prefix=cls.definition.name + ".", this=model.InstanceRef(cls), cls=cls, strict=True)
+        inside = replace(inside, guard=None)  # a field or static block runs when the class or an instance is made
         pending += self._members(node.child_by_field_name("body"), inside, cls)
         return model.ClassRef(cls), pending
 
@@ -1015,6 +1115,16 @@ class _Walker(Walker):
             inside = replace(inside, this=model.ClassRef(context.cls, True), cls=context.cls.statics or context.cls)
         self._push(_named(node.child_by_field_name("body")), inside)
 
+    def _on_try_statement(self, node, context):
+        guard, clause = None, node.child_by_field_name("handler")
+        if clause is not None:
+            does = _handler(clause.child_by_field_name("body"))
+            if does != "raises":
+                guard = "caught" if does == "takes" else "unclear", clause.start_point[0] + 1
+        body = node.child_by_field_name("body")
+        guarded = replace(context, guard=guard) if guard else context  # not the `catch` or `finally`
+        self._push_pending([(child, guarded if child == body else context) for child in node.named_children])
+
     def _on_catch_clause(self, node, context):
         scope = model.Scope(self.module, context.scope)
         parameter = node.child_by_field_name("parameter")
@@ -1115,17 +1225,19 @@ class _Walker(Walker):
         if function.type == "super":
             cls = context.cls
             base = cls.bases[0] if cls and cls.bases else model.Unknown()
-            self._call(cls.scope if cls else context.scope, base, "super", function, context)
+            self._call(
+                cls.scope if cls else context.scope, base, "super", function, context, _errors(node, context.guard)
+            )
         else:
-            self._called(function, self._expr(function, context), context)
+            self._called(function, self._expr(function, context), context, _errors(node, context.guard))
         self._push(node.named_children, context)
 
     def _on_new_expression(self, node, context):
         constructor = node.child_by_field_name("constructor")
-        self._called(constructor, self._expr(constructor, context), context)
+        self._called(constructor, self._expr(constructor, context), context, _errors(node, context.guard))
         self._push(node.named_children, context)
 
-    def _called(self, node, callee, context):
+    def _called(self, node, callee, context, errors):
         while node.type in _TRANSPARENT and _named(node):
             node = _named(node)[-1]
         if node.type == "member_expression":
@@ -1133,7 +1245,7 @@ class _Walker(Walker):
         named = node.type in ("identifier", "property_identifier", "private_property_identifier", "import")
         if node.type == "import":
             callee = model.Name("import")
-        self._call(context.scope, callee, _text(node) if named else None, node, context)
+        self._call(context.scope, callee, _text(node) if named else None, node, context, errors)
 
     # Imports and exports
 
