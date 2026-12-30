@@ -1,6 +1,6 @@
 # Where a failing dependency's error is caught by nothing
 
-Status: draft, awaiting Eric's approval. Design calls below are the agent's unless marked (Eric).
+Status: approved (Eric, 2026-12-30). Design calls below are the agent's unless marked (Eric).
 Issue: #204. Builds on the run database (#211) and the call graph (#213).
 
 ## Why
