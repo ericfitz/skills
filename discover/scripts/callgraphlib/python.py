@@ -73,6 +73,7 @@ _DOTTED = re.compile(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*")
 _OBJECT = frozenset(dir(object))
 _EVERY = frozenset(["Exception", "BaseException"])  # a handler for one of these takes every error
 _SUPPRESS = model.Import("contextlib", "suppress")
+_EXITS = frozenset(["sys.exit", "exit", "quit", "os._exit"])
 
 
 def is_global(name: str) -> bool:
@@ -163,15 +164,23 @@ def find_module(program, name: str, module):
 
 
 def _handler(block) -> str:
-    """What an `except` does with its error: "takes" it, always "raises" again, or "unclear"."""
+    """What an `except` does with its error: "takes" it, always "raises" it again, or "unclear"."""
     if block is None:
         return "unclear"
-    kinds, pending = set(), [block]
+    kinds, exits, pending = set(), False, [block]
     while pending:
         node = pending.pop()
         if node.type not in ("function_definition", "lambda"):  # theirs run elsewhere
             kinds.add(node.type)
             pending += node.named_children
+            if node.type == "call":
+                exits = exits or _text(node.child_by_field_name("function")) in _EXITS
+            elif node.type == "raise_statement" and _named(node):
+                raised = _named(node)[0]
+                raised = raised.child_by_field_name("function") if raised.type == "call" else raised
+                exits = exits or _text(raised) == "SystemExit"
+    if exits:  # the process ends: the error is neither taken nor passed on
+        return "unclear"
     if "raise_statement" not in kinds:
         return "takes"
     leaves = kinds & {"return_statement", "break_statement", "continue_statement"}
@@ -649,6 +658,8 @@ class _Walker(Walker):
         self._push([value], context)
 
     def _comprehension(self, node, context):
+        if node.type == "generator_expression" and context.guard:  # it may be consumed after the guard has ended
+            context = replace(context, guard=("unclear", context.guard[1]))
         scope = model.Scope(self.module, context.outer)  # a class body's names are not seen inside
         inner = replace(context, scope=scope, outer=scope, cls=None)
         children = _named(node)

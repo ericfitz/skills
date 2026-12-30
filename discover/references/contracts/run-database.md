@@ -132,8 +132,8 @@ stored by an earlier version of the plugin has no `call_facts` table.
 
 | `fate` | Python |
 |---|---|
-| `caught` | Inside a `try` with a handler for every error (bare `except`, `Exception`, `BaseException`) in which neither it nor a named handler before it has a `raise`, or inside `contextlib.suppress` of `Exception` or `BaseException` |
-| `unclear` | Only handlers or `suppress` for named types, or a handler that raises on some paths |
+| `caught` | Inside a `try` with a handler for every error (bare `except`, `Exception`, `BaseException`) in which neither it nor a named handler before it has a `raise` or ends the process, or inside `contextlib.suppress` of `Exception` or `BaseException` |
+| `unclear` | Only handlers or `suppress` for named types, a handler that raises on some paths, one that calls `sys.exit`, `exit`, `quit` or `os._exit` or raises `SystemExit`, or a generator expression under a guard |
 
 The innermost `try` or `suppress` decides, passing over a `try` whose handlers all end in `raise` and have no `return`,
 `break` or `continue`. Code in an `except`, `else` or `finally` is not guarded by its own `try`, and a function or

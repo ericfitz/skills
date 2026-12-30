@@ -1772,6 +1772,13 @@ def facts(source):
         ("except ValueError:\n    raise", None),
         ("except Exception as error:\n    raise Gone() from error  # why", None),
         ("finally:\n    pass", None),
+        # a handler that ends the process does not take the error, nor pass it on
+        ("except Exception:\n    sys.exit(1)", ("unclear", 3)),
+        ("except:\n    exit()", ("unclear", 3)),
+        ("except BaseException:\n    if x:\n        quit()", ("unclear", 3)),
+        ("except Exception:\n    os._exit(1)", ("unclear", 3)),
+        ("except Exception:\n    raise SystemExit(1)", ("unclear", 3)),
+        ("except Exception:\n    raise SystemExit", ("unclear", 3)),
     ],
 )
 def test_what_a_try_does_with_an_error_of_its_body(handlers, fate):
@@ -1869,6 +1876,9 @@ def test_what_a_try_does_with_an_error_of_its_body(handlers, fate):
                 "f": ("unclear", 11),
             },
         ),
+        # a generator expression may be consumed after the guard has ended
+        ("try:\n    g = (a() for x in y)\nexcept Exception:\n    pass\n", {"a": ("unclear", 3)}),
+        ("import contextlib\nwith contextlib.suppress(Exception):\n    g = (a() for x in y)\n", {"a": ("unclear", 2)}),
         # a `suppress` that is not `contextlib`'s
         ("def suppress(x): pass\nwith suppress(Exception):\n    a()\n", {}),
     ],
