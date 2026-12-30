@@ -52,6 +52,7 @@ const WHY = {
   "unclear-caller": "the callers could not all be found", "unclear-handling": "what the code does with the error could not be read",
   "shared-package": "the calls go through a package that several dependencies share", "unseen-handler": "a handler whose code cannot be seen",
   "not-an-entry-point": "the path does not end at a known entry point", limit: "more paths than are checked", "no-client-call": "no call to it was found",
+  "not-an-error": "the value that is dropped is not an error",
 };
 const PH = { build: "Needed to build", startup: "Needed to start", runtime: "Used while running" };
 const CONFIDENCE = { high: "Scan complete", partial: "Scan partly complete", low: "Scan incomplete", null: "Scan completeness not recorded" };
@@ -598,7 +599,7 @@ function handlingLines(entries) {
   return entries.map(e => h("div", { class: "small" }, `${HANDLING[e.kind] ?? e.kind}${e.text ? ": " + e.text : " declared"} `, h("span", { class: "mono mute" }, e.evidence.join(", "))));
 }
 function errorLines(e) {
-  const why = Object.entries(e.reasons).map(([k, n]) => WHY[k] + (n ? ` (${plural(n, "call")})` : "")).join("; ");
+  const why = Object.entries(e.reasons).map(([k, n]) => (WHY[k] ?? k) + (n ? ` (${plural(n, "call")})` : "")).join("; ");
   if (!e.calls) return h("div", { class: "small" }, `Not determined: ${why || WHY["no-client-call"]}.`);
   const counts = Object.entries(e.results).filter(([, n]) => n).map(([k, n]) => `${num(n)} ${RESULTS[k]}`);
   return [h("div", { class: "small" }, `Of the ${plural(e.calls, "call")} found: ${list(counts)}.`),

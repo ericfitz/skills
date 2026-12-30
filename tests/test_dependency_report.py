@@ -96,7 +96,7 @@ def system():
         finding("high_latency", "gap", item=cache, confidence="low"),
         errors=[
             error_entry([(2, [HOSTILE], "caught", None)], error_path(HOSTILE, "uncaught", stops="job"), item=pg),
-            error_entry([(0, [], "not_determined", "no-client-call")], item=cache),
+            error_entry([(0, [], "not_determined", r) for r in ("no-client-call", "a-new-reason")], item=cache),
         ],
     )
     # The import site is the one of the route's first library, a, not of b.
@@ -393,7 +393,7 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     }
     assert "Of the 2 calls found: 2 uncaught." in out["fate"]
     assert f"Uncaught: stops the job (2 calls) {HOSTILE}.go:1" in out["fate"]
-    assert "Not determined: no call to it was found." in out["nocall"] and "caught" not in out["nocall"]
+    assert "Not determined: a-new-reason; no call to it was found." in out["nocall"] and "caught" not in out["nocall"]
     assert "was not analyzed" not in out["gaps"]
     assert out["regrouped"] == ["Show in the graph the 2 libraries it brings in"]
     assert out["boxPanel"]
