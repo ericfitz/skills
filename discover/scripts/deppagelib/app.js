@@ -45,6 +45,14 @@ const HANDLING = {
   timeout: "Time limit", deadline: "Deadline", retry: "Retry", "circuit-breaker": "Circuit breaker", fallback: "Fallback",
   validation: "Validation", metric: "Metric", log: "Log", alarm: "Alarm", health_check: "Health check", other: "Other",
 };
+const RESULTS = { uncaught: "uncaught", ignored: "ignored", not_determined: "not determined", caught: "caught" };
+const STOPS = { request: "the request", job: "the job", process: "the process" };
+const THROUGH = { callback: "a callback", interface: "an interface" };
+const WHY = {
+  "unclear-caller": "the callers could not all be found", "unclear-handling": "what the code does with the error could not be read",
+  "shared-package": "the calls go through a package that several dependencies share", "unseen-handler": "a handler whose code cannot be seen",
+  "not-an-entry-point": "the path does not end at a known entry point", limit: "more paths than are checked", "no-client-call": "no call to it was found",
+};
 const PH = { build: "Needed to build", startup: "Needed to start", runtime: "Used while running" };
 const CONFIDENCE = { high: "Scan complete", partial: "Scan partly complete", low: "Scan incomplete", null: "Scan completeness not recorded" };
 const SEARCHED = { high: "complete", partial: "partly complete", low: "incomplete", null: "completeness not recorded" };
@@ -589,11 +597,23 @@ const rollBlock = its => {
 function handlingLines(entries) {
   return entries.map(e => h("div", { class: "small" }, `${HANDLING[e.kind] ?? e.kind}${e.text ? ": " + e.text : " declared"} `, h("span", { class: "mono mute" }, e.evidence.join(", "))));
 }
+function errorLines(e) {
+  const why = Object.entries(e.reasons).map(([k, n]) => WHY[k] + (n ? ` (${plural(n, "call")})` : "")).join("; ");
+  if (!e.calls) return h("div", { class: "small" }, `Not determined: ${why || WHY["no-client-call"]}.`);
+  const counts = Object.entries(e.results).filter(([, n]) => n).map(([k, n]) => `${num(n)} ${RESULTS[k]}`);
+  return [h("div", { class: "small" }, `Of the ${plural(e.calls, "call")} found: ${list(counts)}.`),
+    h("ul", { class: "ev small" }, e.paths.map(p => h("li", {},
+      h("b", {}, p.result === "uncaught" ? `Uncaught: stops ${STOPS[p.stops]}` : "Ignored"), ` (${plural(p.calls, "call")}`,
+      p.through.length ? `, through ${list(p.through.map(t => THROUGH[t]))}` : "", ") ",
+      h("div", { class: "mono mute" }, p.steps.join(" \u2192 ")),
+      p.cite === p.steps.at(-1) ? null : h("div", {}, "Shown at ", h("span", { class: "mono mute" }, p.cite))))),
+    why ? h("div", { class: "small" }, `Not determined: ${why}.`) : null];
+}
 function protectionBlock(it) {
   const grid = h("div", { class: "prot" }, it.protection.map((p, i) => [glyph(p.status), h("div", {}, h("b", {}, COLS[i]), " ",
     h("span", { class: "mute" }, ST[p.status].label.toLowerCase() + (p.low_confidence ? ", low confidence" : "")),
     p.status === "unknown" ? h("div", { class: "small" }, isLib(it.id) ? "The protection analysis does not cover libraries, OS packages or build tools." : "The protection analysis did not assess this.") : null,
-    handlingLines(p.evidence))]));
+    handlingLines(p.evidence), i === 1 && it.errors ? errorLines(it.errors) : null)]));
   return [grid, it.protection.some(p => p.low_confidence)
     ? h("p", { class: "mute small" }, "Low confidence means the result rests on the model reading the code or on a doubtful match, not on a pattern the scan recognizes.") : null];
 }
@@ -665,7 +685,7 @@ function renderDetail() {
     chips("Needed by", NEEDED_BY.get(it.id) || []), chips("Needs", it.needs),
     it.related.length ? block("Other facts about the same thing", h("div", { class: "frow" }, it.related.map(r => chip(r, true)))) : null,
     facts.length ? block("Details", h("dl", {}, facts.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]))) : null,
-    it.protection ? block("Protection found in the code", protectionBlock(it)) : null,
+    it.protection ? block("Protection found in the code", protectionBlock(it)) : it.errors ? block(COLS[1], errorLines(it.errors)) : null,
     it.other_handling.length ? block("Other handling found", handlingLines(it.other_handling)) : null,
     checksBlock(it.id), block("Where this was found", evidenceList(it.record.evidence || [])), rawRecord(it.record));
 }
@@ -792,7 +812,8 @@ function renderGaps() {
   const circles = D.cycles.map(c => h("div", { class: "frow" }, c.map((id, i) => [i ? "needs" : null, h("button", { class: "link mono", on: { click: () => select(id, true) } }, nameOf(id))]), "needs the first again"));
   $("gapCols").append(
     column("How complete each scan was", "A scan that is not complete may have missed items. An empty list from such a scan means none were found, not that none exist.",
-      CAT_IDS.map(c => h("div", { class: "gap-item" }, h("div", {}, h("i", { class: "sw", css: col(c) }), " ", h("b", {}, CATS[c].label)), h("div", {}, scanChip(c))))),
+      [...CAT_IDS.map(c => h("div", { class: "gap-item" }, h("div", {}, h("i", { class: "sw", css: col(c) }), " ", h("b", {}, CATS[c].label)), h("div", {}, scanChip(c)))),
+        D.errors_analyzed ? null : h("div", { class: "gap-item" }, "Error handling was not analyzed.")]),
     column(`${plural(D.assumptions.length, "thing")} assumed but not confirmed`, "Statements the report relies on that the source code could not prove.",
       D.assumptions.map(a => h("div", { class: "gap-item" }, h("b", {}, a.claim), h("span", { class: "mute" }, (a.from_protection ? "Protection analysis. " : a.type ? (a.type === "package" ? "Libraries, OS packages and tools" : CATS[a.type].label) + ". " : "") + "Not confirmed because: " + a.why)))),
     column("Circular references", `${plural(D.cycles.length, "circular reference")} ${D.cycles.length === 1 ? "was" : "were"} recorded. This list may not be complete.`, circles));

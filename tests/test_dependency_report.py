@@ -20,7 +20,17 @@ import resilience_fixtures
 import runfiles
 from run_report_fixtures import Document
 from runfiles_fixtures import install, new_run, plant
-from test_dependency_page_model import API, WEB, dep, edge, finding, model, synthesis
+from test_dependency_page_model import (
+    API,
+    WEB,
+    dep,
+    edge,
+    error_entry,
+    error_path,
+    finding,
+    model,
+    synthesis,
+)
 
 HOSTILE = '</script><img src=x onerror="window.pwned=1"><!--\u2028&'
 TAG = "</script><b>x"
@@ -84,6 +94,10 @@ def system():
         document,
         finding("high_latency", "covered", ("timeout", "a:1"), item=pg),
         finding("high_latency", "gap", item=cache, confidence="low"),
+        errors=[
+            error_entry([(2, [HOSTILE], "caught", None)], error_path(HOSTILE, "uncaught", stops="job"), item=pg),
+            error_entry([(0, [], "not_determined", "no-client-call")], item=cache),
+        ],
     )
     # The import site is the one of the route's first library, a, not of b.
     next(i for i in data["items"] if i["id"] == b)["imports"] = {"shown": ["server.js:1"], "total": 1}
@@ -232,6 +246,10 @@ DRIVER = r"""
     out.undefinedIn = [...D.parts, ...D.items].map(x => x.id).filter(id => { select(id); return text("#detail").includes("undefined"); });
     select("service:cache");
     out.low = [text("#detail").includes("not found, low confidence"), text("#protect .note").includes("1 of the analysis's 2 findings is low confidence")];
+    select("service:pg");
+    out.fate = text("#detail .prot");
+    select("service:cache");
+    out.nocall = text("#detail .prot");
     select("security:role");
     out.untied = text("#detail .d-say").split(" This report")[0];
     select("package:b@1.0.0");
@@ -373,6 +391,10 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
         "named": True,
         "marked": 0,
     }
+    assert "Of the 2 calls found: 2 uncaught." in out["fate"]
+    assert f"Uncaught: stops the job (2 calls) {HOSTILE}.go:1" in out["fate"]
+    assert "Not determined: no call to it was found." in out["nocall"] and "caught" not in out["nocall"]
+    assert "was not analyzed" not in out["gaps"]
     assert out["regrouped"] == ["Show in the graph the 2 libraries it brings in"]
     assert out["boxPanel"]
     assert out["parts"] == [True, True], out["stack"]

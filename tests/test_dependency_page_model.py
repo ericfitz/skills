@@ -63,8 +63,31 @@ def finding(mode, status, *handling, item=PG, proposed=False, confidence="high")
     }
 
 
-def model(document, *findings):
-    return build_model(document, {"findings": list(findings), "assumptions": []}, MODES)
+def model(document, *findings, **resilience):
+    return build_model(document, {"findings": list(findings), "assumptions": [], **resilience}, MODES)
+
+
+def error_path(name, result, reason=None, stops=None):
+    return {
+        "id": name,
+        "kind": "top",
+        "through": [],
+        "steps": [f"{name}.go:1"],
+        "result": result,
+        "reason": reason,
+        "cite": f"{name}.go:1",
+        "stops": stops,
+    }
+
+
+def error_entry(groups, *paths, item=PG):
+    keys = ("calls", "paths", "rest", "reason")  # the order of a tuple in `groups`
+    return {
+        "dependency_id": item,
+        "packages": ["pgx"],
+        "groups": [dict(zip(keys, g, strict=True)) for g in groups],
+        "paths": list(paths),
+    }
 
 
 def items(result):
@@ -454,3 +477,48 @@ def test_contract_examples_give_the_same_bytes_in_any_order():
         document["graph"][key].reverse()
     resilience["findings"].reverse()
     assert json.dumps(build_model(document, resilience, MODES)) == json.dumps(first)
+
+
+UP = error_path("up", "uncaught", stops="request")
+DROP = error_path("drop", "ignored")
+UNSEEN = error_path("unseen", "not_determined", reason="unseen-handler")
+HELD = error_path("held", "caught")
+
+
+@pytest.mark.parametrize(
+    ("entry", "results", "reasons", "shown"),
+    [
+        # One open path decides; then a dropped error, then what is not known. `rest` counts like a path.
+        (
+            error_entry(
+                [
+                    (1, ["unseen", "drop", "up"], "caught", None),
+                    (2, ["unseen", "drop"], "not_determined", "limit"),
+                    (3, ["unseen"], "caught", None),
+                    (4, ["unseen"], "not_determined", "unclear-caller"),
+                    (5, ["held"], "caught", None),
+                ],
+                UNSEEN,
+                HELD,
+                DROP,
+                UP,
+            ),
+            {"uncaught": 1, "ignored": 2, "not_determined": 7, "caught": 5},
+            {"unclear-caller": 4, "unseen-handler": 3},
+            [("uncaught", 1), ("ignored", 3)],
+        ),
+        (
+            error_entry([(0, [], "not_determined", "no-client-call")]),
+            {"uncaught": 0, "ignored": 0, "not_determined": 0, "caught": 0},
+            {"no-client-call": 0},
+            [],
+        ),
+        (error_entry([], item="service:other"), None, None, None),
+    ],
+)
+def test_what_becomes_of_a_dependencys_errors(entry, results, reasons, shown):
+    result = model(synthesis(dep(PG)), errors=[entry])
+    assert result["errors_analyzed"]
+    found = items(result)[PG]["errors"]
+    got = found and (found["results"], found["reasons"], [(p["result"], p["calls"]) for p in found["paths"]])
+    assert got == (None if results is None else (results, reasons, shown))

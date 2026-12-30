@@ -33,6 +33,8 @@ DECLARED = (
     ("health_check", "description"),
 )
 SHOWN_IMPORTS = 5
+# The results of a call, the one that decides first.
+ERROR_RESULTS = ("uncaught", "ignored", "not_determined", "caught")
 
 
 def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
@@ -99,6 +101,7 @@ def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
     for f in sorted(resilience["findings"], key=lambda f: f["id"]):
         findings.setdefault(f["dependency_id"], []).append(f)
     floor = {m["mode"]: set(m["floor_kinds"]) for m in modes}
+    errors = {entry["dependency_id"]: _errors(entry) for entry in resilience.get("errors", [])}
 
     items = []
     for item_id, dep in sorted(deps.items()):
@@ -121,6 +124,7 @@ def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
             "protection": _protection(handling, findings.get(item_id, []), floor) if can_fail else None,
             "other_handling": [h for h in handling if h["kind"] == "other"],
             "needs_unknown": category == "service",
+            "errors": errors.get(item_id),
         }
         if category == "package":
             sites = roots.get((profile, route[0]), {}).get(route[1], {}) if route else {}
@@ -161,6 +165,7 @@ def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
         "through": through,
         "checks": checks,
         "checks_left_out": checks_left_out,
+        "errors_analyzed": "errors" in resilience,
         "cycles": sorted(c for c in synthesis["graph"]["cycles"] if all(i in deps or i in part_ids for i in c)),
         "findings": {
             "total": len(resilience["findings"]),
@@ -338,6 +343,39 @@ def _protection(handling, findings, floor):
         low = bool(deciding) and all(f["confidence"] == "low" for f in deciding)
         columns.append({"status": status, "evidence": evidence, "low_confidence": low})
     return columns
+
+
+def _errors(entry):
+    """What becomes of one dependency's errors: its calls by result, why some are not determined, and the paths
+    that end uncaught or ignored. A call has the result of its group, the worst one any of its paths has."""
+    paths = {p["id"]: p for p in entry["paths"]}
+    results, reasons = dict.fromkeys(ERROR_RESULTS, 0), {}
+    reaching = dict.fromkeys(paths, 0)
+    for group in entry["groups"]:
+        mine = [paths[i] for i in group["paths"]]
+        found = {p["result"] for p in mine} | {group["rest"]}
+        result = next(r for r in ERROR_RESULTS if r in found)
+        results[result] += group["calls"]
+        for p in mine:
+            reaching[p["id"]] += group["calls"]
+        if result == "not_determined":
+            reason = (
+                group["reason"] if group["rest"] == result else next(p["reason"] for p in mine if p["result"] == result)
+            )
+            reasons[reason] = reasons.get(reason, 0) + group["calls"]
+    shown = sorted(
+        (p for p in paths.values() if p["result"] in ("uncaught", "ignored")),
+        key=lambda p: (ERROR_RESULTS.index(p["result"]), p["id"]),
+    )
+    return {
+        "calls": sum(results.values()),
+        "results": results,
+        "reasons": dict(sorted(reasons.items())),
+        "paths": [
+            {**{k: p[k] for k in ("result", "cite", "stops", "steps", "through")}, "calls": reaching[p["id"]]}
+            for p in shown
+        ],
+    }
 
 
 def _checks(synthesis, deps, category_of, type_of):
