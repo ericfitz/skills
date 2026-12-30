@@ -182,7 +182,6 @@ details.grp[open]>summary::before{content:"\2212"}
 .strip{display:inline-flex;gap:3px;align-items:center}
 .prot{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 10px;align-items:start;font-size:15px}
 .prot>.pg{margin-top:5px}
-.prot>.pg.na{align-self:start;margin-top:10px}
 .small{font-size:14px;overflow-wrap:anywhere}
 .pkey{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:var(--mute)}
 .pkey span{display:inline-flex;gap:6px;align-items:center}

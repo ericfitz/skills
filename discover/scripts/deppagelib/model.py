@@ -165,7 +165,6 @@ def build_model(synthesis: dict, resilience: dict, modes: list[dict]) -> dict:
         "through": through,
         "checks": checks,
         "checks_left_out": checks_left_out,
-        "errors_analyzed": "errors" in resilience,
         "cycles": sorted(c for c in synthesis["graph"]["cycles"] if all(i in deps or i in part_ids for i in c)),
         "findings": {
             "total": len(resilience["findings"]),

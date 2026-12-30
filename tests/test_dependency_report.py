@@ -247,9 +247,9 @@ DRIVER = r"""
     select("service:cache");
     out.low = [text("#detail").includes("not found, low confidence"), text("#protect .note").includes("1 of the analysis's 2 findings is low confidence")];
     select("service:pg");
-    out.fate = text("#detail .prot");
+    out.fate = text("#detail");
     select("service:cache");
-    out.nocall = text("#detail .prot");
+    out.nocall = [...document.querySelectorAll("#detail .d-block")].find(b => b.textContent.startsWith("What happens to its errors")).textContent;
     select("security:role");
     out.untied = text("#detail .d-say").split(" This report")[0];
     select("package:b@1.0.0");
@@ -394,7 +394,6 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     assert "Of the 2 calls found: 2 uncaught." in out["fate"]
     assert f"Uncaught: stops the job (2 calls) {HOSTILE}.go:1" in out["fate"]
     assert "Not determined: a-new-reason; no call to it was found." in out["nocall"] and "caught" not in out["nocall"]
-    assert "was not analyzed" not in out["gaps"]
     assert out["regrouped"] == ["Show in the graph the 2 libraries it brings in"]
     assert out["boxPanel"]
     assert out["parts"] == [True, True], out["stack"]

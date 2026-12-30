@@ -148,7 +148,7 @@ still passes, also when the graph was built after it. It refuses a copied value 
 
 ## Report
 
-The error handling details of a dependency show one line per result: "Uncaught: stops the request", with the call, the
+A block of its own, after the protection found in the code, shows one line per result: "Uncaught: stops the request", with the call, the
 path and the entry point; "Ignored"; and "Not determined", with the reasons in plain words. It says "of the N calls
 found". The column's status and the filters do not change. A contract without `errors` shows the page as it is today.
 

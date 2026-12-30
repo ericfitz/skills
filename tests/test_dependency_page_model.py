@@ -81,11 +81,10 @@ def error_path(name, result, reason=None, stops=None):
 
 
 def error_entry(groups, *paths, item=PG):
-    keys = ("calls", "paths", "rest", "reason")  # the order of a tuple in `groups`
     return {
         "dependency_id": item,
         "packages": ["pgx"],
-        "groups": [dict(zip(keys, g, strict=True)) for g in groups],
+        "groups": [dict(zip(("calls", "paths", "rest", "reason"), g, strict=True)) for g in groups],
         "paths": list(paths),
     }
 
@@ -479,8 +478,7 @@ def test_contract_examples_give_the_same_bytes_in_any_order():
     assert json.dumps(build_model(document, resilience, MODES)) == json.dumps(first)
 
 
-UP = error_path("up", "uncaught", stops="request")
-DROP = error_path("drop", "ignored")
+UP, DROP = error_path("up", "uncaught", stops="request"), error_path("drop", "ignored")
 UNSEEN = error_path("unseen", "not_determined", reason="unseen-handler")
 HELD = error_path("held", "caught")
 
@@ -488,7 +486,6 @@ HELD = error_path("held", "caught")
 @pytest.mark.parametrize(
     ("entry", "results", "reasons", "shown"),
     [
-        # One open path decides; then a dropped error, then what is not known. `rest` counts like a path.
         (
             error_entry(
                 [
@@ -518,7 +515,6 @@ HELD = error_path("held", "caught")
 )
 def test_what_becomes_of_a_dependencys_errors(entry, results, reasons, shown):
     result = model(synthesis(dep(PG)), errors=[entry])
-    assert result["errors_analyzed"]
     found = items(result)[PG]["errors"]
     got = found and (found["results"], found["reasons"], [(p["result"], p["calls"]) for p in found["paths"]])
     assert got == (None if results is None else (results, reasons, shown))

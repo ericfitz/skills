@@ -614,7 +614,7 @@ function protectionBlock(it) {
   const grid = h("div", { class: "prot" }, it.protection.map((p, i) => [glyph(p.status), h("div", {}, h("b", {}, COLS[i]), " ",
     h("span", { class: "mute" }, ST[p.status].label.toLowerCase() + (p.low_confidence ? ", low confidence" : "")),
     p.status === "unknown" ? h("div", { class: "small" }, isLib(it.id) ? "The protection analysis does not cover libraries, OS packages or build tools." : "The protection analysis did not assess this.") : null,
-    handlingLines(p.evidence), i === 1 && it.errors ? errorLines(it.errors) : null)]));
+    handlingLines(p.evidence))]));
   return [grid, it.protection.some(p => p.low_confidence)
     ? h("p", { class: "mute small" }, "Low confidence means the result rests on the model reading the code or on a doubtful match, not on a pattern the scan recognizes.") : null];
 }
@@ -686,7 +686,8 @@ function renderDetail() {
     chips("Needed by", NEEDED_BY.get(it.id) || []), chips("Needs", it.needs),
     it.related.length ? block("Other facts about the same thing", h("div", { class: "frow" }, it.related.map(r => chip(r, true)))) : null,
     facts.length ? block("Details", h("dl", {}, facts.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]))) : null,
-    it.protection ? block("Protection found in the code", protectionBlock(it)) : it.errors ? block(COLS[1], errorLines(it.errors)) : null,
+    it.protection ? block("Protection found in the code", protectionBlock(it)) : null,
+    it.errors ? block("What happens to its errors", errorLines(it.errors)) : null,
     it.other_handling.length ? block("Other handling found", handlingLines(it.other_handling)) : null,
     checksBlock(it.id), block("Where this was found", evidenceList(it.record.evidence || [])), rawRecord(it.record));
 }
@@ -813,8 +814,7 @@ function renderGaps() {
   const circles = D.cycles.map(c => h("div", { class: "frow" }, c.map((id, i) => [i ? "needs" : null, h("button", { class: "link mono", on: { click: () => select(id, true) } }, nameOf(id))]), "needs the first again"));
   $("gapCols").append(
     column("How complete each scan was", "A scan that is not complete may have missed items. An empty list from such a scan means none were found, not that none exist.",
-      [...CAT_IDS.map(c => h("div", { class: "gap-item" }, h("div", {}, h("i", { class: "sw", css: col(c) }), " ", h("b", {}, CATS[c].label)), h("div", {}, scanChip(c)))),
-        D.errors_analyzed ? null : h("div", { class: "gap-item" }, "Error handling was not analyzed.")]),
+      CAT_IDS.map(c => h("div", { class: "gap-item" }, h("div", {}, h("i", { class: "sw", css: col(c) }), " ", h("b", {}, CATS[c].label)), h("div", {}, scanChip(c))))),
     column(`${plural(D.assumptions.length, "thing")} assumed but not confirmed`, "Statements the report relies on that the source code could not prove.",
       D.assumptions.map(a => h("div", { class: "gap-item" }, h("b", {}, a.claim), h("span", { class: "mute" }, (a.from_protection ? "Protection analysis. " : a.type ? (a.type === "package" ? "Libraries, OS packages and tools" : CATS[a.type].label) + ". " : "") + "Not confirmed because: " + a.why)))),
     column("Circular references", `${plural(D.cycles.length, "circular reference")} ${D.cycles.length === 1 ? "was" : "were"} recorded. This list may not be complete.`, circles));
