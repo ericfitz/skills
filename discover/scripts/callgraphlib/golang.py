@@ -10,8 +10,10 @@ import sys
 from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 
 import tree_sitter_go
+from tree_sitter import Language, Query, QueryCursor
 
 from callgraphlib import model
 from callgraphlib.walker import Walker, text
@@ -70,6 +72,22 @@ _TYPES = frozenset(
         "uint64",
         "uintptr",
     ]
+)
+# the names _kept finds; a query, because walking a function for them takes several times as long
+_KEPT = Query(
+    Language(tree_sitter_go.language()),
+    """
+    (selector_expression operand: (identifier) @name field: (field_identifier) @field (#any-of? @field "Error" "Err"))
+    (return_statement (expression_list (identifier) @name))
+    (literal_element (identifier) @name)
+    (assignment_statement
+        left: (expression_list
+            [(selector_expression) (index_expression) (unary_expression) (parenthesized_expression)])
+        right: (expression_list (identifier) @name))
+    (function_declaration result: (parameter_list (parameter_declaration name: (identifier) @name)))
+    (method_declaration result: (parameter_list (parameter_declaration name: (identifier) @name)))
+    (func_literal result: (parameter_list (parameter_declaration name: (identifier) @name)))
+    """,
 )
 _NEW = b"nEw"  # stands for `new` where the grammar cannot parse what it is given
 # what a conversion may be written as, besides a name
@@ -397,6 +415,23 @@ def _nodes(node):
         pending += [(child, literal) for child in reversed(node.named_children)]
 
 
+def _is_error_name(name: str) -> bool:
+    return name.startswith("err") or name.endswith("Err")
+
+
+def _kept(function) -> set[str]:
+    """The names in `function` that may hold an error inside, or take it elsewhere: read as `.Error` or `.Err`,
+    returned, stored in a field, an element or a composite literal, or a named result."""
+    return {_text(node) for node in QueryCursor(_KEPT).captures(function).get("name", [])}
+
+
+def gives_error(functions) -> bool:
+    """Whether one of `functions` declares `error` as its last result."""
+    declared = [function.declared[0] for function in functions if function.declared]
+    last = [each.items[-1:] if isinstance(each, model.TupleOf) else (each,) for each in declared]
+    return (model.TypeOf(model.Name("error")),) in last
+
+
 def _is(node, name: str) -> bool:
     return node.type == "identifier" and _text(node) == name
 
@@ -436,17 +471,25 @@ def _parameters(function, fields) -> set[str]:
 
 
 class _Sequence:
-    """The statements of one block or case, and in which of them each thing happens. Read once, so that a long block
-    costs no more for each of its checks."""
+    """The statements of one block or case, and in which of them each thing happens. That is read only when asked for,
+    and then once, so that a long block costs no more for each of its checks."""
 
     def __init__(self, node):
         self.statements = _named(node)
         self.at = {each.id: index for index, each in enumerate(self.statements)}
+
+    @cached_property
+    def index(self) -> "_Index":
+        return _Index(self.statements)
+
+
+class _Index:
+    def __init__(self, statements):
         self.mentions = defaultdict(list)  # name -> the statements that use it
         self.declares: dict[str, int] = {}  # name -> the first statement that declares it
         self.captures: dict[str, int] = {}  # name -> the first that keeps it: in a function literal, or as `&name`
         self.returns, self.bare, self.jumps = [], [], []
-        for index, statement in enumerate(self.statements):
+        for index, statement in enumerate(statements):
             for node, literal in _nodes(statement):
                 if node.type == "identifier":
                     self.mentions[_text(node)].append(index)
@@ -584,10 +627,15 @@ class _Walker(Walker):
         self.fates: dict = {}  # id of a call's node -> its fate, where it is not the usual `unclear`
         self.chained: set = set()  # ids of the calls that are the receiver of another
         self.sequences: dict = {}  # id of a list of statements -> _Sequence
+        self.kept: dict = {}  # index in `declared` of a function -> _kept
+        self.declared: list = []  # the declarations of the file, and where each starts
+        self.starts: list[int] = []
 
     def walk(self, root):
         definition = self.program.define("module", "<module>", self.path, 1, _end(root))
         self.stack.append((root, _Block(self.file, definition, "", set(), top=True)))
+        self.declared = root.named_children
+        self.starts = [each.start_byte for each in self.declared]
         self._walk_stack()
 
     def _member(self, name: str) -> str:
@@ -745,12 +793,74 @@ class _Walker(Walker):
         name, fate = _text(left[-1]), None
         if name == "_":
             fate = ("ignored", _line(node), ())
-        elif name.startswith("err") or name.endswith("Err"):
+        elif _is_error_name(name):
             fate = self._followed(node, name, False)
         elif len(left) == 1 and node.type == "short_var_declaration" and call.id == right[0].id:
+            if not self._keeps(node, name):
+                return  # a plain value
             fate = self._followed(node, name, True)  # `r := f()`, then `r.Error` stands for the name
         if fate:
             self.fates[call.id] = fate
+
+    def _keeps(self, node, name) -> bool:
+        """Whether `name`, given a value at `node`, is among the _kept of its function; outside one it may be."""
+        # the declaration of the file that holds it: climbing to it, parent by parent, is far slower
+        index = bisect_right(self.starts, node.start_byte) - 1
+        function = self.declared[index]
+        if function.type not in _FUNCTION_NODES:
+            return True
+        if index not in self.kept:
+            self.kept[index] = _kept(function)
+        return name in self.kept[index]
+
+    def _plain(self, node):
+        """Where the result of the call `node` is used as a plain value, so that no error shows: the position of the
+        call it is the only argument of, if any. None where it is not used so."""
+        parent = node.parent
+        while parent.type == "parenthesized_expression":
+            node, parent = parent, parent.parent
+        if parent.type == "variadic_argument":
+            node, parent = parent, parent.parent
+        match parent.type:
+            case "argument_list" | "type_conversion_expression":
+                outer = parent.parent if parent.type == "argument_list" else parent
+                if _exits(outer):
+                    return None
+                name = _called(outer)
+                if name is None or (parent.type == "argument_list" and len(_named(parent)) > 1):
+                    return ()
+                return ((name.start_point[0] + 1, name.start_point[1] + 1),)
+            case "binary_expression" | "unary_expression" | "literal_element" | "range_clause":
+                return ()
+            case "if_statement" | "for_statement" | "for_clause" | "expression_switch_statement":
+                return ()  # the condition, or what is switched on
+            case "index_expression":
+                return () if parent.child_by_field_name("index").id == node.id else None
+            case "expression_list":
+                return self._plain_value(node, parent)
+        return None
+
+    def _plain_value(self, node, values):
+        """`_plain` for one of a list of values: of a case, or of an assignment to a name."""
+        statement = values.parent
+        if statement.type == "expression_case":
+            return ()
+        if statement.type not in ("short_var_declaration", "assignment_statement", "var_spec"):
+            return None
+        operator = statement.child_by_field_name("operator")
+        if operator is not None and _text(operator) != "=":
+            return ()  # an operand: `n += f()`
+        if statement.type == "var_spec":
+            names = statement.children_by_field_name("name")
+        else:
+            names = _named(statement.child_by_field_name("left"))
+        given = _named(values)
+        if len(names) != len(given):
+            return None
+        name = names[[each.id for each in given].index(node.id)]
+        if name.type != "identifier" or _text(name) == "_" or _is_error_name(_text(name)):
+            return None
+        return None if self._keeps(statement, _text(name)) else ()
 
     def _followed(self, node, name, result):
         """The fate of the error `node` assigns to `name`, by its first use; None when it is not known."""
@@ -760,10 +870,12 @@ class _Walker(Walker):
         elif parent.type == "statement_list":
             sequence = self._sequence(parent)
             at = sequence.at[node.id]
-            use = _after(sequence.mentions.get(name, []), at)
-            returned = _after(sequence.returns, at)
-            if use is None or (returned is not None and returned < use):
-                return None
+            use = at + 1  # which is nearly always where it is, and then no more of the block is read
+            if use == len(sequence.statements) or not any(_is(n, name) for n, _ in _nodes(sequence.statements[use])):
+                use = _after(sequence.index.mentions.get(name, []), at)
+                returned = _after(sequence.index.returns, at)
+                if use is None or (returned is not None and returned < use):
+                    return None
             check = sequence.statements[use]
             if check.type == "return_statement":
                 values = [value for each in _named(check) for value in _named(each)]
@@ -801,20 +913,20 @@ class _Walker(Walker):
         while (outer := statement.parent) is not None:
             if outer.type == "statement_list":
                 sequence = self._sequence(outer)
-                at = sequence.at[statement.id]
-                if sequence.captures.get(name, at) < at or sequence.statements[-1].type == "fallthrough_statement":
+                at, index = sequence.at[statement.id], sequence.index
+                if index.captures.get(name, at) < at or sequence.statements[-1].type == "fallthrough_statement":
                     return False  # the next case is not followed
                 if not returns:
-                    uses = [_after(sequence.mentions.get(name, []), at)]
+                    uses = [_after(index.mentions.get(name, []), at)]
                     if named_result:
-                        uses.append(_after(sequence.bare, at))
+                        uses.append(_after(index.bare, at))
                     if uses := [each for each in uses if each is not None]:
                         use = min(uses)
-                        jump = _after(sequence.jumps, at - 1)  # which may go past what overwrites it
+                        jump = _after(index.jumps, at - 1)  # which may go past what overwrites it
                         if not _overwrites(sequence.statements[use], name) or (jump is not None and jump < use):
                             return False
                         returns = True
-                if sequence.declares.get(name, at + 1) <= at:
+                if index.declares.get(name, at + 1) <= at:
                     return True
                 statement = outer.parent
             elif outer.type in _FUNCTION_NODES:
@@ -1109,6 +1221,8 @@ class _Walker(Walker):
         row, column = name_node.start_point
         chained = node.id in self.chained
         fate, line, handed = _PASSED_ON if chained else self.fates.get(node.id, ("unclear", row + 1, ()))
+        if not chained and node.id not in self.fates and (plain := self._plain(node)) is not None:
+            chained, handed = True, plain
         where = (self.path, row + 1, column + 1, block.caller)
         call = model.Call(block.scope, callee, name, *where, fate, line, handed, chained=chained)
         self.program.calls.append(call)

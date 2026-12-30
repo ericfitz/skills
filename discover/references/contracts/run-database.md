@@ -136,7 +136,8 @@ stored by an earlier version of the plugin has no `call_facts` table.
   the syntax and, for coroutines and promises, what the call may run. A null fate, or no row, means the error passes to
   the caller. `line` is null without a fate. A link of another call's chain has no row at all, no `package` either: in
   Go the receiver of another call (`db.Where(x)` in `db.Where(x).First(&y)`), whose error surfaces at the outer call;
-  in JavaScript and TypeScript a `then`, `catch` or `finally`, whose chain's first call carries the fate.
+  in JavaScript and TypeScript a `then`, `catch` or `finally`, whose chain's first call carries the fate. Nor has a Go
+  call whose result is a plain value (below).
 
 | `fate` | Python | JavaScript and TypeScript | Go |
 |---|---|---|---|
@@ -167,6 +168,13 @@ Python limits, all of which can read as `caught` or as passing to the caller whe
 - a function that is not `async` and returns a coroutine: its callers are not told;
 - an exception stored by a handler and raised after the `try` (`err = e`, then `raise err`).
 
+A Go call whose result is used as a plain value shows no sign of an error: an argument, an operand or condition, a
+`switch` or `case` value, an index, a composite literal's element, a `range`, or what one name is given that is not
+named like an error and that the function does not read `.Error` or `.Err` from, return, or store in a field, an element
+or a composite literal. Such a call keeps its row (`unclear`) when a function of the repository it may run declares
+`error` as its last result, when it is the only argument of a call that is not `external`, or is an argument of an exit
+(`Fatal*`, `Panic*`, `panic`, `Exit`). A bare statement, `defer` and `go` keep theirs.
+
 In Go, a fate is read when the last name on the left is `err`, `err...` or `...Err` and the right side is the call or
 `<call>.Error`, or for `r := <call>` followed by `if r.Error != nil`. The first use of the name after the assignment
 decides: `if err != nil` alone, or `return ..., err`. A call directly in a `return`, and an error that a `return` in
@@ -176,7 +184,8 @@ Go limits, which can read as `caught` or as passing to the caller when the error
 
 - a function named like an exit (`Fatal*`, `Panic*`, `Exit`) that does not end the process reads as `stops`;
 - an outside call that is given the error may hand it back to the repository (a logging hook, a registered handler);
-- a `recover` elsewhere may stop what reads as `stops`.
+- a `recover` elsewhere may stop what reads as `stops`;
+- an outside call whose only result is its error, used as a plain value (`if os.Remove(p) != nil`), has no row.
 
 In JavaScript and TypeScript the innermost `try` with a `catch` decides, passing over one whose `catch` always throws
 again. A `try` with only `finally` guards nothing, `catch` and `finally` are not guarded by their own `try`, and a

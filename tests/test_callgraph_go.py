@@ -1053,7 +1053,6 @@ UNCLEAR, PASSED = "unclear", None
         ("keep(db.Do())", (UNCLEAR, 1)),
         ("s.err = db.Do()", (UNCLEAR, 1)),
         ("var err = db.Do()", (UNCLEAR, 1)),
-        ("x := db.Do()", (UNCLEAR, 1)),
         ("return wrap(db.Do())", (UNCLEAR, 1)),
         # the first use of the name
         ("err := db.Do()\nreturn err", (PASSED, None)),
@@ -1129,3 +1128,55 @@ def test_the_error_of_a_call_with_named_results(body, fate):
 def test_the_receiver_of_another_call_has_no_fact():
     found = fates("_ = db.Where(1).Table.First(2).Error\nreturn db.Pool().QueryRow().Scan()")
     assert found == {"First": ("ignored", 1), "Scan": (PASSED, None)}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "use(1, db.Do())",
+        "log.Println(db.Do())",
+        "errs = append(errs, db.Do())",
+        "x := db.Do()\nuse(x.Name)",
+        "var x = db.Do()",
+        "n += db.Do()",
+        "if db.Do() {\n}",
+        "if !db.Do() {\n}",
+        "if db.Do() == 1 {\n}",
+        "for db.Do() {\n}",
+        "for range db.Do() {\n}",
+        "switch db.Do() {\n}",
+        "switch {\ncase db.Do():\n}",
+        "_ = xs[db.Do()]",
+        "_ = T{x: db.Do()}",
+        "_ = []byte(db.Do())",
+        "if x := db.Do(); x != nil {\n}",
+    ],
+)
+def test_a_plain_value_has_no_fact(body):
+    assert "Do" not in fates(body)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "db.Do()",
+        "defer db.Do()",
+        "go db.Do()",
+        "keep(db.Do())",  # the repository may be given the error
+        "log.Fatal(db.Do())",
+        "r := db.Do()\nuse(r.Error)",
+        "it := db.Do()\nfor it.Next() {\n}\nif it.Err() != nil {\n}",
+        "r := db.Do()\nreturn r",
+        "r := db.Do()\ns.last = r",
+        "r := db.Do()\nreturn &T{r: r}",
+        "s.last = db.Do()",
+        "if check() != nil {\n}\n}\nfunc check() error { db.Do()",
+    ],
+)
+def test_what_may_still_hold_an_error_keeps_its_fact(body):
+    assert "Do" in fates(body)
+
+
+@pytest.mark.parametrize("result", ["error", "(int, error)"])
+def test_a_function_that_declares_an_error_keeps_its_fact_as_a_plain_value(result):
+    assert "load" in fates(f"if load() != nil {{\n}}\n}}\nfunc load() {result} {{ return nil")

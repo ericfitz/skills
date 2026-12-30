@@ -415,7 +415,14 @@ class Program:
                 reached[number].append(functions[target])
         rows = []
         for number, call in enumerate(self.calls, 1):
-            if call.chained:
+            # no error shows in the syntax, unless what it runs or what it is given to says otherwise
+            if call.chained and not (
+                call.fate
+                and (
+                    any((call.file, *at) in inside for at in call.handed)
+                    or call.scope.module.extractor.gives_error(reached[number])
+                )
+            ):
                 continue
             fate, line = call.fate, call.fate_line
             if fate == "caught" and any((call.file, *at) in inside for at in call.handed):
