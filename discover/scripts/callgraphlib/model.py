@@ -353,3 +353,6 @@ class Call:
     # the functions written as arguments whose errors may come out of this call; filled as each is defined
     callbacks: list[Definition] = field(default_factory=list, compare=False)
     settled: bool = False  # of one with callbacks: they come out of it whether or not it gives a promise
+    # of an `ignored` whose `_` takes the last result: the (fate, line, handed) if that is no error, and whether another
+    # name is assigned that is named like one, which decides for an outside call
+    discarded: tuple | None = None

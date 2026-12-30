@@ -415,6 +415,17 @@ class Program:
         for number, target in targets:
             if target in functions:
                 reached[number].append(functions[target])
+        ends = set()  # the definitions that can end the process
+        # through `resolved` calls only: by every target an interface may reach, much of a repository could
+        certain = [(number, target) for number, target in targets if calls[number - 1][6] == "resolved"]
+        for extractor in EXTRACTORS:
+            ends |= getattr(extractor, "ending", lambda *_: set())(self, certain)
+        fatal = {number for number, target in targets if target in ends}
+        unsafe = {  # the calls an error is not safely given to: what they run is not known, or can end the process
+            (call.file, call.line, call.column)
+            for (number, *_, outcome, _), call in zip(calls, self.calls, strict=True)
+            if outcome == "unresolved" or number in fatal
+        }
         rows, callbacks = [], []
         for number, call in enumerate(self.calls, 1):
             # no error shows in the syntax, unless what it runs or what it is given to says otherwise
@@ -427,13 +438,19 @@ class Program:
             ):
                 continue
             fate, line = self._recovered(call) or (call.fate, call.fate_line)
+            handed = call.handed
+            if fate == "ignored" and call.discarded:  # `_` may have taken something that is no error
+                other, named = call.discarded
+                declared = reached[number] and not call.scope.module.extractor.gives_error(reached[number])
+                if declared or (named and calls[number - 1][6] == "external"):
+                    fate, line, handed = other
             # an error of a function given to a call that may defer is not known to come out of it
             if call.callbacks and not call.chained:
                 sure = getattr(call.scope.module.extractor, "synchronous", None)
                 if call.settled or (sure(self, call) if sure else number not in deferred):
                     callbacks += [(definition.id, number) for definition in call.callbacks]
-            if fate == "caught" and any((call.file, *at) in inside for at in call.handed):
-                fate = "unclear"  # the repository's code is given the error
+            if fate == "caught" and any((call.file, *at) in unsafe for at in handed):
+                fate = "unclear"
             # a language whose extractor has `synchronous` defers the error of any call that may give a promise
             synchronous = getattr(call.scope.module.extractor, "synchronous", None)
             unheard = call.dropped or not call.awaited
