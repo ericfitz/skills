@@ -15,12 +15,15 @@ from pathlib import Path
 import validate
 from repowalk import is_unsafe_link, read_text
 
+from resiliencelib.errorpaths import build_errors
 from resiliencelib.evidence import build_worklist
 from resiliencelib.modes import SCAN_KINDS
 
 SCHEMA_PATH = validate.CONTRACTS / "resilience.schema.json"
 LINE_RE = re.compile(r"(.*):(-?[0-9]{1,9})")
 CONTRACT_VERSION = "1.0.0"
+# What the model adds to a path of errorpaths.py; everything else in `errors` is copied from it.
+VERDICT = ("result", "reason", "cite", "stops")
 
 
 def _path_problem(scan_root: Path, rel: str) -> str | None:
@@ -286,8 +289,63 @@ def _coverage(contract, worklist, scan_root, errors):
         errors.append(f"$: coverage: {total} files swept in all, over the limit of {worklist['sweep_limits']['total']}")
 
 
-def check_contract(contract: dict, worklist: dict, scan: dict, scan_root: Path, modes: list[dict]) -> list[str]:
-    """Return one `"<finding id or $>: <rule>: <detail>"` string per violation; empty means valid."""
+def _verdict(path, scan_root, errors):
+    pid, result, cite = path["id"], path["result"], path["cite"]
+    if (path["reason"] is not None) != (result == "not_determined"):
+        errors.append(f"{pid}: errors: not_determined needs a reason and every other result has null, got {result}")
+    if (path["stops"] is not None) != (result == "uncaught"):
+        errors.append(f"{pid}: errors: uncaught needs stops and every other result has null, got {result}")
+    if cite is None:
+        if result != "not_determined":
+            errors.append(f"{pid}: errors: {result} needs a cite")
+        return
+    problem = resolve_citation(scan_root, cite)
+    if problem:
+        errors.append(f"{pid}: citation: {problem}")
+    confirmed = (path["kind"], result) in (("ignored", "ignored"), ("stops", "uncaught"))
+    if confirmed and path["steps"][-1:] != [cite]:
+        errors.append(f"{pid}: errors: a path of kind {path['kind']} is cited at its last step, not {cite!r}")
+
+
+def _followed(got, followed, scan_root, errors):
+    """``got`` is the contract's `errors`, ``followed`` what errorpaths.py lists for the run; None is none."""
+    if got is None or followed is None:
+        if followed is not None:
+            errors.append("$: errors: the run has a call graph, so errors is required; errorpaths.py lists them")
+        if got is not None:
+            errors.append("$: errors: the run has no call graph to check errors against; leave errors out")
+        return
+    want = {entry["dependency_id"]: entry for entry in followed}
+    if [entry["dependency_id"] for entry in got] != list(want):
+        errors.append(f"$: errors: the dependencies must be these, once each, in this order: {', '.join(want)}")
+    for entry in got:
+        dependency = entry["dependency_id"]
+        if dependency not in want:
+            continue
+        for key in ("packages", "groups"):
+            if entry[key] != want[dependency][key]:
+                errors.append(f"{dependency}: errors: {key} differs from errorpaths.py's")
+        listed = {path["id"]: path for path in want[dependency]["paths"]}
+        if [path["id"] for path in entry["paths"]] != list(listed):
+            ids = ", ".join(listed) or "none"
+            errors.append(f"{dependency}: errors: the paths must be these, once each, in this order: {ids}")
+        for path in entry["paths"]:
+            copied = {key: value for key, value in path.items() if key not in VERDICT}
+            for key, value in listed.get(path["id"], copied).items():
+                if copied[key] != value:
+                    errors.append(f"{path['id']}: errors: {key} differs from errorpaths.py's")
+            _verdict(path, scan_root, errors)
+
+
+def check_contract(
+    contract: dict,
+    worklist: dict,
+    scan: dict,
+    scan_root: Path,
+    modes: list[dict],
+    followed: list[dict] | None = None,
+) -> list[str]:
+    """Return one `"<finding id, dependency, path or $>: <rule>: <detail>"` string per violation; empty means valid."""
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     schema_errors = validate.validate(contract, schema, base_dir=validate.CONTRACTS)
     if schema_errors:
@@ -328,6 +386,7 @@ def check_contract(contract: dict, worklist: dict, scan: dict, scan_root: Path, 
         correlated = {(r["file"], r["line"], r["kind"]) for i in pool for r in i["scanned"]} if pool else None
         _sources(f, index, assumed, correlated, errors)
     _coverage(contract, worklist, scan_root, errors)
+    _followed(contract.get("errors"), followed, scan_root, errors)
     return errors
 
 
@@ -342,8 +401,12 @@ def check_documents(
     modes: list[dict],
     *,
     scan_root: Path,
+    tables: dict | None = None,
 ) -> list[str]:
     """Rebuild the worklist and run check_contract against the files under ``scan_root``.
+
+    ``tables`` are the run's call graph tables, from which the error paths are rebuilt; None when the contract is to
+    have no `errors`.
 
     ``scan_root`` is the run's (the manifest's), never a field of the scan. Raises EvidenceError (stale or
     malformed input) or ScanRootMissing.
@@ -355,4 +418,5 @@ def check_documents(
             f"scan root {str(scan_root)!r} no longer exists; start a new run (runfiles.py open) "
             "and run depscan.py --run <run_id> to rebuild the index"
         )
-    return check_contract(contract, worklist, scan, scan_root, modes)
+    followed = None if tables is None else build_errors(synthesis, worklist, tables, scan_root)
+    return check_contract(contract, worklist, scan, scan_root, modes, followed)

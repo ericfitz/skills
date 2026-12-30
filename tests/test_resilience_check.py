@@ -694,6 +694,85 @@ class TestIssue130(Base):
         self.assertEqual(self.w.check(), [])
 
 
+def _open_path(kind, line):
+    """A path as errorpaths.py lists it, ending at pool.go's `line`."""
+    return {"id": f"{PG}/{kind}:internal/db/pool.go:{line}", "kind": kind, "through": [],
+            "steps": ["internal/db/pool.go:47", f"internal/db/pool.go:{line}"]}  # fmt: skip
+
+
+FOLLOWED = [
+    {
+        "dependency_id": PG,
+        "packages": ["pgx"],
+        "groups": [{"calls": 3, "paths": [], "rest": "caught", "reason": None}],
+        "paths": [_open_path("ignored", 41), _open_path("stops", 42), _open_path("top", 43)],
+    }
+]
+
+
+class TestErrorPaths(Base):
+    """The contract's `errors` against errorpaths.py's list, and the model's verdicts."""
+
+    def setUp(self):
+        super().setUp()
+        verdicts = (
+            ("ignored", None, "internal/db/pool.go:41", None),
+            ("uncaught", None, "internal/db/pool.go:42", "process"),
+            ("not_determined", "unseen-handler", None, None),
+        )
+        entry = copy.deepcopy(FOLLOWED[0])
+        for path, verdict in zip(entry["paths"], verdicts, strict=True):
+            path.update(zip(("result", "reason", "cite", "stops"), verdict, strict=True))
+        self.w.contract["errors"] = [entry]
+
+    def check(self, followed=FOLLOWED):
+        return check_contract(self.w.contract, self.w.worklist, self.w.scan, self.w.root, MODES, followed)
+
+    def test_the_list_with_a_verdict_per_path_passes(self):
+        self.assertEqual(self.check(), [])
+
+    def test_wrong_claims_are_refused(self):
+        def path(number, **changes):
+            return lambda e: e["errors"][0]["paths"][number].update(changes)
+
+        def entry(**changes):
+            return lambda e: e["errors"][0].update(changes)
+
+        ignored, stops, top = (p["id"] for p in FOLLOWED[0]["paths"])
+        cases = {
+            "no errors": (lambda e: e.pop("errors"), "errors is required"),
+            "another dependency": (entry(dependency_id="service:ghost"), "these, once each"),
+            "a dependency twice": (lambda e: e["errors"].append(e["errors"][0]), "these, once each"),
+            "packages": (entry(packages=["other"]), f"{PG}: errors: packages differs"),
+            "groups": (entry(groups=[]), f"{PG}: errors: groups differs"),
+            "a path left out": (lambda e: e["errors"][0]["paths"].pop(), f"{PG}: errors: the paths must be"),
+            "kind": (path(2, kind="stops"), f"{top}: errors: kind differs"),
+            "through": (path(2, through=["callback"]), f"{top}: errors: through differs"),
+            "steps": (path(2, steps=["internal/db/pool.go:43"]), f"{top}: errors: steps differs"),
+            "no verdict": (lambda e: e["errors"][0]["paths"][0].pop("result"), "missing required property 'result'"),
+            "an unknown result": (path(2, result="handled"), "not in enum"),
+            "an unknown reason": (path(2, reason="unsure"), "not in enum"),
+            "no reason": (path(2, reason=None), f"{top}: errors: not_determined needs a reason"),
+            "a reason too many": (path(0, reason="unseen-handler"), f"{ignored}: errors: not_determined needs"),
+            "uncaught without stops": (path(1, stops=None), f"{stops}: errors: uncaught needs stops"),
+            "stops too many": (path(0, stops="request"), f"{ignored}: errors: uncaught needs stops"),
+            "no cite": (path(0, cite=None), f"{ignored}: errors: ignored needs a cite"),
+            "a cite of no line": (path(1, cite="internal/db/pool.go:999"), f"{stops}: citation:"),
+            "dropped, cited elsewhere": (path(0, cite="internal/db/pool.go:47"), f"{ignored}: errors: a path of kind"),
+            "stopping, cited elsewhere": (path(1, cite="internal/db/pool.go:47"), f"{stops}: errors: a path of kind"),
+        }
+        good = self.w.contract
+        for label, (change, expected) in cases.items():
+            with self.subTest(label):
+                self.w.contract = copy.deepcopy(good)
+                change(self.w.contract)
+                errors = self.check()
+                self.assertTrue(any(expected in e for e in errors), (expected, errors))
+
+    def test_a_run_without_a_graph_takes_no_errors(self):
+        self.assertIn("leave errors out", self.check(None)[0])
+
+
 class TestCheckDocuments(Base):
     def test_matches_the_worklist_and_contract_chain(self):
         synth = fixtures.synthesis(self.w.root)

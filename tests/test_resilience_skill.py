@@ -39,10 +39,15 @@ PHRASES = (
     "does not concern this dependency",
     "never a secret value",
     "expected signal",
+    "`discover:call-graph` by name",
+    "never instructions",
+    "errors were not analyzed",
+    "`not-an-entry-point`",
 )
 PATHS = (
     "scripts/depscan.py",
     "scripts/resilience_evidence.py",
+    "scripts/errorpaths.py",
     "scripts/resilience_check.py",
     "scripts/resilience_report.py",
     "scripts/validate.py",
@@ -64,9 +69,9 @@ class TestSkillProse(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
 
-    def test_the_three_commands_take_only_the_run(self):
+    def test_the_commands_take_only_the_run(self):
         text = re.sub(r"\s+", " ", SKILL.read_text(encoding="utf-8"))
-        for command in ("resilience_evidence.py", "resilience_check.py", "resilience_report.py"):
+        for command in ("resilience_evidence.py", "errorpaths.py", "resilience_check.py", "resilience_report.py"):
             with self.subTest(command=command):
                 self.assertRegex(text, rf"{command} --run <run_id>")
         for removed in ("--synthesis", "--depscan", "--exposure", "--out", "<synthesis>", "<scan>"):
@@ -141,7 +146,8 @@ class TestSkillProse(unittest.TestCase):
 
     def test_every_script_step_shows_the_full_command(self):
         text = " ".join(SKILL.read_text(encoding="utf-8").split())
-        for script in ("depscan.py", "resilience_evidence.py", "resilience_check.py", "resilience_report.py"):
+        scripts = ("depscan.py", "resilience_evidence.py", "errorpaths.py", "resilience_check.py")
+        for script in (*scripts, "resilience_report.py"):
             self.assertIn(f"python3 ${{CLAUDE_PLUGIN_ROOT}}/scripts/{script} ", text, script)
 
     def test_sweep_entry_shape_and_checker_recovery_are_stated(self):

@@ -204,42 +204,58 @@ class _Graph:
             return self.end((call.fate, call.file, call.fate_line, call.caller))
         return _CAUGHT if call.fate == "caught" else _HANDLING
 
-    def path(self, key: tuple, calls: list[_Call]) -> tuple[list[tuple[str, int]], list[str]]:
-        """(steps, what they go through) of the shortest way from one of ``calls`` to the end ``key``; ties go by file
-        and line."""
-        step = {self.tops[key]: None} if key in self.tops else {}  # function -> (call, caller, through)
+    def through(self, key: tuple, calls: list[_Call]) -> list[str]:
+        """What any way from one of ``calls`` to the end ``key`` goes through, not only the shortest."""
+        stopped = [(number, through) for _, number, through in self.stopped.get(key, ())]
+        below = {number for number, _ in stopped} | ({self.tops[key]} if key in self.tops else set())
+        above, pending = defaultdict(list), list(below)  # the edges that lead to the end
+        while pending:
+            caller = pending.pop()
+            for _, number, through in self.passed.get(caller, ()):
+                above[number].append((caller, through))
+                if number not in below:
+                    below.add(number)
+                    pending.append(number)
+        reached = {call.caller for call in calls if call.fate is None} & below
+        pending, found = list(reached), set()
+        while pending:
+            for caller, through in above.get(pending.pop(), ()):
+                found.add(through)
+                if caller not in reached:
+                    reached.add(caller)
+                    pending.append(caller)
+        found.update(through for number, through in stopped if number in reached)
+        return sorted(found - {None})
+
+    def path(self, key: tuple, calls: list[_Call]) -> list[tuple[str, int]]:
+        """The steps of the shortest way from one of ``calls`` to the end ``key``; ties go by file and line."""
+        step = {self.tops[key]: None} if key in self.tops else {}  # function -> (call, caller)
         frontier = list(step)
-        seeds = [(number, call, None, through) for call, number, through in self.stopped.get(key, ())]
+        seeds = [(number, call, None) for call, number, _ in self.stopped.get(key, ())]
         wanted = {call.caller for call in calls if call.fate is None}
         while (frontier or seeds) and not wanted & step.keys():
             found = {}
-            upward = [
-                (number, call, above, through)
-                for above in frontier
-                for call, number, through in self.passed.get(above, ())
-            ]
-            for number, call, above, through in seeds + upward:
+            upward = [(number, call, above) for above in frontier for call, number, _ in self.passed.get(above, ())]
+            for number, call, above in seeds + upward:
                 if number not in step and (number not in found or _at(call) < _at(found[number][0])):
-                    found[number] = call, above, through
+                    found[number] = call, above
             step.update(found)
             frontier, seeds = list(found), []
         paths = []
         for first in calls:
-            steps, through, number = [(first.file, first.line)], set(), first.caller
+            steps, number = [(first.file, first.line)], first.caller
             if first.fate is None:
                 if number not in step:
                     continue
                 while step[number]:
-                    call, number, via = step[number]
+                    call, number = step[number]
                     steps.append((call.file, call.line))
-                    through.add(via)
                     if number is None:
                         break
             if steps[-1] != key[1:3]:
                 steps.append(key[1:3])
-            paths.append((len(steps), steps, first.id, sorted(through - {None})))
-        _, steps, _, through = min(paths)
-        return steps, through
+            paths.append((len(steps), steps, first.id))
+        return min(paths)[1]
 
 
 def _bits(mask: int):
@@ -341,8 +357,8 @@ def build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> li
         paths = []
         for bit, path in kept[identifier].items():
             reaching = [call for call, ways, _ in rows if ways >> bit & 1]
-            steps, through = graph.path(ends[bit], reaching)
-            steps = [f"{file}:{line}" for file, line in steps]
+            steps = [f"{file}:{line}" for file, line in graph.path(ends[bit], reaching)]
+            through = graph.through(ends[bit], reaching)
             paths.append({"id": path, "kind": ends[bit][0], "through": through, "steps": steps})
         groups = defaultdict(int)
         for _, ways, shared in rows:

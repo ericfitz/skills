@@ -638,6 +638,85 @@
           }
         }
       }
+    },
+    "errors": {
+      "type": "array",
+      "description": "Where a failing run-time dependency's error is caught by nothing, one entry per dependency. Absent when errors were not analyzed, which says nothing about whether they are caught. Everything but each path's `result`, `reason`, `cite` and `stops` is errorpaths.py's output, copied.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["dependency_id", "packages", "groups", "paths"],
+        "properties": {
+          "dependency_id": { "type": "string" },
+          "packages": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "The client packages whose calls were counted."
+          },
+          "groups": {
+            "type": "array",
+            "description": "The calls found, grouped by the open paths they reach and what holds for the rest.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["calls", "paths", "rest", "reason"],
+              "properties": {
+                "calls": { "type": "integer" },
+                "paths": { "type": "array", "items": { "type": "string" }, "description": "Ids in this entry's `paths`." },
+                "rest": {
+                  "enum": ["caught", "not_determined"],
+                  "description": "The result of these calls when no open path of theirs turns out `uncaught` or `ignored`."
+                },
+                "reason": {
+                  "type": ["string", "null"],
+                  "enum": [null, "unclear-caller", "unclear-handling", "shared-package", "limit", "no-client-call"]
+                }
+              }
+            }
+          },
+          "paths": {
+            "type": "array",
+            "description": "The open paths: ways from a client call to an end that no handler in the syntax covers.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "kind", "through", "steps", "result", "reason", "cite", "stops"],
+              "properties": {
+                "id": { "type": "string" },
+                "kind": {
+                  "enum": ["top", "ignored", "stops"],
+                  "description": "What the last step is: a function nothing calls, or the line that drops the error or stops."
+                },
+                "through": {
+                  "type": "array",
+                  "items": { "enum": ["callback", "interface"] },
+                  "description": "What any way to this end goes through."
+                },
+                "steps": {
+                  "type": "array",
+                  "items": { "type": "string" },
+                  "description": "file:line along the shortest way, from the client call to the end."
+                },
+                "result": { "enum": ["uncaught", "ignored", "caught", "not_determined"] },
+                "reason": {
+                  "type": ["string", "null"],
+                  "enum": [null, "unseen-handler", "not-an-entry-point"],
+                  "description": "Why the result is `not_determined`; null for any other result."
+                },
+                "cite": {
+                  "type": ["string", "null"],
+                  "description": "file:line that shows the result; null only for `not_determined`."
+                },
+                "stops": {
+                  "type": ["string", "null"],
+                  "enum": [null, "request", "job", "process"],
+                  "description": "What an `uncaught` error ends; null for any other result."
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

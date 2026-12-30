@@ -430,5 +430,32 @@
         }
       ]
     }
-  }
+  },
+  "errors": [
+    {
+      "dependency_id": "service:postgres-primary",
+      "packages": ["github.com/jackc/pgx/v5"],
+      "groups": [
+        {
+          "calls": 2,
+          "paths": ["service:postgres-primary/top:cmd/api/main.go:28"],
+          "rest": "caught",
+          "reason": null
+        },
+        { "calls": 1, "paths": [], "rest": "not_determined", "reason": "unclear-handling" }
+      ],
+      "paths": [
+        {
+          "id": "service:postgres-primary/top:cmd/api/main.go:28",
+          "kind": "top",
+          "through": [],
+          "steps": ["internal/db/pool.go:47", "cmd/api/main.go:30", "cmd/api/main.go:28"],
+          "result": "uncaught",
+          "reason": null,
+          "cite": "cmd/api/main.go:28",
+          "stops": "process"
+        }
+      ]
+    }
+  ]
 }

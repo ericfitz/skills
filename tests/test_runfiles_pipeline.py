@@ -284,6 +284,7 @@ def test_stage_resilience(tmp_path):
     assert done.stdout.strip() == f"{directory}/work/resilience/worklist.json"
     assert "scan_root" not in worklist
     recorded = {**example("resilience"), "target": worklist["target"], "ref": worklist["ref"]}
+    del recorded["errors"]  # this run has no call graph
     recorded["inputs"] = worklist["inputs"]
     draft_as(repo, cwd, run_id, "resilience.json", recorded)
     check = script("discover", "resilience_check.py", "--run", run_id, cwd=cwd)
@@ -343,6 +344,7 @@ def _chaos_inputs(repo, cwd, run):
     directory = _synthesize(repo, cwd, run)
     _, worklist = _worklist(repo, cwd, run_id)
     recorded = {**example("resilience"), "target": worklist["target"], "ref": worklist["ref"]}
+    del recorded["errors"]  # this run has no call graph
     recorded["inputs"] = worklist["inputs"]
     draft_as(repo, cwd, run_id, "resilience.json", recorded)
     check = script("discover", "resilience_check.py", "--run", run_id, cwd=cwd)
@@ -606,6 +608,7 @@ def _run_whole_chain(repo, cwd, run, *, publish=True):
     _, worklist = _worklist(repo, cwd, run_id)
     stages.append("resilience evidence")
     recorded = {**example("resilience"), "target": worklist["target"], "ref": worklist["ref"]}
+    del recorded["errors"]  # this run has no call graph
     recorded["inputs"] = worklist["inputs"]
     draft_as(repo, cwd, run_id, "resilience.json", recorded)
     stage("resilience check", script("discover", "resilience_check.py", "--run", run_id, cwd=cwd))

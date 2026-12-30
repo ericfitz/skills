@@ -56,6 +56,25 @@ class TestResilienceSchema(unittest.TestCase):
         self.assertEqual(handling["kind"]["enum"], list(HANDLING_KINDS))
         self.assertEqual(FINDING["category"]["enum"], list(CATEGORIES))
 
+    def test_errors_are_optional_and_their_enums_closed(self):
+        entry = SCHEMA["properties"]["errors"]["items"]["properties"]
+        group = entry["groups"]["items"]["properties"]
+        path = entry["paths"]["items"]["properties"]
+        self.assertNotIn("errors", SCHEMA["required"])
+        self.assertEqual(group["rest"]["enum"], ["caught", "not_determined"])
+        self.assertEqual(
+            group["reason"]["enum"],
+            [None, "unclear-caller", "unclear-handling", "shared-package", "limit", "no-client-call"],
+        )
+        self.assertEqual(path["kind"]["enum"], ["top", "ignored", "stops"])
+        self.assertEqual(path["through"]["items"]["enum"], ["callback", "interface"])
+        self.assertEqual(path["result"]["enum"], ["uncaught", "ignored", "caught", "not_determined"])
+        self.assertEqual(path["reason"]["enum"], [None, "unseen-handler", "not-an-entry-point"])
+        self.assertEqual(path["stops"]["enum"], [None, "request", "job", "process"])
+        doc = _example()
+        del doc["errors"]
+        self.assertEqual(_errors(doc), [])
+
     def test_failure_mode_has_no_enum(self):
         mode = FINDING["failure_mode"]
         self.assertNotIn("enum", mode)

@@ -207,6 +207,18 @@ CASES = {
         ["ignored 2 11 callback"],
         OPEN,
     ),
+    "what a longer way goes through is told too": (
+        {"f": 1, "h": 40, "g": 10, "main": 20},
+        [
+            client("f", 2),
+            client("h", 42),
+            call("main", 21, "f"),
+            call("main", 22, "g"),
+            call("g", 11, "h", outcome="ambiguous", reason="dispatch"),
+        ],
+        ["top 2 21 20 interface"],
+        [(2, 1, "caught", None)],
+    ),
     "a call through an interface is followed": (
         {"f": 1, "g": 10},
         [client("f", 2), call("g", 11, "f", outcome="ambiguous", reason="dispatch")],

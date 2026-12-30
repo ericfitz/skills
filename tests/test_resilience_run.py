@@ -1,7 +1,9 @@
 """The resilience scripts work by run id (#156): the three CLIs, the pairing of their inputs, the run-only scan."""
 
+import contextlib
 import json
 import re
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -10,6 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import callgraph
 import resilience_fixtures as fixtures
 import runfiles
 from pipeline_fixtures import script
@@ -236,6 +239,31 @@ def test_a_ref_run_reads_its_snapshot_not_the_target(tmp_path):
     done = other.check()
     assert (done.returncode, done.stderr) == (0, ""), done.stdout
     assert done.stdout.strip() == str(other.sealed("resilience.json"))
+
+
+def test_a_draft_needs_the_error_paths_of_the_runs_graph_and_a_contract_sealed_before_it_does_not(tmp_path):
+    w = world(tmp_path)
+    w.claim(w.contract())
+    assert w.check().returncode == 0
+    assert callgraph.main(["--run", w.run_id]) == 0
+    assert w.check().returncode == 0
+    draft = runfiles.revise(w.run, "resilience.json")
+    document = json.loads(draft.read_text(encoding="utf-8"))
+    document["assumptions"].append({"claim": "c", "why_unconfirmed": "w"})
+    draft.write_text(json.dumps(document), encoding="utf-8")
+    done = w.check()
+    assert done.returncode == 1 and "errors is required" in done.stdout, (done.stdout, done.stderr)
+    listed = w.call("errorpaths.py", "--run", w.run_id)
+    assert listed.returncode == 0, listed.stderr
+    document["errors"] = json.loads(Path(listed.stdout.strip()).read_text(encoding="utf-8"))
+    draft.write_text(json.dumps(document), encoding="utf-8")
+    done = w.check()
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    assert w.report().returncode == 0
+    with contextlib.closing(sqlite3.connect(runfiles.database_path(w.run))) as db, db:
+        db.execute("UPDATE definitions SET language = 'cobol'")
+    assert "start a new run" in error_of(w.check())
+    assert "start a new run" in error_of(w.report())
 
 
 def test_a_scan_that_still_names_a_path_is_not_needed_by_any_script(tmp_path):

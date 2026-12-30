@@ -97,8 +97,10 @@ def synthesis(root) -> dict:
 
 
 def contract(root) -> dict:
-    """The example contract for the fixture."""
-    return _example("resilience.example.json", root)
+    """The example contract for the fixture; without `errors`, which a run without a call graph does not have."""
+    document = _example("resilience.example.json", root)
+    del document["errors"]
+    return document
 
 
 def _add_service(doc: dict, dep_id: str, name: str, evidence: str, kind: str) -> dict:

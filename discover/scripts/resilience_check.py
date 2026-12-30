@@ -5,8 +5,9 @@
 # ///
 """Validate the run's resilience contract: schema, status floor, completeness and citations, then seal it.
 
-Read-only toward the target. Rebuilds the worklist from the run's synthesis and depscan files, then checks the
-contract against it and against the files under the run's scan root (lines are counted; content is never
+Read-only toward the target. Rebuilds the worklist from the run's synthesis and depscan files, and the error paths
+from the run's call graph when it has one, then checks the
+contract against them and against the files under the run's scan root (lines are counted; content is never
 printed). The rules are in resiliencelib/check.py.
 
 Usage:
@@ -19,7 +20,7 @@ inputs are the run's sealed synthesis.json and depscan.json; a file of another r
 
 Exit codes:
     0  valid (sealed, path printed; nothing printed for a re-check)
-    1  invalid; one "<finding id or $>: <rule>: <detail>" per line on stdout
+    1  invalid; one "<finding id, dependency, path or $>: <rule>: <detail>" per line on stdout
     2  an input is unreadable or another run's, the worklist cannot be built, the run has no contract to check, or
        the scan root no longer exists (start a new run); {"error": ...} on stderr
 """
@@ -72,7 +73,9 @@ def main(argv=None):
         changed = not sealed and not runfiles.is_unchanged(run, KEY, text)
         if changed and run.scan_root.is_dir():  # check_documents reports a missing root
             refuse_changed_tree(run)
-        errors = check_documents(contract, synthesis, scan, load_modes(), scan_root=run.scan_root)
+        # a stored contract without `errors` stays valid when the run got its call graph afterwards
+        tables = runfiles.read_tables(run) if changed or "errors" in contract else None
+        errors = check_documents(contract, synthesis, scan, load_modes(), scan_root=run.scan_root, tables=tables)
         if not errors and not sealed:
             print(runfiles.seal(run, KEY, validated_by=VALIDATOR, text=text))
     except (runfiles.RunFilesError, ScanRootMissing, EvidenceError) as exc:

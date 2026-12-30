@@ -60,8 +60,9 @@ def main(argv: list[str] | None = None) -> int:
         require_valid("resilience", data)
         modes = load_modes()
         synthesis, scan = load_run_inputs(run)
+        tables = runfiles.read_tables(run) if "errors" in data else None
         try:
-            problems = check_documents(data, synthesis, scan, modes, scan_root=run.scan_root)
+            problems = check_documents(data, synthesis, scan, modes, scan_root=run.scan_root, tables=tables)
         except (ScanRootMissing, EvidenceError) as exc:
             raise ReportInputError(f"{CONTRACT_KEY}: cannot be checked: {exc}") from exc
         except (KeyError, TypeError, AttributeError) as exc:
