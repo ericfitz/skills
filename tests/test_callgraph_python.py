@@ -1744,3 +1744,134 @@ def test_an_unknown_base_may_bring_the_constructor(base):
         """
     )
     assert found["D"] == ambiguous("several-values", "D")
+
+
+def facts(source):
+    """callee -> (fate, the line of what gives it), for the calls of `m.py` that have one."""
+    built = build({"m.py": source})
+    names = {row[0]: row[5] for row in built.calls}
+    assert all(package is None for _, package, _, _ in built.facts)
+    return {names[call]: (fate, line) for call, _, fate, line in built.facts}
+
+
+@pytest.mark.parametrize(
+    ("handlers", "fate"),
+    [
+        ("except:\n    pass", ("caught", 3)),
+        ("except Exception:\n    pass", ("caught", 3)),
+        ("except (ValueError, BaseException) as error:\n    pass", ("caught", 3)),
+        ("except ValueError:\n    pass\nexcept Exception:\n    pass", ("caught", 5)),
+        ("except Exception:\n    pass\nexcept ValueError:\n    raise", ("caught", 3)),
+        ("except ValueError:\n    pass", ("unclear", 3)),
+        ("except* ValueError:\n    pass", ("unclear", 3)),
+        ("except ValueError:\n    raise\nexcept Exception:\n    pass", ("unclear", 5)),
+        ("except ValueError:\n    pass\nexcept Exception:\n    raise", ("unclear", 3)),
+        ("except Exception:\n    if x:\n        raise", ("unclear", 3)),
+        ("except Exception:\n    for x in y:\n        break\n    raise", ("unclear", 3)),
+        ("except Exception:\n    log()\n    raise", None),
+        ("except ValueError:\n    raise", None),
+        ("except Exception as error:\n    raise Gone() from error  # why", None),
+        ("finally:\n    pass", None),
+    ],
+)
+def test_what_a_try_does_with_an_error_of_its_body(handlers, fate):
+    assert facts(f"try:\n    fetch()\n{handlers}\n").get("fetch") == fate
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        # a handler, `else` and `finally` are guarded only by an outer `try`
+        (
+            """
+            try:
+                pass
+            except Exception:
+                a()
+            else:
+                b()
+            finally:
+                c()
+            """,
+            {},
+        ),
+        (
+            """
+            try:
+                try:
+                    pass
+                except Exception:
+                    a()
+                else:
+                    b()
+                finally:
+                    c()
+            except Exception:
+                pass
+            """,
+            {"a": ("caught", 11), "b": ("caught", 11), "c": ("caught", 11)},
+        ),
+        # the innermost `try` that keeps errors decides
+        (
+            """
+            try:
+                try:
+                    a()
+                except ValueError:
+                    pass
+                try:
+                    b()
+                except Exception:
+                    raise
+            except Exception:
+                pass
+            """,
+            {"a": ("unclear", 5), "b": ("caught", 11)},
+        ),
+        # a function or lambda body is not guarded by what surrounds its definition; a class body and a default are
+        (
+            """
+            try:
+                def f(x=a()):
+                    b()
+                g = lambda: c()
+                class A:
+                    d()
+                [e() for x in y]
+            except Exception:
+                pass
+            """,
+            {"a": ("caught", 9), "d": ("caught", 9), "e": ("caught", 9)},
+        ),
+        (
+            """
+            import contextlib
+            from contextlib import suppress as quiet
+
+            with a(), contextlib.suppress(Exception), b():
+                c()
+            with quiet(OSError, BaseException) as kept:
+                d()
+            with quiet(OSError):
+                e()
+            with quiet(*errors):
+                f()
+            with quiet():
+                g()
+            with other.suppress(Exception):
+                h()
+            """,
+            {
+                "b": ("caught", 5),
+                "c": ("caught", 5),
+                "d": ("caught", 7),
+                "e": ("unclear", 9),
+                "f": ("unclear", 11),
+            },
+        ),
+        # a `suppress` that is not `contextlib`'s
+        ("def suppress(x): pass\nwith suppress(Exception):\n    a()\n", {}),
+    ],
+)
+def test_which_calls_a_guard_covers(source, expected):
+    assert facts(source) == expected

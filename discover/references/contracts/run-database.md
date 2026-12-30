@@ -84,12 +84,13 @@ ORDER BY d.id;
 
 ## Call graph
 
-`discover:call-graph` stores three tables with the document `call-graph.json`, in one transaction, and only then. A run
+`discover:call-graph` stores four tables with the document `call-graph.json`, in one transaction, and only then. A run
 holds one graph.
 
     definitions(id INTEGER PRIMARY KEY, language, kind, name, file, line, end_line)
     calls(id INTEGER PRIMARY KEY, caller_id, file, line, "column", callee, outcome, reason)
     call_targets(call_id, target_id, PRIMARY KEY (call_id, target_id)) WITHOUT ROWID
+    call_facts(call_id INTEGER PRIMARY KEY, package, fate, line)
 
 `kind` is `function`, `method`, `class` or `module`. `name` is qualified in its file: `Class.method`, `outer.inner`,
 `<module>` for code outside any function, `<anonymous>` in place of a missing name. A constructor call targets the
@@ -119,6 +120,24 @@ repository.
   repository and is not, or that several files match.
 
 An `ambiguous` call with one target stays ambiguous: one known implementation is not proof.
+
+### Call facts
+
+`call_facts` says what a calling function does with an error of a call. A call with no fact has no row, and a graph
+stored by an earlier version of the plugin has no `call_facts` table.
+
+- `package`: null; not filled yet.
+- `fate`, with `line` the line of the handler. It is read from the syntax alone, and only in Python so far. A null
+  fate, or no row, means the error passes to the caller (in Go, JavaScript and TypeScript: not looked at yet).
+
+| `fate` | Python |
+|---|---|
+| `caught` | Inside a `try` with a handler for every error (bare `except`, `Exception`, `BaseException`) in which neither it nor a named handler before it has a `raise`, or inside `contextlib.suppress` of `Exception` or `BaseException` |
+| `unclear` | Only handlers or `suppress` for named types, or a handler that raises on some paths |
+
+The innermost `try` or `suppress` decides, passing over a `try` whose handlers all end in `raise` and have no `return`,
+`break` or `continue`. Code in an `except`, `else` or `finally` is not guarded by its own `try`, and a function or
+lambda body not by what surrounds its definition.
 
 ### What `resolved` and `external` assume
 

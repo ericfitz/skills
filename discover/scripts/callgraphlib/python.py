@@ -71,6 +71,8 @@ _MAPPINGS = frozenset(["dict", "Dict", "Mapping", "MutableMapping", "defaultdict
 _UNTYPED = frozenset({"Any", "object", "Callable", "Awaitable", "Coroutine", "type", "Type", "LiteralString"})
 _DOTTED = re.compile(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*")
 _OBJECT = frozenset(dir(object))
+_EVERY = frozenset(["Exception", "BaseException"])  # a handler for one of these takes every error
+_SUPPRESS = model.Import("contextlib", "suppress")
 
 
 def is_global(name: str) -> bool:
@@ -157,6 +159,49 @@ def find_module(program, name: str, module):
     return model.Mark.MISSING if near(parts[0]) or parts[0] in tails else None
 
 
+# Errors
+
+
+def _handler(block) -> str:
+    """What an `except` does with its error: "takes" it, always "raises" again, or "unclear"."""
+    if block is None:
+        return "unclear"
+    kinds, pending = set(), [block]
+    while pending:
+        node = pending.pop()
+        if node.type not in ("function_definition", "lambda"):  # theirs run elsewhere
+            kinds.add(node.type)
+            pending += node.named_children
+    if "raise_statement" not in kinds:
+        return "takes"
+    leaves = kinds & {"return_statement", "break_statement", "continue_statement"}
+    return "raises" if _named(block)[-1].type == "raise_statement" and not leaves else "unclear"
+
+
+def _try_guard(node) -> tuple[str, int] | None:
+    """(fate, line) of an error raised in the body of this `try`; None when it passes on."""
+    handlers, every = [], False
+    for clause in node.named_children:
+        if clause.type != "except_clause":
+            continue
+        types = []
+        for value in clause.children_by_field_name("value"):
+            if value.type == "as_pattern":
+                value = _named(value)[0]
+            types += _named(value) if value.type in ("tuple", "parenthesized_expression") else [value]
+        block = next((child for child in clause.named_children if child.type == "block"), None)
+        handlers.append((clause.start_point[0] + 1, _handler(block)))
+        if not types or any(_text(each) in _EVERY for each in types):
+            every = True
+            break  # the later ones are never reached
+    open_to = [line for line, does in handlers if does != "raises"]
+    if not open_to:
+        return None
+    if every and all(does == "takes" for _, does in handlers):
+        return "caught", handlers[-1][0]
+    return "unclear", open_to[0]
+
+
 # Extraction
 
 
@@ -171,6 +216,7 @@ class _Context:
     self_name: str | None = None
     function: model.Function | None = None
     home: model.Scope | None = None  # where `:=` binds: the scope outside any comprehension
+    guard: tuple[str, int] | None = None  # (fate, line) by the innermost `try` or `suppress` that keeps errors
 
 
 def extract(program, path: str, tree):
@@ -487,6 +533,7 @@ class _Walker(Walker):
             cls=None,
             this=cls or context.this,
             function=function,
+            guard=None,
             self_name=None if cls else context.self_name,
         )
         parameters = node.child_by_field_name("parameters")
@@ -645,6 +692,43 @@ class _Walker(Walker):
             self._target(target, context, expr)
         self._push(node.named_children, context)
 
+    def _on_try_statement(self, node, context):
+        guard = _try_guard(node)
+        body = node.child_by_field_name("body")
+        guarded = replace(context, guard=guard) if guard else context  # not the handlers, `else` or `finally`
+        self._push_pending([(child, guarded if child == body else context) for child in node.named_children])
+
+    def _on_with_statement(self, node, context):
+        pending = []
+        for child in node.named_children:
+            if child.type != "with_clause":
+                pending.append((child, context))
+                continue
+            for item in child.named_children:
+                pending.append((item, context))
+                if guard := self._suppression(item.child_by_field_name("value"), context):
+                    context = replace(context, guard=guard)  # for the later items and the body
+        self._push_pending(pending)
+
+    def _suppression(self, node, context) -> tuple[str, int] | None:
+        """(fate, line) when a `with` item is `contextlib.suppress` of something."""
+        if node is not None and node.type == "as_pattern":
+            node = _named(node)[0]
+        if node is None or node.type != "call":
+            return None
+        function = node.child_by_field_name("function")
+        name = _text(function)
+        if name != "contextlib.suppress":
+            scope = context.scope
+            while scope and name not in scope.names:
+                scope = scope.parent
+            if not scope or all(binding.expr != _SUPPRESS for binding in scope.names[name]):
+                return None
+        types = [_text(each) for each in _named(node.child_by_field_name("arguments"))]
+        if not types:
+            return None
+        return "caught" if _EVERY.intersection(types) else "unclear", node.start_point[0] + 1
+
     def _on_case_clause(self, node, context):
         """Every capture in a pattern is bound by it."""
         stack = [child for child in _named(node) if child.type == "case_pattern"]
@@ -714,6 +798,7 @@ class _Walker(Walker):
             name_node = function.child_by_field_name("attribute")
         name = _text(name_node) if name_node.type == "identifier" else None
         row, column = name_node.start_point
-        call = model.Call(context.scope, callee, name, self.path, row + 1, column + 1, context.caller)
+        fate, line = context.guard or (None, None)
+        call = model.Call(context.scope, callee, name, self.path, row + 1, column + 1, context.caller, fate, line)
         self.program.calls.append(call)
         self._push(node.named_children, context)

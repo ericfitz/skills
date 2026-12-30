@@ -336,3 +336,6 @@ class Call:
     line: int
     column: int
     caller: Definition
+    fate: str | None = None  # what the caller does with an error of this call; None: it passes to its own caller
+    fate_line: int | None = None  # of the handler, or of the use
+    handed: tuple[tuple[int, int], ...] = ()  # (line, column) of later calls that are given the error

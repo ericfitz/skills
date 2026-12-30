@@ -132,6 +132,7 @@ class Graph:
     languages: dict  # language -> {files, definitions, calls: {outcome: count}}
     skipped: list[tuple[str, str]] = field(default_factory=list)  # file, reason
     syntax_errors: list[str] = field(default_factory=list)
+    facts: list[tuple] = field(default_factory=list)  # call_id, package, fate, line
 
 
 def _too_deep(tree) -> bool:
@@ -254,7 +255,7 @@ class Program:
         for call, row in zip(self.calls, calls, strict=True):
             languages[call.caller.language]["calls"][row[6]] += 1
         definitions = [(d.id, d.language, d.kind, d.name, d.file, d.line, d.end_line) for d in self.definitions]
-        return Graph(definitions, calls, targets, languages, skipped, errors)
+        return Graph(definitions, calls, targets, languages, skipped, errors, self._facts())
 
     def _extract(self, extractor, path, tree) -> bool:
         """Fill the model from one file; a file that cannot be extracted leaves nothing behind."""
@@ -381,6 +382,10 @@ class Program:
                 raise TooLarge(f"the graph has more than {_TARGETS:,} call targets")
             targets += [(number, target) for target in found]
         return calls, targets
+
+    def _facts(self) -> list[tuple]:
+        """The rows of `call_facts`, numbered as `_resolve` numbers the calls it leaves in `self.calls`."""
+        return [(number, None, call.fate, call.fate_line) for number, call in enumerate(self.calls, 1) if call.fate]
 
     def _of_a_script(self, name, scope) -> bool:
         """Whether a module reaches `name` only as what a script file shares."""

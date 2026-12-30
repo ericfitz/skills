@@ -33,7 +33,7 @@ import depscan
 import repowalk
 from callgraphlib import engine, python
 
-TABLES = ("definitions", "calls", "call_targets")
+TABLES = ("definitions", "calls", "call_targets", "call_facts")
 
 
 def repository(tmp_path, files) -> Path:
@@ -109,7 +109,12 @@ def test_a_second_build_is_refused_and_changes_nothing(tmp_path, capsys, monkeyp
     assert runfiles.read_json(run, "call-graph.json") == document
 
 
-ROWS = {"definitions": [(1, "python", "module", "<module>", "a.py", 1, 1)], "calls": [], "call_targets": []}
+ROWS = {
+    "definitions": [(1, "python", "module", "<module>", "a.py", 1, 1)],
+    "calls": [],
+    "call_targets": [],
+    "call_facts": [],
+}
 
 
 @pytest.mark.parametrize("failure", ["a row", "the copy"])
@@ -186,6 +191,18 @@ def test_a_database_without_the_tables_still_opens(tmp_path):
     assert runfiles.join_run(run.target, run.run_id).run_id == run.run_id
 
 
+def test_read_tables_gives_every_table_and_nothing_for_a_graph_without_one(tmp_path, capsys):
+    source = "try:\n    f()\nexcept Exception:\n    pass\nf()\n"
+    run, _document = graph_of(tmp_path, capsys, {"a.py": source})
+    rows = runfiles.read_tables(run)
+    assert rows == {table: query(run, f"SELECT * FROM {table}") for table in TABLES}
+    assert rows["call_facts"] == [(1, None, "caught", 3)]
+    with contextlib.closing(sqlite3.connect(str(runfiles.database_path(run)))) as db:
+        db.execute("DROP TABLE call_facts")  # a graph stored before there were facts
+    assert runfiles.join_run(run.target, run.run_id).run_id == run.run_id
+    assert runfiles.read_tables(run) is None
+
+
 def test_join_restores_the_copy_of_the_document(tmp_path, capsys):
     run, _document = graph_of(tmp_path, capsys, {"a.py": "def f():\n    f()\n"})
     copy = runfiles.sealed_path(run, "call-graph.json")
@@ -198,7 +215,7 @@ def test_join_restores_the_copy_of_the_document(tmp_path, capsys):
 def test_a_repository_without_these_languages_has_a_graph_with_no_rows(tmp_path, capsys):
     run, document = graph_of(tmp_path, capsys, {"README.md": "hello\n", "main.rs": "fn main() {}\n"})
     assert (document["languages"], document["left_out"], document["syntax_errors"]) == ({}, [], [])
-    assert [query(run, f"SELECT count(*) FROM {table}") for table in TABLES] == [[(0,)]] * 3
+    assert [query(run, f"SELECT count(*) FROM {table}") for table in TABLES] == [[(0,)]] * 4
 
 
 def test_every_file_left_out_is_named_and_the_rest_is_built(tmp_path, capsys):

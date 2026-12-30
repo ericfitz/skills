@@ -977,6 +977,7 @@ _TABLES = {
         "CREATE TABLE call_targets(call_id INTEGER NOT NULL, target_id INTEGER NOT NULL, "
         "PRIMARY KEY (call_id, target_id)) WITHOUT ROWID"
     ),
+    "call_facts": "CREATE TABLE call_facts(call_id INTEGER PRIMARY KEY, package TEXT, fate TEXT, line INTEGER)",
 }
 _TABLE_INDEXES = (
     "CREATE INDEX calls_caller ON calls(caller_id)",
@@ -1168,6 +1169,17 @@ def _stored_body(run: Run, key: str) -> str | None:
     """The stored document ``key`` of ``run``, or None when the run does not hold it."""
     with _checked(run) as db:
         return None if db is None else _body(run, db, key)
+
+
+def read_tables(run: Run) -> dict[str, list[tuple]] | None:
+    """The rows of every call graph table of ``run`` by name, or None when the run lacks one of them."""
+    with _checked(run) as db:
+        if db is None:
+            return None
+        there = {name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if not _TABLES.keys() <= there:
+            return None
+        return {name: db.execute(f"SELECT * FROM {name}").fetchall() for name in _TABLES}
 
 
 def _store(
