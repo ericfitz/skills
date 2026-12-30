@@ -877,8 +877,9 @@ class _Walker(Walker):
                 return None if operator in ("==", "!=") and any(side.type == "nil" for side in sides) else ()
             case "unary_expression" | "range_clause":
                 return ()
-            case "literal_element":  # an error may travel on in it, but not out of a builtin
-                return () if _text(_called(node)) in _FUNCTIONS else None
+            case "literal_element":  # an error travels on in a field that is named like one
+                keyed = parent.parent.type == "keyed_element"
+                return None if keyed and _is_error_name(_text(_named(parent.parent)[0])) else ()
             case "if_statement" | "for_statement" | "for_clause" | "expression_switch_statement":
                 return ()  # the condition, or what is switched on
             case "index_expression":

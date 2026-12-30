@@ -1167,6 +1167,8 @@ def test_the_receiver_of_another_call_has_no_fact():
         "switch {\ncase db.Do():\n}",
         "_ = xs[db.Do()]",
         "_ = []byte(db.Do())",
+        "_ = T{x: db.Do()}",
+        "_ = []T{db.Do()}",
         "if x := db.Do(); x != nil {\n}",
     ],
 )
@@ -1188,7 +1190,7 @@ def test_a_plain_value_has_no_fact(body):
         "r := db.Do()\ns.last = r",
         "r := db.Do()\nreturn &T{r: r}",
         "s.last = db.Do()",
-        "_ = T{x: db.Do()}",
+        "_ = T{Err: db.Do()}",
         "ch <- db.Do()",
         "_ = errors.Join(nil, db.Do())",
         "if db.Do() != nil {\n}",

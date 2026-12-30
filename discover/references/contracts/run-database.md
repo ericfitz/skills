@@ -170,12 +170,12 @@ Python limits, all of which can read as `caught` or as passing to the caller whe
 - an exception stored by a handler and raised after the `try` (`err = e`, then `raise err`).
 
 A Go call whose result is used as a plain value shows no sign of an error: an argument, an operand or condition, a
-`switch` or `case` value, an index, a `range`, a builtin's result in a composite literal, or what one name is given that
+`switch` or `case` value, an index, a `range`, an element of a composite literal, or what one name is given that
 is not named like an error and that the function does not read `.Error` or `.Err` from, return, or store in a field, an
 element or a composite literal. A name is named like an error when it begins with `err` or ends in `err`, `Err` or
 `Error`. These keep their row (`unclear`): an operand compared with `nil`; an argument of `errors.Join` or of an exit
-(`Fatal*`, `Panic*`, `panic`, `Exit`), and the only argument of a call that is not `external`; a field or element of a
-composite literal; a value sent on a channel; a call that may run a function of the repository whose last result is
+(`Fatal*`, `Panic*`, `panic`, `Exit`), and the only argument of a call that is not `external`; a field of a composite
+literal that is named like an error; a value sent on a channel; a call that may run a function of the repository whose last result is
 `error`; a bare statement, `defer` and `go`.
 
 In Go, a fate is read when the last name on the left is named like an error and the right side is the call or
