@@ -75,7 +75,9 @@ One table, stored with the graph. The existing tables, outcomes and measured acc
   the call's own chain, and `contextlib.suppress` of those types.
 - A handler that always raises again passes the error on. Code in a handler, an `else` or a `finally` is not guarded
   by its own `try`.
-- In Go, "returned" means the error or a value made from it is in a `return` of the function.
+- In Go, "returned" means the error, a value made from it, or in a function whose last result is an `error` any other
+  value than `nil` in that place, is in a `return` of the function. The failure leaves the function either way, as it
+  does when a Python handler raises another exception.
 
 ## Following the errors
 
