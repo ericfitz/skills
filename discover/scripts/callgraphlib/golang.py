@@ -7,6 +7,8 @@ file's own code. A local declaration opens a new scope, so a name shadows only w
 import posixpath
 import re
 import sys
+from bisect import bisect_right
+from collections import defaultdict
 from dataclasses import dataclass, field, replace
 
 import tree_sitter_go
@@ -333,6 +335,207 @@ def holds_variable(program, call) -> bool:
     return program.is_variable(program.evaluate(callee.value, call.scope), callee.name, cache.constants)
 
 
+# Fates: what a function does with the error a call gives it. Only the forms named here are claimed; every other call
+# is `unclear`. A fate is (fate, line, handed), and (None, None, ()) is an error returned to the caller.
+
+_PASSED_ON = (None, None, ())
+_FUNCTION_NODES = ("function_declaration", "method_declaration", "func_literal")
+# what stands between a call and the member of its result that another call is of
+_RECEIVER_NODES = (
+    "selector_expression",
+    "index_expression",
+    "slice_expression",
+    "parenthesized_expression",
+    "type_assertion_expression",
+    "unary_expression",
+)
+
+
+def _line(node) -> int:
+    return node.start_point[0] + 1
+
+
+def _called(node):
+    """The node that names what `node` calls, which is where the call is recorded; None when it is no call."""
+    if node.type == "type_conversion_expression":  # `f[int](x)` of a function reads the same
+        kind = node.child_by_field_name("type")
+        if kind.type != "generic_type":
+            return None
+        named = kind.child_by_field_name("type")
+        return named.child_by_field_name("name") if named.type == "qualified_type" else named
+    if node.type != "call_expression":
+        return None
+    name = node.child_by_field_name("function")
+    while name.type in ("parenthesized_expression", "index_expression"):
+        name = name.child_by_field_name("operand") or _named(name)[0]
+    return name.child_by_field_name("field") if name.type == "selector_expression" else name
+
+
+def _exits(node) -> bool:
+    name = _called(node)
+    if name is None or name.type not in ("identifier", "field_identifier"):
+        return False
+    return _text(name).startswith(("Fatal", "Panic")) or _text(name) in ("panic", "Exit")
+
+
+def _error_call(node):
+    """The call whose error `node` is: `f()`, or `f().Error`."""
+    while node.type == "parenthesized_expression" and _named(node):
+        node = _named(node)[0]
+    if node.type == "selector_expression" and _text(node.child_by_field_name("field")) == "Error":
+        node = node.child_by_field_name("operand")
+    return node if _called(node) is not None else None
+
+
+def _nodes(node):
+    """`node` and all under it, each with whether it is inside a function literal under `node`."""
+    pending = [(node, False)]
+    while pending:
+        node, literal = pending.pop()
+        yield node, literal
+        literal = literal or node.type == "func_literal"
+        pending += [(child, literal) for child in reversed(node.named_children)]
+
+
+def _is(node, name: str) -> bool:
+    return node.type == "identifier" and _text(node) == name
+
+
+def _is_error_of(node, name: str, result: bool) -> bool:
+    """Whether `node` is the error: the name itself, or with `result` its `.Error`."""
+    if not result:
+        return _is(node, name)
+    return (
+        node.type == "selector_expression"
+        and _text(node.child_by_field_name("field")) == "Error"
+        and _is(node.child_by_field_name("operand"), name)
+    )
+
+
+def _declared(statement) -> list[str]:
+    """The names a statement declares for what comes after it."""
+    if statement is None:
+        return []
+    if statement.type == "short_var_declaration":
+        return [_text(each) for each in _named(statement.child_by_field_name("left"))]
+    if statement.type != "var_declaration":
+        return []
+    specs = (node for node, _ in _nodes(statement) if node.type == "var_spec")
+    return [_text(name) for spec in specs for name in spec.children_by_field_name("name")]
+
+
+def _parameters(function, fields) -> set[str]:
+    lists = [function.child_by_field_name(field) for field in fields]
+    return {
+        _text(name)
+        for each in lists
+        if each is not None and each.type == "parameter_list"
+        for parameter in _named(each)
+        for name in parameter.children_by_field_name("name")
+    }
+
+
+class _Sequence:
+    """The statements of one block or case, and in which of them each thing happens. Read once, so that a long block
+    costs no more for each of its checks."""
+
+    def __init__(self, node):
+        self.statements = _named(node)
+        self.at = {each.id: index for index, each in enumerate(self.statements)}
+        self.mentions = defaultdict(list)  # name -> the statements that use it
+        self.declares: dict[str, int] = {}  # name -> the first statement that declares it
+        self.captures: dict[str, int] = {}  # name -> the first that keeps it: in a function literal, or as `&name`
+        self.returns, self.bare, self.jumps = [], [], []
+        for index, statement in enumerate(self.statements):
+            for node, literal in _nodes(statement):
+                if node.type == "identifier":
+                    self.mentions[_text(node)].append(index)
+                    if literal:
+                        self.captures.setdefault(_text(node), index)
+                elif node.type == "unary_expression" and _text(node.child_by_field_name("operator")) == "&":
+                    self.captures.setdefault(_text(node.child_by_field_name("operand")), index)
+                elif node.type == "return_statement" and not literal:
+                    self.returns.append(index)
+                    if not _named(node):
+                        self.bare.append(index)
+                elif node.type in ("break_statement", "goto_statement") and not literal:
+                    self.jumps.append(index)
+            for name in _declared(statement):
+                self.declares.setdefault(name, index)
+
+
+def _after(indices: list[int], index: int) -> int | None:
+    at = bisect_right(indices, index)
+    return indices[at] if at < len(indices) else None
+
+
+def _overwrites(statement, name: str) -> bool:
+    """Whether `statement` gives `name` another value without reading the one it has."""
+    if statement.type == "if_statement":
+        statement = statement.child_by_field_name("initializer")
+    if statement is None or statement.type not in ("short_var_declaration", "assignment_statement"):
+        return False
+    operator = statement.child_by_field_name("operator")
+    if operator is not None and _text(operator) != "=":
+        return False
+    return any(_is(each, name) for each in _named(statement.child_by_field_name("left"))) and not any(
+        _is(node, name) for node, _ in _nodes(statement.child_by_field_name("right"))
+    )
+
+
+def _checks(condition, name: str, result: bool) -> bool:
+    """Whether `condition` is `<the error> != nil` and nothing else."""
+    if condition.type != "binary_expression" or _text(condition.child_by_field_name("operator")) != "!=":
+        return False
+    left, right = condition.child_by_field_name("left"), condition.child_by_field_name("right")
+    if left.type == "nil":
+        left, right = right, left
+    return right.type == "nil" and _is_error_of(left, name, result)
+
+
+def _handled(check, name: str, result: bool, named_results: bool):
+    """What the body of `if <the error> != nil` does with it."""
+    body = check.child_by_field_name("consequence")
+    unclear = ("unclear", _line(check), ())
+    for statements in _named(body):  # a block holds one list of them, or none
+        for each in _named(statements):
+            if each.type == "expression_statement" and _exits(_named(each)[0]):
+                return "stops", _line(_called(_named(each)[0])), ()
+    nodes = list(_nodes(body))
+    if any(node.type == "goto_statement" or _exits(node) for node, _ in nodes):
+        return unclear  # it ends the process on some paths only, or goes where it is not followed
+    returns = [node for node, literal in nodes if node.type == "return_statement" and not literal]
+    for each in returns:
+        if any(_is_error_of(node, name, result) for node, _ in _nodes(each)):
+            return _PASSED_ON
+    if named_results and any(not _named(each) for each in returns):
+        return unclear
+    given, handed = set(), set()  # the mentions that are arguments of a call that is a statement, and those calls
+    for node, literal in nodes:
+        if literal or node.type != "expression_statement" or _called(_named(node)[0]) is None:
+            continue
+        pending = [(_named(node)[0], ())]  # with each node, where the calls it is an argument of are
+        while pending:
+            each, calls = pending.pop()
+            if calls and _is(each, name):
+                given.add(each.id)
+                handed.update(calls)
+            if each.type == "func_literal":
+                continue
+            called = _called(each)
+            arguments = None
+            if called is not None:
+                arguments = each.child_by_field_name("arguments" if each.type == "call_expression" else "operand")
+            for child in each.named_children:
+                if arguments is not None and child.id == arguments.id:
+                    pending.append((child, (*calls, (called.start_point[0] + 1, called.start_point[1] + 1))))
+                else:
+                    pending.append((child, calls))
+    if any(_is(node, name) and node.id not in given for node, _ in nodes):
+        return unclear
+    return "caught", _line(check), tuple(sorted(handed))
+
+
 # Extraction
 
 
@@ -378,6 +581,9 @@ class _Walker(Walker):
         self.methods: list[tuple[str, str, model.Function]] = []  # receiver type, name, function
         self.constants: set = set()
         self.defined: list[tuple[model.Class, model.Binding]] = []
+        self.fates: dict = {}  # id of a call's node -> its fate, where it is not the usual `unclear`
+        self.chained: set = set()  # ids of the calls that are the receiver of another
+        self.sequences: dict = {}  # id of a list of statements -> _Sequence
 
     def walk(self, root):
         definition = self.program.define("module", "<module>", self.path, 1, _end(root))
@@ -518,6 +724,108 @@ class _Walker(Walker):
         if right[0].type == "call_expression":
             return [model.Item(value, index) for index in range(len(names))]
         return [value] + [model.Unknown() for _ in names[1:]]  # the `ok` of `v, ok :=`
+
+    # Fates
+
+    def _sequence(self, node) -> _Sequence:
+        if node.id not in self.sequences:
+            self.sequences[node.id] = _Sequence(node)
+        return self.sequences[node.id]
+
+    def _assigned(self, node):
+        """Give the call on the right of `x, err := f()` what is done with `err`."""
+        left = _named(node.child_by_field_name("left"))
+        right = _named(node.child_by_field_name("right"))
+        operator = node.child_by_field_name("operator")
+        if len(right) != 1 or (operator is not None and _text(operator) != "="):
+            return
+        call = _error_call(right[0])
+        if call is None or left[-1].type != "identifier":
+            return
+        name, fate = _text(left[-1]), None
+        if name == "_":
+            fate = ("ignored", _line(node), ())
+        elif name.startswith("err") or name.endswith("Err"):
+            fate = self._followed(node, name, False)
+        elif len(left) == 1 and node.type == "short_var_declaration" and call.id == right[0].id:
+            fate = self._followed(node, name, True)  # `r := f()`, then `r.Error` stands for the name
+        if fate:
+            self.fates[call.id] = fate
+
+    def _followed(self, node, name, result):
+        """The fate of the error `node` assigns to `name`, by its first use; None when it is not known."""
+        parent = node.parent
+        if parent.type == "if_statement":
+            check = parent
+        elif parent.type == "statement_list":
+            sequence = self._sequence(parent)
+            at = sequence.at[node.id]
+            use = _after(sequence.mentions.get(name, []), at)
+            returned = _after(sequence.returns, at)
+            if use is None or (returned is not None and returned < use):
+                return None
+            check = sequence.statements[use]
+            if check.type == "return_statement":
+                values = [value for each in _named(check) for value in _named(each)]
+                return _PASSED_ON if any(_is_error_of(v, name, result) for v in values) else None
+            first = check.child_by_field_name("initializer") if check.type == "if_statement" else None
+            if first is not None and any(_is(each, name) for each, _ in _nodes(first)):
+                return None
+        else:
+            return None
+        if check.type != "if_statement" or not _checks(check.child_by_field_name("condition"), name, result):
+            return "unclear", _line(check), ()
+        function = check.parent
+        while function is not None and function.type not in _FUNCTION_NODES:
+            function = function.parent
+        if function is None:
+            return None
+        results = _parameters(function, ["result"])
+        fate = _handled(check, name, result, bool(results))
+        # declared by the `if` itself, nothing after it sees the error
+        scoped = parent.type == "if_statement" and node.type == "short_var_declaration"
+        if fate[0] == "caught" and not scoped and not self._unseen(check, name, name in results):
+            return "unclear", fate[1], ()
+        return fate
+
+    def _unseen(self, statement, name, named_result) -> bool:
+        """Whether nothing but the check `statement` sees the error: not what comes after it, up to where `name`
+        goes out of scope, and not a function literal or a pointer from before it."""
+        last = [each for body in _named(statement.child_by_field_name("consequence")) for each in _named(body)]
+        jumps = ("break_statement", "goto_statement")
+        returns = (  # nothing after is reached with this error
+            bool(last)
+            and last[-1].type == "return_statement"
+            and not any(node.type in jumps for node, _ in _nodes(statement))
+        )
+        while (outer := statement.parent) is not None:
+            if outer.type == "statement_list":
+                sequence = self._sequence(outer)
+                at = sequence.at[statement.id]
+                if sequence.captures.get(name, at) < at or sequence.statements[-1].type == "fallthrough_statement":
+                    return False  # the next case is not followed
+                if not returns:
+                    uses = [_after(sequence.mentions.get(name, []), at)]
+                    if named_result:
+                        uses.append(_after(sequence.bare, at))
+                    if uses := [each for each in uses if each is not None]:
+                        use = min(uses)
+                        jump = _after(sequence.jumps, at - 1)  # which may go past what overwrites it
+                        if not _overwrites(sequence.statements[use], name) or (jump is not None and jump < use):
+                            return False
+                        returns = True
+                if sequence.declares.get(name, at + 1) <= at:
+                    return True
+                statement = outer.parent
+            elif outer.type in _FUNCTION_NODES:
+                return name in _parameters(outer, ["receiver", "parameters", "result"])
+            elif outer.type == "for_statement":
+                return False  # the next round may see it
+            else:
+                if name in _declared(outer.child_by_field_name("initializer")):
+                    return True
+                statement = outer
+        return False
 
     # Declarations
 
@@ -696,6 +1004,7 @@ class _Walker(Walker):
     _on_const_spec = _on_var_spec
 
     def _on_short_var_declaration(self, node, block):
+        self._assigned(node)
         left = _named(node.child_by_field_name("left"))
         right = _named(node.child_by_field_name("right"))
         here = block.scope
@@ -707,6 +1016,17 @@ class _Walker(Walker):
 
     def _block(self, node, block):
         self._push(node.named_children, self._child(block))
+
+    def _on_assignment_statement(self, node, block):
+        self._assigned(node)
+        self._push(node.named_children, block)
+
+    def _on_return_statement(self, node, block):
+        for each in _named(node):
+            for value in _named(each) if each.type == "expression_list" else [each]:
+                if (call := _error_call(value)) is not None:
+                    self.fates[call.id] = _PASSED_ON
+        self._push(node.named_children, block)
 
     def _on_range_clause(self, node, block):
         left = node.child_by_field_name("left")
@@ -754,37 +1074,43 @@ class _Walker(Walker):
 
     def _on_call_expression(self, node, block):
         function = node.child_by_field_name("function")
-        name_node = function
-        while name_node.type in ("parenthesized_expression", "index_expression"):
-            inner = name_node.child_by_field_name("operand") or _named(name_node)[0]
-            name_node = inner
-        if name_node.type == "selector_expression":
-            name_node = name_node.child_by_field_name("field")
+        name_node = _called(node)
         if function.type in _TYPE_NODES or (
             function.type == "parenthesized_expression" and name_node.type in _TYPE_NODES
         ):
             return self._push([node.child_by_field_name("arguments")], block)
+        self._receiver(function)
         if function.type == "func_literal":  # run where it is written: the one literal that is followed
             called, body = self._function(function, block, "<anonymous>", "function")
-            self._record(model.FunctionRef(called), name_node, block)
+            self._record(model.FunctionRef(called), node, block)
             self._push([node.child_by_field_name("arguments")], block)
             return self._push(body[0], body[1])
-        self._record(self._expr(function, block.scope), name_node, block)
+        self._record(self._expr(function, block.scope), node, block)
         self._push(node.named_children, block)
+
+    def _receiver(self, function):
+        """Mark the call whose result `function` is a member of: the error surfaces at the outer call."""
+        member = False
+        while function is not None and function.type in _RECEIVER_NODES:
+            member = member or function.type == "selector_expression"
+            function = function.child_by_field_name("operand") or next(iter(_named(function)), None)
+        if member and function is not None and _called(function) is not None:
+            self.chained.add(function.id)
 
     def _on_type_conversion_expression(self, node, block):
         kind = node.child_by_field_name("type")
         if kind.type == "generic_type":  # `f[int](x)` of a function reads the same
-            callee = model.Instantiated(self._type_name(kind))
-            named = kind.child_by_field_name("type")
-            named = named.child_by_field_name("name") if named.type == "qualified_type" else named
-            self._record(callee, named, block)
+            self._record(model.Instantiated(self._type_name(kind)), node, block)
         self._push([node.child_by_field_name("operand")], block)
 
-    def _record(self, callee, name_node, block):
+    def _record(self, callee, node, block):
+        name_node = _called(node)
         name = _text(name_node) if name_node.type in ("identifier", "field_identifier", "type_identifier") else None
         row, column = name_node.start_point
-        call = model.Call(block.scope, callee, name, self.path, row + 1, column + 1, block.caller)
+        chained = node.id in self.chained
+        fate, line, handed = _PASSED_ON if chained else self.fates.get(node.id, ("unclear", row + 1, ()))
+        where = (self.path, row + 1, column + 1, block.caller)
+        call = model.Call(block.scope, callee, name, *where, fate, line, handed, chained=chained)
         self.program.calls.append(call)
 
 

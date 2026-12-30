@@ -133,14 +133,17 @@ stored by an earlier version of the plugin has no `call_facts` table.
   what the repository's functions return. Null for another outcome, when nothing leads to an import (a builtin, a
   literal), when it leads to several, or when the way is longer than 64 steps (about 16 reassignments).
 - `fate`, with `line` the line of the handler or, with no handler, of the call that defers the error. It is read from
-  the syntax and, for coroutines, the targets of the call; only in Python so far. A null
-  fate, or no row, means the error passes to the caller (in Go, JavaScript and TypeScript: not looked at yet). `line`
-  is null without a fate.
+  the syntax and, for coroutines, the targets of the call; only in Python and Go so far. A null
+  fate, or no row, means the error passes to the caller (in JavaScript and TypeScript: not looked at yet). `line`
+  is null without a fate. In Go, a call that is the receiver of another (`db.Where(x)` in `db.Where(x).First(&y)`) has
+  no row: the error surfaces at the outer call.
 
-| `fate` | Python |
-|---|---|
-| `caught` | Inside a `try` with a handler for every error (bare `except`, `Exception`, `BaseException`) in which neither it nor a named handler before it has a `raise` or ends the process, or inside `contextlib.suppress` of `Exception` or `BaseException` |
-| `unclear` | Only handlers or `suppress` for named types, a handler that raises on some paths, one that calls `sys.exit`, `exit`, `quit` or `os._exit` or raises `SystemExit`, `KeyboardInterrupt` or `GeneratorExit`, one with an `assert` or `os.abort`, a catch-all that takes next to a named handler that raises, a generator expression under a guard, or a promise neither awaited nor returned (below) |
+| `fate` | Python | Go |
+|---|---|---|
+| `caught` | Inside a `try` with a handler for every error (bare `except`, `Exception`, `BaseException`) in which neither it nor a named handler before it has a `raise` or ends the process, or inside `contextlib.suppress` of `Exception` or `BaseException` | `if err != nil` whose body neither returns the error nor ends the process, and uses it, if at all, only as an argument of outside calls that are statements of their own; nothing after the check sees it (`line`: the `if`) |
+| `ignored` | | The last name on the left of the call's assignment is `_` (`line`: the assignment) |
+| `stops` | | The body of the `if err != nil` has, at its top level, a call named `Fatal*`, `Panic*`, `panic` or `Exit` (`line`: that call) |
+| `unclear` | Only handlers or `suppress` for named types, a handler that raises on some paths, one that calls `sys.exit`, `exit`, `quit` or `os._exit` or raises `SystemExit`, `KeyboardInterrupt` or `GeneratorExit`, one with an `assert` or `os.abort`, a catch-all that takes next to a named handler that raises, a generator expression under a guard, or a promise neither awaited nor returned (below) | Every form not in this table |
 
 The innermost `try` or `suppress` decides, passing over a `try` whose handlers all end in `raise` and have no `return`,
 `break` or `continue`. Code in an `except`, `else` or `finally` is not guarded by its own `try`, and a function or
@@ -163,6 +166,17 @@ Limits, all of which can read as `caught` or as passing to the caller when the e
 - a coroutine or future of a target outside the repository that is not awaited where it is made, other than as above;
 - a function that is not `async` and returns a coroutine: its callers are not told;
 - an exception stored by a handler and raised after the `try` (`err = e`, then `raise err`).
+
+In Go, a fate is read when the last name on the left is `err`, `err...` or `...Err` and the right side is the call or
+`<call>.Error`, or for `r := <call>` followed by `if r.Error != nil`. The first use of the name after the assignment
+decides: `if err != nil` alone, or `return ..., err`. A call directly in a `return`, and an error that a `return` in
+the body mentions, pass to the caller (null).
+
+Go limits, which can read as `caught` or as passing to the caller when the error goes elsewhere:
+
+- a function named like an exit (`Fatal*`, `Panic*`, `Exit`) that does not end the process reads as `stops`;
+- an outside call that is given the error may hand it back to the repository (a logging hook, a registered handler);
+- a `recover` elsewhere may stop what reads as `stops`.
 
 ### What `resolved` and `external` assume
 

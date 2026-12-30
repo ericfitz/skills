@@ -1024,3 +1024,108 @@ def test_the_package_of_an_outside_call():
         "Head": "net/http",
         "len": None,
     }
+
+
+def fates(body, head="func f() error {"):
+    """callee -> (fate, the line of what gives it) for the calls of `body`, whose first line is line 1; a call without a
+    row is left out."""
+    source = f'package m; import ("log"; "os"; "x.io/db"); {head}\n{body}\n}}\nfunc keep(err error) {{}}\n'
+    built = build({"go.mod": "module ex\n", "m.go": source})
+    names = {row[0]: row[5] for row in built.calls}
+    return {names[call]: (fate, line and line - 1) for call, _, fate, line in built.facts}
+
+
+UNCLEAR, PASSED = "unclear", None
+
+
+@pytest.mark.parametrize(
+    ("body", "fate"),
+    [
+        # what a call is assigned to, and returned
+        ("_ = db.Do()", ("ignored", 1)),
+        ("x, _ := db.Do()", ("ignored", 1)),
+        ("_ = db.Do().Error", ("ignored", 1)),
+        ("return db.Do()", (PASSED, None)),
+        ("return 1, db.Do().Error", (PASSED, None)),
+        ("db.Do()", (UNCLEAR, 1)),
+        ("defer db.Do()", (UNCLEAR, 1)),
+        ("go db.Do()", (UNCLEAR, 1)),
+        ("keep(db.Do())", (UNCLEAR, 1)),
+        ("s.err = db.Do()", (UNCLEAR, 1)),
+        ("var err = db.Do()", (UNCLEAR, 1)),
+        ("x := db.Do()", (UNCLEAR, 1)),
+        ("return wrap(db.Do())", (UNCLEAR, 1)),
+        # the first use of the name
+        ("err := db.Do()\nreturn err", (PASSED, None)),
+        ("x, err := db.Do()\nuse(x)\nreturn x, err", (PASSED, None)),
+        ("err := db.Do()\nreturn wrap(err)", (UNCLEAR, 1)),
+        ("err := db.Do()\nkeep(err)", (UNCLEAR, 2)),
+        ("err := db.Do()\nerr = other()\nif err != nil {\n}", (UNCLEAR, 2)),
+        ("err := db.Do()\nif done {\n\treturn nil\n}\nif err != nil {\n}", (UNCLEAR, 1)),
+        ("err := db.Do()\nif err == nil {\n}", (UNCLEAR, 2)),
+        ("err := db.Do()\nif err != nil && retry {\n}", (UNCLEAR, 2)),
+        ("err := db.Do()\nif errors.Is(err, io.EOF) {\n}", (UNCLEAR, 2)),
+        # what the body of the check does
+        ("err := db.Do()\nif err != nil {\n}", ("caught", 2)),
+        ("err := db.Do()\nif nil != err {\n} else {\n\treturn err\n}", ("caught", 2)),
+        ('if err := db.Do(); err != nil {\n\tlog.Printf("%v", err)\n}', ("caught", 1)),
+        ("if err := db.Do().Error; err != nil {\n\treturn nil\n}", ("caught", 1)),
+        (
+            'err := db.Do().Error\nif err != nil {\n\tlog.Print(500, H{"e": err.Error()})\n\treturn nil\n}',
+            ("caught", 2),
+        ),
+        ("r := db.Do()\nif r.Error != nil {\n\tlog.Print(r.Error)\n\treturn nil\n}", ("caught", 2)),
+        ("r := db.Do()\nif r.Error != nil {\n\treturn r.Error\n}", (PASSED, None)),
+        ("r := db.Do()\nif r.Error != nil {\n\treturn r\n}", (UNCLEAR, 2)),
+        ("r := db.Do()\nuse(r)\nif r.Error != nil {\n}", (UNCLEAR, 2)),
+        ('err := db.Do()\nif err != nil {\n\tlog.Fatalf("%v", err)\n}', ("stops", 3)),
+        ("err := db.Do()\nif err != nil {\n\tpanic(err)\n}", ("stops", 3)),
+        ("err := db.Do()\nif err != nil {\n\tlog.Print(err)\n\tos.Exit(1)\n}", ("stops", 4)),
+        ("err := db.Do()\nif err != nil {\n\tif bad {\n\t\tlog.Panic(err)\n\t}\n}", (UNCLEAR, 2)),
+        ('err := db.Do()\nif err != nil {\n\treturn fmt.Errorf("%w", err)\n}', (PASSED, None)),
+        ("err := db.Do()\nif err != nil {\n\tif bad {\n\t\treturn err\n\t}\n}", (PASSED, None)),
+        ("err := db.Do()\nif err != nil {\n\tif bad {\n\t\treturn nil\n\t}\n\tlog.Print(err)\n}", ("caught", 2)),
+        ('err := db.Do()\nif err != nil {\n\tw := fmt.Errorf("%w", err)\n\treturn w\n}', (UNCLEAR, 2)),
+        ("err := db.Do()\nif err != nil {\n\tlast = err\n}", (UNCLEAR, 2)),
+        ("err := db.Do()\nif err != nil {\n\terrs = append(errs, err)\n}", (UNCLEAR, 2)),
+        ("err := db.Do()\nif err != nil {\n\tch <- err\n}", (UNCLEAR, 2)),
+        ("err := db.Do()\nif err != nil {\n\tlogger.With(err).Info()\n}", (UNCLEAR, 2)),
+        ("err := db.Do()\nif err != nil {\n\trun(func() error { return err })\n}", (UNCLEAR, 2)),
+        # the repository is given the error
+        ("err := db.Do()\nif err != nil {\n\tkeep(err)\n}", (UNCLEAR, 2)),
+        ("err := db.Do()\nif err != nil {\n\tlog.Print(keep(err))\n}", (UNCLEAR, 2)),
+        # what sees the error after the check, or keeps it from before
+        ("err := db.Do()\nif err != nil {\n}\nreturn err", (UNCLEAR, 2)),
+        ("err := db.Do()\nif err != nil {\n}\ny, err := other()\nreturn err", ("caught", 2)),
+        ("var err error\nif ok {\n\terr = db.Do()\n\tif err != nil {\n\t}\n}\nreturn err", (UNCLEAR, 4)),
+        ("var err error\nfor again() {\n\terr = db.Do()\n\tif err != nil {\n\t}\n}", (UNCLEAR, 4)),
+        ("for again() {\n\terr := db.Do()\n\tif err != nil {\n\t\tcontinue\n\t}\n}", ("caught", 3)),
+        (
+            "var err error\nswitch {\ndefault:\n\terr = db.Do()\n\tif err != nil {\n\t\tif x {\n\t\t\tbreak\n\t\t}\n"
+            "\t\treturn nil\n\t}\n}\nreturn err",
+            (UNCLEAR, 5),
+        ),
+        ("switch {\ncase a:\n\terr := db.Do()\n\tif err != nil {\n\t}\n\tfallthrough\ndefault:\n}", (UNCLEAR, 4)),
+        ("if err = db.Do(); err != nil {\n}", (UNCLEAR, 1)),  # `err` is the package's
+        ("var err error\ndefer func() { keep(err) }()\nerr = db.Do()\nif err != nil {\n\treturn nil\n}", (UNCLEAR, 4)),
+    ],
+)
+def test_what_is_done_with_the_error_of_a_call(body, fate):
+    assert fates(body)["Do"] == fate
+
+
+@pytest.mark.parametrize(
+    ("body", "fate"),
+    [
+        ("err = db.Do()\nif err != nil {\n\treturn\n}", (UNCLEAR, 2)),  # a bare return gives the named result
+        ("err = db.Do()\nif err != nil {\n}\nreturn", (UNCLEAR, 2)),
+        ("err = db.Do()\nif err != nil {\n}\nreturn nil", ("caught", 2)),
+    ],
+)
+def test_the_error_of_a_call_with_named_results(body, fate):
+    assert fates(body, "func f() (err error) {")["Do"] == fate
+
+
+def test_the_receiver_of_another_call_has_no_fact():
+    found = fates("_ = db.Where(1).Table.First(2).Error\nreturn db.Pool().QueryRow().Scan()")
+    assert found == {"First": ("ignored", 1), "Scan": (PASSED, None)}

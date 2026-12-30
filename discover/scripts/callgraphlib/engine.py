@@ -397,9 +397,18 @@ class Program:
         deferred = {number for number, target in targets if target in later}
         iterated = {f.definition.id for f in self.functions if f.generator}
         lazy = {number for number, target in targets if target in iterated}
+        inside = {  # the calls that are not known to leave the repository
+            (call.file, call.line, call.column)
+            for (*_, outcome, _), call in zip(calls, self.calls, strict=True)
+            if outcome != "external"
+        }
         rows = []
         for number, call in enumerate(self.calls, 1):
+            if call.chained:
+                continue
             fate, line = call.fate, call.fate_line
+            if fate == "caught" and any((call.file, *at) in inside for at in call.handed):
+                fate = "unclear"  # the repository's code is given the error
             if number in deferred and not call.awaited:  # what is around the call does not see its error
                 fate, line = "unclear", line or call.line
             if number in lazy and fate == "caught":  # it raises where it is iterated, maybe after the guard
