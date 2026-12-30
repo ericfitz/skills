@@ -148,8 +148,12 @@ A promise is `unclear`, guarded or not, when it is:
 - a call with an `async def` of the repository among its targets (not an async generator) that is not awaited where it
   is written. `return f()` outside any guard passes to the caller instead.
 
+A call with a generator function of the repository among its targets is `unclear` where it would be `caught`: it raises
+where it is iterated.
+
 Limits, all of which can read as `caught` or as passing to the caller when the error is raised elsewhere:
 
+- a generator of a target outside the repository, iterated after the guard has ended;
 - a coroutine or future of a target outside the repository that is not awaited where it is made, other than as above;
 - a function that is not `async` and returns a coroutine: its callers are not told;
 - an exception stored by a handler and raised after the `try` (`err = e`, then `raise err`).

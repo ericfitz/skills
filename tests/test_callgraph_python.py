@@ -1944,7 +1944,7 @@ def test_what_a_try_does_with_an_error_of_its_body(handlers, fate):
                 "awaited": ("caught", 15),
                 "gather": ("caught", 15),
                 "gathered": ("caught", 15),
-                "stream": ("caught", 15),
+                "stream": ("unclear", 15),
                 "plain": ("caught", 15),
                 "bare": ("unclear", 17),
             },
@@ -1967,6 +1967,9 @@ def test_what_a_try_does_with_an_error_of_its_body(handlers, fate):
             """,
             {"held": ("unclear", 10), "kept": ("unclear", 13)},
         ),
+        # a generator raises where it is iterated, which may be after the guard
+        ("def rows(): yield\ntry:\n    g = rows()\nexcept Exception:\n    pass\n", {"rows": ("unclear", 4)}),
+        ("async def rows(): yield\ntry:\n    g = rows()\nexcept Exception:\n    pass\n", {"rows": ("unclear", 4)}),
         # a `suppress` that is not `contextlib`'s
         ("def suppress(x): pass\nwith suppress(Exception):\n    a()\n", {}),
     ],

@@ -387,11 +387,15 @@ class Program:
         """The rows of `call_facts`, numbered as `_resolve` numbers the calls it leaves in `self.calls`."""
         later = {f.definition.id for f in self.functions if f.asynchronous and not f.generator}
         deferred = {number for number, target in targets if target in later}
+        iterated = {f.definition.id for f in self.functions if f.generator}
+        lazy = {number for number, target in targets if target in iterated}
         rows = []
         for number, call in enumerate(self.calls, 1):
             fate, line = call.fate, call.fate_line
             if number in deferred and not call.awaited:  # what is around the call does not see its error
                 fate, line = "unclear", line or call.line
+            if number in lazy and fate == "caught":  # it raises where it is iterated, maybe after the guard
+                fate = "unclear"
             if fate:
                 rows.append((number, None, fate, line))
         return rows
