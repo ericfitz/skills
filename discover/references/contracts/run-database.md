@@ -157,8 +157,8 @@ stored by an earlier version of the plugin lacks `call_facts` or `callbacks`.
 
 | `fate` | Python | JavaScript and TypeScript | Go |
 |---|---|---|---|
-| `caught` | Inside a `try` with a handler for every error (bare `except`, `Exception`, `BaseException`) in which neither it nor a named handler before it has a `raise` or ends the process, or inside `contextlib.suppress` of `Exception` or `BaseException` | Inside a `try` whose `catch` has no `throw` and no exit, or with such a function, or a name, given to `.catch`, second to `.then` or as the error handler of `subscribe` in the call's own chain, or a `catchError` there that takes it (below) | `if err != nil` whose body neither returns the error nor ends the process, and uses it, if at all, only as an argument of outside calls that are statements of their own; nothing after the check sees it (`line`: the `if`) |
-| `ignored` | | | The last name on the left of the call's assignment is `_` (`line`: the assignment) |
+| `caught` | Inside a `try` with a handler for every error (bare `except`, `Exception`, `BaseException`) in which neither it nor a named handler before it has a `raise` or ends the process, or inside `contextlib.suppress` of `Exception` or `BaseException` | Inside a `try` whose `catch` has no `throw` and no exit, or with such a function, or a name, given to `.catch`, second to `.then` or as the error handler of `subscribe` in the call's own chain, or a `catchError` there that takes it (below) | `if err != nil` whose body neither passes the failure on nor ends the process, and only looks at the error or hands it to functions (below); nothing after the check sees it (`line`: the `if`) |
+| `ignored` | | | The last name on the left of the call's assignment is `_`, and that result may be an error (below) (`line`: the assignment) |
 | `stops` | | `subscribe` with no error handler: no argument, one function, or an object literal without `error`, spread or computed keys (`line`: the `subscribe`) | The body of the `if err != nil` has, at its top level, a call named `Fatal*`, `Panic*`, `panic` or `Exit` (`line`: that call) |
 | `unclear` | Only handlers or `suppress` for named types, a handler that raises on some paths, one that calls `sys.exit`, `exit`, `quit` or `os._exit` or raises `SystemExit`, `KeyboardInterrupt` or `GeneratorExit`, one with an `assert` or `os.abort`, a catch-all that takes next to a named handler that raises, a generator expression under a guard, or a promise neither awaited nor returned (below) | A `catch` or handler that throws on some paths, calls `process.exit`, `process.abort`, `exit`, `reject`, `throwError`, `observer.error` or `subscriber.error`, or makes a `new Promise`; a handler that is neither written there nor a name; another member (`.toPromise`) called on the call's result; a form of `pipe` or `subscribe` not read (below); or a promise or observable nothing waits for (below) | Every form not in this table |
 
@@ -193,6 +193,22 @@ element or a composite literal. A name is named like an error when it begins wit
 literal that is named like an error; a value sent on a channel; a call that may run a function of the repository whose last result is
 `error`; a bare statement, `defer` and `go`.
 
+In Go, the body of `if err != nil` takes the error when every mention of it in the body, nested `if`, `else` and
+`switch` included, is an operand of a comparison, an argument of a call, or the receiver of a method or a field read.
+What is made from it (what a call given it returns, the target of `errors.As`) is followed the same way through the
+names the body declares, and returned from a function without an error result it passes the failure on when named like
+an error. It is `unclear` when the error or such a value goes to a name from outside the body, a field, an element, a
+stored composite literal, `append` or a channel, or is used in a function literal, `go` or `defer`; and when a call
+given it is `unresolved` or may run a function of the repository that can end the process. A function can end the process
+when it holds a call named as an exit, or holds or may run, by any target of the graph, a function that can.
+
+An assignment whose branch of an `if`, `else` or `switch` case ends without a use is followed to the first use after
+that statement, when the name is declared outside the branch.
+
+A `_` in the last place is `ignored` unless every function of the repository the call may run declares a last result
+other than `error`, or the call is `external` and another name on the left is named like an error. Then that name
+decides, and without one the fate is `unclear`.
+
 In Go, a fate is read when the last name on the left is named like an error and the right side is the call or
 `<call>.Error`, or for `r := <call>` followed by `if r.Error != nil`. The first use of the name after the assignment
 decides: `if err != nil` alone, or `return ..., err`. A `return`, `break` or `continue` that can leave the block before
@@ -205,7 +221,10 @@ the call.
 
 Go limits, which can read as `caught` or as passing to the caller when the error goes elsewhere:
 
-- a function named like an exit (`Fatal*`, `Panic*`, `Exit`) that does not end the process reads as `stops`;
+- a function named like an exit (`Fatal*`, `Panic*`, `Exit`) that does not end the process reads as `stops`, and makes
+  every function that may run it `unclear` to hand an error to;
+- a function of the repository that is given the error may store it, and reads as handling it, as does a method that
+  collects errors (`list.Add(err)`);
 - an outside call that is given the error may hand it back to the repository (a logging hook, a registered handler);
 - a `recover` elsewhere may stop what reads as `stops`;
 - a `return` in the body that gives a value standing for success, other than `nil`, reads as passing the failure on;

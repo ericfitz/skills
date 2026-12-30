@@ -1029,7 +1029,7 @@ def test_the_package_of_an_outside_call():
 def fates(body, head="func f() error {"):
     """callee -> (fate, the line of what gives it) for the calls of `body`, whose first line is line 1; a call without a
     row is left out."""
-    source = f'package m; import ("log"; "os"; "x.io/db"); {head}\n{body}\n}}\nfunc keep(err error) {{}}\n'
+    source = f'package m; import ("errors"; "fmt"; "io"; "log"; "os"; "x.io/db"); {head}\n{body}\n}}\nfunc keep(err error) {{}}\n'
     built = build({"go.mod": "module ex\n", "m.go": source})
     assert not built.skipped  # a file that is left out has no calls, which would read as no facts
     names = {row[0]: row[5] for row in built.calls}
@@ -1091,9 +1091,9 @@ UNCLEAR, PASSED = "unclear", None
         ("err := db.Do()\nif err != nil {\n\tch <- err\n}", (UNCLEAR, 2)),
         ("err := db.Do()\nif err != nil {\n\tlogger.With(err).Info()\n}", (UNCLEAR, 2)),
         ("err := db.Do()\nif err != nil {\n\trun(func() error { return err })\n}", (UNCLEAR, 2)),
-        # the repository is given the error
-        ("err := db.Do()\nif err != nil {\n\tkeep(err)\n}", (UNCLEAR, 2)),
-        ("err := db.Do()\nif err != nil {\n\tlog.Print(keep(err))\n}", (UNCLEAR, 2)),
+        # a function of the repository that cannot end the process handles it
+        ("err := db.Do()\nif err != nil {\n\tkeep(err)\n}", ("caught", 2)),
+        ("err := db.Do()\nif err != nil {\n\tlog.Print(keep(err))\n}", ("caught", 2)),
         # what sees the error after the check, or keeps it from before
         ("err := db.Do()\nif err != nil {\n}\nreturn err", (UNCLEAR, 2)),
         ("err := db.Do()\nif err != nil {\n}\ny, err := other()\nreturn err", ("caught", 2)),
@@ -1247,3 +1247,97 @@ def test_which_function_literals_give_their_error_to_the_call(body, given):
     built = build({"go.mod": "module ex\n", "m.go": source})
     names = {row[0]: row[3] for row in built.definitions}
     assert [names[definition] for definition, _ in built.callbacks] == (["f.<anonymous>"] if given else [])
+
+
+def check(body, tail=""):
+    """An `err` from `db.Do` checked with `body`; `tail` declares what follows the function."""
+    return f"err := db.Do()\nif err != nil {{\n\t{body}\n}}" + (f"\nreturn nil\n}}\n{tail}" if tail else "")
+
+
+DIE = "func die(e error) { log.Fatal(e)"
+LOGGER = (
+    "type L interface {\n Error(error)\n Stop(error)\n }\ntype l struct{}\nfunc (l) Error(e error) {}\n"
+    "func (l) Stop(e error) { os.Exit(1)"
+)
+
+
+@pytest.mark.parametrize(
+    ("body", "fate"),
+    [
+        # compared, an argument anywhere, or the receiver of a method
+        (check("if err == io.EOF {\n\t} else if errors.Is(err, x) {\n\t}"), "caught"),
+        (check("switch err {\n\tcase x:\n\t}"), "caught"),
+        (check("c.Set(1)\n\tif c := fmt.Sprint(err.Error()); c > 1 {\n\t}"), "caught"),
+        (check("log.Print(&E{Message: err.Error()})"), "caught"),
+        # what is made from it, followed inside the check
+        (check("mapped := errors.Unwrap(err)\n\tif mapped.Code > 1 {\n\t\tlog.Print(mapped)\n\t}"), "caught"),
+        (check("var target *E\n\tif errors.As(err, &target) {\n\t\tlog.Print(target.Code)\n\t}"), "caught"),
+        (check("mapped := errors.Unwrap(err)\n\ts.last = mapped"), "unclear"),
+        (check("errors.As(err, &outer)"), "unclear"),
+        # kept
+        (check('if first == nil {\n\t\tfirst = fmt.Errorf("%w", err)\n\t}'), "unclear"),
+        (check("s.last = &E{Message: err.Error()}"), "unclear"),
+        (check("seen[err.Error()] = true"), "unclear"),
+        (check("x := []error{err}\n\ts.all = x"), "unclear"),
+        (check("defer log.Print(err)"), "unclear"),
+        (check("go log.Print(err)"), "unclear"),
+        # the function given it may end the process, or is not known
+        (check("die(err)", DIE), "unclear"),
+        (check("relay(err)", "func relay(e error) { die(e) }\n" + DIE), "unclear"),
+        (check("wait(err)", "func wait(e error) { once.Run(func() { panic(e) }) }\nfunc other() {"), "unclear"),
+        (check("handler := pick()\n\thandler(err)", "func other() {"), "unclear"),
+        (check("var out L = l{}\n\tout.Error(err)", LOGGER), "caught"),
+        (check("var out L = l{}\n\tout.Stop(err)", LOGGER), "unclear"),
+    ],
+)
+def test_a_check_that_only_looks_at_the_error_or_hands_it_on(body, fate):
+    assert fates(body)["Do"] == (fate, 2)
+
+
+@pytest.mark.parametrize(
+    ("body", "fate"),
+    [
+        ("m := wrap(err)\n\treturn m", UNCLEAR),
+        ("mappedErr := wrap(err)\n\treturn mappedErr", PASSED),
+        ("m := wrap(err)\n\treturn m.Code", UNCLEAR),
+    ],
+)
+def test_returning_what_is_made_from_the_error(body, fate):
+    assert fates(f"err := db.Do()\nif err != nil {{\n\t{body}\n}}\nreturn 0", "func f() int {")["Do"][0] == fate
+
+
+THEN = "\nif err != nil {\n}"
+
+
+@pytest.mark.parametrize(
+    ("body", "fate"),
+    [
+        ("if v {\n\terr = db.Do()\n} else {\n\terr = other()\n}" + THEN, ("caught", 7)),
+        ("if v {\n} else if w {\n\terr = db.Do()\n}" + THEN, ("caught", 6)),
+        ("switch {\ncase v:\n\terr = db.Do()\n}" + THEN, ("caught", 6)),
+        ("if v {\n\tif w {\n\t\terr = db.Do()\n\t}\n}" + THEN, ("caught", 7)),
+        ("if v {\n\terr := db.Do()\n}" + THEN, (UNCLEAR, 3)),
+        ("if v {\n\terr = db.Do()\n\treturn nil\n}" + THEN, (UNCLEAR, 3)),
+        ("for w {\n\tif v {\n\t\terr = db.Do()\n\t}\n}" + THEN, (UNCLEAR, 4)),
+        ("switch {\ncase v:\n\terr = db.Do()\n\tfallthrough\ndefault:\n}" + THEN, (UNCLEAR, 4)),
+        ("if v {\n\terr = db.Do()\n}\nerr = other()" + THEN, (UNCLEAR, 5)),
+    ],
+)
+def test_an_assignment_in_a_branch_is_followed_past_it(body, fate):
+    assert fates("var err error\n" + body)["Do"] == (fate[0], fate[1])
+
+
+@pytest.mark.parametrize(
+    ("body", "fate"),
+    [
+        ("_ = count()", (UNCLEAR, 1)),
+        ("n, _ := pair()", (UNCLEAR, 1)),
+        ("_ = fail()", ("ignored", 1)),
+        ("_ = db.Do().Error", ("ignored", 1)),
+        ("v, err, _ := db.Do()\nif err != nil {\n}\nuse(v)", ("caught", 2)),
+    ],
+)
+def test_a_blank_that_may_take_no_error(body, fate):
+    tail = "\nreturn nil\n}\nfunc count() int { return 0 }\nfunc pair() (int, bool) { return 0, true }\nfunc fail() error {"
+    found = fates(body + tail)
+    assert next(found[name] for name in ("count", "pair", "fail", "Do") if name in found) == fate
