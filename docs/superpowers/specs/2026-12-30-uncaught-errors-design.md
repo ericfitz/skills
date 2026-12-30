@@ -23,7 +23,7 @@ not come from a dependency.
 - (Eric) Each uncaught result says what stops: the request, the job or the process.
 - (Eric) Not determined is for a path that cannot be followed, or a registered handler whose code cannot be seen.
 - (Eric) A script decides what syntax can prove and follows the callers in the call graph. The model reads only the
-  tops of the open paths and confirms each uncaught claim.
+  open paths and their tops, and confirms each uncaught or ignored claim.
 - (Eric) Every call into a dependency's client package counts, not only the cited lines. When dependencies share a
   package, a call is tied to one only where the evidence shows which.
 - (Eric) Go has two results: `ignored` (the error is dropped at the call or at a caller it is returned to), and
@@ -33,38 +33,38 @@ not come from a dependency.
 
 | Result | Claimed when |
 |---|---|
-| `uncaught` | One path of `resolved` calls leads from the dependency call to an entry point, no handler is on it, and the model confirmed the path and the entry point |
-| `ignored` | Go only: on such a path the error is dropped |
-| `caught` | Every path ends at a handler, and nothing hides a path: no `ambiguous` caller left open, no `unresolved` call of a name on the path |
+| `uncaught` | `resolved` calls lead from the dependency call to an entry point, or in Go to a line that stops the process, with no handler on the way, and the model confirmed it |
+| `ignored` | Go only: the error is dropped, at the call or at a caller it is returned to, and the model confirmed that it is an error |
+| `caught` | Every path ends at a handler, and no caller is unclear |
 | `not_determined` | Anything else, with a reason |
 
-One open path is enough for `uncaught`, so an unseen caller cannot make that claim wrong. It can make `caught` wrong,
-so `caught` needs all paths. A dependency can have calls of every result.
+When a call has several paths, the first of `uncaught`, `ignored`, `not_determined`, `caught` that applies is its
+result. One open path is enough for `uncaught`, so an unseen caller cannot make that claim wrong; `caught` needs all
+paths.
 
-Reasons for `not_determined`: `ambiguous-caller`, `hidden-caller` (an unresolved call has the function's name),
-`narrow-handler`, `unclear-use`, `shared-package`, `unseen-handler`, `not-an-entry-point`, `limit`, `no-client-call`
-(no call into a client package was found), `unscanned-language`, `no-call-graph`.
+Reasons for `not_determined`: `unclear-caller` (an `ambiguous` call reaches the function, or an `unresolved` one has its
+name), `unclear-handling`, `shared-package`, `unseen-handler`, `not-an-entry-point`, `limit`, and `no-client-call` (no
+call into a client package was found; the item's `unscanned_language` says when that is why).
 
 ## What the call graph gains
 
-Two tables, stored with the graph. The existing tables, outcomes and measured accuracy do not change.
+One table, stored with the graph. The existing tables, outcomes and measured accuracy do not change.
 
-    call_packages(call_id, package, PRIMARY KEY (call_id, package)) WITHOUT ROWID
-    call_errors(call_id INTEGER PRIMARY KEY, fate, line)
+    call_facts(call_id INTEGER PRIMARY KEY, package, fate, line)
 
-- `call_packages`: the outside packages an `external` call may go to, as imported (`requests`, `github.com/jackc/pgx/v5`).
-  A separate lookup follows the callee's expression through names, fields, results and declared types to its imports.
-  It changes no inference. No row means the package is not known.
-- `call_errors`: what the calling function does with an error of this call; `line` is the handler or the use.
-  No row means the error passes to the caller.
+- `package`: the outside package an `external` call goes to, as imported (`requests`, `github.com/jackc/pgx/v5`). Null
+  when it is not known or the candidates disagree. A separate lookup follows the callee's expression to its import. It
+  builds on the engine's `_bindings`, which answers names, attributes and imports; results and declared types need new
+  recursion, with the same depth limit. It changes no inference.
+- `fate`: what the calling function does with an error of this call; `line` is the handler or the use. Null means the
+  error passes to the caller. A call with neither fact has no row.
 
 | `fate` | Python, JavaScript, TypeScript | Go |
 |---|---|---|
-| `caught` | Inside a `try` whose handler takes every error and does not raise again | Checked, and neither returned nor fatal |
-| `narrow` | Only handlers for named types enclose it | |
+| `caught` | Inside a `try` whose handler takes every error and does not raise again | Checked, and not returned, fatal or passed to a function of the repository |
 | `ignored` | | Assigned to `_` |
-| `stops` | | Checked, then `log.Fatal*`, `panic` or `os.Exit` |
-| `unclear` | A handler that raises on some paths; a promise neither awaited nor returned | Any other use, such as a bare call statement or a stored error |
+| `stops` | | Checked, then given to a call named `Fatal*`, `Panic*`, `panic` or `Exit`, whatever the receiver, or followed by one |
+| `unclear` | Only handlers for named types; a handler that raises on some paths; a promise neither awaited nor returned | Any other use, such as a bare call statement or a stored error |
 
 - "Every error" is a bare `except`, `except Exception` or `BaseException`, any JavaScript `catch`, `.catch(...)` on
   the call's own chain, and `contextlib.suppress` of those types.
@@ -75,60 +75,67 @@ Two tables, stored with the graph. The existing tables, outcomes and measured ac
 ## Following the errors
 
 `errorpaths.py --run <id>` (plain `python3`) reads the synthesis and the graph through `runfiles.py` and writes a
-worklist to the run's scratch directory.
+worklist to the run's scratch directory. A graph without `call_facts` exits 2 with "start a new run".
 
-1. **Client packages.** The packages of the external calls on the dependency's cited source lines. A standard library
-   package counts only from a short list of ones that reach outside the process (`net/http`, `database/sql`, `socket`,
-   `urllib`, `smtplib`, `node:http`, ...).
-2. **Calls.** Every first-party call into those packages. A package of several dependencies ties a call to the one
-   whose evidence cites that call's file and no other's; else `shared-package` for each.
-3. **Walk.** Up from each call through `call_targets`, applying `call_errors` at each caller. Each function is visited
-   once per dependency, so a cycle ends.
-4. **Output.** Per dependency: counts by result and reason, and the open paths, grouped by top function, with one
-   shortest path of `file:line` each.
+1. **First-party only.** Calls and callers in files that `depscanlib/pathclass.py` does not class as `first-party`
+   (tests, for example) are dropped. Up to half the functions of the measured repositories also have a test caller.
+2. **Each function once.** What becomes of an error that leaves a function does not depend on the dependency: work out
+   each function's outcome and open tops over the graph, repeating until stable for cycles. `ignored` and `stops` end
+   a path where they are.
+3. **Client packages.** The service contract's `details.client_library` when it matches a package in the graph. Else
+   the packages of the external calls on the dependency's cited source lines, where a standard library package counts
+   only from a short list of ones that reach outside the process (`net/http`, `database/sql`, `socket`, ...).
+4. **Client calls.** Every call into those packages looks up its own fate, then its function's outcome. A package of
+   several dependencies ties a call to the one whose evidence cites that call's file and no other's; else it is
+   `shared-package` for each.
+5. **Output.** Per dependency: the calls the script decided, by result and reason, and the open paths, each with an
+   id, the number of calls it stands for, and the shortest path as `file:line` steps.
 
-`shortcut: at most 20 top functions per dependency and 200 per run go to the model; the rest are "limit". Raise them
-when a real repository has more`.
+`shortcut: at most 20 open paths per dependency and 200 per run go to the model; the rest are "limit". Raise them when
+a real repository has more`.
 
 ## What the model does
 
-In `discover:resilience`, after the worklist of findings. If the run has no call graph, the skill invokes
-`discover:call-graph` by name; if that fails, every dependency is `no-call-graph`.
+In `discover:resilience`, after the findings. If the run has no call graph, the skill invokes `discover:call-graph` by
+name. If that fails, the contract has no `errors` and the summary says that errors were not analyzed.
 
-For each open path, read the functions on it and the place that registers the top one, then record one of:
+For each open path, read the functions on it and the place that registers the top one, and give one verdict:
 
-- `uncaught`, with the entry point's `file:line` and what stops;
-- `caught`, citing a handler or middleware written in the repository;
-- `not_determined`: `unseen-handler`, `not-an-entry-point`, or a script reason that reading did not settle.
+- `uncaught`, citing the entry point (or the line that stops the process), with what stops;
+- `ignored`, citing the line that drops the error;
+- `caught`, citing a handler, middleware or decorator written in the repository;
+- `not_determined`, with `unseen-handler` or `not-an-entry-point`.
 
-A decorator or wrapper on the path that may catch the error is read the same way. The model may settle a
-`narrow-handler` or `unclear-use` path only by citing the line that decides it, with `confidence: low`.
+The model does not judge what the script left as `not_determined`. A correct `except requests.RequestException` is
+therefore `unclear-handling`. If the measurement below shows that share to be large, that goes back to Eric.
 
 ## Contract
 
-`resilience.schema.json` gains an optional `errors` array; `contract_version` stays `1.0.0`. One entry per dependency
-that has findings:
+`resilience.schema.json` gains an optional `errors` array; `contract_version` stays `1.0.0`. One entry per dependency:
 
     {"dependency_id", "packages": [...],
-     "calls": {"caught": n, "uncaught": n, "ignored": n, "not_determined": n},
-     "reasons": {"<reason>": n},
-     "paths": [{"result": "uncaught" | "ignored", "call": "file:line", "via": ["file:line", ...],
-                "entry": "file:line", "stops": "request" | "job" | "process" | null, "confidence": "high" | "low"}]}
+     "decided": {"caught": n, "not_determined": {"<reason>": n}},
+     "paths": [{"id", "calls": n, "steps": ["file:line", ...],
+                "result", "reason": null, "cite": "file:line", "stops": "request" | "job" | "process" | null}]}
 
-`resilience_check.py` requires `errors` in a new contract and refuses: a path the worklist does not have, `uncaught`
-without `entry` and `stops`, counts that do not add up to the worklist's calls, and an unknown dependency or reason.
+Everything but `result`, `reason`, `cite` and `stops` is copied from the worklist, and the report does the adding.
+`resilience_check.py` requires `errors` when the run's graph has `call_facts`, so older sealed contracts still pass. It
+refuses a copied value that differs, a path without a verdict, `uncaught` without `stops`, and an unknown reason.
 
 ## Report
 
 The error handling details of a dependency show one line per result: "Uncaught: stops the request", with the call, the
-path and the entry point; "Ignored"; and "Not determined", with the reasons in plain words. The column's status and the
-filters do not change. A contract without `errors` shows the page as it is today.
+path and the entry point; "Ignored"; and "Not determined", with the reasons in plain words. It says "of the N calls
+found". The column's status and the filters do not change. A contract without `errors` shows the page as it is today.
 
 ## Limits
 
 - Errors raised by code that no call shows (a property, an operator, iterating a query result) are not followed.
 - A Python context manager other than `suppress`, or a `finally` that returns, may swallow an error unseen by the
   script. The model sees it when it confirms the path.
+- A client call whose receiver has no known type (`def f(session): session.query()`) is not found, so a dependency can
+  have more calls than are shown.
+- A function passed as a value (`retry(fetch)`) has a caller the script does not see. This can make `caught` wrong.
 - Thread, task and goroutine boundaries are not calls: the path ends there and the model judges the top.
 
 ## Done when
