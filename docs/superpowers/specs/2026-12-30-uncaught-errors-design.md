@@ -88,8 +88,9 @@ worklist to the run's scratch directory. A graph without `call_facts` exits 2 wi
 4. **Client calls.** Every call into those packages looks up its own fate, then its function's outcome. A package of
    several dependencies ties a call to the one whose evidence cites that call's file and no other's; else it is
    `shared-package` for each.
-5. **Output.** Per dependency: the calls the script decided, by result and reason, and the open paths, each with an
-   id, the number of calls it stands for, and the shortest path as `file:line` steps.
+5. **Output.** Per dependency: the open paths, one per top function, each with an id and the shortest path as
+   `file:line` steps; and the calls in groups that share the same open paths and the same `rest`, the result that holds
+   when no open path turns out `uncaught` or `ignored`.
 
 `shortcut: at most 20 open paths per dependency and 200 per run go to the model; the rest are "limit". Raise them when
 a real repository has more`.
@@ -114,13 +115,14 @@ therefore `unclear-handling`. If the measurement below shows that share to be la
 `resilience.schema.json` gains an optional `errors` array; `contract_version` stays `1.0.0`. One entry per dependency:
 
     {"dependency_id", "packages": [...],
-     "decided": {"caught": n, "not_determined": {"<reason>": n}},
-     "paths": [{"id", "calls": n, "steps": ["file:line", ...],
+     "groups": [{"calls": n, "paths": ["<path id>", ...], "rest": "caught" | "not_determined", "reason": null}],
+     "paths": [{"id", "steps": ["file:line", ...],
                 "result", "reason": null, "cite": "file:line", "stops": "request" | "job" | "process" | null}]}
 
 Everything but `result`, `reason`, `cite` and `stops` is copied from the worklist, and the report does the adding.
-`resilience_check.py` requires `errors` when the run's graph has `call_facts`, so older sealed contracts still pass. It
-refuses a copied value that differs, a path without a verdict, `uncaught` without `stops`, and an unknown reason.
+`resilience_check.py` requires `errors` in a draft when the run's graph has `call_facts`; a sealed contract without it
+still passes, also when the graph was built after it. It refuses a copied value that differs, a path without a verdict,
+`uncaught` without `stops`, and an unknown reason.
 
 ## Report
 
