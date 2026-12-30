@@ -1270,6 +1270,9 @@ def test_which_outside_calls_surely_give_no_promise(call, fate):
         ("pipe(...a).subscribe();", ("unclear", 2)),
         ("pipe(catchError(() => of(1))).subscribe();", ("caught", 2)),
         ("pipe(catchError(() => EMPTY)).subscribe();", ("caught", 2)),
+        ("pipe(catchError((e, source$) => source$)).subscribe();", ("caught", 2)),
+        ("pipe(catchError(e => e)).subscribe();", ("unclear", 2)),
+        ("pipe(catchError(e => { const err$ = throwError(() => e); return err$; })).subscribe();", ("unclear", 2)),
         ("pipe(catchError(e => { log(e); return []; })).subscribe();", ("caught", 2)),
         ("pipe(catchError(e => throwError(() => e))).subscribe();", ("stops", 2)),
         ("pipe(catchError(e => { throw e; })).subscribe();", ("stops", 2)),
@@ -1313,7 +1316,8 @@ forward(e) {{ return this.swallow(e); }}
         ("this.items$.pipe(mergeMap(x => get())).subscribe({ error: log });", ("caught", 2)),
         ("return of(1).pipe(switchMap(() => get()));", ("unclear", 2)),
         ("await firstValueFrom(of(1).pipe(switchMap(() => get())));", ("caught", 3)),
-        ("a().pipe(map(x => b().pipe(concatMap(() => get())))).subscribe();", ("stops", 2)),
+        ("a().pipe(mergeMap(x => b().pipe(concatMap(() => get())))).subscribe();", ("stops", 2)),
+        ("a().pipe(map(x => b().pipe(concatMap(() => get())))).subscribe();", ("unclear", 2)),
     ],
 )
 def test_where_an_observable_takes_its_error(statement, fate):
@@ -1328,3 +1332,41 @@ def test_a_pipe_of_what_is_no_call_reads_its_own_operators():
         "catchError": ("unclear", 1),
         "subscribe": ("unclear", 2),
     }
+
+
+@pytest.mark.parametrize(
+    ("statement", "fate"),
+    [
+        ("a$.pipe(map(() => fetch(u)), catchError(() => of(1))).subscribe();", ("unclear", 1)),
+        ("a$.pipe(finalize(() => fetch(u))).subscribe({ error: log });", ("unclear", 1)),
+        ("a$.pipe(tap(() => fetch(u).then(b))).subscribe({ error: log });", ("unclear", 1)),
+        ("a$.pipe(tap(() => b$.pipe(switchMap(() => fetch(u))))).subscribe({ error: log });", ("unclear", 1)),
+        ("a$.pipe(tap(() => save())).subscribe({ error: log });", ("unclear", 1)),
+        ("a$.pipe(map(() => shape())).subscribe({ error: log });", ("caught", 1)),
+        ("a$.pipe(map(() => JSON.parse(u))).subscribe();", ("stops", 1)),
+        ("a$.pipe(mergeMap(() => fetch(u))).subscribe({ error: log });", ("caught", 1)),
+    ],
+)
+def test_only_a_flattening_operator_hears_what_its_function_returns(statement, fate):
+    source = f"{statement}\nasync function save() {{}}\nfunction shape() {{ return 1; }}\n"
+    found = facts(source)
+    assert found.get("fetch", found.get("save", found.get("shape", found.get("parse")))) == fate
+
+
+@pytest.mark.parametrize(
+    ("statement", "fate"),
+    [
+        ("fetch(u).catch(rethrow);", ("unclear", 3)),
+        ("await fetch(u).catch(rethrow);", ("caught", 3)),
+        ("await fetch(u).then(a, rethrow);", ("caught", 3)),
+        ("await fetch(u).catch(report);", ("caught", 2)),
+        ("await fetch(u).catch(some);", ("unclear", 2)),
+        ("await fetch(u).catch(outside);", ("caught", 2)),
+    ],
+)
+def test_a_repository_function_given_to_a_promise_by_name_is_judged(statement, fate):
+    functions = (
+        "function rethrow(e) { throw e; }\nfunction report(e) { log(e); }\nfunction some(e) { if (e) throw e; }\n"
+    )
+    source = f"async function f() {{ try {{\n{statement}\n}} catch {{}} }}\n{functions}"
+    assert facts(source).get("fetch") == fate

@@ -8,6 +8,7 @@ import json
 import posixpath
 import re
 import sys
+from bisect import bisect_right
 from dataclasses import dataclass, replace
 
 import tree_sitter_javascript
@@ -50,8 +51,11 @@ _MOCKS = ("Mock", "Mocked", "MockedObject", "SpyObj", "Spy")  # a test double: t
 _WRAPPERS = _TRANSPARENT | {"as_expression", "satisfies_expression", "type_assertion"}  # they only say a type
 _LINKS = frozenset(["then", "catch", "finally", "pipe", "subscribe"])  # a promise's and an observable's own members
 _AWAITERS = frozenset(["firstValueFrom", "lastValueFrom"])  # RxJS: the promise of what an observable gives
+# the RxJS operators that subscribe to what their function returns, so that its error is the chain's
+_FLATTENING = frozenset("switchMap mergeMap concatMap exhaustMap flatMap expand catchError retryWhen".split())  # noqa: SIM905
+_QUIET = frozenset(["EMPTY", "NEVER"])  # RxJS observables that fail nothing
 # written where a value is returned, what `catchError` can make an observable of
-_VALUES = frozenset("array object string template_string number true false identifier member_expression".split())  # noqa: SIM905
+_VALUES = frozenset("array object string template_string number true false member_expression".split())  # noqa: SIM905
 _ELSEWHERE = _FUNCTIONS | _DECLARED_FUNCTIONS | {"method_definition"}  # their code does not run where it is written
 _EXITS = frozenset(["process.exit", "process.abort", "exit"])
 _FORWARDS = frozenset(["reject", "throwError"])  # what is given one of these fails something else with it
@@ -159,10 +163,14 @@ def _throws_error(node) -> bool:
     return node.type == "call_expression" and _text(node.child_by_field_name("function")) == "throwError"
 
 
-def _recovery(body):
-    """What a function with this body does with the error `catchError` gives it: "takes" it, "raises" it again,
-    "unclear", or the one call it returns, whose function then decides."""
+def _recovery(function):
+    """What `function` does with the error `catchError` gives it: "takes" it, "raises" it again, "unclear", or the one
+    call it returns, whose function then decides."""
+    body = function.child_by_field_name("body")
     block = body.type == "statement_block"
+    # a parameter after the first may be returned: the first is the error, and the second what failed
+    parameters = _named(function.child_by_field_name("parameters"))[1:]
+    harmless = _QUIET | {_text(each.child_by_field_name("pattern") or each) for each in parameters}
     returns, throws, other, pending = [] if block else [_bare(body)], False, False, [body]
     while pending:
         node = pending.pop()
@@ -182,7 +190,11 @@ def _recovery(body):
         return "unclear"
     calls = [e for e in returns if e.type == "call_expression" and _text(e.child_by_field_name("function")) != "of"]
     if not calls:
-        return "takes" if all(e.type in _VALUES or e.type == "call_expression" for e in returns) else "unclear"
+        plain = (
+            e.type in _VALUES or e.type == "call_expression" or (e.type == "identifier" and _text(e) in harmless)
+            for e in returns
+        )
+        return "takes" if all(plain) else "unclear"
     return calls[0] if len(returns) == 1 else "unclear"
 
 
@@ -201,13 +213,14 @@ def _operators(operators, named: list) -> tuple[str, int] | None:
         if handler is None:
             does = "unclear"
         elif handler.type in _FUNCTIONS:
-            does = _recovery(handler.child_by_field_name("body"))
+            does = _recovery(handler)
         elif handler.type in ("identifier", "member_expression"):
             does = handler
         else:
             does = "unclear"
         if not isinstance(does, str):
-            named.append((does if does.type != "call_expression" else does.child_by_field_name("function"), line))
+            expr = does if does.type != "call_expression" else does.child_by_field_name("function")
+            named.append((expr, line, False))
         elif does != "raises":
             return "caught" if does == "takes" else "unclear", line
     return None
@@ -246,8 +259,16 @@ def _subscribed(given: list) -> str:
     return "caught" if does == "takes" else "unclear"  # one that throws again has no one to pass it to
 
 
-def _piped(node):
-    """(the `pipe` call, its later operators) when the function that returns `node` is what one of them is given."""
+def _decides(argument) -> bool:
+    """Whether an argument of `pipe` can decide what becomes of an error: every other operator changes nothing."""
+    operator = _bare(argument)
+    function = operator.child_by_field_name("function") if operator.type == "call_expression" else None
+    return function is None or function.type != "identifier" or _text(function) == "catchError"
+
+
+def _piped(node, pipes: dict):
+    """(the `pipe` call, its later operators that decide, the operator's name, its line) when the function that returns
+    `node` is what one of its operators is given. `pipes` keeps what each list of operators holds, read once."""
     outer = node.parent
     if outer.type == "return_statement":
         while outer.type not in _ELSEWHERE and outer.parent is not None:
@@ -264,8 +285,14 @@ def _piped(node):
     pipe = given.parent
     if given.type != "arguments" or pipe.type != "call_expression" or not _is_pipe(pipe):
         return None
-    operators = _named(given)
-    return pipe, operators[operators.index(_wrapped(operator)) + 1 :]
+    if given.id not in pipes:
+        operators = _named(given)
+        deciding = [(at, each) for at, each in enumerate(operators) if _decides(each)]
+        pipes[given.id] = {each.id: at for at, each in enumerate(operators)}, deciding
+    places, deciding = pipes[given.id]
+    first = bisect_right(deciding, places[_wrapped(operator).id], key=lambda each: each[0])
+    later = (deciding[at][1] for at in range(first, len(deciding)))
+    return pipe, later, _text(operator.child_by_field_name("function")), operator.start_point[0] + 1
 
 
 def _is_pipe(call) -> bool:
@@ -275,7 +302,7 @@ def _is_pipe(call) -> bool:
     return _text(function.child_by_field_name("property")) == "pipe"
 
 
-def _errors(node, guard, around=()) -> dict:
+def _errors(node, guard, around, pipes: dict) -> dict:
     """What the caller does with an error of the call `node`, as the fields of its `model.Call`; `guard` is that of the
     `try` around it, `around` those around each function it is written in. `recoveries` holds nodes, not expressions."""
     function = _bare(node.child_by_field_name("function"))
@@ -284,10 +311,10 @@ def _errors(node, guard, around=()) -> dict:
         link = _text(function.child_by_field_name("property")) in _LINKS
         if link and owner.type in ("call_expression", "new_expression"):
             return {"chained": True}  # the call the chain starts from carries its fate
-    named, current, chained, observable, inside = [], _wrapped(node), False, False, False
+    named, current, chained, observable, inside, dropped = [], _wrapped(node), False, False, False, False
 
-    def decided(fate, line):
-        return {"fate": fate, "fate_line": line, "awaited": True, "recoveries": tuple(named)}
+    def decided(fate, line, awaited=True):
+        return {"fate": fate, "fate_line": line, "awaited": awaited, "recoveries": tuple(named), "dropped": dropped}
 
     if node.type == "call_expression" and _is_pipe(node):  # of an observable that is no call: its operators count too
         observable = True
@@ -312,17 +339,23 @@ def _errors(node, guard, around=()) -> dict:
                         return decided(*found)
                 for handler in given[:1] if name == "catch" else given[1:2] if name == "then" else []:
                     does = _rejection(handler)
-                    if does != "raises":
+                    if does == "takes" and _bare(handler).type not in _FUNCTIONS:
+                        named.append((_bare(handler), line, True))  # the repository's function of that name may not
+                    elif does != "raises":
                         return decided("caught" if does == "takes" else "unclear", line)
                 current, chained = _wrapped(invoked), True
                 continue
-        if parent.type == "arguments" and current == _wrapped(_argument(parent.parent)):
+        if parent.type == "arguments":
             function = parent.parent.child_by_field_name("function")
-            if function is not None and _text(function) in _AWAITERS:
+            if function is not None and _text(function) in _AWAITERS and current == parent.named_child(0):
                 current, chained, observable = _wrapped(parent.parent), True, False
                 continue
-        if guard is None and (piped := _piped(current)):  # its error is that of the chain, not of its caller
-            pipe, operators = piped
+        if guard is None and (piped := _piped(current, pipes)):  # its error is that of the chain, not of its caller
+            pipe, operators, operator, line = piped
+            if operator not in _FLATTENING:  # only what it throws itself gets there, not what it gives fails with
+                if chained:
+                    return decided("unclear", line)
+                dropped = True
             if found := _operators(operators, named):
                 return decided(*found)
             guard, around = (around[0], around[1:]) if around else (None, ())
@@ -341,7 +374,7 @@ def _errors(node, guard, around=()) -> dict:
         fate, awaited = "unclear", True
     if inside and fate is None:
         fate = "unclear"
-    return {"fate": fate, "fate_line": line, "awaited": awaited, "recoveries": tuple(named)}
+    return decided(fate, line, awaited)
 
 
 # Imports
@@ -584,7 +617,7 @@ def _strict(body) -> bool:
 
 def _bare(node):
     """An expression without what only says something about its type."""
-    while node is not None and node.type in _TRANSPARENT | {"as_expression", "satisfies_expression", "type_assertion"}:
+    while node is not None and node.type in _WRAPPERS:
         parts = _named(node)
         if not parts:
             break
@@ -623,6 +656,7 @@ def _either(values: list) -> model.Expr:
 class _Walker(Walker):
     def __init__(self, program, path, module):
         super().__init__(program, path, module)
+        self.pipes: dict = {}  # node id of the arguments of a `pipe` -> what `_piped` read of them
         self.made: dict = {}  # node id -> (its value, what is left to walk inside it)
         self.asynchronous: set = set()  # functions whose returns are promises the source does not declare
         self.merged: dict = {}  # (scope, name) -> the class or namespace that further declarations add to
@@ -683,7 +717,9 @@ class _Walker(Walker):
     def _call(self, scope, callee, name, node, context, errors: dict):
         row, column = node.start_point
         if errors.get("recoveries"):
-            errors["recoveries"] = tuple((self._expr(each, context), line) for each, line in errors["recoveries"])
+            errors["recoveries"] = tuple(
+                (self._expr(e, context), at, promise) for e, at, promise in errors["recoveries"]
+            )
         if errors.get("fate"):
             errors["fate_line"] = errors.get("fate_line") or row + 1
         call = model.Call(scope, callee, name, self.path, row + 1, column + 1, context.caller, **errors)
@@ -926,8 +962,9 @@ class _Walker(Walker):
         content = node.child_by_field_name("body")
         function.abstract = content is None
         if content is not None:
-            does = _recovery(content)
+            does = _recovery(node)
             function.recovers = does if isinstance(does, str) else None
+            function.handles = _handler(content)
         pending = [(each, body) for each in _named(parameters)]
         if content is not None and content.type != "statement_block":
             self._returns(function, self._expr(content, body), scope)
@@ -1419,16 +1456,24 @@ class _Walker(Walker):
                 "super",
                 function,
                 context,
-                _errors(node, context.guard, context.around),
+                _errors(node, context.guard, context.around, self.pipes),
             )
         else:
-            self._called(function, self._expr(function, context), context, _errors(node, context.guard, context.around))
+            self._called(
+                function,
+                self._expr(function, context),
+                context,
+                _errors(node, context.guard, context.around, self.pipes),
+            )
         self._push(node.named_children, context)
 
     def _on_new_expression(self, node, context):
         constructor = node.child_by_field_name("constructor")
         self._called(
-            constructor, self._expr(constructor, context), context, _errors(node, context.guard, context.around)
+            constructor,
+            self._expr(constructor, context),
+            context,
+            _errors(node, context.guard, context.around, self.pipes),
         )
         self._push(node.named_children, context)
 
