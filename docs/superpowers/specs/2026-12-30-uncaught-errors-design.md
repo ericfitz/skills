@@ -28,6 +28,11 @@ not come from a dependency.
   package, a call is tied to one only where the evidence shows which.
 - (Eric) Go has two results: `ignored` (the error is dropped at the call or at a caller it is returned to), and
   `uncaught` when it reaches `log.Fatal*`, `panic` or `os.Exit` (stops: the process).
+- (Eric, at the checkpoint) RxJS is understood: `catchError`, a returned observable, and `subscribe` with or without an
+  error handler. Measured before that, 22 of 25 `HttpClient` calls of `tmi-ux` were `unclear`.
+- (Eric, at the checkpoint) A Go call that shows no sign of an error is left out of the count: one whose single result
+  is used as a plain value (an argument, a condition, or a variable that is not named like an error and that no
+  `.Error` or `.Err()` is read from). A bare statement, which drops the result, stays `unclear`.
 
 ## Results
 
@@ -63,7 +68,7 @@ One table, stored with the graph. The existing tables, outcomes and measured acc
 |---|---|---|
 | `caught` | Inside a `try` whose handler takes every error and does not raise again | Checked, and not returned, fatal or passed to a function of the repository |
 | `ignored` | | Assigned to `_` |
-| `stops` | | Checked, then given to a call named `Fatal*`, `Panic*`, `panic` or `Exit`, whatever the receiver, or followed by one |
+| `stops` | `subscribe` without an error handler: the error ends there, caught by nothing | Checked, then given to a call named `Fatal*`, `Panic*`, `panic` or `Exit`, whatever the receiver, or followed by one |
 | `unclear` | Only handlers for named types; a handler that raises on some paths; a promise neither awaited nor returned | Any other use, such as a bare call statement or a stored error |
 
 - "Every error" is a bare `except`, `except Exception` or `BaseException`, any JavaScript `catch`, `.catch(...)` on

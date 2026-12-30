@@ -91,6 +91,33 @@ the calls into real client packages (GORM, `net/http`, Angular's `HttpClient`, `
 most of a repository's client calls are `unclear`, stop: Eric decides whether to add forms (RxJS `catchError` and
 `subscribe` are the likely ones) or to accept it.
 
+## Task 3.1: RxJS (decided at the checkpoint)
+
+Files: `callgraphlib/ecmascript.py`, `callgraphlib/engine.py` if needed, `run-database.md`,
+`tests/test_callgraph_ecmascript.py`.
+
+- The rules hold for a chain on any call, an outside one or the repository's. `pipe` and `subscribe` on a call's own
+  chain are links, as `then` is: no facts of their own.
+- Read the chain from the call outward; the first link that decides, decides. `catchError(f)` in a `pipe`: the handler
+  rule, where `throwError(...)` returned or a `throw` as the last statement raises again and passes on along the
+  chain. Other operators change nothing. A `pipe` argument that is not a call of a name (a spread, a variable) is
+  `unclear`.
+- The end of the chain: `subscribe` with an error handler (an object with `error`, or a second function) is `caught`
+  by the handler rule; `subscribe` without one is `stops` at its line; an argument that is neither a function nor an
+  object literal is `unclear`. Returned (guarded or not), or awaited through `firstValueFrom` or `lastValueFrom`:
+  passes to the caller, or to the `try` around the `await`. Anything else is `unclear`.
+- A call returned by a function written as an argument of an operator (`switchMap(() => this.api.get(u))`) errors into
+  that chain, not into its caller: it gets what the rest of the chain decides, and `unclear` where that is null.
+
+## Task 4.1: Go calls that cannot fail (decided at the checkpoint)
+
+Files: `callgraphlib/golang.py`, `run-database.md`, `tests/test_callgraph_go.py`.
+
+- No row for a call whose single result is used as a plain value: an argument, an operand or condition, an index, a
+  composite literal's element, a `range`, or an assignment to one name that is not named like an error and that no
+  `.Error` or `.Err` is read from in the function. A bare statement, `defer` and `go` stay `unclear`.
+- Bring the build of `tmi` back to about 7 seconds (it is 8.9; 6.3 before Task 4).
+
 ## Task 5: `errorpaths.py`
 
 Files: new `errorpaths.py`, new `resiliencelib/errorpaths.py`, new `tests/test_errorpaths.py`; the script lists in
@@ -136,6 +163,7 @@ handlers, goes back to Eric before the merge.
 
 ## Order
 
-Task 1, Task 2, then Task 3 and Task 4 in parallel in worktrees of their own, the checkpoint, then Task 5 to Task 8.
-Reviews: `task-reviewer` after Task 1, Task 4, Task 5 and Task 6; `branch-reviewer` and `graybeard` once at the end;
+Task 1, Task 2, then Task 3 and Task 4 in parallel in worktrees of their own, the checkpoint, Task 3.1 and Task 4.1 in
+parallel, then Task 5 to Task 8.
+Reviews: `task-reviewer` after Task 1, Task 3.1 and Task 4.1 (with Task 3 and Task 4), Task 5 and Task 6; `branch-reviewer` and `graybeard` once at the end;
 `security-reviewer` once on the final diff.
