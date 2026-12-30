@@ -115,6 +115,12 @@ def _is_outside(value) -> bool:
     return value in _OUTSIDE or isinstance(value, Collection)
 
 
+def _is_named(declared: model.Expr) -> bool:
+    if isinstance(declared, model.Either):
+        return any(map(_is_named, declared.options))
+    return isinstance(declared, model.Shaped | model.GenericOf)
+
+
 def _open_objects(scope) -> bool:
     return getattr(scope.module.extractor, "OPEN_OBJECTS", False)
 
@@ -397,17 +403,40 @@ class Program:
         deferred = {number for number, target in targets if target in later}
         iterated = {f.definition.id for f in self.functions if f.generator}
         lazy = {number for number, target in targets if target in iterated}
+        functions = {f.definition.id: f for f in self.functions}
+        reached = defaultdict(list)
+        for number, target in targets:
+            if target in functions:
+                reached[number].append(functions[target])
         rows = []
         for number, call in enumerate(self.calls, 1):
+            if call.no_facts:
+                continue
             fate, line = call.fate, call.fate_line
-            if number in deferred and not call.awaited:  # what is around the call does not see its error
-                fate, line = "unclear", line or call.line
+            # a language whose extractor has `synchronous` defers the error of any call that may give a promise
+            synchronous = getattr(call.scope.module.extractor, "synchronous", None)
+            eager = synchronous and not call.awaited and not synchronous(self, call)
+            eager = eager and self._may_promise(call, reached[number])
+            if eager or (number in deferred and not call.awaited):
+                fate, line = "unclear", line or call.line  # what is around the call does not see its error
             if number in lazy and fate == "caught":  # it raises where it is iterated, maybe after the guard
                 fate = "unclear"
             package = packages.get(number)
             if package or fate:
                 rows.append((number, package, fate, line if fate else None))
         return rows
+
+    def _may_promise(self, call, reached: list[model.Function]) -> bool:
+        """Whether what the call gives may be a promise; `reached` are the repository's functions it may run."""
+        value = self.evaluate(model.Invoke(call.callee), call.scope)
+        if isinstance(value, Mark | Several):  # nothing, too, when a function passes on a promise of nothing
+            return value is not Mark.NOTHING or any(
+                not isinstance(expr, model.Nothing) for function in reached for expr, _ in function.returns
+            )
+        if not isinstance(value, Collection):
+            return False
+        # a declared type that is only a name, as an alias of a promise or an outside one, says nothing of that
+        return value.item is Mark.PROMISE or any(f.declared and _is_named(f.declared[0]) for f in reached)
 
     # The package of an outside call: a walk of its own over what was bound, which changes no answer. A node is
     # (kind, a, b, slot); `slot` says which value is asked for: the value itself (None), result `slot` of several,

@@ -1100,3 +1100,146 @@ def test_the_package_of_an_outside_call():
         "put": "@angular/common",
         "forEach": None,
     }
+
+
+# Errors
+
+
+def facts(source, **others):
+    """callee -> (fate, the line of what gives it), for the calls of `m.ts` that have a fate."""
+    built = build({"m.ts": source, **{f"{name}.ts": text for name, text in others.items()}})
+    names = {row[0]: row[5] for row in built.calls if row[2] == "m.ts"}
+    return {names[call]: (fate, line) for call, _, fate, line in built.facts if fate and call in names}
+
+
+@pytest.mark.parametrize(
+    ("handler", "fate"),
+    [
+        ("catch {}", ("caught", 3)),
+        ("catch (error) { log(error); }", ("caught", 3)),
+        ("catch (error) { throw error; }", None),
+        ("catch (error) { log(); throw new Gone(error); }", None),
+        ("catch (error) { if (x) throw error; }", ("unclear", 3)),
+        ("catch (error) { for (;;) break; throw error; }", ("unclear", 3)),
+        ("catch (error) { process.exit(1); }", ("unclear", 3)),
+        ("catch (error) { reject(error); }", ("unclear", 3)),
+        ("catch (error) { return Promise.reject(error); }", ("unclear", 3)),
+        ("catch (error) { return throwError(() => error); }", ("unclear", 3)),
+        ("catch (error) { return new Promise((a, b) => b(error)); }", ("unclear", 3)),
+        ("catch (error) { later(() => { throw error; }); }", ("caught", 3)),
+        ("finally {}", None),
+    ],
+)
+def test_what_a_try_does_with_an_error_of_its_body(handler, fate):
+    assert facts(f"try {{\n  JSON.parse(x);\n}} {handler}\n").get("parse") == fate
+
+
+@pytest.mark.parametrize(
+    ("statement", "fate"),
+    [
+        # inside `try { ... } catch {}` on line 3, with `fetch` a global
+        ("await fetch(u);", ("caught", 3)),
+        ("fetch(u);", ("unclear", 3)),
+        ("const p = fetch(u);", ("unclear", 3)),
+        ("return fetch(u);", ("unclear", 3)),
+        ("return await fetch(u);", ("caught", 3)),
+        ("(await fetch(u)) as Response;", ("caught", 3)),
+        ("await (fetch(u) as Promise<Response>);", ("caught", 3)),
+        ("(() => fetch(u))();", None),
+        ("on(async () => { await fetch(u); });", None),
+        ("class A { x = fetch(u); }", ("unclear", 2)),  # not guarded
+        ("const o = { x: await fetch(u) };", ("caught", 3)),
+        # chains
+        ("await fetch(u).then(a);", ("caught", 3)),
+        ("fetch(u).then(a);", ("unclear", 3)),
+        ("return fetch(u).finally(a);", ("unclear", 3)),
+        ("fetch(u).catch(report);", ("caught", 2)),
+        ("fetch(u).catch(this.report);", ("caught", 2)),
+        ("fetch(u).catch(() => null);", ("caught", 2)),
+        ("fetch(u).then(a).catch(function (e) { log(e); }).then(b);", ("caught", 2)),
+        ("fetch(u).then(a, b);", ("caught", 2)),
+        ("fetch(u).catch(reject);", ("unclear", 2)),
+        ("fetch(u).catch(make());", ("unclear", 2)),
+        ("fetch(u).catch(undefined);", ("unclear", 2)),
+        ("fetch(u).catch();", ("unclear", 2)),
+        ("fetch(u).catch((e) => Promise.reject(e));", ("unclear", 2)),
+        ("fetch(u).catch((e) => { if (e) throw e; });", ("unclear", 2)),
+        ("fetch(u).catch((e) => { throw e; });", ("unclear", 3)),
+        ("await fetch(u).catch((e) => { throw e; });", ("caught", 3)),
+        ("fetch(u).catch((e) => { throw e; }).catch(report);", ("caught", 2)),
+        ("await fetch(u).pipe(a);", ("unclear", 2)),
+        ("fetch(u).then(a).subscribe();", ("unclear", 2)),
+        ("fetch(u)!.other().catch(report);", ("unclear", 2)),
+    ],
+)
+def test_what_becomes_of_a_call_that_may_give_a_promise(statement, fate):
+    assert facts(f"async function f() {{ try {{\n{statement}\n}} catch {{}} }}\n").get("fetch") == fate
+
+
+@pytest.mark.parametrize(
+    ("statement", "fate"),
+    [
+        ("await fetch(u);", None),
+        ("return fetch(u);", None),
+        ("return await fetch(u);", None),
+        ("return fetch(u).then(a);", None),
+        ("await fetch(u).then(a);", None),
+        ("fetch(u);", ("unclear", 2)),
+        ("fetch(u).then(a);", ("unclear", 2)),
+    ],
+)
+def test_what_passes_to_the_caller_outside_any_try(statement, fate):
+    assert facts(f"async function f() {{\n{statement}\n}}\n").get("fetch") == fate
+
+
+def test_a_body_that_runs_elsewhere_is_not_guarded():
+    body = "on(() => JSON.parse(a)); class A { x = Object.keys(b); static { String(c); } m() { Number(d); } }"
+    assert set(facts(f"try {{\n{body}\n}} catch {{}}\n")) == {"on"}
+
+
+def test_the_links_of_a_chain_have_no_facts_of_their_own():
+    built = build({"m.ts": "import { get } from 'x';\nget().then(a).catch(b).finally(c);\nfetch(u).pipe(d);\n"})
+    names = {row[0]: row[5] for row in built.calls}
+    assert sorted((names[call], package, fate) for call, package, fate, _ in built.facts) == [
+        ("fetch", "<global>.fetch", "unclear"),
+        ("get", "x", "caught"),
+        ("pipe", "<global>.fetch", "unclear"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("definition", "call", "fate"),
+    [
+        ("async function g() {}", "g();", ("unclear", 3)),
+        ("async function g() {}", "await g();", ("caught", 3)),
+        ("function g() {}", "g();", ("caught", 3)),
+        ("function g() { return 1; }", "g();", ("caught", 3)),
+        ("function g() { return fetch(u); }", "g();", ("unclear", 3)),
+        ("function g() { return other(); }\nasync function other() {}", "g();", ("unclear", 3)),
+        ("function g(): Promise<void> { return h; }", "g();", ("unclear", 3)),
+        ("type R = Promise<void>;\nfunction g(): R { return h; }", "g();", ("unclear", 3)),
+        ("function g(): AxiosPromise | null { return h; }", "g();", ("unclear", 3)),
+        ("function g(): string { return h; }", "g();", ("caught", 3)),
+        ("function* g() {}", "g();", ("unclear", 3)),
+        ("const g = 1;", "JSON.parse(x).g();", ("unclear", 2)),
+    ],
+)
+def test_whether_what_the_repository_gives_may_be_a_promise(definition, call, fate):
+    source = f"async function f() {{ try {{\n{call}\n}} catch {{}} }}\n{definition}\n"
+    assert facts(source).get("g" if "parse" not in call else "parse") == fate
+
+
+@pytest.mark.parametrize(
+    ("call", "fate"),
+    [
+        ("JSON.parse(x);", ("caught", 3)),
+        ("new Date();", ("caught", 3)),
+        ("fs.readFileSync(p);", ("caught", 3)),
+        ("Array.fromAsync(x);", ("unclear", 3)),
+        ("new Client();", ("unclear", 3)),
+        ("const JSON = load(); JSON.stringify(x);", ("unclear", 3)),
+    ],
+)
+def test_which_outside_calls_surely_give_no_promise(call, fate):
+    name = call.split("(")[-2].split(".")[-1].split()[-1]
+    assert facts(f"try {{\n{call}\n}} catch {{}}\n").get(name) == fate

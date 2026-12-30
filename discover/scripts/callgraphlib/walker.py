@@ -16,6 +16,25 @@ def named(node) -> list:
     return [child for child in node.named_children if child.type != "comment"] if node is not None else []
 
 
+def handled(block, raises: str, inside, ends) -> str:
+    """What an error handler does: it "takes" the error, always "raises" it again, or "unclear". `raises` is the type of
+    the node that raises, `inside` those whose code runs elsewhere, and `ends` says of a node that the error is then
+    neither taken nor passed on."""
+    kinds, over, pending = set(), False, [block]
+    while pending:
+        node = pending.pop()
+        if node.type not in inside:
+            kinds.add(node.type)
+            pending += node.named_children
+            over = over or ends(node)
+    if over:
+        return "unclear"
+    if raises not in kinds:
+        return "takes"
+    leaves = kinds & {"return_statement", "break_statement", "continue_statement"}
+    return "raises" if named(block)[-1].type == raises and not leaves else "unclear"
+
+
 class Walker:
     """Walks with a stack of its own, so a deep tree cannot run out of Python's. A node goes to the handler
     `_on_<type>`, and without one its children are walked."""

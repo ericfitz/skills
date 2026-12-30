@@ -133,16 +133,17 @@ stored by an earlier version of the plugin has no `call_facts` table.
   what the repository's functions return. Null for another outcome, when nothing leads to an import (a builtin, a
   literal), when it leads to several, or when the way is longer than 64 steps (about 16 reassignments).
 - `fate`, with `line` the line of the handler or, with no handler, of the call that defers the error. It is read from
-  the syntax and, for coroutines, the targets of the call; only in Python so far. A null
-  fate, or no row, means the error passes to the caller (in Go, JavaScript and TypeScript: not looked at yet). `line`
-  is null without a fate.
+  the syntax and, for coroutines and promises, what the call may run; in Python, JavaScript and TypeScript. A null
+  fate, or no row, means the error passes to the caller (in Go: not looked at yet). `line` is null without a fate.
+  In JavaScript and TypeScript a `then`, `catch` or `finally` on a call's own chain has no row at all, no `package`
+  either: the call the chain starts from carries the fate.
 
-| `fate` | Python |
-|---|---|
-| `caught` | Inside a `try` with a handler for every error (bare `except`, `Exception`, `BaseException`) in which neither it nor a named handler before it has a `raise` or ends the process, or inside `contextlib.suppress` of `Exception` or `BaseException` |
-| `unclear` | Only handlers or `suppress` for named types, a handler that raises on some paths, one that calls `sys.exit`, `exit`, `quit` or `os._exit` or raises `SystemExit`, `KeyboardInterrupt` or `GeneratorExit`, one with an `assert` or `os.abort`, a catch-all that takes next to a named handler that raises, a generator expression under a guard, or a promise neither awaited nor returned (below) |
+| `fate` | Python | JavaScript and TypeScript |
+|---|---|---|
+| `caught` | Inside a `try` with a handler for every error (bare `except`, `Exception`, `BaseException`) in which neither it nor a named handler before it has a `raise` or ends the process, or inside `contextlib.suppress` of `Exception` or `BaseException` | Inside a `try` whose `catch` has no `throw` and no exit, or with such a function, or a name, given to `.catch` or second to `.then` in the call's own chain |
+| `unclear` | Only handlers or `suppress` for named types, a handler that raises on some paths, one that calls `sys.exit`, `exit`, `quit` or `os._exit` or raises `SystemExit`, `KeyboardInterrupt` or `GeneratorExit`, one with an `assert` or `os.abort`, a catch-all that takes next to a named handler that raises, a generator expression under a guard, or a promise neither awaited nor returned (below) | A `catch` or handler that throws on some paths, calls `process.exit`, `process.abort`, `exit`, `reject` or `throwError`, or makes a `new Promise`; a handler that is neither written there nor a name; another member (`.pipe`, `.subscribe`) called on the call's result; or a promise nothing waits for (below) |
 
-The innermost `try` or `suppress` decides, passing over a `try` whose handlers all end in `raise` and have no `return`,
+In Python the innermost `try` or `suppress` decides, passing over a `try` whose handlers all end in `raise` and have no `return`,
 `break` or `continue`. Code in an `except`, `else` or `finally` is not guarded by its own `try`, and a function or
 lambda body not by what surrounds its definition.
 
@@ -157,12 +158,29 @@ A promise is `unclear`, guarded or not, when it is:
 A call with a generator function of the repository among its targets is `unclear` where it would be `caught`: it raises
 where it is iterated.
 
-Limits, all of which can read as `caught` or as passing to the caller when the error is raised elsewhere:
+Python limits, all of which can read as `caught` or as passing to the caller when the error is raised elsewhere:
 
 - a generator of a target outside the repository, iterated after the guard has ended;
 - a coroutine or future of a target outside the repository that is not awaited where it is made, other than as above;
 - a function that is not `async` and returns a coroutine: its callers are not told;
 - an exception stored by a handler and raised after the `try` (`err = e`, then `raise err`).
+
+In JavaScript and TypeScript the innermost `try` with a `catch` decides, passing over one whose `catch` always throws
+again. A `try` with only `finally` guards nothing, `catch` and `finally` are not guarded by their own `try`, and a
+function, arrow function, class field or static block not by what surrounds it. The generator rule above holds too.
+
+A call may give a promise unless its name ends in `Sync`, it is one of the language's own `Array`, `Boolean`, `console`,
+`Date`, `Error`, `JSON`, `Map`, `Math`, `Number`, `Object`, `Set` and `String` or a member of one (not
+`Array.fromAsync`), or what the repository's code says it gives is no promise. Such a call, and a chain with no handler,
+is `unclear`, guarded or not, unless it is awaited where it is written, or returned (`return x`, an arrow function's
+expression) outside any guard. A call of an outside function is therefore `unclear` when it is a statement of its own.
+
+JavaScript limits, all of which can read as `caught` or as passing to the caller when the error is raised elsewhere:
+
+- a handler given by name is taken to handle the error, whatever it does;
+- an error a handler hands on by other means (`observer.error(e)`), stores, or throws later;
+- an observable or another lazy value that fails after the `try` has ended;
+- a function that returns a promise on one path and a literal on another, with no type that says so.
 
 ### What `resolved` and `external` assume
 
