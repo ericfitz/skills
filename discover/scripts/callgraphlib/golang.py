@@ -392,6 +392,15 @@ def _called(node):
     return name.child_by_field_name("field") if name.type == "selector_expression" else name
 
 
+def _callee(call) -> str | None:
+    """`f` or `pkg.f` as written; None where it is longer than any looked for, so that a long one is not read for
+    each argument of its call."""
+    function = call.child_by_field_name("function")
+    if function is None or function.end_byte - function.start_byte > len("errors.Join"):
+        return None
+    return text(function)
+
+
 def _exits(node) -> bool:
     name = _called(node)
     if name is None or name.type not in ("identifier", "field_identifier"):
@@ -637,6 +646,12 @@ def _handled(check, name: str, result: bool, function, sequence):
     return "caught", _line(check), tuple(sorted(handed))
 
 
+def _give(handed: set, call) -> None:
+    """Add to `handed` where `call`, if it is one, is recorded."""
+    if (called := _called(call)) is not None:
+        handed.add((called.start_point[0] + 1, called.start_point[1] + 1))
+
+
 class _Uses:
     """Where the body of a check takes an error, and every value made from it."""
 
@@ -646,6 +661,7 @@ class _Uses:
         self.mentions = defaultdict(list)  # name -> (the identifier, whether inside a function literal)
         self.written = set()  # the names that are assigned to, or are part of what is
         self.declarations = set()  # the identifiers that only declare
+        self.spread = set()  # the statements all of whose names are followed already
         for node, literal in nodes:
             for child in node.named_children:
                 self.parents[child.id] = node
@@ -686,13 +702,12 @@ class _Uses:
             kind = parent.type
             if kind == "argument_list":
                 call = self.parents[parent.id]
-                function = text(call.child_by_field_name("function"))
-                if function == "append":
+                function = _callee(call)
+                if function in ("append", "copy"):
                     return None
-                if (called := _called(call)) is not None:
-                    handed.add((called.start_point[0] + 1, called.start_point[1] + 1))
+                _give(handed, call)
                 if function == "errors.As":  # what it is pointed at is given the error's value
-                    target = _named(parent)[-1].child_by_field_name("operand")
+                    target = self.sequence(parent).statements[-1].child_by_field_name("operand")
                     if target is None or target.type != "identifier" or not self._local(call, _text(target)):
                         return None
                     made = self._flow(call, handed, name)
@@ -701,6 +716,8 @@ class _Uses:
             elif kind == "selector_expression":
                 call = self.parents.get(parent.id)
                 if call is not None and call.child_by_field_name("function") == parent:
+                    if not _is(node, name):  # a method of a value made from the error may do anything with it
+                        _give(handed, call)
                     node = call  # what a method of it gives
                 elif _is_error_name(_text(parent.child_by_field_name("field"))):
                     node = parent
@@ -719,6 +736,8 @@ class _Uses:
                     return set()
                 node = parent
             elif kind in _CARRIERS or kind == "call_expression":  # the latter: a value made from it is called
+                if kind == "type_conversion_expression":  # or `f[int](x)`, which gives it to `f`
+                    _give(handed, parent)
                 node = parent
             elif kind == "expression_list":
                 return self._assigned(parent, node)
@@ -741,14 +760,21 @@ class _Uses:
         statement = self.parents[values.id]
         if statement.type in ("expression_case", "return_statement"):
             return set()
-        if statement.type == "var_spec":
-            return {_text(each) for each in statement.children_by_field_name("name")} - {"_"}
-        if statement.type not in ("short_var_declaration", "assignment_statement"):
+        if statement.type not in ("short_var_declaration", "assignment_statement", "var_spec"):
             return None
-        left = _named(statement.child_by_field_name("left"))
-        given = _named(values)
-        if len(left) == len(given):
-            left = [left[self.sequence(values).at[node.id]]]
+        given = self.sequence(values)  # these are read once: a list may be as long as the file
+        left, paired = [], False
+        if statement.type != "var_spec":
+            left = self.sequence(statement.child_by_field_name("left")).statements
+            paired = len(left) == len(given.statements)
+        if paired:
+            left = [left[given.at[node.id]]]
+        elif statement.id in self.spread:
+            return set()
+        else:
+            self.spread.add(statement.id)
+            if statement.type == "var_spec":
+                return {_text(each) for each in statement.children_by_field_name("name")} - {"_"}
         if any(each.type != "identifier" for each in left):
             return None
         names = {_text(each) for each in left} - {"_"}
@@ -826,6 +852,10 @@ class _Walker(Walker):
         self.enclosing: dict = {}  # id of a node -> the function it is in
         self.names: dict = {}  # id of a `var` spec -> its names
         self.sequences: dict = {}  # id of a list of statements -> _Sequence
+        # what many assignments ask of one statement, read once for each name
+        self.mentioned: dict = {}  # (id of a statement, name) -> whether it reads the name
+        self.chains: dict = {}  # (id of an `if`, name) -> the first of its `else if` chain, or None
+        self.checked: dict = {}  # (id of a check, name, result) -> (_handled, _unseen), or a `return`'s fate
         self.kept: dict = {}  # index in `declared` of a function -> _kept
         self.declared: list = []  # the declarations of the file, and where each starts
         self.starts: list[int] = []
@@ -1005,7 +1035,8 @@ class _Walker(Walker):
             fate = ("ignored", _line(node), ())
             if call.id == right[0].id:  # of a call not asked for its `.Error`: the last result may be no error
                 names = [_text(each) for each in left if each.type == "identifier"]
-                named = next((each for each in reversed(names) if _is_error_name(each)), None)
+                # not by the `err` prefix: `errBody, _ :=` is a body
+                named = next((each for each in reversed(names) if each.endswith(("err", "Err", "Error"))), None)
                 other = self._followed(node, named, False) if named else None
                 self.discarded[call.id] = (other or ("unclear", _line(node), ()), named is not None)
         elif _is_error_name(name):
@@ -1039,7 +1070,7 @@ class _Walker(Walker):
         match parent.type:
             case "argument_list" | "type_conversion_expression":
                 outer = parent.parent if parent.type == "argument_list" else parent
-                if _exits(outer) or text(outer.child_by_field_name("function")) == "errors.Join":
+                if _exits(outer) or _callee(outer) == "errors.Join":
                     return None
                 name = _called(outer)
                 if name is None or (parent.type == "argument_list" and len(self._sequence(parent).statements) > 1):
@@ -1094,7 +1125,7 @@ class _Walker(Walker):
             sequence = self._sequence(statements)
             at = sequence.at[node.id]
             use = at + 1  # which is nearly always where it is, and then no more of the block is read
-            if use < len(sequence.statements) and any(_is(n, name) for n, _ in _nodes(sequence.statements[use])):
+            if use < len(sequence.statements) and self._reads(sequence.statements[use], name):
                 return sequence.statements[use]
             index = sequence.index
             use = _after(index.mentions.get(name, []), at)
@@ -1107,14 +1138,34 @@ class _Walker(Walker):
             owner = statements.parent  # a block, or a case
             if not (owner.type.endswith("_case") or (owner.type == "block" and owner.parent.type == "if_statement")):
                 return None
-            node = owner.parent
-            while True:  # the whole of an `else if` chain
-                if name in _declared(node.child_by_field_name("initializer")):
-                    return None
-                if node.parent.type != "if_statement":
-                    break
-                node = node.parent
+            node = self._chain(owner.parent, name)
+            if node is None:
+                return None
         return None
+
+    def _reads(self, statement, name) -> bool:
+        key = statement.id, name
+        if key not in self.mentioned:
+            self.mentioned[key] = any(_is(node, name) for node, _ in _nodes(statement))
+        return self.mentioned[key]
+
+    def _chain(self, node, name):
+        """The first `if` of the `else if` chain `node` is in; None where one from `node` up declares `name`."""
+        climbed = []
+        while (key := (node.id, name)) not in self.chains:
+            climbed.append(key)
+            if name in _declared(node.child_by_field_name("initializer")):
+                first = None
+                break
+            parent = node.parent
+            if parent.type != "if_statement":
+                first = node
+                break
+            node = parent
+        else:
+            first = self.chains[key]
+        self.chains.update(dict.fromkeys(climbed, first))
+        return first
 
     def _followed(self, node, name, result):
         """The fate of the error `node` assigns to `name`, by its first use; None when it is not known."""
@@ -1126,10 +1177,13 @@ class _Walker(Walker):
             if check is None:
                 return None
             if check.type == "return_statement":
-                values = [value for each in _named(check) for value in _named(each)]
-                return _PASSED_ON if any(_is_error_of(v, name, result) for v in values) else None
+                key = check.id, name, result
+                if key not in self.checked:
+                    values = (value for each in _named(check) for value in _named(each))
+                    self.checked[key] = _PASSED_ON if any(_is_error_of(v, name, result) for v in values) else None
+                return self.checked[key]
             first = check.child_by_field_name("initializer") if check.type == "if_statement" else None
-            if first is not None and any(_is(each, name) for each, _ in _nodes(first)):
+            if first is not None and self._reads(first, name):
                 return None
         else:
             return None
@@ -1138,14 +1192,15 @@ class _Walker(Walker):
         function = self._enclosing(check)
         if function is None:
             return None
-        fate = _handled(check, name, result, function, self._sequence)
+        key = check.id, name, result
+        if key not in self.checked:
+            fate = _handled(check, name, result, function, self._sequence)
+            named_result = name in _parameters(function, ["result"])
+            self.checked[key] = fate, fate[0] == "caught" and self._unseen(check, name, named_result)
+        fate, unseen = self.checked[key]
         # declared by the `if` itself, nothing after it sees the error
         scoped = parent.type == "if_statement" and node.type == "short_var_declaration"
-        if (
-            fate[0] == "caught"
-            and not scoped
-            and not self._unseen(check, name, name in _parameters(function, ["result"]))
-        ):
+        if fate[0] == "caught" and not scoped and not unseen:
             return "unclear", fate[1], ()
         return fate
 

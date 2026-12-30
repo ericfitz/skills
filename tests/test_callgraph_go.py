@@ -1268,7 +1268,7 @@ LOGGER = (
         # compared, an argument anywhere, or the receiver of a method
         (check("if err == io.EOF {\n\t} else if errors.Is(err, x) {\n\t}"), "caught"),
         (check("switch err {\n\tcase x:\n\t}"), "caught"),
-        (check("c.Set(1)\n\tif c := fmt.Sprint(err.Error()); c > 1 {\n\t}"), "caught"),
+        (check("c.Set(1)\n\tif n := fmt.Sprint(err.Error()); n > 1 {\n\t}"), "caught"),
         (check("log.Print(&E{Message: err.Error()})"), "caught"),
         # what is made from it, followed inside the check
         (check("mapped := errors.Unwrap(err)\n\tif mapped.Code > 1 {\n\t\tlog.Print(mapped)\n\t}"), "caught"),
@@ -1282,8 +1282,18 @@ LOGGER = (
         (check("x := []error{err}\n\ts.all = x"), "unclear"),
         (check("defer log.Print(err)"), "unclear"),
         (check("go log.Print(err)"), "unclear"),
+        (check("copy(s.all, []error{err})"), "unclear"),
         # the function given it may end the process, or is not known
         (check("die(err)", DIE), "unclear"),
+        # written as a type conversion is, or given it through a method of what is made from it
+        (check("die[int](err)", "func die[T any](e error) { log.Fatal(e)"), "unclear"),
+        (
+            check(
+                "h.With(err).Die()",
+                "var h H\ntype H struct{}\nfunc (H) With(error) H { return h }\nfunc (H) Die() { panic(1)",
+            ),
+            "unclear",
+        ),
         (check("relay(err)", "func relay(e error) { die(e) }\n" + DIE), "unclear"),
         (check("wait(err)", "func wait(e error) { once.Run(func() { panic(e) }) }\nfunc other() {"), "unclear"),
         (check("handler := pick()\n\thandler(err)", "func other() {"), "unclear"),
@@ -1339,6 +1349,7 @@ def test_an_assignment_in_a_branch_is_followed_past_it(body, fate):
         ("_ = fail()", ("ignored", 1)),
         ("_ = db.Do().Error", ("ignored", 1)),
         ("v, err, _ := db.Do()\nif err != nil {\n}\nuse(v)", ("caught", 2)),
+        ("errBody, _ := db.Do()\nif errBody != nil {\n}", ("ignored", 1)),
     ],
 )
 def test_a_blank_that_may_take_no_error(body, fate):

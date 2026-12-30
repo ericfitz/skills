@@ -198,15 +198,16 @@ In Go, the body of `if err != nil` takes the error when every mention of it in t
 What is made from it (what a call given it returns, the target of `errors.As`) is followed the same way through the
 names the body declares, and returned from a function without an error result it passes the failure on when named like
 an error. It is `unclear` when the error or such a value goes to a name from outside the body, a field, an element, a
-stored composite literal, `append` or a channel, or is used in a function literal, `go` or `defer`; and when a call
-given it is `unresolved` or may run a function of the repository that can end the process. A function can end the process
+stored composite literal, `append`, `copy` or a channel, or is used in a function literal, `go` or `defer`; and when a call
+given it (a generic `f[int](err)`, or a method called on a value made from it, among them) is `unresolved` or may run a function of the repository that can end the process. A function can end the process
 when it holds a call named as an exit, or holds a function that can, or runs one by a `resolved` call.
 
 An assignment whose branch of an `if`, `else` or `switch` case ends without a use is followed to the first use after
 that statement, when the name is declared outside the branch.
 
 A `_` in the last place is `ignored` unless every function of the repository the call may run declares a last result
-other than `error`, or the call is `external` and another name on the left is named like an error. Then that name
+other than `error`, or the call is `external` and another name on the left is `err` or ends in `err`, `Err` or `Error`
+(`errBody` is not such a name). Then that name
 decides, and without one the fate is `unclear`.
 
 In Go, a fate is read when the last name on the left is named like an error and the right side is the call or
