@@ -127,17 +127,32 @@ An `ambiguous` call with one target stays ambiguous: one known implementation is
 stored by an earlier version of the plugin has no `call_facts` table.
 
 - `package`: null; not filled yet.
-- `fate`, with `line` the line of the handler. It is read from the syntax alone, and only in Python so far. A null
+- `fate`, with `line` the line of the handler or, with no handler, of the call that defers the error. It is read from
+  the syntax and, for coroutines, the targets of the call; only in Python so far. A null
   fate, or no row, means the error passes to the caller (in Go, JavaScript and TypeScript: not looked at yet).
 
 | `fate` | Python |
 |---|---|
 | `caught` | Inside a `try` with a handler for every error (bare `except`, `Exception`, `BaseException`) in which neither it nor a named handler before it has a `raise` or ends the process, or inside `contextlib.suppress` of `Exception` or `BaseException` |
-| `unclear` | Only handlers or `suppress` for named types, a handler that raises on some paths, one that calls `sys.exit`, `exit`, `quit` or `os._exit` or raises `SystemExit`, or a generator expression under a guard |
+| `unclear` | Only handlers or `suppress` for named types, a handler that raises on some paths, one that calls `sys.exit`, `exit`, `quit` or `os._exit` or raises `SystemExit`, `KeyboardInterrupt` or `GeneratorExit`, one with an `assert` or `os.abort`, a catch-all that takes next to a named handler that raises, a generator expression under a guard, or a promise neither awaited nor returned (below) |
 
 The innermost `try` or `suppress` decides, passing over a `try` whose handlers all end in `raise` and have no `return`,
 `break` or `continue`. Code in an `except`, `else` or `finally` is not guarded by its own `try`, and a function or
 lambda body not by what surrounds its definition.
+
+A promise is `unclear`, guarded or not, when it is:
+
+- an argument of `create_task`, `ensure_future`, `run_coroutine_threadsafe` or `gather`, unless that call is awaited
+  where it is written (`await gather(a(), b())` gives `a` and `b` the fate of the place; with `return_exceptions` it
+  does not);
+- a call with an `async def` of the repository among its targets (not an async generator) that is not awaited where it
+  is written. `return f()` outside any guard passes to the caller instead.
+
+Limits, all of which can read as `caught` or as passing to the caller when the error is raised elsewhere:
+
+- a coroutine or future of a target outside the repository that is not awaited where it is made, other than as above;
+- a function that is not `async` and returns a coroutine: its callers are not told;
+- an exception stored by a handler and raised after the `try` (`err = e`, then `raise err`).
 
 ### What `resolved` and `external` assume
 

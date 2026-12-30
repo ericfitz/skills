@@ -255,7 +255,7 @@ class Program:
         for call, row in zip(self.calls, calls, strict=True):
             languages[call.caller.language]["calls"][row[6]] += 1
         definitions = [(d.id, d.language, d.kind, d.name, d.file, d.line, d.end_line) for d in self.definitions]
-        return Graph(definitions, calls, targets, languages, skipped, errors, self._facts())
+        return Graph(definitions, calls, targets, languages, skipped, errors, self._facts(targets))
 
     def _extract(self, extractor, path, tree) -> bool:
         """Fill the model from one file; a file that cannot be extracted leaves nothing behind."""
@@ -383,9 +383,18 @@ class Program:
             targets += [(number, target) for target in found]
         return calls, targets
 
-    def _facts(self) -> list[tuple]:
+    def _facts(self, targets) -> list[tuple]:
         """The rows of `call_facts`, numbered as `_resolve` numbers the calls it leaves in `self.calls`."""
-        return [(number, None, call.fate, call.fate_line) for number, call in enumerate(self.calls, 1) if call.fate]
+        later = {f.definition.id for f in self.functions if f.asynchronous and not f.generator}
+        deferred = {number for number, target in targets if target in later}
+        rows = []
+        for number, call in enumerate(self.calls, 1):
+            fate, line = call.fate, call.fate_line
+            if number in deferred and not call.awaited:  # what is around the call does not see its error
+                fate, line = "unclear", line or call.line
+            if fate:
+                rows.append((number, None, fate, line))
+        return rows
 
     def _of_a_script(self, name, scope) -> bool:
         """Whether a module reaches `name` only as what a script file shares."""

@@ -1779,6 +1779,10 @@ def facts(source):
         ("except Exception:\n    os._exit(1)", ("unclear", 3)),
         ("except Exception:\n    raise SystemExit(1)", ("unclear", 3)),
         ("except Exception:\n    raise SystemExit", ("unclear", 3)),
+        ("except Exception:\n    raise KeyboardInterrupt", ("unclear", 3)),
+        ("except Exception:\n    raise GeneratorExit()", ("unclear", 3)),
+        ("except Exception:\n    assert x", ("unclear", 3)),
+        ("except Exception:\n    os.abort()", ("unclear", 3)),
     ],
 )
 def test_what_a_try_does_with_an_error_of_its_body(handlers, fate):
@@ -1879,6 +1883,90 @@ def test_what_a_try_does_with_an_error_of_its_body(handlers, fate):
         # a generator expression may be consumed after the guard has ended
         ("try:\n    g = (a() for x in y)\nexcept Exception:\n    pass\n", {"a": ("unclear", 3)}),
         ("import contextlib\nwith contextlib.suppress(Exception):\n    g = (a() for x in y)\n", {"a": ("unclear", 2)}),
+        ("import contextlib\nwith (contextlib.suppress(Exception)):\n    a()\n", {"a": ("caught", 2)}),
+        # what is given to a task or a gathering is raised elsewhere, unless the gathering is awaited here
+        (
+            """
+            try:
+                create_task(a())
+                asyncio.ensure_future(b())
+                asyncio.run_coroutine_threadsafe(c(), loop)
+                asyncio.gather(*[d(x) for x in y])
+            except Exception:
+                pass
+            asyncio.gather(e())
+            """,
+            {
+                "create_task": ("caught", 7),
+                "ensure_future": ("caught", 7),
+                "run_coroutine_threadsafe": ("caught", 7),
+                "gather": ("caught", 7),
+                "a": ("unclear", 3),
+                "b": ("unclear", 4),
+                "c": ("unclear", 5),
+                "d": ("unclear", 6),
+                "e": ("unclear", 9),
+            },
+        ),
+        (
+            """
+            async def main():
+                try:
+                    await asyncio.gather(a(), *[b(x) for x in y])
+                    await gather(c(), return_exceptions=True)
+                except Exception:
+                    pass
+            """,
+            {"gather": ("caught", 6), "a": ("caught", 6), "b": ("caught", 6), "c": ("unclear", 5)},
+        ),
+        # a coroutine of the repository raises where it is awaited, which the source gives only for one in place
+        (
+            """
+            async def fetch(): pass
+            async def awaited(): pass
+            async def gathered(): pass
+            async def bare(): pass
+            async def stream(): yield
+            def plain(): pass
+            async def main():
+                try:
+                    fetch()
+                    await (awaited())
+                    await gather(gathered())
+                    stream()
+                    plain()
+                except Exception:
+                    pass
+                bare()
+            """,
+            {
+                "fetch": ("unclear", 15),
+                "awaited": ("caught", 15),
+                "gather": ("caught", 15),
+                "gathered": ("caught", 15),
+                "stream": ("caught", 15),
+                "plain": ("caught", 15),
+                "bare": ("unclear", 17),
+            },
+        ),
+        (
+            """
+            async def passed(): pass
+            async def held(): pass
+            async def kept(): pass
+            async def one():
+                return (passed())
+            async def two():
+                try:
+                    return held()
+                except Exception:
+                    pass
+            def three():
+                value = kept()
+                return value
+            """,
+            {"held": ("unclear", 10), "kept": ("unclear", 13)},
+        ),
         # a `suppress` that is not `contextlib`'s
         ("def suppress(x): pass\nwith suppress(Exception):\n    a()\n", {}),
     ],

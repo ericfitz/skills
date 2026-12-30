@@ -295,6 +295,7 @@ class Function:
     accessor: bool = False  # reading the member calls it
     abstract: bool = False  # declares; another definition runs
     generator: bool = False
+    asynchronous: bool = False  # calling it only makes what raises when awaited
     decorators: list[tuple[Expr, Scope]] = field(default_factory=list)  # those that may not keep the function
     replaced: bool = False  # a decorator known to put something else in its place
     wrapped: bool = False  # set by the engine: what the name reaches may not be this function
@@ -339,3 +340,4 @@ class Call:
     fate: str | None = None  # what the caller does with an error of this call; None: it passes to its own caller
     fate_line: int | None = None  # of the handler, or of the use
     handed: tuple[tuple[int, int], ...] = ()  # (line, column) of later calls that are given the error
+    awaited: bool = False  # its errors arise here: awaited in place, or returned outside any guard

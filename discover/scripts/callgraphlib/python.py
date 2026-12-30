@@ -73,7 +73,14 @@ _DOTTED = re.compile(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*")
 _OBJECT = frozenset(dir(object))
 _EVERY = frozenset(["Exception", "BaseException"])  # a handler for one of these takes every error
 _SUPPRESS = model.Import("contextlib", "suppress")
-_EXITS = frozenset(["sys.exit", "exit", "quit", "os._exit"])
+_EXITS = frozenset(["sys.exit", "exit", "quit", "os._exit", "os.abort"])
+# raised, they end the process or a generator: no handler for every error takes them
+_ENDS = frozenset(["SystemExit", "KeyboardInterrupt", "GeneratorExit"])
+_SPAWNERS = frozenset(["create_task", "ensure_future", "run_coroutine_threadsafe", "gather"])
+# what an argument of a gathering may be written inside
+_HOLDERS = frozenset(
+    ["parenthesized_expression", "list_splat", "keyword_argument", "list", "tuple", "list_comprehension"]
+)
 
 
 def is_global(name: str) -> bool:
@@ -178,8 +185,8 @@ def _handler(block) -> str:
             elif node.type == "raise_statement" and _named(node):
                 raised = _named(node)[0]
                 raised = raised.child_by_field_name("function") if raised.type == "call" else raised
-                exits = exits or _text(raised) == "SystemExit"
-    if exits:  # the process ends: the error is neither taken nor passed on
+                exits = exits or _text(raised) in _ENDS
+    if exits or "assert_statement" in kinds:  # the process may end: the error is neither taken nor passed on
         return "unclear"
     if "raise_statement" not in kinds:
         return "takes"
@@ -209,6 +216,39 @@ def _try_guard(node) -> tuple[str, int] | None:
     if every and all(does == "takes" for _, does in handlers):
         return "caught", handlers[-1][0]
     return "unclear", open_to[0]
+
+
+def _spawns(call) -> bool:
+    function = call.child_by_field_name("function")
+    if function.type == "attribute":
+        function = function.child_by_field_name("attribute")
+    return _text(function) in _SPAWNERS
+
+
+def _keeps(call) -> bool:
+    """Whether a gathering gives its errors as results instead of raising them."""
+    arguments = _named(call.child_by_field_name("arguments"))
+    return any(_text(each.child_by_field_name("name")) == "return_exceptions" for each in arguments)
+
+
+def _awaited(node) -> bool:
+    """Whether what `node` gives is awaited in place, by itself or in an awaited gathering."""
+    while True:
+        outer = node.parent
+        while outer.type in _HOLDERS:
+            outer = outer.parent
+        if outer.type == "await":
+            return True
+        node = outer.parent
+        if outer.type != "argument_list" or node.type != "call" or not _spawns(node) or _keeps(node):
+            return False
+
+
+def _returned(node) -> bool:
+    outer = node.parent
+    while outer.type == "parenthesized_expression":
+        outer = outer.parent
+    return outer.type == "return_statement"
 
 
 # Extraction
@@ -520,6 +560,7 @@ class _Walker(Walker):
             cls.computed = True  # any name may be answered, one that a base gives included
         function = model.Function(
             definition,
+            asynchronous=node.children[0].type == "async",
             accessor=bool(last & {"property", "cached_property"}),
             abstract=any(each.endswith("abstractmethod") for each in last)
             or bool(cls and cls.interface and self._is_stub(node.child_by_field_name("body"))),
@@ -723,8 +764,8 @@ class _Walker(Walker):
 
     def _suppression(self, node, context) -> tuple[str, int] | None:
         """(fate, line) when a `with` item is `contextlib.suppress` of something."""
-        if node is not None and node.type == "as_pattern":
-            node = _named(node)[0]
+        while node is not None and node.type in ("as_pattern", "parenthesized_expression"):
+            node = next(iter(_named(node)), None)
         if node is None or node.type != "call":
             return None
         function = node.child_by_field_name("function")
@@ -810,6 +851,12 @@ class _Walker(Walker):
         name = _text(name_node) if name_node.type == "identifier" else None
         row, column = name_node.start_point
         fate, line = context.guard or (None, None)
-        call = model.Call(context.scope, callee, name, self.path, row + 1, column + 1, context.caller, fate, line)
+        awaited = _awaited(node) or (context.guard is None and _returned(node))
+        call = model.Call(
+            context.scope, callee, name, self.path, row + 1, column + 1, context.caller, fate, line, awaited=awaited
+        )
         self.program.calls.append(call)
-        self._push(node.named_children, context)
+        arguments, given = node.child_by_field_name("arguments"), context
+        if _spawns(node) and (_keeps(node) or not _awaited(node)):  # their errors are not raised here
+            given = replace(context, guard=("unclear", node.start_point[0] + 1))
+        self._push_pending([(child, given if child == arguments else context) for child in node.named_children])
