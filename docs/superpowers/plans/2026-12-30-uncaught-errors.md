@@ -16,20 +16,25 @@ Branch: `feat/204-uncaught-errors`. Paths below are under `discover/scripts/` un
 ## Task 1: Store facts, with the Python fates
 
 Files: `callgraphlib/model.py`, `callgraphlib/engine.py`, `callgraphlib/python.py`, `callgraph.py`, `runfiles.py`
-(edit `scripts/runfiles.py`, then `uv run scripts/gen_runfiles.py`), `discover/references/contracts/run-database.md`,
+(edit `scripts/runfiles.py`, then `uv run scripts/gen_runfiles.py`),
+`discover/references/contracts/run-database.md` ("three tables", and a section on `call_facts`),
 `tests/test_callgraph_store.py`, `tests/test_callgraph_python.py`.
 
-- `model.Call` gains `fate: str | None = None` and `fate_line: int | None = None`, last, compared as today.
-- `Graph` gains `facts: list[tuple]` of `(call_id, package, fate, line)`; `package` is null in this task. No row when
-  both facts are null. `call_id` is the number `_resolve` gives, after conversions are removed.
+- `model.Call` gains, last: `fate: str | None = None`, `fate_line: int | None = None` and
+  `handed: tuple[tuple[int, int], ...] = ()`, the (line, column) of later calls that are given the error (Task 4).
+- `Graph` gains `facts: list[tuple]` of `(call_id, package, fate, line)`. One method, `Program._facts`, makes them all
+  after `_resolve`'s loop, when every outcome is known. `package` is null in this task. No row when both facts are
+  null. `call_id` is the number `_resolve` gives, after conversions are removed.
 - `runfiles._TABLES` gains
   `CREATE TABLE call_facts(call_id INTEGER PRIMARY KEY, package TEXT, fate TEXT, line INTEGER)`. A stored graph
   without it is still accepted. New `runfiles.read_tables(run) -> dict[str, list[tuple]] | None`: the rows of every
   call graph table by name, or None when the run lacks one of them.
-- `python.py`: `_Context` gains the enclosing guards, reset for each function body and lambda. Fates as in the spec:
-  bare, `Exception` and `BaseException` handlers and `contextlib.suppress`; named types give `unclear`; a handler that
-  always raises passes on; one that raises on some paths gives `unclear`. An outer `caught` wins over an inner
-  `unclear` only when the inner handler is one for named types that never raises or always raises.
+- `python.py`: `_Context` gains the enclosing guards, reset for each function body and lambda. The innermost guard that
+  does not always raise again decides.
+- What a handler does is decided by syntax, in every language: no raise in it: it takes the error. Its last statement
+  is a raise and it has no `return`, `break` or `continue`: it always raises again. Anything else: `unclear`.
+- A guard is `caught` when the `try` has a handler for every error that takes it and each named handler before it takes
+  it too; `contextlib.suppress` of `Exception` or `BaseException` is the same. Only named types: `unclear`.
 
 Verify: a graph built from the same sources before and after has equal `definitions`, `calls` and `targets`.
 
@@ -37,10 +42,12 @@ Verify: a graph built from the same sources before and after has equal `definiti
 
 Files: `callgraphlib/engine.py`, `tests/test_callgraph_{python,go,ecmascript}.py`.
 
-- `Program._package(expr, scope) -> str | None`, asked only for calls whose outcome is `external`. It follows
-  `Attribute.value`, `Invoke.callee`, `New`, `TypeOf`, `Shaped`, `Awaited`, `PromiseOf`, `Item`, `Element`, `Each`,
-  `Caught`, `Either` and, through `_bindings`, names and fields, to `Import` forms whose module is outside. A
-  repository function's result is followed through `declared`, else `returns`.
+- `Program._package(expr, scope) -> str | None`, asked by `_facts` only for calls whose outcome is `external`. It
+  follows every expression form that wraps another (`Attribute`, `Invoke`, `New`, `TypeOf`, `Shaped`, `GenericOf`,
+  `Instantiated`, `Awaited`, `PromiseOf`, `Element`, `Each`, `Caught`, `Either`, `TupleOf`, `CollectionOf`; `Item`
+  takes its index from a `TupleOf`) and, through `_bindings`, names and fields, to `Import` forms whose module is
+  outside. A repository function's result is followed through `declared`, else `returns`. For reason `inherited`, the
+  class's outside base is followed.
 - Bounded by `_DEPTH` and a set of visited `(expr, scope)`. Different packages give None.
 - The name is the module as imported. Python: the first part of the dotted name, but the whole name for the standard
   library. JavaScript: without a subpath (`@scope/name`), and `node:` added to builtins. Go: the import path. A global
@@ -49,37 +56,55 @@ Files: `callgraphlib/engine.py`, `tests/test_callgraph_{python,go,ecmascript}.py
 
 ## Task 3: JavaScript and TypeScript fates
 
-Files: `callgraphlib/ecmascript.py`, `callgraphlib/engine.py` (the promise rule only), `tests/test_callgraph_ecmascript.py`.
+Files: `callgraphlib/ecmascript.py`, `callgraphlib/engine.py` (`_facts` only), `tests/test_callgraph_ecmascript.py`.
 
-- Guards as in Task 1: any `catch` takes everything; the always and sometimes rethrow rules are the same.
-- `.catch(f)` and `.then(a, f)` on the call's own chain: `caught`, with the same rethrow rules when `f` is written there.
-- `return f()` inside a `try` of an async function, without `await`, is not guarded by that `try`.
-- A call neither awaited, returned nor chained is `unclear` when it may give a promise: its outcome is not `resolved`,
-  or its target is async. A callee whose name ends in `Sync` gives none.
+- Guards as in Task 1; any `catch` is for every error.
+- Chains. `then`, `catch` and `finally` on a call's own chain get no facts of their own; the call they start from does.
+  `.catch(f)` and `.then(a, f)` give it `caught`, with the handler rule of Task 1 when `f` is written there. Any other
+  member called on a call's result (`.pipe`, `.subscribe`) makes the first call `unclear`.
+- A call that may give a promise is `unclear` when it is neither awaited, returned nor chained, and a `try` does not
+  guard it unless it is awaited. "May give a promise": `_result` of its value is a promise, outside or unknown, and
+  its name does not end in `Sync`.
 
 ## Task 4: Go fates
 
-Files: `callgraphlib/golang.py`, `callgraphlib/engine.py` (the handed-on rule only), `tests/test_callgraph_go.py`.
+Files: `callgraphlib/golang.py`, `callgraphlib/engine.py` (`_facts` only), `tests/test_callgraph_go.py`.
 
+- A call that is the receiver of another call (`db.Where(..).First(..)`, `QueryRow(..).Scan(..)`) gets no fact and is
+  marked so that Task 5 does not count it: the error surfaces at the outer call.
 - The error of a call is the last name on the left of its assignment, when that is `_` (fate `ignored`) or a name
-  `err`, `err...` or `...Err`. A call directly in a `return` passes on. Any other form is `unclear`.
+  `err`, `err...` or `...Err`. The right side may be the call or `<call>.Error`. Also `r := <call>` followed by
+  `if r.Error != nil`, where `r.Error` stands for the name. A call directly in a `return` passes on. Any other form is
+  `unclear`.
 - Follow the name to its first use after the assignment, in the same block or the `if` it initializes. Handled forms:
   `if err != nil { ... }` and `return ..., err`. Anything else first, a reassignment included, is `unclear`.
-- In the `if` body: a call named `Fatal*`, `Panic*`, `panic` or `Exit` gives `stops` at its line; else a `return` that
-  mentions the name passes on; else the name given to a call that is not `external` gives `unclear`; else `caught`.
-  Whether a call is external is known only in `_resolve`, so the walker hands that call over with the fate.
+- In the `if` body, in this order: a call named `Fatal*`, `Panic*`, `panic` or `Exit` gives `stops` at its line; a
+  `return` that mentions the name passes on; a bare `return` in a function with named results is `unclear`; `caught`
+  when every mention of the name is an argument of a call that is a statement of its own; else `unclear`. Those calls
+  go in `handed`, and `_facts` turns `caught` into `unclear` when one of them is not `external`.
+
+## Checkpoint: measure the fates
+
+Before Task 5, on `tmi`, `tmi-ux` and this repository, read-only, from a script in the scratchpad that prints a
+summary: outcomes equal to `main`'s; build time and database size; the share of external calls with a package; and for
+the calls into real client packages (GORM, `net/http`, Angular's `HttpClient`, `requests`), the share of each fate. If
+most of a repository's client calls are `unclear`, stop: Eric decides whether to add forms (RxJS `catchError` and
+`subscribe` are the likely ones) or to accept it.
 
 ## Task 5: `errorpaths.py`
 
-Files: new `errorpaths.py`, new `resiliencelib/errorpaths.py`, new `tests/test_errorpaths.py`.
+Files: new `errorpaths.py`, new `resiliencelib/errorpaths.py`, new `tests/test_errorpaths.py`; the script lists in
+`scripts/verify-marketplace.sh`, `tests/runfiles_structure.py` (`ARGUMENTS`) and `tests/test_runfiles_pipeline.py`
+(`CONSUMERS`, `READER_SOURCES`, `LIBRARY_MODULES`); `resilience_evidence.py` for the shared write.
 
 - `build_errors(synthesis, tables, scan_root) -> list[dict]`, pure but for `classify_path`: the spec's five steps, with
   the output of the spec's Contract section less the verdict fields. Sorted, so two runs give the same bytes.
 - Only run-lifecycle, non-package dependencies that `build_worklist` has items for.
 - Path id: `<dependency_id>/<top function's file>:<line>`; for a path that ends at `ignored` or `stops`, the line of
   that fact instead.
-- The CLI follows `resilience_evidence.py` (arguments, errors, atomic write) and writes `errors.json` beside
-  `worklist.json`. No graph, or one without `call_facts`: exit 2 with what to do.
+- `details.client_library` matches a package that equals it or continues it after a `/`.
+- The CLI takes `--run` only and writes `errors.json` beside `worklist.json`, through one `resiliencelib` helper for the
+  temporary-file-and-replace write that `resilience_evidence.py` then uses too. No graph, or one without `call_facts`: exit 2 with what to do.
 
 ## Task 6: Contract, checker and skill
 
@@ -87,8 +112,9 @@ Files: `discover/references/contracts/resilience.schema.json` and its example, `
 `resilience_check.py`, `resilience_report.py` (its call of the checker), `discover/skills/resilience/SKILL.md`,
 `docs/ARCHITECTURE.md` (resilience reads the call graph), `tests/test_resilience_{check,contract,run,skill}.py`.
 
-- `check_documents` takes the rebuilt errors list, or None when the run's graph has no `call_facts`. A draft needs
-  `errors` when the list is given; a sealed contract without `errors` passes; `errors` without a list is refused.
+- `check_documents` takes the rebuilt errors list, or None. Given a list, the contract must have `errors`; given None,
+  it must not. The caller passes None when the graph has no `call_facts`, or when the contract is sealed without
+  `errors`.
 - The rules of the spec's Contract section, and every `cite` goes through `resolve_citation`.
 - SKILL.md: the new step after the findings, with the four verdicts and their evidence, and the summary line when the
   errors were not analyzed.
@@ -102,15 +128,14 @@ Files: `deppagelib/model.py`, `deppagelib/app.js`, `tests/test_dependency_page_m
   rule, the reasons with counts, and the `uncaught` and `ignored` paths. `app.js` only draws it, under the column
   "Error handling" in `protectionBlock`. All text goes in as text nodes, as today.
 
-## Task 8: Measure
+## Task 8: Measure the claims
 
-On `tmi` (Go), `tmi-ux` (TypeScript) and this repository, read-only and from a script in the scratchpad that prints a
-summary: outcomes equal to `main`'s; build time and database size; the share of external calls with a package and of
-each fate; and 30 sampled `uncaught` and `caught` claims read by hand. The figures go into `run-database.md` ("What to
-expect"). A wrong `uncaught` claim, or a large share of named-type handlers, goes back to Eric before the merge.
+On the three repositories, 30 sampled `uncaught` and `caught` claims read by hand. The figures of this and of the
+checkpoint go into `run-database.md` ("What to expect"). A wrong `uncaught` claim, or a large share of named-type
+handlers, goes back to Eric before the merge.
 
 ## Order
 
-Task 1, then Task 2, Task 3 and Task 4 in parallel, each in its own worktree (they touch separate parts of
-`engine.py`), then Task 5, Task 6, Task 7 and Task 8. Reviews: `task-reviewer` after Task 1, Task 4, Task 5 and
-Task 6; `branch-reviewer` and `graybeard` once at the end; `security-reviewer` once on the final diff.
+Task 1, Task 2, then Task 3 and Task 4 in parallel in worktrees of their own, the checkpoint, then Task 5 to Task 8.
+Reviews: `task-reviewer` after Task 1, Task 4, Task 5 and Task 6; `branch-reviewer` and `graybeard` once at the end;
+`security-reviewer` once on the final diff.
