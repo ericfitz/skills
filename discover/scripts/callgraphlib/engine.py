@@ -46,6 +46,7 @@ class TooLarge(BaseException):
     point of the build, by the caller's timer too, and no handler for what a file trips over may take it."""
 
 
+_LONGEST_PACKAGE = 300  # characters
 _OUTSIDE = (Mark.EXTERNAL, Mark.RESULT, Mark.MEMBER, Mark.INHERITED)
 
 
@@ -463,6 +464,8 @@ class Program:
             if number in lazy and fate in ("caught", "named"):  # it raises where it is iterated, maybe after the guard
                 fate = "unclear"
             package = packages.get(number)
+            if package and len(package) > _LONGEST_PACKAGE:  # stored with every call: a long one would fill the disk
+                package = None
             if package or fate:
                 rows.append((number, package, fate, line if fate else None))
         return rows, sorted(callbacks)

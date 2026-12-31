@@ -94,10 +94,14 @@ def _rows(tables: dict, name: str) -> list[tuple]:
 
 def _load(tables: dict, scan_root) -> tuple[dict[int, _Definition], list[_Call], dict, dict]:
     """The definitions, the calls in first-party files, each call's targets and each call's callbacks."""
-    definitions = {}
+    definitions, inside = {}, set()  # the files that are paths in the repository
     for number, language, kind, name, file, line, _ in _rows(tables, "definitions"):
         if language not in _FAMILIES:
             raise _bad("an unknown language")
+        if file not in inside:
+            if PurePosixPath(file).is_absolute() or ".." in PurePosixPath(file).parts or "\0" in file:
+                raise _bad("a file that is not a path in the repository")
+            inside.add(file)
         definitions[number] = _Definition(_FAMILIES[language], kind, name, file, line)
     facts = {}
     for number, package, fate, line in _rows(tables, "call_facts"):
@@ -117,11 +121,9 @@ def _load(tables: dict, scan_root) -> tuple[dict[int, _Definition], list[_Call],
         callbacks[number].append(definition)
     first_party, calls = {}, []
     for number, caller, file, line, _, callee, outcome, reason in _rows(tables, "calls"):
-        if outcome not in _OUTCOMES or caller not in definitions:
-            raise _bad("a call with an unknown outcome or caller")
+        if outcome not in _OUTCOMES or caller not in definitions or file not in inside:
+            raise _bad("a call with an unknown outcome, caller or file")
         if file not in first_party:
-            if PurePosixPath(file).is_absolute() or ".." in PurePosixPath(file).parts or "\0" in file:
-                raise _bad("a file that is not a path in the repository")
             first_party[file] = classify_path(scan_root, file) == "first-party"
         if first_party[file]:
             fact = facts.get(number, (None, None, None))

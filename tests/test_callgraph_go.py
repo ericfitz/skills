@@ -985,6 +985,12 @@ def test_a_go_mod_of_blank_lines_is_read_in_linear_time():
     assert time.monotonic() - started < 5
 
 
+def test_a_package_too_long_to_store_with_every_call_is_left_out():
+    paths = ["x.io/" + "a" * 295, "x.io/" + "a" * 296]
+    built = [build({"m.go": f'package m\nimport p "{path}"\nfunc f() {{ p.Do() }}'}) for path in paths]
+    assert [each.facts[0][1] for each in built] == [paths[0], None]
+
+
 def test_the_package_of_an_outside_call():
     source = """
         package m

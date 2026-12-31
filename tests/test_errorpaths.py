@@ -350,6 +350,7 @@ def test_handlers_do_not_push_what_can_be_uncaught_past_the_limits(tmp_path):
     [
         ("definitions", (9, "rust", "function", "f", "app.py", 1, 1)),
         ("definitions", (9, "python", "function", "f", "app.py", "1", 1)),
+        ("definitions", (9, "python", "function", "f", "../secret", 1, 1)),
         ("calls", (9, 1, "../secret", 1, 1, None, "external", None)),
         ("calls", (9, 1, "app.py", 1, 1, None, "maybe", None)),
         ("call_targets", (1, 99)),

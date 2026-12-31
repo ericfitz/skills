@@ -88,7 +88,8 @@ def main(argv=None):
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         return _fail(f"malformed input (contract, synthesis or depscan index): {exc!r}")
     for error in errors:
-        print(" ".join(error.split()))
+        line = " ".join(error.split())  # it may hold file names of the repository: what cannot be printed is escaped
+        print("".join(c if c.isprintable() else repr(c)[1:-1] for c in line))
     return 1 if errors else 0
 
 

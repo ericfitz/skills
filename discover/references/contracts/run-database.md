@@ -139,7 +139,7 @@ stored by an earlier version of the plugin lacks `call_facts` or `callbacks`.
   request` or `import urllib.request`; so too `http.client` and `xmlrpc.client`); in JavaScript and TypeScript without
   a path into it (`lodash`, `@angular/common`; but Angular's HTTP client keeps its path, `@angular/common/http`, as the
   rest of `@angular/common` is no client), `node:` before Node's own (`node:fs`), and `<global>.fetch` for a call
-  on a global; in Go the import path. It is found from the syntax: through imports, names, fields, declared types and
+  on a global; in Go the import path; null when longer than 300 characters. It is found from the syntax: through imports, names, fields, declared types and
   what the repository's functions return. Null for another outcome, when nothing leads to an import (a builtin, a
   literal), when it leads to several, or when the way is longer than 64 steps (about 16 reassignments).
 - `fate`, with `line` the line of the handler or, with no handler, of the call that defers the error. It is read from
