@@ -89,6 +89,7 @@ _KEPT = Query(
     (func_literal result: (parameter_list (parameter_declaration name: (identifier) @name)))
     """,
 )
+_SAME_TYPE = {"byte": "uint8", "rune": "int32"}
 _NEW = b"nEw"  # stands for `new` where the grammar cannot parse what it is given
 # what a conversion may be written as, besides a name
 _TYPE_NODES = frozenset(["array_type", "channel_type", "function_type", "map_type", "slice_type"])
@@ -143,6 +144,10 @@ class _Cache:
     packages: dict  # directory -> {package name: module}
     defined: list  # (class, what `type X Y` names as Y)
     held: list = field(default_factory=list)  # (id of a function literal, id of the definition it is written in)
+    unnamed: set = field(default_factory=set)  # the classes that are another name for a type written out
+    type_parameters: set = field(default_factory=set)  # (scope, name)
+    identities: dict = field(default_factory=dict)  # (expr, scope) -> _identity
+    signatures: dict = field(default_factory=dict)  # function -> _resolved
     lost: set = field(default_factory=set)  # directories with a file that was left out
     modules: dict | None = None  # module path -> directories, from every go.mod
     replaces: dict | None = None  # import path -> {directory it applies under: target directory or None}
@@ -329,6 +334,99 @@ def _define(program, cache):
             cls.embeds += underlying.embeds
             for name, bindings in underlying.attributes.items():
                 cls.attributes.setdefault(name, []).extend(bindings)
+
+
+# Signatures
+
+
+def agrees(program, given, declared) -> bool:
+    """Whether the method `given` may be what an interface's `declared` asks for: nothing surely differs."""
+    return _same(_resolved(program, given), _resolved(program, declared))
+
+
+def _resolved(program, function):
+    """The function's signature with each name read, once: a method is compared with many."""
+    known = _cache(program).signatures
+    if function not in known:
+        known[function] = _read(program, function.signature)
+    return known[function]
+
+
+def _read(program, written):
+    """A type as _Walker._written gives it, with what each name is in its place; None where it may be any."""
+    if written is None:
+        return None
+    if written[0] == "name":
+        return _identity(program, *written[1:])
+    return tuple(
+        part
+        if isinstance(part, (str, bool))  # the shape, a channel's direction, whether the last parameter is variadic
+        else tuple(_read(program, each) for each in part)  # parameters, or results
+        if isinstance(part, list)
+        else _read(program, part)
+        for part in written
+    )
+
+
+def _same(a, b) -> bool:
+    """Whether two types, as _read gives them, may be one."""
+    if a is None or b is None or a == b:
+        return True
+    if not (isinstance(a, tuple) and isinstance(b, tuple)) or len(a) != len(b):
+        return False
+    return all(map(_same, a, b))
+
+
+def _identity(program, expr, scope, depth=0) -> tuple | None:
+    """What the type named `expr` in `scope` is, the same for every way to write it; None where that is not known."""
+    if depth > _EXPRESSION:
+        return None
+    cache = _cache(program)
+    key = expr, scope
+    if key not in cache.identities:  # once each: aliases may name one another, and more than once
+        cache.identities[key] = None  # what a name that leads back to itself is
+        cache.identities[key] = _look_up(program, expr, scope, depth)
+    return cache.identities[key]
+
+
+def _look_up(program, expr, scope, depth) -> tuple | None:
+    cache = _cache(program)
+    if isinstance(expr, model.Name):
+        origin = scope.module
+        while scope and expr.name not in scope.names:
+            scope = scope.parent
+        if scope is None:
+            return ("predeclared", expr.name) if expr.name == "error" and not origin.partial else None
+        if scope is _UNIVERSE:
+            if origin.partial or expr.name in ("any", "comparable"):
+                return None
+            return "predeclared", _SAME_TYPE.get(expr.name, expr.name)
+        if (scope, expr.name) in cache.type_parameters:
+            return None
+        bindings = scope.names[expr.name]
+    elif isinstance(expr, model.Attribute) and isinstance(expr.value, model.Name):
+        holder = scope
+        while holder and expr.value.name not in holder.names:
+            holder = holder.parent
+        imported = [b.expr for b in holder.names[expr.value.name]] if holder else []
+        if len(imported) != 1 or not isinstance(imported[0], model.Import):
+            return None
+        path = imported[0].module
+        target = find_module(program, path, scope.module)
+        if target is None:
+            # An outside package may give another's type its own name, nearly always the same one (`os.FileInfo`,
+            # `openapi_types.UUID`), so outside types are told apart by name alone.
+            # shortcut: an outside alias under a new name reads as another type, resolve it when one hides a method
+            return "outside", expr.name
+        bindings = target.top.names.get(expr.name, []) if isinstance(target, model.Module) else []
+    elif isinstance(expr, model.ClassRef):
+        if expr.cls in cache.unnamed or not expr.cls.definition.id:
+            return None
+        return "type", expr.cls.scope.module.path, expr.cls.definition.name
+    else:
+        return None
+    found = {_identity(program, b.expr, b.scope, depth + 1) for b in bindings}
+    return found.pop() if len(found) == 1 else None
 
 
 # Calls
@@ -834,6 +932,8 @@ def extract(program, path: str, tree):
     cache.constants.update(walker.constants)
     cache.defined += walker.defined
     cache.held += walker.held
+    cache.unnamed |= walker.unnamed
+    cache.type_parameters |= walker.type_parameters
 
 
 class _Walker(Walker):
@@ -847,6 +947,8 @@ class _Walker(Walker):
         self.defined: list[tuple[model.Class, model.Binding]] = []
         self.discarded: dict = {}  # id of a call's node -> Call.discarded
         self.held: list = []  # (id of a function literal, id of the definition it is written in)
+        self.unnamed: set = set()  # _Cache.unnamed
+        self.type_parameters: set = set()  # _Cache.type_parameters
         self.fates: dict = {}  # id of a call's node -> its fate, where it is not the usual `unclear`
         self.chained: set = set()  # ids of the calls that are the receiver of another
         self.enclosing: dict = {}  # id of a node -> the function it is in
@@ -1272,6 +1374,8 @@ class _Walker(Walker):
         cls = _class(definition, block.scope)
         self.program.classes.append(cls)
         self._declare(block, [(name, model.ClassRef(cls), False)], constant=True)
+        if node.type == "type_alias":
+            self.unnamed.add(cls)
         # its own name and its type parameters are seen inside
         inner = self._child(block)
         self._type_parameters(node.child_by_field_name("type_parameters"), inner)
@@ -1324,6 +1428,7 @@ class _Walker(Walker):
             definition = self.program.define("method", qualified, self.path, line, _end(node))
         function = model.Function(definition, abstract=True)
         function.declared = self._results(node.child_by_field_name("result"), cls.scope)[0]
+        function.signature = self._signature(node, cls.scope)
         cls.methods.setdefault(self._member(name), []).append(function)
 
     def _type_parameters(self, node, block):
@@ -1343,6 +1448,54 @@ class _Walker(Walker):
             definition = model.Definition(0, FAMILY, "class", name, self.path, 0, 0)
             value = model.ClassRef(_class(definition, block.scope))
         self._declare(block, [(name, value, False)], constant=True)
+        self.type_parameters.add((block.scope, name))
+
+    def _signature(self, node, scope, depth=0) -> tuple | None:
+        """("func", parameters, results, variadic) of what `node` writes; None where it did not parse."""
+        parameters, result = node.child_by_field_name("parameters"), node.child_by_field_name("result")
+        if parameters is None or parameters.has_error or (result is not None and result.has_error):
+            return None
+        variadic = False
+        lists = []
+        for each in (parameters, result):
+            types = []
+            if each is not None and each.type != "parameter_list":  # one result, without brackets
+                types.append(self._written(each, scope, depth + 1))
+            for parameter in _named(each) if each is not None and each.type == "parameter_list" else []:
+                variadic = variadic or parameter.type == "variadic_parameter_declaration"
+                written = self._written(parameter.child_by_field_name("type"), scope, depth + 1)
+                types += [written] * max(1, len(parameter.children_by_field_name("name")))
+            lists.append(types)
+        return "func", *lists, variadic
+
+    def _written(self, node, scope, depth) -> tuple | None:
+        """The type written as `node`, for _same: ("name", expr, scope) or (shape, parts); None where it may be any."""
+        if node is None or depth > _EXPRESSION:
+            return None
+
+        def inner(child):
+            return self._written(child, scope, depth + 1)
+
+        match node.type:
+            case "type_identifier" | "qualified_type":
+                return "name", self._type_name(node), scope
+            case "generic_type":  # what it is given may be anything
+                return inner(node.child_by_field_name("type"))
+            case "parenthesized_type":
+                return inner(_named(node)[0]) if _named(node) else None
+            case "pointer_type":
+                return ("pointer", inner(_named(node)[0])) if _named(node) else None
+            case "slice_type" | "array_type" | "implicit_length_array_type":
+                # a length is not compared: it may be a constant written in two ways
+                return node.type.removeprefix("implicit_length_"), inner(node.child_by_field_name("element"))
+            case "map_type":
+                return "map", inner(node.child_by_field_name("key")), inner(node.child_by_field_name("value"))
+            case "channel_type":
+                arrow = " ".join(child.type for child in node.children if not child.is_named)
+                return "channel", arrow, inner(node.child_by_field_name("value"))
+            case "function_type":
+                return self._signature(node, scope, depth)
+        return None  # a struct or an interface written out
 
     def _results(self, node, scope) -> tuple[tuple | None, list]:
         """((the declared return type, its scope), [(name, type) of the named results])."""
@@ -1399,6 +1552,8 @@ class _Walker(Walker):
         outer = inner.scope  # where the types of the signature are looked up
         declared, results = self._results(node.child_by_field_name("result"), outer)
         function = model.Function(definition, declared=declared)
+        if node.type != "func_literal":
+            function.signature = self._signature(node, outer)
         self.program.functions.append(function)
         bindings = [(name, value, True) for name, value in results]
         for part in ("receiver", "parameters"):

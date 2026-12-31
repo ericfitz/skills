@@ -294,6 +294,8 @@ class Function:
     returns: list[tuple[Expr, Scope]] = field(default_factory=list)
     accessor: bool = False  # reading the member calls it
     abstract: bool = False  # declares; another definition runs
+    # what a type and an interface must share, for `extractor.agrees`; None: not known, or the language has no such rule
+    signature: tuple | None = None
     generator: bool = False
     recovers: str | None = None  # as the handler of `catchError`: "takes", "raises" or "unclear"; None: not known
     handles: str | None = None  # the same as the handler of a rejected promise
