@@ -772,7 +772,6 @@ class TestErrorPaths(Base):
             ),
             "a handler called uncaught": (path(3, result="uncaught"), f"{handler}: errors: a path of kind handler"),
             "a handler called ignored": (path(3, result="ignored"), f"{handler}: errors: a path of kind handler"),
-            "covered, cited elsewhere": (path(3, cite="internal/db/pool.go:47"), f"{handler}: errors: a path of kind"),
             "some types, but no handler": (path(2, reason="some-error-types"), f"{top}: errors: some-error-types is"),
             "some types, no cite": (
                 path(3, result="not_determined", reason="some-error-types", cite=None),
@@ -794,6 +793,9 @@ class TestErrorPaths(Base):
 
     def test_a_handler_may_be_left_not_determined(self):
         path = self.w.contract["errors"][0]["paths"][3]
+        path.update(cite="internal/db/pool.go:47")  # caught elsewhere: by a helper, or by a caller not listed
+        self.assertEqual(self.check(), [])
+        path.update(cite="internal/db/pool.go:44")
         path.update(result="not_determined", reason="some-error-types")
         self.assertEqual(self.check(), [])
 

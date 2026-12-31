@@ -72,7 +72,7 @@ paths.
 Reasons for `not_determined`: `unclear-caller` (an `ambiguous` call other than `dispatch` reaches the function, an
 `unresolved` one has its name, or a handler lies beyond a callback), `unclear-handling`, `shared-package`, `unseen-handler`,
 `not-an-entry-point`, `not-an-error` (the model's, for a path of kind `ignored` whose dropped value is no error),
-`limit`, and `no-client-call` (no call into a client package was found; the item's `unscanned_language` says when that
+`some-error-types` (the model's, for a path of kind `handler`), `limit`, and `no-client-call` (no call into a client package was found; the item's `unscanned_language` says when that
 is why).
 
 ## What the call graph gains
@@ -143,10 +143,9 @@ For each open path, read the functions on it and the place that registers the to
 - `uncaught`, citing the entry point (or the line that stops the process), with what stops;
 - `ignored`, citing the line that drops the error;
 - `caught`, citing a handler, middleware or decorator written in the repository;
-- `not_determined`, with `unseen-handler`, `not-an-entry-point` or `not-an-error`.
+- `not_determined`, with `unseen-handler`, `not-an-entry-point`, `not-an-error` or `some-error-types`.
 
-The model does not judge what the script left as `not_determined`. A correct `except requests.RequestException` is
-therefore `unclear-handling`. If the measurement below shows that share to be large, that goes back to Eric.
+The model does not judge what the script left as `not_determined`.
 
 ## Contract
 
@@ -154,15 +153,17 @@ therefore `unclear-handling`. If the measurement below shows that share to be la
 
     {"dependency_id", "packages": [...],
      "groups": [{"calls": n, "paths": ["<path id>", ...], "rest": "caught" | "not_determined", "reason": null}],
-     "paths": [{"id", "through": ["callback" | "interface"], "kind": "top" | "ignored" | "stops", "steps": ["file:line", ...],
+     "paths": [{"id", "through": ["callback" | "interface"], "kind": "top" | "ignored" | "stops" | "handler", "steps": ["file:line", ...],
                 "result", "reason": null, "cite": "file:line", "stops": "request" | "job" | "process" | null}]}
 
 Everything but `result`, `reason`, `cite` and `stops` is copied from the worklist, and the report does the adding.
-`kind` says what the last step of a path is: a function nothing calls, or the line that drops the error or stops.
+`kind` says what the last step of a path is: a function nothing calls, the line that drops the error or stops, or a
+handler for some error types.
 `resilience_check.py` requires `errors` in a draft when the run's graph has `call_facts`; a sealed contract without it
 still passes, also when the graph was built after it. It refuses a copied value that differs, a path without a verdict,
 `uncaught` without `stops`, and an unknown reason. It refuses `uncaught` on a path of kind `ignored`, `ignored` on one of
-kind `stops`, and `not-an-error` on any kind but `ignored` or without a `cite`.
+kind `stops`, `uncaught` and `ignored` on one of kind `handler`, `not-an-error` on any kind but `ignored` or without a
+`cite`, and `some-error-types` on any kind but `handler` or not cited at the last step.
 
 ## Report
 
@@ -180,6 +181,7 @@ found". The column's status and the filters do not change. A contract without `e
 - Callers in generated or vendored code are not looked at, as tests' are not: a function only they call is a top.
 - A function passed by name (`retry(fetch)`) has a caller the script does not see. This can make `caught` wrong.
 - Thread, task and goroutine boundaries are not calls: the path ends there and the model judges the top.
+- Errors of types that a handler does not name go on upward and are not followed there.
 
 ## Done when
 

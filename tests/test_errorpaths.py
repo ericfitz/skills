@@ -332,6 +332,19 @@ def test_paths_are_limited_per_dependency_and_per_run_by_the_calls_they_stand_fo
     assert told(entries[-1]) == ([], [(21, 0, "not_determined", "limit")])
 
 
+def test_handlers_do_not_push_what_can_be_uncaught_past_the_limits(tmp_path):
+    definitions = {f"f{n:02}": 10 * n + 10 for n in range(21)}
+    libraries = [(f"d{n:02}", f"lib{n}", []) for n in range(11)]
+    made = []
+    for n in range(11):  # 20 handlers with two calls each, then a top with one
+        for name, line in list(definitions.items())[:20]:
+            made += 2 * [client(name, line + 1, "named", f"lib{n}", at=line + 2)]
+        made.append(client("f20", 211, package=f"lib{n}"))
+    entries = errors(definitions, made, tmp_path, *libraries)
+    kinds = [path["kind"] for entry in entries for path in entry["paths"]]
+    assert (kinds.count("top"), kinds.count("handler")) == (11, 189)
+
+
 @pytest.mark.parametrize(
     "table,row",
     [

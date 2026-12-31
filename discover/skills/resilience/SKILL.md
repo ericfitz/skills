@@ -155,13 +155,16 @@ directory holding this SKILL.md, two levels up).
    you find a caller that the list does not have, judge by what that caller does
    and cite it.
 
-   A path of kind `handler` ends at a handler that names error types. Read which
-   types the handlers of that `try` or `suppress` name and what the client call
-   can raise (the library's documented errors, timeouts and connection errors
-   included): `caught` only when the named types or their base types cover all of
-   them, else `not_determined` /
-   `some-error-types`. Cite either at the last step; such a path is never
-   `uncaught` or `ignored`.
+   A path of kind `handler` ends at a handler that names error types. One verdict
+   covers every client call whose error reaches it, not only the one on `steps`:
+   judge every call of the dependency whose error that `try` or `suppress` gets,
+   those in functions called from it included. Read which types it names and
+   what each call can raise (the library's documented errors, timeouts and
+   connection errors included). `caught` only when the named types or their base
+   types cover all of them; `cite` the handler. If you cannot read every such
+   call, or one can raise a type that is not named, `not_determined` /
+   `some-error-types`, cited at the last step. Such errors go on upward and are
+   not followed there. Such a path is never `uncaught` or `ignored`.
 
    Give one `result`:
 

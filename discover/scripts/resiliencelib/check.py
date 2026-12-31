@@ -313,7 +313,7 @@ def _verdict(path, scan_root, errors):
     problem = resolve_citation(scan_root, cite)
     if problem:
         errors.append(f"{pid}: citation: {problem}")
-    confirmed = (path["kind"], result) in (("ignored", "ignored"), ("stops", "uncaught"), ("handler", "caught"))
+    confirmed = (path["kind"], result) in (("ignored", "ignored"), ("stops", "uncaught"))
     if (confirmed or some_types) and path["steps"][-1:] != [cite]:
         errors.append(f"{pid}: errors: a path of kind {path['kind']} is cited at its last step, not {cite!r}")
 

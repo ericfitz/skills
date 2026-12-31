@@ -12,8 +12,8 @@ from typing import NamedTuple
 from depscanlib.pathclass import classify_path
 from resiliencelib.evidence import LINE_RE, EvidenceError
 
-# shortcut: at most 20 open paths per dependency and 200 per run go to the model, the rest are "limit"; raise them when
-# a real repository has more
+# shortcut: at most 20 open paths per dependency and 200 per run go to the model, those that can be uncaught or ignored
+# first, the rest are "limit"; repositories with copied files reach this, so raise the limits when one needs it
 PATHS_PER_DEPENDENCY = 20
 PATHS_PER_RUN = 200
 
@@ -361,13 +361,15 @@ def build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> li
         sharing[key[:3]] += 1
         number = sharing[key[:3]]
         names[key] = f"{key[0]}:{key[1]}:{key[2]}" + (f":{number}" if number > 1 else "")
-    candidates = []  # (-calls, path id, dependency id, end bit)
+    candidates = []  # (a handler's, which is never uncaught; -calls, path id, dependency id, end bit)
     for identifier, count in counts.items():
-        mine = sorted((-n, f"{identifier}/{names[ends[b]]}", identifier, b) for b, n in count.items())
+        mine = sorted(
+            (ends[b][0] == "handler", -n, f"{identifier}/{names[ends[b]]}", identifier, b) for b, n in count.items()
+        )
         candidates += mine[:PATHS_PER_DEPENDENCY]
 
     kept = defaultdict(dict)  # dependency id -> end bit -> path id
-    for _, path, identifier, bit in sorted(candidates)[:PATHS_PER_RUN]:
+    for *_, path, identifier, bit in sorted(candidates)[:PATHS_PER_RUN]:
         kept[identifier][bit] = path
 
     result = []
