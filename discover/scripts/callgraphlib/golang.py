@@ -146,6 +146,8 @@ class _Cache:
     held: list = field(default_factory=list)  # (id of a function literal, id of the definition it is written in)
     unnamed: set = field(default_factory=set)  # the classes that are another name for a type written out
     type_parameters: set = field(default_factory=set)  # (scope, name)
+    identities: dict = field(default_factory=dict)  # (expr, scope) -> _identity
+    signatures: dict = field(default_factory=dict)  # function -> _resolved
     lost: set = field(default_factory=set)  # directories with a file that was left out
     modules: dict | None = None  # module path -> directories, from every go.mod
     replaces: dict | None = None  # import path -> {directory it applies under: target directory or None}
@@ -339,34 +341,55 @@ def _define(program, cache):
 
 def agrees(program, given, declared) -> bool:
     """Whether the method `given` may be what an interface's `declared` asks for: nothing surely differs."""
-    return _same(program, given.signature, declared.signature)
+    return _same(_resolved(program, given), _resolved(program, declared))
 
 
-def _same(program, a, b) -> bool:
-    """Whether two types, as _Walker._written gives them, may be one; None is any type."""
-    if a is None or b is None:
+def _resolved(program, function):
+    """The function's signature with each name read, once: a method is compared with many."""
+    known = _cache(program).signatures
+    if function not in known:
+        known[function] = _read(program, function.signature)
+    return known[function]
+
+
+def _read(program, written):
+    """A type as _Walker._written gives it, with what each name is in its place; None where it may be any."""
+    if written is None:
+        return None
+    if written[0] == "name":
+        return _identity(program, *written[1:])
+    return tuple(
+        part
+        if isinstance(part, (str, bool))  # the shape, a channel's direction, whether the last parameter is variadic
+        else tuple(_read(program, each) for each in part)  # parameters, or results
+        if isinstance(part, list)
+        else _read(program, part)
+        for part in written
+    )
+
+
+def _same(a, b) -> bool:
+    """Whether two types, as _read gives them, may be one."""
+    if a is None or b is None or a == b:
         return True
-    if a[0] == "name" or b[0] == "name":
-        first, second = (_identity(program, *each[1:]) if each[0] == "name" else each[0] for each in (a, b))
-        return first is None or second is None or first == second
-    if a[0] != b[0] or len(a) != len(b):
+    if not (isinstance(a, tuple) and isinstance(b, tuple)) or len(a) != len(b):
         return False
-    for first, second in zip(a[1:], b[1:], strict=True):
-        if isinstance(first, list):  # parameters, or results
-            if len(first) != len(second) or not all(_same(program, x, y) for x, y in zip(first, second, strict=True)):
-                return False
-        elif isinstance(first, (str, bool)):  # a channel's direction, or whether the last parameter is variadic
-            if first != second:
-                return False
-        elif not _same(program, first, second):
-            return False
-    return True
+    return all(map(_same, a, b))
 
 
 def _identity(program, expr, scope, depth=0) -> tuple | None:
     """What the type named `expr` in `scope` is, the same for every way to write it; None where that is not known."""
     if depth > _EXPRESSION:
         return None
+    cache = _cache(program)
+    key = expr, scope
+    if key not in cache.identities:  # once each: aliases may name one another, and more than once
+        cache.identities[key] = None  # what a name that leads back to itself is
+        cache.identities[key] = _look_up(program, expr, scope, depth)
+    return cache.identities[key]
+
+
+def _look_up(program, expr, scope, depth) -> tuple | None:
     cache = _cache(program)
     if isinstance(expr, model.Name):
         origin = scope.module
