@@ -27,20 +27,6 @@ or a view does not change the number; changing or removing one does. `runfiles.p
 view, or in which one of the view names or call graph table names below is anything but that view or table. A file made
 before the views existed is read, and has no views.
 
-### Callbacks
-
-A row of `callbacks` says that the function `definition_id` is written as an argument of the call `call_id`, and that
-its error may come out of that call. Such a function has no edge in `call_targets` from it. Which functions have a row:
-
-- Go: a function literal whose last declared result is `error`, given to a call whose result is used as one: not a
-  statement of its own, `defer`, `go`, a plain value or the receiver of another call. `g.Go(func() error {...})` has
-  none.
-- JavaScript and TypeScript: an arrow function or function expression given to a call that is, or starts a chain that
-  is, awaited or returned, or to one that is not a statement of its own and surely gives no promise (as above). Not the
-  functions of `then`, `catch`, `finally`, `pipe` and `subscribe`, nor of a `pipe` operator that is none of these.
-- Python: a `lambda` given to a call that is not a statement of its own, unless it runs an `async def` of the
-  repository that is neither awaited nor returned.
-
 ## Views
 
 They read `synthesis.json` and `resilience.json` only. A view over a document the run lacks is empty.
@@ -284,6 +270,20 @@ JavaScript limits, all of which can read as `caught` or as passing to the caller
 one that runs (a call returned from `tap`); and where an operator of the repository's or another library's swallows the
 error, as only `catchError` is read.
 
+### Callbacks
+
+A row of `callbacks` says that the function `definition_id` is written as an argument of the call `call_id`, and that
+its error may come out of that call. Such a function has no edge in `call_targets` from it. Which functions have a row:
+
+- Go: a function literal whose last declared result is `error`, given to a call whose result is used as one: not a
+  statement of its own, `defer`, `go`, a plain value or the receiver of another call. `g.Go(func() error {...})` has
+  none.
+- JavaScript and TypeScript: an arrow function or function expression given to a call that is, or starts a chain that
+  is, awaited or returned, or to one that is not a statement of its own and surely gives no promise (the rule under Call facts). Not the
+  functions of `then`, `catch`, `finally`, `pipe` and `subscribe`, nor of a `pipe` operator that is none of these.
+- Python: a `lambda` given to a call that is not a statement of its own, unless it runs an `async def` of the
+  repository that is neither awaited nor returned.
+
 ### What `resolved` and `external` assume
 
 `resolved` means nothing else can run, and `external` that nothing in the target can, assuming the following, none of
@@ -336,6 +336,7 @@ Measured on 2026-12-29 on two product repositories and this marketplace's own:
 - What becomes of the errors of client calls was checked on 2026-12-30 by reading the source of 30 sampled results over
   the three repositories, half of them settled by the tables alone and half judged by a model: 28 were right, 2 could be
   argued either way, and none was wrong. An earlier sample had 5 wrong ones, whose causes were removed.
+- Of the `external` calls, `call_facts.package` is known for 92% in Go, 96% in TypeScript and 57% in Python.
 - For most client calls something stays undetermined, for the most part as the code handles an error in a way that is
   not read, or as a caller is not certain: of all client calls, no answer and no path to judge for 65% in Go, 72% in
   TypeScript and 28% in Python.

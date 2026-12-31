@@ -77,7 +77,8 @@ is why).
 
 ## What the call graph gains
 
-Two tables, stored with the graph. The existing tables, outcomes and measured accuracy do not change.
+Two tables, stored with the graph. The existing tables, outcomes and measured accuracy do not change, except for Go's
+interfaces, which are matched by signature (Decisions).
 
     call_facts(call_id INTEGER PRIMARY KEY, package, fate, line)
 
@@ -90,10 +91,11 @@ Two tables, stored with the graph. The existing tables, outcomes and measured ac
 
 | `fate` | Python, JavaScript, TypeScript | Go |
 |---|---|---|
-| `caught` | Inside a `try` whose handler takes every error and does not raise again | Checked, and not returned, fatal or passed to a function of the repository |
+| `caught` | Inside a `try` whose handler takes every error and does not raise again | Checked, and on every path only compared or given, itself or an error made from it, to functions |
+| `named` | Python: a `try` with handlers for named types only, none of which raises or ends the process | |
 | `ignored` | | Assigned to `_` |
 | `stops` | `subscribe` without an error handler: the error ends there, caught by nothing | Checked, then given to a call named `Fatal*`, `Panic*`, `panic` or `Exit`, whatever the receiver, or followed by one |
-| `unclear` | Only handlers for named types; a handler that raises on some paths; a promise neither awaited nor returned | Any other use, such as a bare call statement or a stored error |
+| `unclear` | A handler that raises on some paths; a promise neither awaited nor returned | Any other use, such as a bare call statement, an error stored outside the check, or one given to a function of the repository that can end the process |
 
 - "Every error" is a bare `except`, `except Exception` or `BaseException`, any JavaScript `catch`, `.catch(...)` on
   the call's own chain, and `contextlib.suppress` of those types.
@@ -192,5 +194,6 @@ found". The column's status and the filters do not change. A contract without `e
 2. On three real repositories, 30 sampled `uncaught` and `caught` claims are read by hand: no `uncaught` claim is
    wrong, and at most one `caught` claim is. The share of `not_determined` and of external calls with a known package
    goes into `run-database.md`.
-3. The call graph's outcomes on those repositories are the same as before.
+3. The call graph's outcomes on those repositories are the same as before, except for what follows from matching Go
+   interfaces by signature (Decisions).
 4. The dependency report shows the results on the worked example, and the five checks pass.

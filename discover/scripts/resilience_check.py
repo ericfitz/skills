@@ -75,7 +75,10 @@ def main(argv=None):
             refuse_changed_tree(run)
         # a stored contract without `errors` stays valid when the run got its call graph afterwards
         tables = runfiles.read_tables(run) if changed or "errors" in contract else None
-        errors = check_documents(contract, synthesis, scan, load_modes(), scan_root=run.scan_root, tables=tables)
+        old = tables is None and runfiles.is_sealed(run, "call-graph.json")
+        errors = check_documents(
+            contract, synthesis, scan, load_modes(), scan_root=run.scan_root, tables=tables, old_graph=old
+        )
         if not errors and not sealed:
             print(runfiles.seal(run, KEY, validated_by=VALIDATOR, text=text))
     except (runfiles.RunFilesError, ScanRootMissing, EvidenceError) as exc:

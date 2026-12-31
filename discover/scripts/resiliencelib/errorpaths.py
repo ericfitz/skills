@@ -20,7 +20,7 @@ PATHS_PER_RUN = 200
 # What can become of an error is one int: these flags, then one bit per open end.
 _CAUGHT, _CALLER, _HANDLING, _FIRST_END = 1, 2, 4, 3
 
-_FAMILIES = {"python": "python", "go": "go", "javascript": "js", "typescript": "js", "tsx": "js"}
+_FAMILIES = {"python": "python", "go": "go", "javascript": "js", "typescript": "js"}
 _OUTCOMES = {"resolved", "ambiguous", "external", "unresolved"}
 _FATES = {None, "caught", "ignored", "named", "stops", "unclear"}
 # the fates that end an open path, and its kind; `named` is a handler for some types, which the model reads

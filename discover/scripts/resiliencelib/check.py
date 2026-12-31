@@ -318,13 +318,14 @@ def _verdict(path, scan_root, errors):
         errors.append(f"{pid}: errors: a path of kind {path['kind']} is cited at its last step, not {cite!r}")
 
 
-def _followed(got, followed, scan_root, errors):
+def _followed(got, followed, old_graph, scan_root, errors):
     """``got`` is the contract's `errors`, ``followed`` what errorpaths.py lists for the run; None is none."""
     if got is None or followed is None:
         if followed is not None:
             errors.append("$: errors: the run has a call graph, so errors is required; errorpaths.py lists them")
         if got is not None:
-            errors.append("$: errors: the run has no call graph to check errors against; leave errors out")
+            why = "the run's call graph is of an earlier version" if old_graph else "the run has no call graph"
+            errors.append(f"$: errors: {why}, so errors cannot be checked; leave errors out")
         return
     want = {entry["dependency_id"]: entry for entry in followed}
     if [entry["dependency_id"] for entry in got] != list(want):
@@ -355,6 +356,7 @@ def check_contract(
     scan_root: Path,
     modes: list[dict],
     followed: list[dict] | None = None,
+    old_graph: bool = False,
 ) -> list[str]:
     """Return one `"<finding id, dependency, path or $>: <rule>: <detail>"` string per violation; empty means valid."""
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
@@ -397,7 +399,7 @@ def check_contract(
         correlated = {(r["file"], r["line"], r["kind"]) for i in pool for r in i["scanned"]} if pool else None
         _sources(f, index, assumed, correlated, errors)
     _coverage(contract, worklist, scan_root, errors)
-    _followed(contract.get("errors"), followed, scan_root, errors)
+    _followed(contract.get("errors"), followed, old_graph, scan_root, errors)
     return errors
 
 
@@ -413,11 +415,12 @@ def check_documents(
     *,
     scan_root: Path,
     tables: dict | None = None,
+    old_graph: bool = False,
 ) -> list[str]:
     """Rebuild the worklist and run check_contract against the files under ``scan_root``.
 
     ``tables`` are the run's call graph tables, from which the error paths are rebuilt; None when the contract is to
-    have no `errors`.
+    have no `errors`; ``old_graph`` then says that the run has a graph without all of them.
 
     ``scan_root`` is the run's (the manifest's), never a field of the scan. Raises EvidenceError (stale or
     malformed input) or ScanRootMissing.
@@ -430,4 +433,4 @@ def check_documents(
             "and run depscan.py --run <run_id> to rebuild the index"
         )
     followed = None if tables is None else build_errors(synthesis, worklist, tables, scan_root)
-    return check_contract(contract, worklist, scan, scan_root, modes, followed)
+    return check_contract(contract, worklist, scan, scan_root, modes, followed, old_graph)

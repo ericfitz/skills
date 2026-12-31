@@ -725,6 +725,8 @@ NOT_A_READ = {
     ("discover/scripts/callgraph.py", "call-graph.json"): "callgraph.py writes it",
     ("discover/scripts/callgraph.py", "package.json"): "the npm manifest name, not the run's envelope",
     ("discover/scripts/errorpaths.py", "call-graph.json"): "only asks whether it is sealed, to word the refusal",
+    ("discover/scripts/resilience_check.py", "call-graph.json"): "only asks whether it is sealed, to word the refusal",
+    ("discover/scripts/resilience_report.py", "call-graph.json"): "only asks whether it is sealed, to word the refusal",
     ("discover/scripts/pkglifecycle.py", "package.json"): "the npm manifest name, not the run's envelope",
     ("discover/scripts/idmap.py", "ids.json"): "idmap.py writes it",
     ("discover/scripts/pkggraph.py", "package.json"): "the npm manifest name, not the run's envelope",

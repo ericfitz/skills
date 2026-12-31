@@ -21,7 +21,6 @@ Exit codes:
 """
 
 import json
-import sqlite3
 import sys
 
 import runfiles
@@ -57,7 +56,7 @@ def main(argv=None):
         message = str(exc)
     except OSError as exc:
         message = f"file system error: {exc}"
-    except (ValueError, KeyError, TypeError, AttributeError, sqlite3.Error) as exc:
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
         message = f"malformed input: {exc!r}"
     json.dump({"error": message}, sys.stderr)
     sys.stderr.write("\n")

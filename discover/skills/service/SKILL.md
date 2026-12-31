@@ -119,7 +119,10 @@ write into the target repo yourself; storing the contract writes only the run da
 6. Assign `details.kind` from the enumerated set (`database`, `cache`,
    `queue`, `object-store`, `search`, `api`), and `details.managed_by` from how
    it is brought up: `compose`, `kubernetes`, `terraform`, `managed-cloud`,
-   `external`, `unknown` (or `null`).
+   `external`, `unknown` (or `null`). Set `details.client_library` to the client
+   package as the code imports it (`github.com/jackc/pgx/v5`,
+   `@angular/common/http`, `redis`), since it is matched against the packages of
+   the call graph; `null` when none is known.
 7. Fill `details.config_keys[]` from `findings.env_refs` whose name plainly
    points at this service, and link each to its `config:` id in
    `related_ids`.
