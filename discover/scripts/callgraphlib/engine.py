@@ -430,32 +430,32 @@ class Program:
         }
         rows, callbacks = [], []
         for number, call in enumerate(self.calls, 1):
+            extractor = call.scope.module.extractor
+            gives_error = getattr(extractor, "gives_error", lambda _: False)
+            # a language whose extractor has `synchronous` defers the error of any call that may give a promise
+            synchronous = getattr(extractor, "synchronous", None)
             # no error shows in the syntax, unless what it runs or what it is given to says otherwise
             if call.chained and not (
-                call.fate
-                and (
-                    any((call.file, *at) in inside for at in call.handed)
-                    or call.scope.module.extractor.gives_error(reached[number])
-                )
+                call.fate and (any((call.file, *at) in inside for at in call.handed) or gives_error(reached[number]))
             ):
                 continue
             fate, line = self._recovered(call) or (call.fate, call.fate_line)
             handed = call.handed
             if fate == "ignored" and call.discarded:  # `_` may have taken something that is no error
                 other, named = call.discarded
-                declared = reached[number] and not call.scope.module.extractor.gives_error(reached[number])
+                declared = reached[number] and not gives_error(reached[number])
                 if declared or (named and calls[number - 1][6] == "external"):
                     fate, line, handed = other
             # an error of a function given to a call that may defer is not known to come out of it
-            if call.callbacks and not call.chained:
-                sure = getattr(call.scope.module.extractor, "synchronous", None)
-                if call.settled or (sure(self, call) if sure else number not in deferred):
-                    callbacks += [(definition.id, number) for definition in call.callbacks]
+            if (
+                call.callbacks
+                and not call.chained
+                and (call.settled or (synchronous(self, call) if synchronous else number not in deferred))
+            ):
+                callbacks += [(definition.id, number) for definition in call.callbacks]
             if fate == "caught" and any((call.file, *at) in unsafe for at in handed):
                 fate = "unclear"
-            # a language whose extractor has `synchronous` defers the error of any call that may give a promise
-            synchronous = getattr(call.scope.module.extractor, "synchronous", None)
-            unheard = call.dropped or not call.awaited
+            unheard = not call.awaited
             eager = synchronous and unheard and not synchronous(self, call)
             eager = eager and self._may_promise(call, reached[number])
             if eager or (number in deferred and unheard):

@@ -344,11 +344,10 @@ class Call:
     fate: str | None = None  # what the caller does with an error of this call; None: it passes to its own caller
     fate_line: int | None = None  # of the handler, or of the use
     handed: tuple[tuple[int, int], ...] = ()  # (line, column) of later calls that are given the error
-    awaited: bool = False  # its errors arise here: awaited in place, or returned outside any guard
+    awaited: bool = False  # its errors arise here (awaited in place, or returned outside a guard) and are not lost
     # handlers given by name, with their lines and whether a promise's: each takes the error before `fate`, unless it
     # raises it again
     recoveries: tuple[tuple[Expr, int, bool], ...] = ()
-    dropped: bool = False  # a promise or observable it gives is lost, so its failing reaches nothing that is read
     # no error shows here, so it gets no fact: a link of another call's chain, where its error surfaces or is handled
     # (no fate), or a result used as a plain value (a fate, for when what it runs or is `handed` to shows one after all)
     chained: bool = False

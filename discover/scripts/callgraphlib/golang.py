@@ -147,7 +147,6 @@ class _Cache:
     unnamed: set = field(default_factory=set)  # the classes that are another name for a type written out
     type_parameters: set = field(default_factory=set)  # (scope, name)
     identities: dict = field(default_factory=dict)  # (expr, scope) -> _identity
-    signatures: dict = field(default_factory=dict)  # function -> _resolved
     lost: set = field(default_factory=set)  # directories with a file that was left out
     modules: dict | None = None  # module path -> directories, from every go.mod
     replaces: dict | None = None  # import path -> {directory it applies under: target directory or None}
@@ -341,15 +340,7 @@ def _define(program, cache):
 
 def agrees(program, given, declared) -> bool:
     """Whether the method `given` may be what an interface's `declared` asks for: nothing surely differs."""
-    return _same(_resolved(program, given), _resolved(program, declared))
-
-
-def _resolved(program, function):
-    """The function's signature with each name read, once: a method is compared with many."""
-    known = _cache(program).signatures
-    if function not in known:
-        known[function] = _read(program, function.signature)
-    return known[function]
+    return _same(_read(program, given.signature), _read(program, declared.signature))
 
 
 def _read(program, written):
@@ -594,6 +585,10 @@ def _is_error_of(node, name: str, result: bool) -> bool:
     )
 
 
+def _reads(statement, name: str) -> bool:
+    return any(_is(node, name) for node, _ in _nodes(statement))
+
+
 def _declared(statement) -> list[str]:
     """The names a statement declares for what comes after it."""
     if statement is None:
@@ -759,7 +754,6 @@ class _Uses:
         self.mentions = defaultdict(list)  # name -> (the identifier, whether inside a function literal)
         self.written = set()  # the names that are assigned to, or are part of what is
         self.declarations = set()  # the identifiers that only declare
-        self.spread = set()  # the statements all of whose names are followed already
         for node, literal in nodes:
             for child in node.named_children:
                 self.parents[child.id] = node
@@ -867,12 +861,8 @@ class _Uses:
             paired = len(left) == len(given.statements)
         if paired:
             left = [left[given.at[node.id]]]
-        elif statement.id in self.spread:
-            return set()
-        else:
-            self.spread.add(statement.id)
-            if statement.type == "var_spec":
-                return {_text(each) for each in statement.children_by_field_name("name")} - {"_"}
+        elif statement.type == "var_spec":
+            return {_text(each) for each in statement.children_by_field_name("name")} - {"_"}
         if any(each.type != "identifier" for each in left):
             return None
         names = {_text(each) for each in left} - {"_"}
@@ -936,6 +926,8 @@ def extract(program, path: str, tree):
     cache.type_parameters |= walker.type_parameters
 
 
+# shortcut: files with thousands of error checks or names in one function are slow, upgrade when a real repository has
+# one
 class _Walker(Walker):
     def __init__(self, program, path, module):
         super().__init__(program, path, module)
@@ -951,13 +943,7 @@ class _Walker(Walker):
         self.type_parameters: set = set()  # _Cache.type_parameters
         self.fates: dict = {}  # id of a call's node -> its fate, where it is not the usual `unclear`
         self.chained: set = set()  # ids of the calls that are the receiver of another
-        self.enclosing: dict = {}  # id of a node -> the function it is in
-        self.names: dict = {}  # id of a `var` spec -> its names
         self.sequences: dict = {}  # id of a list of statements -> _Sequence
-        # what many assignments ask of one statement, read once for each name
-        self.mentioned: dict = {}  # (id of a statement, name) -> whether it reads the name
-        self.chains: dict = {}  # (id of an `if`, name) -> the first of its `else if` chain, or None
-        self.checked: dict = {}  # (id of a check, name, result) -> (_handled, _unseen), or a `return`'s fate
         self.kept: dict = {}  # index in `declared` of a function -> _kept
         self.declared: list = []  # the declarations of the file, and where each starts
         self.starts: list[int] = []
@@ -1111,17 +1097,6 @@ class _Walker(Walker):
             self.sequences[node.id] = _Sequence(node)
         return self.sequences[node.id]
 
-    def _enclosing(self, node):
-        """The innermost function `node` is in, remembered for every node on the way: climbing is slow."""
-        climbed = []
-        while node is not None and node.type not in _FUNCTION_NODES and node.id not in self.enclosing:
-            climbed.append(node.id)
-            node = node.parent
-        if node is not None and node.type not in _FUNCTION_NODES:
-            node = self.enclosing[node.id]
-        self.enclosing.update(dict.fromkeys(climbed, node))
-        return node
-
     def _assigned(self, node):
         """Give the call on the right of `x, err := f()` what is done with `err`."""
         left = _named(node.child_by_field_name("left"))
@@ -1207,9 +1182,7 @@ class _Walker(Walker):
             return ()  # an operand: `n += f()`
         given = self._sequence(values)  # read once: a list may be as long as the file
         if statement.type == "var_spec":
-            if statement.id not in self.names:
-                self.names[statement.id] = statement.children_by_field_name("name")
-            names = self.names[statement.id]
+            names = statement.children_by_field_name("name")
         else:
             names = self._sequence(statement.child_by_field_name("left")).statements
         if len(names) != len(given.statements):
@@ -1227,7 +1200,7 @@ class _Walker(Walker):
             sequence = self._sequence(statements)
             at = sequence.at[node.id]
             use = at + 1  # which is nearly always where it is, and then no more of the block is read
-            if use < len(sequence.statements) and self._reads(sequence.statements[use], name):
+            if use < len(sequence.statements) and _reads(sequence.statements[use], name):
                 return sequence.statements[use]
             index = sequence.index
             use = _after(index.mentions.get(name, []), at)
@@ -1245,29 +1218,13 @@ class _Walker(Walker):
                 return None
         return None
 
-    def _reads(self, statement, name) -> bool:
-        key = statement.id, name
-        if key not in self.mentioned:
-            self.mentioned[key] = any(_is(node, name) for node, _ in _nodes(statement))
-        return self.mentioned[key]
-
     def _chain(self, node, name):
         """The first `if` of the `else if` chain `node` is in; None where one from `node` up declares `name`."""
-        climbed = []
-        while (key := (node.id, name)) not in self.chains:
-            climbed.append(key)
-            if name in _declared(node.child_by_field_name("initializer")):
-                first = None
-                break
-            parent = node.parent
-            if parent.type != "if_statement":
-                first = node
-                break
-            node = parent
-        else:
-            first = self.chains[key]
-        self.chains.update(dict.fromkeys(climbed, first))
-        return first
+        while name not in _declared(node.child_by_field_name("initializer")):
+            if node.parent.type != "if_statement":
+                return node
+            node = node.parent
+        return None
 
     def _followed(self, node, name, result):
         """The fate of the error `node` assigns to `name`, by its first use; None when it is not known."""
@@ -1279,30 +1236,25 @@ class _Walker(Walker):
             if check is None:
                 return None
             if check.type == "return_statement":
-                key = check.id, name, result
-                if key not in self.checked:
-                    values = (value for each in _named(check) for value in _named(each))
-                    self.checked[key] = _PASSED_ON if any(_is_error_of(v, name, result) for v in values) else None
-                return self.checked[key]
+                values = (value for each in _named(check) for value in _named(each))
+                return _PASSED_ON if any(_is_error_of(v, name, result) for v in values) else None
             first = check.child_by_field_name("initializer") if check.type == "if_statement" else None
-            if first is not None and self._reads(first, name):
+            if first is not None and _reads(first, name):
                 return None
         else:
             return None
         if check.type != "if_statement" or not _checks(check.child_by_field_name("condition"), name, result):
             return "unclear", _line(check), ()
-        function = self._enclosing(check)
+        function = check
+        while function is not None and function.type not in _FUNCTION_NODES:
+            function = function.parent
         if function is None:
             return None
-        key = check.id, name, result
-        if key not in self.checked:
-            fate = _handled(check, name, result, function, self._sequence)
-            named_result = name in _parameters(function, ["result"])
-            self.checked[key] = fate, fate[0] == "caught" and self._unseen(check, name, named_result)
-        fate, unseen = self.checked[key]
+        fate = _handled(check, name, result, function, self._sequence)
         # declared by the `if` itself, nothing after it sees the error
         scoped = parent.type == "if_statement" and node.type == "short_var_declaration"
-        if fate[0] == "caught" and not scoped and not unseen:
+        named_result = name in _parameters(function, ["result"])
+        if fate[0] == "caught" and not scoped and not self._unseen(check, name, named_result):
             return "unclear", fate[1], ()
         return fate
 
@@ -1693,7 +1645,7 @@ class _Walker(Walker):
         if not chained and node.id not in self.fates and (plain := self._plain(node)) is not None:
             chained, handed = True, plain
         where = (self.path, row + 1, column + 1, block.caller)
-        call = model.Call(block.scope, callee, name, *where, fate, line, handed, chained=chained, settled=True)
+        call = model.Call(block.scope, callee, name, *where, fate, line, handed, chained=chained)
         if node.id in self.discarded:
             call = replace(call, discarded=self.discarded[node.id])
         self.program.calls.append(call)
