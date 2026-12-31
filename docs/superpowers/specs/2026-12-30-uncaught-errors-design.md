@@ -133,6 +133,8 @@ worklist to the run's scratch directory. A graph without `call_facts` exits 2 wi
 `shortcut: at most 20 open paths per dependency and 200 per run go to the model; the rest are "limit". Raise them when
 a real repository has more`.
 
+Paths that can turn out `uncaught` or `ignored` come first, then those that end at a handler that names types.
+
 ## What the model does
 
 In `discover:resilience`, after the findings. If the run has no call graph, the skill invokes `discover:call-graph` by
