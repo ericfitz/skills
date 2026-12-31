@@ -126,6 +126,13 @@ repository.
 - `dispatch`: a method was found, but another implementation may run (an interface or abstract method, or one a
   subclass overrides or alone defines); the targets are the implementations in the repository.
 - `several-values`: the name holds one of several things, one of which may be outside.
+- In Go, a type implements an interface when it has each of the interface's methods with parameters and results that
+  may be the interface's: as many of each, the same variadic-ness, and no two types at one position that are surely
+  different. An alias, `any`, `interface{}`, a type parameter, a struct or interface written out and a name that cannot
+  be read may be any type; so may an array's length and a generic type's arguments. Two outside types are told apart by
+  their names alone, since a package may give another's type its own name. An outside alias under a new name
+  (`type ID = uuid.UUID`) reads as another type and can hide an implementation. Where no type has such methods, the
+  names alone do not count. Other languages match an interface by method names.
 - `name-only`: the receiver's type is unknown; the targets are every method of that name in the same language family.
 - `declared`: an import, a builtin, a global, or a method of such a type. `inherited`: a method neither the class nor
   its subclasses define, of a class with a base outside the repository. `no-such-name`: called on what an outside call
@@ -319,6 +326,9 @@ Measured on 2026-12-29 on two product repositories and this marketplace's own:
 - Go and TypeScript were compared with what their compilers say about the same calls. Go: none of 31,573 named targets
   was wrong, and 8 of about 60,000 `external` were. TypeScript: none of 17,389 named targets was wrong, and 4 of about
   54,000 `external` were.
+- On 2026-12-30, after Go interfaces came to be matched by signature, the targets of 1,732 interface calls of the Go
+  repository were compared with what the compiler says can run: 15 of 5,064 were not implementations (in 8 calls), and
+  no implementation in the repository was left out. By method names alone, 6,677 of 11,726 were not.
 - Python was compared with the calls observed at run time while this marketplace's test suite ran: none of 13,767
   `resolved` calls was wrong.
 - The largest graph took 5 seconds and 19 MB.

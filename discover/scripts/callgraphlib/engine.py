@@ -203,6 +203,7 @@ class Program:
         self._members: dict = {}  # (class, name, ...) -> (its member, how many inferences deep it went)
         self._rewritten: set = set()  # names written through something outside, so no longer surely outside
         self._shapes: dict = {}  # class -> the names it could implement an interface with
+        self._given: dict = {}  # (class, name) -> the methods it surely has by that name, to compare signatures with
         self._answers: dict = {}  # key -> (value, how many inferences deep it went)
         self._cuts: dict = {}  # key -> the deepest budget found too small for it
         self._open: list = []  # keys in progress or in a cycle not yet closed (Tarjan's stack)
@@ -332,6 +333,7 @@ class Program:
         self._lines.clear()
         self._members.clear()
         self._shapes.clear()
+        self._given.clear()
 
     def _resolve(self) -> tuple[list[tuple], list[tuple]]:
         methods, names = defaultdict(list), defaultdict(set)
@@ -1308,7 +1310,7 @@ class Program:
         return [*self._guessed.get((*key, False), []), *static]
 
     def _implementers(self, interface) -> list[model.Class]:
-        """The classes of the family that have every method of `interface`."""
+        """The classes of the family that have every method of `interface`, with a signature that may be its own."""
         if interface not in self._implemented:
             wanted, family = self._shape(interface)[0], interface.scope.module.extractor.FAMILY
             found = self._implemented[interface] = []
@@ -1316,9 +1318,26 @@ class Program:
                 if cls.interface or family != cls.scope.module.extractor.FAMILY:
                     continue
                 names, incomplete = self._shape(cls)
-                if wanted <= names or (incomplete and wanted & names):
+                if (wanted <= names or (incomplete and wanted & names)) and self._satisfies(cls, interface):
                     found.append(cls)
         return self._implemented[interface]
+
+    def _satisfies(self, cls, interface) -> bool:
+        """Whether no method `cls` surely has for one of `interface`'s differs from it in signature; where the
+        language has no such rule, always."""
+        agrees = getattr(interface.scope.module.extractor, "agrees", None)
+        if agrees is None:
+            return True
+        for name, declared in self._flat(interface)[0].items():
+            if (cls, name) not in self._given:
+                found, outside, unknown, _ = self._promoted(cls, name)
+                # something outside, or unread, may give it from nearer: then nothing is sure
+                sure = [] if outside or unknown else found
+                self._given[cls, name] = [f for owner in sure for f in self._own(owner, name)]
+            given = self._given[cls, name]
+            if given and not any(agrees(self, method, wanted) for method in given for wanted in declared):
+                return False
+        return True
 
     def _shape(self, cls) -> tuple[set[str], bool]:
         """The method names of `cls`, with open objects also those of fields given something that may be a function;
@@ -1445,7 +1464,8 @@ class Program:
                         if other.embeds is None or other.interface:
                             continue
                         names, incomplete = self._method_set(other)
-                        if name in names and (wanted <= names or incomplete) and other not in pending:
+                        may = name in names and (wanted <= names or incomplete) and other not in pending
+                        if may and (not cls.interface or self._satisfies(other, cls)):
                             pending.append(other)
             for owner in found:
                 if owner not in owners and owner.interface and owner is not cls:

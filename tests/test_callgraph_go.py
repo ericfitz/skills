@@ -1356,3 +1356,114 @@ def test_a_blank_that_may_take_no_error(body, fate):
     tail = "\nreturn nil\n}\nfunc count() int { return 0 }\nfunc pair() (int, bool) { return 0, true }\nfunc fail() error {"
     found = fates(body + tail)
     assert next(found[name] for name in ("count", "pair", "fail", "Do") if name in found) == fate
+
+
+def through_interface(declared, given, receiver="T"):
+    """What `i.M()` reaches, where `i` asks for `M<declared>` and the one type that has an `M` gives `M<given>`."""
+    source = f"""
+        package m
+        import ("io/fs"; "os"; "ex/other"; "x.io/alt"; "x.io/db")
+        type User struct{{}}
+        type Asset struct{{}}
+        type A = User
+        type IDs = []int
+        type List[E any] struct{{}}
+        type G[E any] struct{{}}
+        type I interface{{ M{declared} }}
+        type T struct{{}}
+        func (t {receiver}) M{given} {{}}
+        func f(i I) {{ i.M() }}
+        """
+    return answers({"a.go": source, "other/o.go": "package other\ntype User struct{}\n"})["a.go", "M"]
+
+
+@pytest.mark.parametrize(
+    ("declared", "given"),
+    [
+        ("(int)", "()"),
+        ("(a, b int)", "(a int)"),
+        ("() error", "()"),
+        ("(...int)", "([]int)"),
+        ("() User", "() Asset"),
+        ("(User)", "(other.User)"),
+        ("(User)", "(db.User)"),
+        ("(db.User)", "(db.Asset)"),
+        ("(User)", "(string)"),
+        ("() error", "() string"),
+        ("(int, string)", "(string, int)"),
+        ("(*User)", "(User)"),
+        ("([]int)", "(map[int]int)"),
+        ("([]int)", "([2]int)"),
+        ("(User)", "([]int)"),
+        ("([]*User)", "([]*Asset)"),
+        ("(map[string]int)", "(map[int]int)"),
+        ("(chan int)", "(<-chan int)"),
+        ("(func(int))", "(func(string))"),
+    ],
+)
+def test_a_method_of_another_signature_does_not_implement_an_interface(declared, given):
+    outcome, _, targets = through_interface(declared, given)
+    assert (outcome, targets) == ("unresolved", [])  # and no falling back to the name
+
+
+@pytest.mark.parametrize(
+    ("declared", "given"),
+    [
+        ("(id string) (n int, err error)", "(string) (int, error)"),
+        ("(a, b int)", "(int, int)"),
+        ("(any)", "(int)"),
+        ("(interface{})", "(User)"),
+        ("(byte, rune)", "(uint8, int32)"),
+        ("(A)", "(User)"),
+        ("(IDs)", "([]int)"),
+        ("(List[int])", "(List[string])"),
+        ("([2]User)", "([3]A)"),
+        ("(Missing)", "(int)"),
+        ("(struct{})", "(struct{ n int })"),
+        ("(os.FileInfo)", "(fs.FileInfo)"),
+        ("(db.User)", "(alt.User)"),  # either may be the other's own name for it
+        ("(func(...any) *db.User)", "(func(...int) *db.User)"),
+    ],
+)
+def test_types_that_may_be_one_do_not_tell_signatures_apart(declared, given):
+    assert through_interface(declared, given)[2] == ["T.M"]
+
+
+def test_a_type_parameter_may_be_any_type():
+    assert through_interface("(User) int", "(E) E", "G[E]")[2] == ["G.M"]
+    found = answers(
+        {
+            "a.go": """
+            package m
+            type Repo[E any] interface{ Get() E }
+            type Users interface{ Repo[int] }
+            type T struct{}
+            func (T) Get() string { return "" }
+            func f(r Users) { r.Get() }
+            """
+        }
+    )
+    assert found["a.go", "Get"][2] == ["T.Get"]
+
+
+def test_a_promoted_method_is_compared_and_one_of_an_outside_type_may_be_nearer():
+    found = answers(
+        {
+            "a.go": """
+            package m
+            import "x.io/db"
+            type I interface{ M(int) }
+            type J interface{ N(int) }
+            type inner struct{}
+            func (inner) M(string) {}
+            type deep struct{}
+            func (deep) N(string) {}
+            type near struct{ deep }
+            type T struct{ inner }
+            type U struct{ near; db.Base }
+            func f(i I, j J) { i.M(); j.N() }
+            """
+        }
+    )
+    assert found["a.go", "M"][2] == []
+    assert found["a.go", "N"][2] == ["deep.N"]
