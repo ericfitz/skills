@@ -342,7 +342,7 @@ def _errors(node, guard, around, pipes: dict) -> dict:
     named, current, chained, observable, inside, dropped = [], _wrapped(node), False, False, False, False
 
     def decided(fate, line, awaited=True):
-        return {"fate": fate, "fate_line": line, "awaited": awaited, "recoveries": tuple(named), "dropped": dropped}
+        return {"fate": fate, "fate_line": line, "awaited": awaited and not dropped, "recoveries": tuple(named)}
 
     if node.type == "call_expression" and _is_pipe(node):  # of an observable that is no call: its operators count too
         observable = True

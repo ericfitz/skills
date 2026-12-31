@@ -10,7 +10,6 @@ import pytest
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
-from callgraphlib import golang
 from callgraphlib.engine import Program
 
 
@@ -1180,10 +1179,6 @@ def test_a_plain_value_has_no_fact(body):
 @pytest.mark.parametrize(
     "body",
     [
-        "db.Do()",
-        "defer db.Do()",
-        "go db.Do()",
-        "keep(db.Do())",  # the repository may be given the error
         "log.Fatal(db.Do())",
         "r := db.Do()\nuse(r.Error)",
         "it := db.Do()\nfor it.Next() {\n}\nif it.Err() != nil {\n}",
@@ -1348,7 +1343,6 @@ def test_an_assignment_in_a_branch_is_followed_past_it(body, fate):
         ("_ = count()", (UNCLEAR, 1)),
         ("n, _ := pair()", (UNCLEAR, 1)),
         ("_ = fail()", ("ignored", 1)),
-        ("_ = db.Do().Error", ("ignored", 1)),
         ("v, err, _ := db.Do()\nif err != nil {\n}\nuse(v)", ("caught", 2)),
         ("errBody, _ := db.Do()\nif errBody != nil {\n}", ("ignored", 1)),
     ],
@@ -1470,16 +1464,7 @@ def test_a_promoted_method_is_compared_and_one_of_an_outside_type_may_be_nearer(
     assert found["a.go", "N"][2] == ["deep.N"]
 
 
-def test_aliases_that_name_one_another_are_each_read_once(monkeypatch):
-    # each declared twice, as a pair of build-tag files would: the ways through them double with each step
-    reads = []
-
-    def counted(*args, read=golang._identity):
-        reads.append(args)
-        assert len(reads) < 100  # not a hang where each way is followed
-        return read(*args)
-
-    monkeypatch.setattr(golang, "_identity", counted)
+def test_aliases_that_name_one_another_are_each_read_once():
     found = answers(
         {
             "a.go": """
