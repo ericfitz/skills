@@ -185,6 +185,26 @@ On the three repositories, 30 sampled `uncaught` and `caught` claims read by han
 checkpoint go into `run-database.md` ("What to expect"). A wrong `uncaught` claim, or a large share of named-type
 handlers, goes back to Eric before the merge.
 
+## Task 8.1: Named error types, and what the sample found
+
+Files: `callgraphlib/{model,walker,python,engine}.py`, `resiliencelib/{errorpaths,check}.py`, `resilience.schema.json`,
+the skill, `deppagelib/app.js`, `run-database.md`, and their tests.
+
+- Fate `named` (Python): the handler that decides takes the error, but names types. An open path of kind `handler` ends
+  at its line. Verdicts: `caught`, or `not_determined` with `some-error-types`.
+- The package of a call through a submodule is the submodule (`urllib.request`, `http.client`), however it is imported.
+- A method that only text has (`strip`, `splitlines`, `toLowerCase`) on a call's result is no client call.
+- The skill says what to do with a caller the list does not have, and with a step that is not real.
+
+## Task 8.2: Go interfaces by signature
+
+Files: `callgraphlib/{golang,engine,model}.py`, `run-database.md`, `tests/test_callgraph_go.py`.
+
+- A type implements an interface when it has every method, with as many parameters and results, and with types that do
+  not contradict each other. A type that is not known agrees with any.
+
+Then the sample of Task 8 again, with new claims.
+
 ## Order
 
 Task 1, Task 2, then Task 3 and Task 4 in parallel in worktrees of their own, the checkpoint, Task 3.1 and Task 4.1 in

@@ -48,6 +48,13 @@ not come from a dependency.
   A function that stores the error it is given is a limit, and so is an exit reached only through an interface or an
   uncertain call further down. Before that, an unclear check further up held back
   367 of the 558 GORM calls of `tmi`; most only log the error or answer the request with it.
+- (Eric, after 30 sampled claims) A Python handler that names error types ends an open path of the kind `handler`. The
+  model reads it: `caught` when the named types cover the errors that the call can raise, else `not_determined` with
+  the reason `some-error-types`. Before that, all 101 `unclear-handling` results of this repository were such handlers.
+- (Eric, after the same sample) The call graph compares method signatures, not only names, when it matches Go types to
+  interfaces. In doubt a type still matches. This is the one change to the existing tables: `call_targets` and the
+  outcomes that follow from it, for Go only, with the accuracy measured again. Before that, 11 of the 17 interface
+  paths of `tmi`'s GORM calls were false.
 
 ## Results
 
