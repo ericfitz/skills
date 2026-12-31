@@ -155,7 +155,7 @@ directory holding this SKILL.md, two levels up).
    you find a caller that the list does not have, judge by what that caller does
    and cite it.
 
-   A path of kind `handler` ends at a handler that names error types. One verdict
+   A path of kind `handler` ends at a handler naming error types. One verdict
    covers every client call whose error reaches it, not only the one on `steps`:
    judge every call of the dependency whose error that `try` or `suppress` gets,
    those in functions called from it included. Read which types it names and
