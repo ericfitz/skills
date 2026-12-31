@@ -12,9 +12,9 @@ from typing import NamedTuple
 from depscanlib.pathclass import classify_path
 from resiliencelib.evidence import LINE_RE, EvidenceError
 
-# shortcut: at most 20 open paths per dependency and 200 per run go to the model, those that can be uncaught or ignored
+# shortcut: at most 50 open paths per dependency and 200 per run go to the model, those that can be uncaught or ignored
 # first, the rest are "limit"; repositories with copied files reach this, so raise the limits when one needs it
-PATHS_PER_DEPENDENCY = 20
+PATHS_PER_DEPENDENCY = 50
 PATHS_PER_RUN = 200
 
 # What can become of an error is one int: these flags, then one bit per open end.
@@ -327,8 +327,9 @@ def build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> li
     }
     by_package, by_line = defaultdict(list), defaultdict(list)
     for call in calls:
-        # `no-such-name` is a method on what an outside call returned
-        of_text = call.reason == "no-such-name" and call.callee in _OF_TEXT.get(definitions[call.caller].family, ())
+        # a method on what an outside call returned, or on a value declared to be of an outside type
+        method = call.reason in ("no-such-name", "declared")
+        of_text = method and call.callee in _OF_TEXT.get(definitions[call.caller].family, ())
         if call.package and not of_text:
             by_package[call.package].append(call)
             if call.outcome == "external":

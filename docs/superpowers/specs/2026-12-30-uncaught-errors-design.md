@@ -130,9 +130,10 @@ worklist to the run's scratch directory. A graph without `call_facts` exits 2 wi
    `file:line` steps; and the calls in groups that share the same open paths and the same `rest`, the result that holds
    when no open path turns out `uncaught` or `ignored`.
 
-`shortcut: at most 20 open paths per dependency and 200 per run go to the model; the rest are "limit". Raise them when
+`shortcut: at most 50 open paths per dependency and 200 per run go to the model; the rest are "limit". Raise them when
 a real repository has more`.
 
+It was 20 until the second sample: `tmi`'s GORM calls have 22 dropped errors, of which one was listed.
 Paths that can turn out `uncaught` or `ignored` come first, then those that end at a handler that names types.
 
 ## What the model does

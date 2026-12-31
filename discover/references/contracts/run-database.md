@@ -333,7 +333,13 @@ Measured on 2026-12-29 on two product repositories and this marketplace's own:
   no implementation in the repository was left out. By method names alone, 6,677 of 11,726 were not.
 - Python was compared with the calls observed at run time while this marketplace's test suite ran: none of 13,767
   `resolved` calls was wrong.
-- The largest graph took 5 seconds and 19 MB.
+- What becomes of the errors of client calls was checked on 2026-12-30 by reading the source of 30 sampled results over
+  the three repositories, half of them settled by the tables alone and half judged by a model: 28 were right, 2 could be
+  argued either way, and none was wrong. An earlier sample had 5 wrong ones, whose causes were removed.
+- For most client calls something stays undetermined, for the most part as the code handles an error in a way that is
+  not read, or as a caller is not certain: of all client calls, no answer and no path to judge for 65% in Go, 72% in
+  TypeScript and 28% in Python.
+- The largest graph took 9 seconds.
 
 ### Queries
 

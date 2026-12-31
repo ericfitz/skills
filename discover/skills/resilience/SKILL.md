@@ -151,9 +151,10 @@ directory holding this SKILL.md, two levels up).
    you name in `assumptions`, is to return the function's error. Through an
    `interface`, check that this implementation is the one used, else
    `not_determined` / `not-an-entry-point`. So is any path with a step that is
-   not real (a wrong implementation, a function that is not called there). When
-   you find a caller that the list does not have, judge by what that caller does
-   and cite it.
+   not real (a wrong implementation, a function that is not called there),
+   unless another call of the dependency does reach the same end: then judge
+   that one. When you find a caller that the list does not have, judge by what
+   that caller does and cite it.
 
    A path of kind `handler` ends at a handler naming error types. One verdict
    covers every client call whose error reaches it, not only the one on `steps`:

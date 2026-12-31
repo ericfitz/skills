@@ -119,7 +119,7 @@ CASES = {
             client("f", 4, "caught", callee="find", reason="no-such-name"),
         ],
         [],
-        [(2, 0, "caught", None)],
+        [(1, 0, "caught", None)],
     ),
     "dropped at the call": ({"f": 1}, [client("f", 2, "ignored")], ["ignored 2"], OPEN),
     "stopped after the call": ({"f": 1}, [client("f", 2, "stops", at=4)], ["stops 2 4"], OPEN),
@@ -317,29 +317,29 @@ def test_a_shared_package_is_tied_by_the_file_one_dependency_alone_cites(tmp_pat
 
 
 def test_paths_are_limited_per_dependency_and_per_run_by_the_calls_they_stand_for(tmp_path):
-    definitions = {f"f{n:02}": 10 * n + 10 for n in range(21)}
+    definitions = {f"f{n:02}": 10 * n + 10 for n in range(51)}
     made = [client(name, line + 1) for name, line in definitions.items()]
-    made.append(client("f20", 212))  # two calls reach the last one, so it is kept
+    made.append(client("f50", 512))  # two calls reach the last one, so it is kept
     (entry,) = errors(definitions, made, tmp_path)
-    assert len(entry["paths"]) == 20
-    assert "d/top:app.py:210" in {path["id"] for path in entry["paths"]}
+    assert len(entry["paths"]) == 50
+    assert "d/top:app.py:510" in {path["id"] for path in entry["paths"]}
     assert (1, 0, "not_determined", "limit") in told(entry)[1]
 
     libraries = [(f"d{n:02}", f"lib{n}", []) for n in range(11)]
     made = [client(name, line + 1, package=f"lib{n}") for n in range(11) for name, line in definitions.items()]
     entries = errors(definitions, made, tmp_path, *libraries)
     assert sum(len(e["paths"]) for e in entries) == 200
-    assert told(entries[-1]) == ([], [(21, 0, "not_determined", "limit")])
+    assert told(entries[-1]) == ([], [(51, 0, "not_determined", "limit")])
 
 
 def test_handlers_do_not_push_what_can_be_uncaught_past_the_limits(tmp_path):
-    definitions = {f"f{n:02}": 10 * n + 10 for n in range(21)}
+    definitions = {f"f{n:02}": 10 * n + 10 for n in range(51)}
     libraries = [(f"d{n:02}", f"lib{n}", []) for n in range(11)]
     made = []
-    for n in range(11):  # 20 handlers with two calls each, then a top with one
-        for name, line in list(definitions.items())[:20]:
+    for n in range(11):  # 50 handlers with two calls each, then a top with one
+        for name, line in list(definitions.items())[:50]:
             made += 2 * [client(name, line + 1, "named", f"lib{n}", at=line + 2)]
-        made.append(client("f20", 211, package=f"lib{n}"))
+        made.append(client("f50", 511, package=f"lib{n}"))
     entries = errors(definitions, made, tmp_path, *libraries)
     kinds = [path["kind"] for entry in entries for path in entry["paths"]]
     assert (kinds.count("top"), kinds.count("handler")) == (11, 189)
