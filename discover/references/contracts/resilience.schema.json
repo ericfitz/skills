@@ -684,8 +684,8 @@
               "properties": {
                 "id": { "type": "string" },
                 "kind": {
-                  "enum": ["top", "ignored", "stops"],
-                  "description": "What the last step is: a function nothing calls, or the line that drops the error or stops."
+                  "enum": ["top", "ignored", "stops", "handler"],
+                  "description": "What the last step is: a function nothing calls, the line that drops the error or stops, or a handler for some error types."
                 },
                 "through": {
                   "type": "array",
@@ -700,7 +700,7 @@
                 "result": { "enum": ["uncaught", "ignored", "caught", "not_determined"] },
                 "reason": {
                   "type": ["string", "null"],
-                  "enum": [null, "unseen-handler", "not-an-entry-point", "not-an-error"],
+                  "enum": [null, "unseen-handler", "not-an-entry-point", "not-an-error", "some-error-types"],
                   "description": "Why the result is `not_determined`; null for any other result."
                 },
                 "cite": {

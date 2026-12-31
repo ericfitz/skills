@@ -66,10 +66,13 @@ class TestResilienceSchema(unittest.TestCase):
             group["reason"]["enum"],
             [None, "unclear-caller", "unclear-handling", "shared-package", "limit", "no-client-call"],
         )
-        self.assertEqual(path["kind"]["enum"], ["top", "ignored", "stops"])
+        self.assertEqual(path["kind"]["enum"], ["top", "ignored", "stops", "handler"])
         self.assertEqual(path["through"]["items"]["enum"], ["callback", "interface"])
         self.assertEqual(path["result"]["enum"], ["uncaught", "ignored", "caught", "not_determined"])
-        self.assertEqual(path["reason"]["enum"], [None, "unseen-handler", "not-an-entry-point", "not-an-error"])
+        self.assertEqual(
+            path["reason"]["enum"],
+            [None, "unseen-handler", "not-an-entry-point", "not-an-error", "some-error-types"],
+        )
         self.assertEqual(path["stops"]["enum"], [None, "request", "job", "process"])
         doc = _example()
         del doc["errors"]

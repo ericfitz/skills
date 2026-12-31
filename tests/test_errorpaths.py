@@ -94,6 +94,33 @@ CASES = {
         ["top 2 31 30"],
         OPEN,
     ),
+    "a handler for some types at the call": (
+        {"f": 1},
+        [client("f", 2, "named", at=3)],
+        ["handler 2 3"],
+        OPEN,
+    ),
+    "beyond a callback and an interface": (
+        {"<anonymous>": 1, "g": 10, "h": 20},
+        [
+            client("<anonymous>", 2),
+            call("g", 11, given=["<anonymous>"]),
+            call("h", 21, "g", "named", at=22, outcome="ambiguous", reason="dispatch"),
+        ],
+        ["handler 2 11 21 22 callback interface"],
+        OPEN,
+    ),
+    "a method of text on an outside result is no client call": (
+        {"f": 1, "g": (10, None, "a.ts", "typescript")},
+        [
+            client("f", 2, "caught", callee="strip", reason="no-such-name"),
+            client("g", 11, "caught", callee="trim", reason="no-such-name"),
+            client("f", 3, "caught", callee="strip", reason="declared"),
+            client("f", 4, "caught", callee="find", reason="no-such-name"),
+        ],
+        [],
+        [(2, 0, "caught", None)],
+    ),
     "dropped at the call": ({"f": 1}, [client("f", 2, "ignored")], ["ignored 2"], OPEN),
     "stopped after the call": ({"f": 1}, [client("f", 2, "stops", at=4)], ["stops 2 4"], OPEN),
     "dropped at a caller": (
@@ -262,6 +289,7 @@ PACKAGES = {
     "a standard one that stays inside does not count": (None, ["app.py:5"], [], 0),
     "a standard one that reaches outside does": (None, ["app.py:6"], ["urllib.request"], 1),
     "no call": (None, ["app.py:99"], [], 0),
+    "a Python submodule continues the client library": ("urllib", [], ["urllib.request"], 1),
 }
 
 

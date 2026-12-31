@@ -142,7 +142,8 @@ An `ambiguous` call with one target stays ambiguous: one known implementation is
 stored by an earlier version of the plugin lacks `call_facts` or `callbacks`.
 
 - `package`: the outside package an `external` call goes to, as imported: in Python the first part of the module's
-  name (`sqlalchemy`), the whole name for the standard library (`urllib.request`); in JavaScript and TypeScript without
+  name (`sqlalchemy`), the whole name for the standard library (`urllib.request`, also as `from urllib import
+  request` or `import urllib.request`; so too `http.client` and `xmlrpc.client`); in JavaScript and TypeScript without
   a path into it (`lodash`, `@angular/common`; but Angular's HTTP client keeps its path, `@angular/common/http`, as the
   rest of `@angular/common` is no client), `node:` before Node's own (`node:fs`), and `<global>.fetch` for a call
   on a global; in Go the import path. It is found from the syntax: through imports, names, fields, declared types and
@@ -158,9 +159,10 @@ stored by an earlier version of the plugin lacks `call_facts` or `callbacks`.
 | `fate` | Python | JavaScript and TypeScript | Go |
 |---|---|---|---|
 | `caught` | Inside a `try` with a handler for every error (bare `except`, `Exception`, `BaseException`) in which neither it nor a named handler before it has a `raise` or ends the process, or inside `contextlib.suppress` of `Exception` or `BaseException` | Inside a `try` whose `catch` has no `throw` and no exit, or with such a function, or a name, given to `.catch`, second to `.then` or as the error handler of `subscribe` in the call's own chain, or a `catchError` there that takes it (below) | `if err != nil` whose body neither passes the failure on nor ends the process, and only looks at the error or hands it to functions (below); nothing after the check sees it (`line`: the `if`) |
+| `named` | Inside a `try` with no handler for every error, in which no handler has a `raise` or ends the process (`line`: the first handler), or inside `contextlib.suppress` of other types. Which errors the types cover is not read | | |
 | `ignored` | | | The last name on the left of the call's assignment is `_`, and that result may be an error (below) (`line`: the assignment) |
 | `stops` | | `subscribe` with no error handler: no argument, one function, or an object literal without `error`, spread or computed keys (`line`: the `subscribe`) | The body of the `if err != nil` has, at its top level, a call named `Fatal*`, `Panic*`, `panic` or `Exit` (`line`: that call) |
-| `unclear` | Only handlers or `suppress` for named types, a handler that raises on some paths, one that calls `sys.exit`, `exit`, `quit` or `os._exit` or raises `SystemExit`, `KeyboardInterrupt` or `GeneratorExit`, one with an `assert` or `os.abort`, a catch-all that takes next to a named handler that raises, a generator expression under a guard, or a promise neither awaited nor returned (below) | A `catch` or handler that throws on some paths, calls `process.exit`, `process.abort`, `exit`, `reject`, `throwError`, `observer.error` or `subscriber.error`, or makes a `new Promise`; a handler that is neither written there nor a name; another member (`.toPromise`) called on the call's result; a form of `pipe` or `subscribe` not read (below); or a promise or observable nothing waits for (below) | Every form not in this table |
+| `unclear` | A handler that raises on some paths, a handler for named types next to one that raises, one that calls `sys.exit`, `exit`, `quit` or `os._exit` or raises `SystemExit`, `KeyboardInterrupt` or `GeneratorExit`, one with an `assert` or `os.abort`, a catch-all that takes next to a named handler that raises, a generator expression under a guard, or a promise neither awaited nor returned (below) | A `catch` or handler that throws on some paths, calls `process.exit`, `process.abort`, `exit`, `reject`, `throwError`, `observer.error` or `subscriber.error`, or makes a `new Promise`; a handler that is neither written there nor a name; another member (`.toPromise`) called on the call's result; a form of `pipe` or `subscribe` not read (below); or a promise or observable nothing waits for (below) | Every form not in this table |
 
 In Python the innermost `try` or `suppress` decides, passing over a `try` whose handlers all end in `raise` and have no `return`,
 `break` or `continue`. Code in an `except`, `else` or `finally` is not guarded by its own `try`, and a function or
@@ -174,7 +176,7 @@ A promise is `unclear`, guarded or not, when it is:
 - a call with an `async def` of the repository among its targets (not an async generator) that is not awaited where it
   is written. `return f()` outside any guard passes to the caller instead.
 
-A call with a generator function of the repository among its targets is `unclear` where it would be `caught`: it raises
+A call with a generator function of the repository among its targets is `unclear` where it would be `caught` or `named`: it raises
 where it is iterated.
 
 Python limits, all of which can read as `caught` or as passing to the caller when the error is raised elsewhere:

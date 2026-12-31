@@ -24,8 +24,9 @@ LINE_RE = re.compile(r"(.*):(-?[0-9]{1,9})")
 CONTRACT_VERSION = "1.0.0"
 # What the model adds to a path of errorpaths.py; everything else in `errors` is copied from it.
 VERDICT = ("result", "reason", "cite", "stops")
-# A dropped error reaches nothing that would catch it or stop; a line that stops the process drops nothing.
-RESULTS_NOT_OF_KIND = {("ignored", "uncaught"), ("stops", "ignored")}
+# A dropped error reaches nothing that would catch it or stop; a line that stops the process drops nothing; a handler
+# either covers the errors or is not known to.
+RESULTS_NOT_OF_KIND = {("ignored", "uncaught"), ("stops", "ignored"), ("handler", "uncaught"), ("handler", "ignored")}
 
 
 def _path_problem(scan_root: Path, rel: str) -> str | None:
@@ -302,15 +303,18 @@ def _verdict(path, scan_root, errors):
     not_an_error = path["reason"] == "not-an-error"
     if not_an_error and path["kind"] != "ignored":
         errors.append(f"{pid}: errors: not-an-error is for a path of kind ignored, not {path['kind']}")
+    some_types = path["reason"] == "some-error-types"
+    if some_types and path["kind"] != "handler":
+        errors.append(f"{pid}: errors: some-error-types is for a path of kind handler, not {path['kind']}")
     if cite is None:
-        if result != "not_determined" or not_an_error:
-            errors.append(f"{pid}: errors: {path['reason'] if not_an_error else result} needs a cite")
+        if result != "not_determined" or not_an_error or some_types:
+            errors.append(f"{pid}: errors: {path['reason'] if not_an_error or some_types else result} needs a cite")
         return
     problem = resolve_citation(scan_root, cite)
     if problem:
         errors.append(f"{pid}: citation: {problem}")
-    confirmed = (path["kind"], result) in (("ignored", "ignored"), ("stops", "uncaught"))
-    if confirmed and path["steps"][-1:] != [cite]:
+    confirmed = (path["kind"], result) in (("ignored", "ignored"), ("stops", "uncaught"), ("handler", "caught"))
+    if (confirmed or some_types) and path["steps"][-1:] != [cite]:
         errors.append(f"{pid}: errors: a path of kind {path['kind']} is cited at its last step, not {cite!r}")
 
 

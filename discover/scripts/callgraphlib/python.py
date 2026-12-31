@@ -17,6 +17,8 @@ from callgraphlib.walker import text as _text
 SUFFIXES = {".py": ("python", tree_sitter_python.language())}
 FAMILY = "python"
 TYPES_ENFORCED = False  # an annotation is not checked when the program runs
+# the standard submodules that are clients of their own: a call through one has it as its package
+SUBMODULES = frozenset(["http.client", "urllib.request", "xmlrpc.client"])
 
 # shortcut: an expression nested deeper than this is unknown, which keeps every walk of it shallow
 _EXPRESSION = 32
@@ -195,7 +197,8 @@ def _handler(block) -> str:
 
 
 def _try_guard(node) -> tuple[str, int] | None:
-    """(fate, line) of an error raised in the body of this `try`; None when it passes on."""
+    """(fate, line) of an error raised in the body of this `try`; None when it passes on. `named`: every handler takes
+    what it catches and each names types, so what covers them is not known from the syntax."""
     handlers, every = [], False
     for clause in node.named_children:
         if clause.type != "except_clause":
@@ -213,8 +216,8 @@ def _try_guard(node) -> tuple[str, int] | None:
     open_to = [line for line, does in handlers if does != "raises"]
     if not open_to:
         return None
-    if every and all(does == "takes" for _, does in handlers):
-        return "caught", handlers[-1][0]
+    if all(does == "takes" for _, does in handlers):
+        return ("caught", handlers[-1][0]) if every else ("named", handlers[0][0])
     return "unclear", open_to[0]
 
 
@@ -781,7 +784,7 @@ class _Walker(Walker):
         types = [_text(each) for each in _named(node.child_by_field_name("arguments"))]
         if not types:
             return None
-        return "caught" if _EVERY.intersection(types) else "unclear", node.start_point[0] + 1
+        return "caught" if _EVERY.intersection(types) else "named", node.start_point[0] + 1
 
     def _on_case_clause(self, node, context):
         """Every capture in a pattern is bound by it."""

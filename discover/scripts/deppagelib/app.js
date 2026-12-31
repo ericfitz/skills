@@ -52,7 +52,7 @@ const WHY = {
   "unclear-caller": "the callers could not all be found", "unclear-handling": "what the code does with the error could not be read",
   "shared-package": "the calls go through a package that several dependencies share", "unseen-handler": "a handler whose code cannot be seen",
   "not-an-entry-point": "the path does not end at a known entry point", limit: "more paths than are checked", "no-client-call": "no call to it was found",
-  "not-an-error": "the value that is dropped is not an error",
+  "not-an-error": "the value that is dropped is not an error", "some-error-types": "only some error types are handled",
 };
 const PH = { build: "Needed to build", startup: "Needed to start", runtime: "Used while running" };
 const CONFIDENCE = { high: "Scan complete", partial: "Scan partly complete", low: "Scan incomplete", null: "Scan completeness not recorded" };

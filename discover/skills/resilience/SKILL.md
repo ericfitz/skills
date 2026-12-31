@@ -150,7 +150,20 @@ directory holding this SKILL.md, two levels up).
    `not_determined` / `unseen-handler`, unless its documented behavior, which
    you name in `assumptions`, is to return the function's error. Through an
    `interface`, check that this implementation is the one used, else
-   `not_determined` / `not-an-entry-point`. Give one `result`:
+   `not_determined` / `not-an-entry-point`. So is any path with a step that is
+   not real (a wrong implementation, a function that is not called there). When
+   you find a caller that the list does not have, judge by what that caller does
+   and cite it.
+
+   A path of kind `handler` ends at a handler that names error types. Read which
+   types the handlers of that `try` or `suppress` name and what the client call
+   can raise (the library's documented errors, timeouts and connection errors
+   included): `caught` only when the named types or their base types cover all of
+   them, else `not_determined` /
+   `some-error-types`. Cite either at the last step; such a path is never
+   `uncaught` or `ignored`.
+
+   Give one `result`:
 
    - `uncaught`: `cite` the entry point, or the line that stops the process;
      `stops` is `request`, `job` or `process`. An error that only a framework's
@@ -163,8 +176,9 @@ directory holding this SKILL.md, two levels up).
      repository.
    - `not_determined`: `reason` is `unseen-handler` (a registered handler, or a
      function handed by name to something, whose code cannot be seen),
-     `not-an-entry-point` or `not-an-error`; `cite` may be null, but not for
-     `not-an-error`, which is only for a path of kind `ignored`.
+     `not-an-entry-point`, `not-an-error` or `some-error-types`; `cite` may be
+     null, but not for `not-an-error`, which is only for a path of kind
+     `ignored`, or `some-error-types`, only for one of kind `handler`.
 
    A path of kind `ignored` is never `uncaught`, and one of kind `stops` is
    never `ignored`. Cite a path of kind `ignored` confirmed `ignored`, or of

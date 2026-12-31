@@ -1761,8 +1761,11 @@ def facts(source):
         ("except (ValueError, BaseException) as error:\n    pass", ("caught", 3)),
         ("except ValueError:\n    pass\nexcept Exception:\n    pass", ("caught", 5)),
         ("except Exception:\n    pass\nexcept ValueError:\n    raise", ("caught", 3)),
-        ("except ValueError:\n    pass", ("unclear", 3)),
-        ("except* ValueError:\n    pass", ("unclear", 3)),
+        ("except ValueError:\n    pass", ("named", 3)),
+        ("except* ValueError:\n    pass", ("named", 3)),
+        ("except (ValueError, OSError) as e:\n    log(e)\nexcept KeyError:\n    pass", ("named", 3)),
+        ("except ValueError:\n    raise\nexcept OSError:\n    pass", ("unclear", 5)),
+        ("except ValueError:\n    sys.exit(1)", ("unclear", 3)),
         ("except ValueError:\n    raise\nexcept Exception:\n    pass", ("unclear", 5)),
         ("except ValueError:\n    pass\nexcept Exception:\n    raise", ("unclear", 3)),
         ("except Exception:\n    if x:\n        raise", ("unclear", 3)),
@@ -1836,7 +1839,7 @@ def test_what_a_try_does_with_an_error_of_its_body(handlers, fate):
             except Exception:
                 pass
             """,
-            {"a": ("unclear", 5), "b": ("caught", 11)},
+            {"a": ("named", 5), "b": ("caught", 11)},
         ),
         # a function or lambda body is not guarded by what surrounds its definition; a class body and a default are
         (
@@ -1875,8 +1878,8 @@ def test_what_a_try_does_with_an_error_of_its_body(handlers, fate):
                 "b": ("caught", 5),
                 "c": ("caught", 5),
                 "d": ("caught", 7),
-                "e": ("unclear", 9),
-                "f": ("unclear", 11),
+                "e": ("named", 9),
+                "f": ("named", 11),
             },
         ),
         # a generator expression may be consumed after the guard has ended
@@ -1969,6 +1972,9 @@ def test_what_a_try_does_with_an_error_of_its_body(handlers, fate):
         # a generator raises where it is iterated, which may be after the guard
         ("def rows(): yield\ntry:\n    g = rows()\nexcept Exception:\n    pass\n", {"rows": ("unclear", 4)}),
         ("async def rows(): yield\ntry:\n    g = rows()\nexcept Exception:\n    pass\n", {"rows": ("unclear", 4)}),
+        ("try:\n    g = (a() for x in y)\nexcept ValueError:\n    pass\n", {"a": ("unclear", 3)}),
+        ("def rows(): yield\ntry:\n    g = rows()\nexcept ValueError:\n    pass\n", {"rows": ("unclear", 4)}),
+        ("async def a(): pass\ntry:\n    a()\nexcept ValueError:\n    pass\n", {"a": ("unclear", 4)}),
         # a `suppress` that is not `contextlib`'s
         ("def suppress(x): pass\nwith suppress(Exception):\n    a()\n", {}),
     ],
@@ -2031,6 +2037,27 @@ def test_which_calls_a_guard_covers(source, expected):
                 each.commit()
             """,
             {"append": None, "commit": "requests"},
+        ),
+        # a standard submodule that is a client of its own, however it is imported
+        (
+            """
+            import urllib.request
+            import http.client
+            urllib.request.urlopen().read()
+            http.client.HTTPSConnection().request()
+            urllib.parse.quote()
+            """,
+            {
+                "urlopen": "urllib.request",
+                "read": "urllib.request",
+                "HTTPSConnection": "http.client",
+                "request": "http.client",
+                "quote": "urllib",
+            },
+        ),
+        (
+            "from urllib import request\nrequest.urlopen().read()\n",
+            dict.fromkeys(["urlopen", "read"], "urllib.request"),
         ),
         # two packages, and no package
         (

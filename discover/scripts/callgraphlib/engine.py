@@ -458,7 +458,7 @@ class Program:
             eager = eager and self._may_promise(call, reached[number])
             if eager or (number in deferred and unheard):
                 fate, line = "unclear", line or call.line  # what is around the call does not see its error
-            if number in lazy and fate == "caught":  # it raises where it is iterated, maybe after the guard
+            if number in lazy and fate in ("caught", "named"):  # it raises where it is iterated, maybe after the guard
                 fate = "unclear"
             package = packages.get(number)
             if package or fate:
@@ -564,9 +564,12 @@ class Program:
             return None, [("expr", each, where, as_) for each in exprs]
 
         match expr:
-            case model.Import(module):
+            case model.Import(module, member):
                 extractor = scope.module.extractor
                 if extractor.find_module(self, module, scope.module) is None:
+                    submodule = f"{module}.{member}"  # `from urllib import request`
+                    if submodule in getattr(extractor, "SUBMODULES", ()):
+                        return submodule, []
                     return extractor.package(module), []
                 return None, [("expr", b.expr, b.scope, slot) for b in self._bindings(expr, scope)]
             case model.Name(name):
@@ -575,6 +578,14 @@ class Program:
                     holder = holder.parent
                 return None, [("name", holder or scope.module.top, name, slot)]
             case model.Attribute(value, name):
+                extractor = scope.module.extractor
+                if (
+                    isinstance(value, model.Name)  # `urllib.request` after `import urllib.request`
+                    and (submodule := f"{value.name}.{name}") in getattr(extractor, "SUBMODULES", ())
+                    and any(b.expr == model.Import(value.name) for b in self._bindings(value, scope))
+                    and extractor.find_module(self, value.name, scope.module) is None
+                ):
+                    return submodule, []
                 _, after = to(value, as_=None)
                 owner = self.evaluate(value, scope)
                 if not isinstance(owner, Mark):

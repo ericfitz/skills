@@ -705,7 +705,7 @@ FOLLOWED = [
         "dependency_id": PG,
         "packages": ["pgx"],
         "groups": [{"calls": 3, "paths": [], "rest": "caught", "reason": None}],
-        "paths": [_open_path("ignored", 41), _open_path("stops", 42), _open_path("top", 43)],
+        "paths": [_open_path("ignored", 41), _open_path("stops", 42), _open_path("top", 43), _open_path("handler", 44)],
     }
 ]
 
@@ -719,6 +719,7 @@ class TestErrorPaths(Base):
             ("ignored", None, "internal/db/pool.go:41", None),
             ("uncaught", None, "internal/db/pool.go:42", "process"),
             ("not_determined", "unseen-handler", None, None),
+            ("caught", None, "internal/db/pool.go:44", None),
         )
         entry = copy.deepcopy(FOLLOWED[0])
         for path, verdict in zip(entry["paths"], verdicts, strict=True):
@@ -738,7 +739,7 @@ class TestErrorPaths(Base):
         def entry(**changes):
             return lambda e: e["errors"][0].update(changes)
 
-        ignored, stops, top = (p["id"] for p in FOLLOWED[0]["paths"])
+        ignored, stops, top, handler = (p["id"] for p in FOLLOWED[0]["paths"])
         cases = {
             "no errors": (lambda e: e.pop("errors"), "errors is required"),
             "another dependency": (entry(dependency_id="service:ghost"), "these, once each"),
@@ -769,6 +770,18 @@ class TestErrorPaths(Base):
                 path(0, result="not_determined", reason="not-an-error", cite=None),
                 f"{ignored}: errors: not-an-error needs a cite",
             ),
+            "a handler called uncaught": (path(3, result="uncaught"), f"{handler}: errors: a path of kind handler"),
+            "a handler called ignored": (path(3, result="ignored"), f"{handler}: errors: a path of kind handler"),
+            "covered, cited elsewhere": (path(3, cite="internal/db/pool.go:47"), f"{handler}: errors: a path of kind"),
+            "some types, but no handler": (path(2, reason="some-error-types"), f"{top}: errors: some-error-types is"),
+            "some types, no cite": (
+                path(3, result="not_determined", reason="some-error-types", cite=None),
+                f"{handler}: errors: some-error-types needs a cite",
+            ),
+            "some types, cited elsewhere": (
+                path(3, result="not_determined", reason="some-error-types", cite="internal/db/pool.go:47"),
+                f"{handler}: errors: a path of kind",
+            ),
             "stopping, cited elsewhere": (path(1, cite="internal/db/pool.go:47"), f"{stops}: errors: a path of kind"),
         }
         good = self.w.contract
@@ -778,6 +791,11 @@ class TestErrorPaths(Base):
                 change(self.w.contract)
                 errors = self.check()
                 self.assertTrue(any(expected in e for e in errors), (expected, errors))
+
+    def test_a_handler_may_be_left_not_determined(self):
+        path = self.w.contract["errors"][0]["paths"][3]
+        path.update(result="not_determined", reason="some-error-types")
+        self.assertEqual(self.check(), [])
 
     def test_a_run_without_a_graph_takes_no_errors(self):
         self.assertIn("leave errors out", self.check(None)[0])

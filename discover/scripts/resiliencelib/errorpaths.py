@@ -22,7 +22,9 @@ _CAUGHT, _CALLER, _HANDLING, _FIRST_END = 1, 2, 4, 3
 
 _FAMILIES = {"python": "python", "go": "go", "javascript": "js", "typescript": "js", "tsx": "js"}
 _OUTCOMES = {"resolved", "ambiguous", "external", "unresolved"}
-_FATES = {None, "caught", "ignored", "stops", "unclear"}
+_FATES = {None, "caught", "ignored", "named", "stops", "unclear"}
+# the fates that end an open path, and its kind; `named` is a handler for some types, which the model reads
+_ENDS = {"ignored": "ignored", "named": "handler", "stops": "stops"}
 _CONSTRUCTORS = {"__init__", "constructor"}
 
 # The standard library packages that reach outside the process; no other one is a dependency's client.
@@ -33,6 +35,14 @@ _REACHES_OUTSIDE = {
     "js": {"node:http", "node:https", "node:http2", "node:net", "node:tls", "node:dgram", "node:dns"}
     | {"node:child_process"}
     | {f"<global>.{name}" for name in ("fetch", "XMLHttpRequest", "WebSocket", "EventSource")},
+}
+
+# Methods that only text has: on what an outside call returned, one is no call into the client.
+_OF_TEXT = {
+    "python": frozenset(name for name in {*dir(str), *dir(bytes)} if not name.startswith("_"))
+    - {"count", "decode", "encode", "find", "format", "index", "join", "replace", "translate"},
+    "js": frozenset(["charAt", "charCodeAt", "endsWith", "includes", "localeCompare", "padEnd", "padStart", "split"])
+    | {"startsWith", "substring", "toLowerCase", "toUpperCase", "trim", "trimEnd", "trimStart"},
 }
 
 _TEXT, _INT, _OPTIONAL_TEXT = (str,), (int,), (str, type(None))
@@ -165,8 +175,8 @@ class _Graph:
                     mask |= _CALLER if through == "callback" else _CAUGHT
                 elif not followed:
                     mask |= _CALLER
-                elif call.fate in ("ignored", "stops"):
-                    key = call.fate, call.file, call.fate_line, call.caller
+                elif call.fate in _ENDS:
+                    key = _ENDS[call.fate], call.file, call.fate_line, call.caller
                     mask |= self.end(key)
                     self.stopped[key].append((call, number, through))
                 elif call.fate == "unclear":
@@ -200,8 +210,8 @@ class _Graph:
         """What can become of the error of a call: by its own fate, else by that of the function it is in."""
         if call.fate is None:
             return self.mask[call.caller]
-        if call.fate in ("ignored", "stops"):
-            return self.end((call.fate, call.file, call.fate_line, call.caller))
+        if call.fate in _ENDS:
+            return self.end((_ENDS[call.fate], call.file, call.fate_line, call.caller))
         return _CAUGHT if call.fate == "caught" else _HANDLING
 
     def through(self, key: tuple, calls: list[_Call]) -> list[str]:
@@ -286,8 +296,15 @@ def _reaches_outside(family: str, package: str) -> bool:
 
 def _packages(dependency, by_package, by_line, definitions) -> set[str]:
     library = (dependency.get("details") or {}).get("client_library")
-    if isinstance(library, str) and (named := {p for p in by_package if f"{p}/".startswith(f"{library}/")}):
-        return named
+    if isinstance(library, str):
+        named = {p for p in by_package if f"{p}/".startswith(f"{library}/")}
+        named |= {  # in Python a submodule continues it too
+            p
+            for p, made in by_package.items()
+            if p.startswith(f"{library}.") and definitions[made[0].caller].family == "python"
+        }
+        if named:
+            return named
     found = set()
     for cite in _cites(dependency):
         if match := LINE_RE.fullmatch(cite):
@@ -310,7 +327,9 @@ def build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> li
     }
     by_package, by_line = defaultdict(list), defaultdict(list)
     for call in calls:
-        if call.package:
+        # `no-such-name` is a method on what an outside call returned
+        of_text = call.reason == "no-such-name" and call.callee in _OF_TEXT.get(definitions[call.caller].family, ())
+        if call.package and not of_text:
             by_package[call.package].append(call)
             if call.outcome == "external":
                 by_line[call.file, call.line].append(call)
