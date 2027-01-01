@@ -53,7 +53,7 @@ Reply with ONLY this, populated from the command's printed summary:
 - **false positive total**
 - **top true-positive paths** (the printed top-10 list, path + count)
 - **connection-error count/percentage**, if printed
-- **unauthenticated (non-false-positive 401) count/percentage**, if printed
+- **unauthenticated (unexpected 401) count/percentage**, if printed
 - **exit code**, and if nonzero, the tool's own error message verbatim
 
 **If exit code is 3**, the campaign completed but is invalid — either its

@@ -442,12 +442,13 @@ allow_port_forward: false
 # codes 953/999) before a completed run is considered invalid and latest.db
 # is not updated to point at it.
 max_connection_error_pct: 1.0
-# Maximum percentage of tests that may return a non-false-positive 401 before
-# a completed run is considered invalid. A campaign that loses its credential
+# Maximum percentage of tests that may get an unexpected 401 (CATS result error
+# or warn, and no false-positive rule matches) before a completed run is
+# considered invalid. A campaign that loses its credential
 # partway through keeps making requests and keeps recording results, but every
 # one of them exercises the unauthenticated path -- the run looks complete and
-# is worthless. Some 401s are expected (BypassAuthentication and friends fuzz
-# the auth header on purpose), hence a threshold rather than zero. See
+# is worthless. 401s that CATS expected (BypassAuthentication and friends fuzz
+# the auth header on purpose) are recorded as success and not counted. See
 # `cats.skip_paths` for the usual cause: an endpoint that revokes the caller's
 # own token.
 max_unauthenticated_pct: 5.0

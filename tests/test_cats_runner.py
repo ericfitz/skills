@@ -19,8 +19,8 @@ from unittest import mock
 
 import runfiles
 import yaml
-from cats_fixtures import CONFIG, hold_lock, make_config, make_db, reap, step_clock
-from catslib import results
+from cats_fixtures import CONFIG, cats_json, hold_lock, make_config, make_db, reap, step_clock
+from catslib import parse, results
 from catslib import runner as run
 from catslib.classify import ClassifyError
 from catslib.config import ConfigError
@@ -264,6 +264,29 @@ class TestValidityGates(unittest.TestCase):
     def test_zero_test_run_is_not_contaminated(self):
         r = self._result(connection_errors=0, unauthenticated=0, total_tests=0)
         self.assertFalse(r.contaminated)
+
+    def _unauthenticated(self, outcomes):
+        """What the gate counts for a run whose tests had these (result, expected, response code) outcomes."""
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "report"
+            report.mkdir()
+            for n, (result, expected, code) in enumerate(outcomes, 1):
+                response = {**cats_json()["response"], "responseCode": code}
+                record = cats_json(testId=f"Test {n}", result=result, expectedResult=expected, response=response)
+                (report / f"Test{n}.json").write_text(json.dumps(record))
+            parse.parse_report(report, Path(tmp) / "r.db", {"run_id": "R"})
+            _, unauthenticated, total = run._validity_stats(Path(tmp) / "r.db")
+            self.assertEqual(total, len(outcomes))
+            return unauthenticated
+
+    def test_401s_a_fuzzer_provokes_on_purpose_are_not_counted(self):
+        # CATS 16's EncodedAuthenticationHeaders: malformed credentials, correct 401s, recorded as success.
+        self.assertEqual(self._unauthenticated([("success", "Should return 4XX", 401)] * 3), 0)
+
+    def test_401s_after_a_lost_token_are_counted(self):
+        # A test that expects any 4XX passes on the 401 too; the ones that expect something else still show the loss.
+        lost = [("success", "Should return 4XX", 401), ("error", "Should return 2XX", 401), ("warn", "2XX", 401)]
+        self.assertEqual(self._unauthenticated([("success", "Should return 2XX", 200), *lost]), 2)
 
 
 # --- preflight -----------------------------------------------------------

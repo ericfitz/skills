@@ -75,7 +75,7 @@ that happens, and `run` checks for all of them after every completed campaign:
 | gate | config key (default) | what it means |
 |---|---|---|
 | **transport** | `max_connection_error_pct` (1.0%) | tests failing with a connection error (CATS pseudo-codes 953/999) — the requests never reached the API |
-| **credential** | `max_unauthenticated_pct` (5.0%) | tests getting a **non-false-positive** 401 — the campaign lost its bearer token partway through and the rest of the run only exercised the unauthenticated path |
+| **credential** | `max_unauthenticated_pct` (5.0%) | tests getting an **unexpected** 401 (CATS result `error` or `warn`, not ruled a false positive) — the campaign lost its bearer token partway through and the rest of the run only exercised the unauthenticated path |
 | **fixture** | `cats.fixtures` (unset = gate off) | a seeded fixture the campaign depends on no longer exists at the end of the run — the campaign DELETEd its own test data, so every later test nested under that fixture ran against a 404 |
 
 The fixture gate is not a percentage. One dead anchor silently invalidates
@@ -118,10 +118,12 @@ resource the rest of the campaign depends on:
 - or put the endpoint in `cats.skip_paths` and fuzz it in its own short run,
   where destroying something at the end costs nothing.
 
-Some 401s are expected (`BypassAuthentication` and the header-mangling
-fuzzers provoke them deliberately), which is why the credential gate counts
-only 401s that survived false-positive classification, and why it is a
-threshold rather than zero.
+Some 401s are expected: `BypassAuthentication` and
+`EncodedAuthenticationHeaders` provoke them deliberately, and CATS records them
+as `success`. The credential gate therefore counts only 401s with result `error`
+or `warn` that no false-positive rule matches. After a lost token, tests that
+expect any 4XX also pass on the 401, so a loss late in a run can stay under the
+threshold.
 
 If either threshold is exceeded the run is **contaminated**: its per-rule and
 per-path conclusions are meaningless. `run` prints both counts/percentages,

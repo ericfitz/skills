@@ -40,7 +40,9 @@ Check all three before clustering anything:
 uv run --no-config --locked --directory "${CLAUDE_PLUGIN_ROOT}/scripts" --script "${CLAUDE_PLUGIN_ROOT}/scripts/cats_tool.py" --cwd "$PWD" query --run latest --json --sql "
   SELECT (SELECT COUNT(*) FROM responses WHERE response_code IN (953, 999)) AS connection_errors,
          (SELECT COUNT(*) FROM tests t JOIN responses r ON r.test_id = t.id
-           WHERE r.response_code = 401 AND t.is_false_positive = 0)        AS unauthenticated,
+           JOIN result_types rt ON rt.id = t.result_type_id
+           WHERE r.response_code = 401 AND t.is_false_positive = 0
+             AND rt.name != 'success')                                     AS unauthenticated,
          (SELECT COUNT(*) FROM tests) AS total_tests
 "
 ```

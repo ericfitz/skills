@@ -200,7 +200,7 @@ class RunResult:
 
         - transport: connection errors (CATS codes 953/999) mean most requests
           never reached the API at all (TMI #463/#578, a throttled port-forward).
-        - credential: a high non-false-positive 401 rate means the campaign lost
+        - credential: a high rate of unexpected 401s means the campaign lost
           its bearer token partway through and everything after that point
           exercised only the unauthenticated path (TMI #591, a fuzzed
           self-logout endpoint).
@@ -240,7 +240,7 @@ class RunResult:
                 reasons.append(
                     f"unauthenticated rate {pct:.2f}% exceeds max_unauthenticated_pct "
                     f"({self.max_unauthenticated_pct}%) — {self.unauthenticated} of "
-                    f"{self.total_tests} tests got a non-false-positive 401, so the "
+                    f"{self.total_tests} tests got an unexpected 401, so the "
                     "campaign lost its credential partway through and the rest of the "
                     "run only exercised the unauthenticated path. Likely cause: a fuzzed "
                     "endpoint that revokes the caller's own token; add it to "
@@ -972,11 +972,15 @@ def _validity_stats(db_path: Path) -> tuple[int, int, int]:
     Schema per catslib/schema.sql: responses.response_code carries CATS's
     pseudo-codes for transport failures (953/999); tests is one row per fuzz test.
 
-    `unauthenticated` counts 401s that survived false-positive classification.
-    The is_false_positive filter matters: several fuzzers (BypassAuthentication
-    and the header-mangling family) provoke 401s deliberately and are already
-    ruled false positives, so counting raw 401s would put a healthy run over any
-    useful threshold.
+    `unauthenticated` counts the 401s CATS did not expect (result error or warn)
+    that no false-positive rule explains. Several fuzzers (BypassAuthentication,
+    EncodedAuthenticationHeaders) provoke 401s deliberately, and CATS records
+    those as success, which classification never looks at; counting them would
+    put a healthy run over any useful threshold.
+
+    shortcut: after a lost token, a test that expects any 4XX passes on the 401
+    and is not counted, so a loss late in a run, or in a run of only such tests,
+    can stay under the threshold; revisit if a lost token goes unnoticed.
     """
     conn = results.open_read_write(db_path)
     try:
@@ -987,7 +991,8 @@ def _validity_stats(db_path: Path) -> tuple[int, int, int]:
         ).fetchone()[0]
         unauthenticated = conn.execute(
             "SELECT COUNT(*) FROM tests t JOIN responses r ON r.test_id = t.id "
-            "WHERE r.response_code = 401 AND t.is_false_positive = 0"
+            "JOIN result_types rt ON rt.id = t.result_type_id "
+            "WHERE r.response_code = 401 AND t.is_false_positive = 0 AND rt.name != 'success'"
         ).fetchone()[0]
         total_tests = conn.execute("SELECT COUNT(*) FROM tests").fetchone()[0]
         return connection_errors, unauthenticated, total_tests

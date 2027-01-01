@@ -346,7 +346,7 @@ def cmd_run(args: argparse.Namespace) -> None:
 
     if result.unauthenticated is not None and result.total_tests:
         pct = 100.0 * result.unauthenticated / result.total_tests
-        print(f"Unauthenticated (non-false-positive 401): {result.unauthenticated} / {result.total_tests} ({pct:.2f}%)")
+        print(f"Unauthenticated (unexpected 401): {result.unauthenticated} / {result.total_tests} ({pct:.2f}%)")
 
     if result.dead_fixtures:
         print(f"Fixtures destroyed by this campaign: {len(result.dead_fixtures)} (see RUN INVALID below)")
