@@ -129,9 +129,8 @@ worklist to the run's scratch directory. A graph without `call_facts` exits 2 wi
    the calls over the `network`, `security` and `config` records that have a `relates_to` edge to it: a package that
    both have counts for the service only, and the record's entry names the service in `counted_at` (decided by Eric,
    2027-01-01, #220: a full run records one system in several categories, which left almost every call
-   `shared-package`). A package of
-   several dependencies ties a call to the one whose evidence cites that call's file and no other's; else it is
-   `shared-package` for each.
+   `shared-package`). A package of several dependencies otherwise ties a call to the one whose evidence cites that
+   call's file and no other's; else it is `shared-package` for each.
 5. **Output.** Per dependency: the open paths, one per top function, each with an id and the shortest path as
    `file:line` steps; and the calls in groups that share the same open paths and the same `rest`, the result that holds
    when no open path turns out `uncaught` or `ignored`.
@@ -179,7 +178,8 @@ kind `stops`, `uncaught` and `ignored` on one of kind `handler`, `not-an-error` 
 
 A block of its own, after the protection found in the code, shows one line per result: "Uncaught: stops the request", with the call, the
 path and the entry point; "Ignored"; and "Not determined", with the reasons in plain words. It says "of the N calls
-found". The column's status and the filters do not change. A contract without `errors` shows the page as it is today.
+found", and for a record with `counted_at` which service counts the calls. The column's status and the filters do not
+change. A contract without `errors` shows the page as it is today.
 
 ## Limits
 

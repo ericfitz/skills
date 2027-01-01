@@ -61,7 +61,7 @@ def errors(definitions, calls, tmp_path, *dependencies):
     dependencies = dependencies or [("d", "lib", [])]
     listed = [{"id": i, "evidence": cites, "details": {"client_library": lib}} for i, lib, cites in dependencies]
     synthesis = {"inventory": {"categories": {"service": {"dependencies": listed}}}, "graph": {"edges": []}}
-    worklist = {"items": [{"dependency_id": i} for i, _, _ in dependencies]}
+    worklist = {"items": [{"dependency_id": i, "category": "service"} for i, _, _ in dependencies]}
     return build_errors(synthesis, worklist, tables(definitions, calls), tmp_path)
 
 
@@ -325,7 +325,7 @@ def test_a_service_owns_the_calls_over_the_records_that_relate_to_it(tmp_path):
             categories.setdefault(name.rstrip("12"), {"dependencies": []})["dependencies"].append(record)
         graph = {"edges": [dict(zip(("from", "to", "kind"), edge, strict=True)) for edge in edges]}
         synthesis = {"inventory": {"categories": categories}, "graph": graph}
-        worklist = {"items": [{"dependency_id": name} for name in libraries]}
+        worklist = {"items": [{"dependency_id": name, "category": name.rstrip("12")} for name in libraries]}
         made = [client("f", 2), client("f", 3, "caught", "lib/v5")]
         found = build_errors(synthesis, worklist, tables({"f": 1}, made), tmp_path)
         return {

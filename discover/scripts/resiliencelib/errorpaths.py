@@ -319,27 +319,19 @@ def _packages(dependency, by_package, by_line, definitions) -> set[str]:
     return found
 
 
-def _leave_to_services(synthesis: dict, packages: dict[str, set[str]]) -> dict[str, list[str]]:
+def _leave_to_services(synthesis: dict, worklist: dict, packages: dict[str, set[str]]) -> dict[str, list[str]]:
     """Take from each record's ``packages`` those that a service it relates to has too; record id -> these services."""
-    category_of = {
-        dependency["id"]: category
-        for category, block in synthesis["inventory"]["categories"].items()
-        for dependency in block.get("dependencies", [])
-    }
-    services = defaultdict(set)
+    category_of = {item["dependency_id"]: item["category"] for item in worklist["items"]}
+    counted_at, left = defaultdict(set), defaultdict(set)
     for edge in synthesis["graph"]["edges"]:
         record, service = edge["from"], edge["to"]
-        if edge["kind"] != "relates_to" or record not in packages or service not in packages:
-            continue
-        if category_of[record] in _OF_A_SERVICE and category_of[service] == "service":
-            services[record].add(service)
-    counted_at = {}
-    for record, its in services.items():
-        theirs = set().union(*(packages[service] for service in its))
-        if left := packages[record] & theirs:
-            counted_at[record] = sorted(service for service in its if packages[service] & left)
-            packages[record] -= left
-    return counted_at
+        of_a_service = category_of.get(record) in _OF_A_SERVICE and category_of.get(service) == "service"
+        if edge["kind"] == "relates_to" and of_a_service and (both := packages[record] & packages[service]):
+            counted_at[record].add(service)
+            left[record] |= both
+    for record, names in left.items():
+        packages[record] -= names
+    return {record: sorted(services) for record, services in counted_at.items()}
 
 
 def build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> list[dict]:
@@ -363,7 +355,7 @@ def build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> li
             if call.outcome == "external":
                 by_line[call.file, call.line].append(call)
     packages = {i: _packages(d, by_package, by_line, definitions) for i, d in dependencies.items()}
-    counted_at = _leave_to_services(synthesis, packages)
+    counted_at = _leave_to_services(synthesis, worklist, packages)
     files = {i: {LINE_RE.sub(r"\1", cite) for cite in _cites(d)} for i, d in dependencies.items()}
     sharers = defaultdict(list)
     for identifier, names in packages.items():

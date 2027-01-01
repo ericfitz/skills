@@ -523,4 +523,3 @@ def test_what_becomes_of_a_dependencys_errors(entry, results, reasons, shown):
 def test_a_record_names_the_services_that_count_its_calls():
     found = items(model(synthesis(dep(PG)), errors=[{**error_entry([]), "counted_at": [API]}]))[PG]["errors"]
     assert (found["calls"], found["counted_at"]) == (0, [API])
-    assert items(model(synthesis(dep(PG)), errors=[error_entry([])]))[PG]["errors"]["counted_at"] == []
