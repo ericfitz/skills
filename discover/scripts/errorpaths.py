@@ -16,8 +16,9 @@ resilience scratch directory of the run, replacing a previous one, and prints it
 
 Exit codes:
     0  errors.json is written and its path is on stdout
-    2  an input is unreadable, stale, malformed or another run's, the run has no usable call graph, or the run is
-       unusable; {"error": ...} on stderr and no errors.json left behind
+    2  an input is unreadable, stale, malformed or another run's, the run has no usable call graph, following
+       the errors takes over 300 seconds or 2 GiB, or the run is unusable; {"error": ...} on
+       stderr and no errors.json left behind
 """
 
 import json

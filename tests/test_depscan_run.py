@@ -284,19 +284,19 @@ def test_a_failed_extraction_leaves_nothing_and_the_next_run_extracts(repo, monk
 
 
 @pytest.mark.parametrize(
-    ("archive", "message"),
+    ("archive", "seconds", "message"),
     [
-        ("tar -cf - -C / dev/null; exec >&-; sleep 60", "did not exit within 0 seconds"),
-        ("exit 3", "empty"),
-        ("tar -cf - -C / dev/null; exit 3", "exited 3"),
+        ("tar -cf - -C / dev/null; exec sleep 60 >&-", 0, "timed out after 0 seconds"),
+        ("exit 3", 30, "empty"),
+        ("tar -cf - -C / dev/null; exit 3", 30, "git archive failed"),
     ],
 )
-def test_a_git_archive_that_hangs_or_fails_is_one_error_and_leaves_nothing(repo, monkeypatch, archive, message):
+def test_a_git_archive_that_hangs_or_fails_is_one_error_and_leaves_nothing(
+    repo, monkeypatch, archive, seconds, message
+):
     run = runfiles.open_run(repo, skill="discover:package", ref="HEAD")
     monkeypatch.setattr(scanrun, "GIT", ["sh", "-c", archive])
-    monkeypatch.setattr(scanrun, "_GIT_SECONDS", 0)
-    if message.startswith("exited"):
-        monkeypatch.setattr(scanrun, "_GIT_SECONDS", 30)
+    monkeypatch.setattr(scanrun, "_GIT_SECONDS", seconds)
     with pytest.raises(scanrun.RefError, match=message):
         scanrun.prepare(run)
     assert list((runfiles.default_root() / "snapshots").iterdir()) == []

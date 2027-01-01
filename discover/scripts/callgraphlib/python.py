@@ -223,25 +223,13 @@ def _try_guard(node) -> tuple[str, int] | None:
     return "unclear", open_to[0]
 
 
-def _name(call) -> str:
-    """The last part of what `call` calls."""
+def _names(call) -> set[str]:
+    """The last part of what `call` calls, and with what it is a member of when that is a plain name."""
     function = call.child_by_field_name("function")
-    return _text(function.child_by_field_name("attribute") if function.type == "attribute" else function)
-
-
-def _is(call, names) -> bool:
-    """Whether `call` is of one of `names`: by its last part, or for a dotted one as written."""
-    name = _name(call)  # first, as a long chain of calls is not to be read for each of its links
-    dotted = any(each.endswith(f".{name}") for each in names)
-    return name in names or (dotted and _text(call.child_by_field_name("function")) in names)
-
-
-def _spawns(call) -> bool:
-    return _name(call) in _SPAWNERS
-
-
-def _defers(call) -> bool:
-    return _is(call, _DEFERS)
+    if function.type != "attribute":
+        return {_text(function)} if function.type == "identifier" else set()
+    last, owner = _text(function.child_by_field_name("attribute")), function.child_by_field_name("object")
+    return {last, f"{_text(owner)}.{last}"} if owner.type == "identifier" else {last}
 
 
 def _keeps(call) -> bool:
@@ -262,9 +250,10 @@ def _awaited(node) -> bool:
         node = outer.parent
         if outer.type != "argument_list" or node.type != "call":
             return False
-        if _is(node, {"asyncio.run"}):
+        names = _names(node)
+        if "asyncio.run" in names:
             return True
-        if _name(node) != "wait_for" and (not _spawns(node) or _keeps(node)):
+        if not names & {"wait_for", *_SPAWNERS} or _keeps(node):
             return False
 
 
@@ -897,7 +886,7 @@ class _Walker(Walker):
         outer = node.parent
         while outer.type == "parenthesized_expression":
             outer = outer.parent
-        if outer.type != "expression_statement" and not _defers(node):
+        if outer.type != "expression_statement" and not _names(node) & _DEFERS:
             for each in _named(arguments):
                 if each.type == "keyword_argument":
                     each = each.child_by_field_name("value")
@@ -905,6 +894,6 @@ class _Walker(Walker):
                     each = _named(each)[0]
                 if each.type == "lambda":
                     self.literals[each.id] = call.callbacks
-        if _spawns(node) and (_keeps(node) or not _awaited(node)):  # their errors are not raised here
+        if _names(node) & _SPAWNERS and (_keeps(node) or not _awaited(node)):  # their errors are not raised here
             given = replace(context, guard=("unclear", node.start_point[0] + 1))
         self._push_pending([(child, given if child == arguments else context) for child in node.named_children])

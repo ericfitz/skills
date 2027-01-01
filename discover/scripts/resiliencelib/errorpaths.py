@@ -1,12 +1,13 @@
 """Where a failing dependency's error goes, from the synthesis and the call graph tables (#204).
 
 For each run-time dependency: the calls into its client package, and every end of the call chains from them that no
-handler in the syntax covers. Pure but for `classify_path`; it holds no verdict, which the model gives per path.
+handler in the syntax covers. Of the repository it reads only the files named there, for their class and a digest. It
+holds no verdict, which the model gives per path.
 """
 
 import hashlib
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
@@ -394,7 +395,7 @@ def _build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> l
             sharers[name].append(identifier)
             cited[identifier, name] = files[identifier].union(*(files[r] for r in taken.get((identifier, name), ())))
 
-    client = {}  # dependency id -> [(call, ways, whether the call is shared)]
+    client = {}  # dependency id -> [(call, ways, whether the call is shared)], and below the ends it counts for
     for identifier in sorted(dependencies):
         rows = client[identifier] = []
         for name in sorted(packages[identifier]):
@@ -407,16 +408,13 @@ def _build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> l
 
     ends = {bit: key for key, bit in graph.ends.items()}
     alike = _alike(ends, definitions, scan_root)
-    stands, counts = {}, {}  # dependency id -> {end -> the first of those alike that it reaches}, {such -> its calls}
+    counts = {}  # dependency id -> {end -> its calls}, with the first it reaches standing for all that are alike
     for identifier, rows in client.items():
-        reached, first = {bit for _, ways, _ in rows for bit in _bits(ways)}, {}
-        for bit in sorted(reached, key=ends.get):
+        first = {}
+        for bit in sorted({bit for _, ways, _ in rows for bit in _bits(ways)}, key=ends.get):
             first.setdefault(alike[bit], bit)
-        stands[identifier] = {bit: first[alike[bit]] for bit in reached}
-        count = counts[identifier] = defaultdict(int)
-        for _, ways, _ in rows:
-            for bit in {stands[identifier][bit] for bit in _bits(ways)}:
-                count[bit] += 1
+        rows[:] = [(*row, {first[alike[bit]] for bit in _bits(row[1])}) for row in rows]
+        counts[identifier] = Counter(bit for *_, reached in rows for bit in reached)
 
     names, sharing = {}, defaultdict(int)  # end -> "kind:file:line", with ":2" and on for further ones on that line
     for key in sorted(graph.ends):
@@ -439,13 +437,12 @@ def _build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> l
         rows = client[identifier]
         paths = []
         for bit, path in kept[identifier].items():
-            reaching = [call for call, ways, _ in rows if ways >> bit & 1]
+            reaching = [call for call, ways, *_ in rows if ways >> bit & 1]
             steps = [f"{file}:{line}" for file, line in graph.path(ends[bit], reaching)]
             through = graph.through(ends[bit], reaching)
             paths.append({"id": path, "kind": ends[bit][0], "through": through, "steps": steps})
         groups = defaultdict(int)
-        for _, ways, shared in rows:
-            reached = {stands[identifier][bit] for bit in _bits(ways)}
+        for _, ways, shared, reached in rows:
             ids = tuple(sorted(kept[identifier][b] for b in reached if b in kept[identifier]))
             reason = None
             if shared:

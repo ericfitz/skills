@@ -197,6 +197,8 @@ change. A contract without `errors` shows the page as it is today.
 - Callers in generated or vendored code are not looked at, as tests' are not: a function only they call is a top.
 - A function passed by name (`retry(fetch)`) has a caller the script does not see. This can make `caught` wrong.
 - Thread, task and goroutine boundaries are not calls: the path ends there and the model judges the top.
+- Ends in copies of a file count as one path by that file alone. When the calls that reach the copies go through files
+  that differ, only a way to the first copy is shown, and `through` is of the ways to it.
 - Errors of types that a handler does not name go on upward and are not followed there.
 
 ## Done when

@@ -149,12 +149,13 @@ stored by an earlier version of the plugin lacks `call_facts` or `callbacks`.
 | `named` | In a `try` whose handlers, all for named types, neither raise nor end the process (`line`: the first handler), or in a `suppress` of other types. Which errors the types cover is not read, and the others are not followed | | |
 | `ignored` | | | `_` takes the last result, and that may be an error (`line`: the assignment) |
 | `stops` | | `subscribe` with no error handler (`line`: the `subscribe`) | The body of the `if err != nil` calls `Fatal*`, `Panic*`, `panic` or `Exit` (`line`: that call) |
-| `unclear` | Any other handler, such as one that raises on some paths, and a promise neither awaited nor returned | Any other handler, and a promise or observable that nothing waits for | Every form not in this table |
+| `unclear` | Any other handler, such as one that raises on some paths, and a coroutine neither awaited nor returned | Any other handler, and a promise or observable that nothing waits for | Every form not in this table |
 
 **Python.** The innermost `try` or `suppress` that does not always raise again decides; code in an `except`, `else` or
 `finally` is not guarded by its own `try`. A coroutine of the repository has the fate of the place that awaits it, by
-itself, in an awaited `gather` or `wait_for`, or in `asyncio.run`; given to `create_task` and its like, or not awaited
-where it is written, it is `unclear`. So is a generator under a guard, as it raises where it is iterated.
+itself, in an awaited `gather` or `wait_for`, or in `asyncio.run`; given to `create_task` and its like, or neither
+awaited where it is written nor returned outside a guard, it is `unclear`. So is a
+generator under a guard, as it raises where it is iterated.
 
 **JavaScript and TypeScript.** The innermost `try` with a `catch` that does not always throw again decides. A call that
 may give a promise, which is any but one the code or the language shows to give none, is `unclear` unless it is awaited
