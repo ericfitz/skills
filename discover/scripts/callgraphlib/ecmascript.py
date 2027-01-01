@@ -302,13 +302,19 @@ def _is_pipe(call) -> bool:
     return _text(function.child_by_field_name("property")) == "pipe"
 
 
+# these run what they are given later, where nobody gets its error
+_TIMERS = frozenset(["setTimeout", "setInterval", "setImmediate", "queueMicrotask", "requestAnimationFrame"])
+
+
 def _callbacks(node) -> tuple[list, bool]:
     """The functions written as arguments of the call `node` whose errors may come out of it, and whether it, or the
     chain it starts, is awaited or returned. None of a chain's links, whose functions the chain rules place, and none
     of a statement of its own."""
     function = _bare(node.child_by_field_name("function") or node.child_by_field_name("constructor"))
-    link = function is not None and function.type == "member_expression"
-    if link and _text(function.child_by_field_name("property")) in _LINKS:
+    member = function is not None and function.type == "member_expression"
+    called = function.child_by_field_name("property") if member else function
+    name = _text(called) if called is not None and called.type.endswith("identifier") else None
+    if (member and name in _LINKS) or name in _TIMERS:
         return [], False
     arguments = node.child_by_field_name("arguments")
     given = [_bare(each) for each in _named(arguments)] if arguments is not None else []

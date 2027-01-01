@@ -264,6 +264,8 @@ DRIVER = r"""
     out.boxPanel = $("detail").hidden;
     closePanel(); click("#gClose"); click("#gOpen");
     out.button = text("#gOpen");
+    const say = () => document.querySelector("#detail [data-box]").textContent;
+    showGroup("service"); out.boxSays = [say(), (click("#gClose"), say()), (click("#gOpen"), say())]; closePanel();
     out.order = cy.nodes('[t="box"],[t="type"]').sort((a, b) => a.position("y") - b.position("y")).map(n => n.data("g"));
     out.counted = cy.edges('[t="agg"]').map(e => e.target().data("t")).includes("box");
     out.ends = cy.edges('[t="agg"]').map(e => e.data("target") + e.data("tp"));
@@ -401,6 +403,7 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     assert out["boxPanel"]
     assert out["parts"] == [True, True], out["stack"]
     assert out["button"] == "Open every box"
+    assert out["boxSays"] == [f"{verb} this box in the graph" for verb in ("Close", "Open", "Close")]
     assert out["order"] == ["package", "ospkg", "buildtool", "service", "config", "security", "network"]
     assert out["counted"] and len(set(out["ends"])) == len(out["ends"])
     assert out["quiet"] == 0

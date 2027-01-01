@@ -1236,6 +1236,8 @@ def test_what_a_return_in_the_check_passes_on(head, body, fate):
         ("g.Go(func() error { return nil })", False),
         ("defer keep2(func() error { return nil })", False),
         ("go keep2(func() error { return nil })", False),
+        ("return keep2(func() error { return nil }), nil", False),
+        ("return 0, keep2(func() error { return nil })", True),
         ("return keep2(func() { })", False),
         ("return keep2(func() (error, int) { return nil, 0 })", False),
         ("use(keep2(func() error { return nil }))", False),

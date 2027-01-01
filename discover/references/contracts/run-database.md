@@ -135,140 +135,50 @@ An `ambiguous` call with one target stays ambiguous: one known implementation is
 stored by an earlier version of the plugin lacks `call_facts` or `callbacks`.
 
 - `package`: the outside package an `external` call goes to, as imported: in Python the first part of the module's
-  name (`sqlalchemy`), the whole name for the standard library (`urllib.request`, also as `from urllib import
-  request` or `import urllib.request`; so too `http.client` and `xmlrpc.client`); in JavaScript and TypeScript without
-  a path into it (`lodash`, `@angular/common`; but Angular's HTTP client keeps its path, `@angular/common/http`, as the
-  rest of `@angular/common` is no client), `node:` before Node's own (`node:fs`), and `<global>.fetch` for a call
-  on a global; in Go the import path; null when longer than 300 characters. It is found from the syntax: through imports, names, fields, declared types and
-  what the repository's functions return. Null for another outcome, when nothing leads to an import (a builtin, a
-  literal), when it leads to several, or when the way is longer than 64 steps (about 16 reassignments).
+  name (`sqlalchemy`), the whole name for the standard library (`urllib.request`); in JavaScript and TypeScript
+  without a path into it (`lodash`, `@angular/common`; but `@angular/common/http`), `node:` before Node's own
+  (`node:fs`), and `<global>.fetch` for a call on a global; in Go the import path. Null for another outcome, when no
+  import or more than one is found, and when it is longer than 300 characters.
 - `fate`, with `line` the line of the handler or, with no handler, of the call that defers the error. It is read from
-  the syntax and, for coroutines and promises, what the call may run. A null fate, or no row, means the error passes to
-  the caller. `line` is null without a fate. A link of another call's chain has no row at all, no `package` either: in
-  Go the receiver of another call (`db.Where(x)` in `db.Where(x).First(&y)`), whose error surfaces at the outer call;
-  in JavaScript and TypeScript a `then`, `catch`, `finally`, `pipe` or `subscribe`, whose chain's first call carries the
-  fate. Nor has a Go call whose result is a plain value (below).
+  the syntax. A null fate, or no row, means the error passes to the caller. A link of another call's chain
+  (`db.Where(x)` in `db.Where(x).First(&y)`, a `.then`) has no row: one call of the chain carries the fate.
 
 | `fate` | Python | JavaScript and TypeScript | Go |
 |---|---|---|---|
-| `caught` | Inside a `try` with a handler for every error (bare `except`, `Exception`, `BaseException`) in which neither it nor a named handler before it has a `raise` or ends the process, or inside `contextlib.suppress` of `Exception` or `BaseException` | Inside a `try` whose `catch` has no `throw` and no exit, or with such a function, or a name, given to `.catch`, second to `.then` or as the error handler of `subscribe` in the call's own chain, or a `catchError` there that takes it (below) | `if err != nil` whose body neither passes the failure on nor ends the process, and only looks at the error or hands it to functions (below); nothing after the check sees it (`line`: the `if`) |
-| `named` | Inside a `try` with no handler for every error, in which no handler has a `raise` or ends the process (`line`: the first handler), or inside `contextlib.suppress` of other types. Which errors the types cover is not read, and errors of other types, which go on upward, are not followed there | | |
-| `ignored` | | | The last name on the left of the call's assignment is `_`, and that result may be an error (below) (`line`: the assignment) |
-| `stops` | | `subscribe` with no error handler: no argument, one function, or an object literal without `error`, spread or computed keys (`line`: the `subscribe`) | The body of the `if err != nil` has, at its top level, a call named `Fatal*`, `Panic*`, `panic` or `Exit` (`line`: that call) |
-| `unclear` | A handler that raises on some paths, a handler for named types next to one that raises, one that calls `sys.exit`, `exit`, `quit` or `os._exit` or raises `SystemExit`, `KeyboardInterrupt` or `GeneratorExit`, one with an `assert` or `os.abort`, a catch-all that takes next to a named handler that raises, a generator expression under a guard, or a promise neither awaited nor returned (below) | A `catch` or handler that throws on some paths, calls `process.exit`, `process.abort`, `exit`, `reject`, `throwError`, `observer.error` or `subscriber.error`, or makes a `new Promise`; a handler that is neither written there nor a name; another member (`.toPromise`) called on the call's result; a form of `pipe` or `subscribe` not read (below); or a promise or observable nothing waits for (below) | Every form not in this table |
+| `caught` | In a `try` with a handler for every error, or a `suppress` of every error, that neither raises nor ends the process | In a `try` whose `catch` neither throws nor exits, or with such a handler in the call's own chain (`.catch`, the second of `.then`, the error handler of `subscribe`, `catchError`) | `if err != nil` whose body only looks at the error or hands it to functions; nothing after the check sees it (`line`: the `if`) |
+| `named` | In a `try` whose handlers, all for named types, neither raise nor end the process (`line`: the first handler), or in a `suppress` of other types. Which errors the types cover is not read, and the others are not followed | | |
+| `ignored` | | | `_` takes the last result, and that may be an error (`line`: the assignment) |
+| `stops` | | `subscribe` with no error handler (`line`: the `subscribe`) | The body of the `if err != nil` calls `Fatal*`, `Panic*`, `panic` or `Exit` (`line`: that call) |
+| `unclear` | Any other handler, such as one that raises on some paths, and a promise neither awaited nor returned | Any other handler, and a promise or observable that nothing waits for | Every form not in this table |
 
-In Python the innermost `try` or `suppress` decides, passing over a `try` whose handlers all end in `raise` and have no `return`,
-`break` or `continue`. Code in an `except`, `else` or `finally` is not guarded by its own `try`, and a function or
-lambda body not by what surrounds its definition.
+**Python.** The innermost `try` or `suppress` that does not always raise again decides; code in an `except`, `else` or
+`finally` is not guarded by its own `try`. A coroutine of the repository has the fate of the place that awaits it, by
+itself, in an awaited `gather` or `wait_for`, or in `asyncio.run`; given to `create_task` and its like, or not awaited
+where it is written, it is `unclear`. So is a generator under a guard, as it raises where it is iterated.
 
-A promise is `unclear`, guarded or not, when it is:
+**JavaScript and TypeScript.** The innermost `try` with a `catch` that does not always throw again decides. A call that
+may give a promise, which is any but one the code or the language shows to give none, is `unclear` unless it is awaited
+or returned. RxJS is read by its names along the call's own chain, and the first link that decides, decides; what a
+flattening operator's function returns (`switchMap(() => this.api.get(u))`) has the fate of that chain.
 
-- an argument of `create_task`, `ensure_future`, `run_coroutine_threadsafe` or `gather`, unless that call is awaited
-  where it is written (`await gather(a(), b())` gives `a` and `b` the fate of the place; with `return_exceptions` it
-  does not);
-- a call with an `async def` of the repository among its targets (not an async generator) that is not awaited where it
-  is written. `return f()` outside any guard passes to the caller instead.
+**Go.** A fate is read when the last name on the left is named like an error (`err...`, `...err`, `...Err`, `...Error`),
+or for `r := f()` with `r.Error`, and the first use of the name decides. In a `return`, the error passes to the caller.
+A body that stores the error, hands it to a function that can end the process, or uses it in a function literal, `go` or
+`defer` is `unclear`. A call whose result is used as a plain value (an argument, an operand, a name not named like an
+error) has no row; a bare statement, `defer` and `go` are `unclear`.
 
-A call with a generator function of the repository among its targets is `unclear` where it would be `caught` or `named`: it raises
-where it is iterated.
+Limits, all of which can read as `caught` or as passing to the caller when the error goes elsewhere:
 
-Python limits, all of which can read as `caught` or as passing to the caller when the error is raised elsewhere:
-
-- a generator of a target outside the repository, iterated after the guard has ended;
-- a coroutine or future of a target outside the repository that is not awaited where it is made, other than as above;
-- a function that is not `async` and returns a coroutine: its callers are not told;
-- an exception stored by a handler and raised after the `try` (`err = e`, then `raise err`).
-
-A Go call whose result is used as a plain value shows no sign of an error: an argument, an operand or condition, a
-`switch` or `case` value, an index, a `range`, an element of a composite literal, or what one name is given that
-is not named like an error and that the function does not read `.Error` or `.Err` from, return, or store in a field, an
-element or a composite literal. A name is named like an error when it begins with `err` or ends in `err`, `Err` or
-`Error`. These keep their row (`unclear`): an operand compared with `nil`; an argument of `errors.Join` or of an exit
-(`Fatal*`, `Panic*`, `panic`, `Exit`), and the only argument of a call that is not `external`; a field of a composite
-literal that is named like an error; a value sent on a channel; a call that may run a function of the repository whose last result is
-`error`; a bare statement, `defer` and `go`.
-
-In Go, the body of `if err != nil` takes the error when every mention of it in the body, nested `if`, `else` and
-`switch` included, is an operand of a comparison, an argument of a call, or the receiver of a method or a field read.
-What is made from it (what a call given it returns, the target of `errors.As`) is followed the same way through the
-names the body declares, and returned from a function without an error result it passes the failure on when named like
-an error. It is `unclear` when the error or such a value goes to a name from outside the body, a field, an element, a
-stored composite literal, `append`, `copy` or a channel, or is used in a function literal, `go` or `defer`; and when a call
-given it (a generic `f[int](err)`, or a method called on a value made from it, among them) is `unresolved` or may run a function of the repository that can end the process. A function can end the process
-when it holds a call named as an exit, or holds a function that can, or runs one by a `resolved` call.
-
-An assignment whose branch of an `if`, `else` or `switch` case ends without a use is followed to the first use after
-that statement, when the name is declared outside the branch.
-
-A `_` in the last place is `ignored` unless every function of the repository the call may run declares a last result
-other than `error`, or the call is `external` and another name on the left is `err` or ends in `err`, `Err` or `Error`
-(`errBody` is not such a name). Then that name
-decides, and without one the fate is `unclear`.
-
-In Go, a fate is read when the last name on the left is named like an error and the right side is the call or
-`<call>.Error`, or for `r := <call>` followed by `if r.Error != nil`. The first use of the name after the assignment
-decides: `if err != nil` alone, or `return ..., err`. A `return`, `break` or `continue` that can leave the block before
-it makes the fate unknown. A call directly in a `return` passes to the caller (null), and so does an error when a
-`return` in the body mentions it, or when the function's last result is `error` and that `return` gives something other
-than `nil` in its place (a function literal by its own results). Code after the check that reads the name again makes it
-`unclear`; `:=` gives it another value only where the name is already of the same block, and never in the initializer
-of an `if`. The `line` of a Go `unclear` is that of the first use of the name or of the check, when it was found, else of
-the call.
-
-Go limits, which can read as `caught` or as passing to the caller when the error goes elsewhere:
-
-- a function named like an exit (`Fatal*`, `Panic*`, `Exit`) that does not end the process reads as `stops`, and makes
-  every function that certainly runs it `unclear` to hand an error to;
-- a function that ends the process, reached only through an interface or an uncertain call further down, is missed, and
-  the function given the error reads as handling it;
-- a function of the repository that is given the error may store it, and reads as handling it, as does a method that
-  collects errors (`list.Add(err)`);
-- an outside call that is given the error may hand it back to the repository (a logging hook, a registered handler);
-- a `recover` elsewhere may stop what reads as `stops`;
-- a `return` in the body that gives a value standing for success, other than `nil`, reads as passing the failure on;
-- these have no row, though an error may be in them: an outside call's only result compared with something other than
-  `nil`; a name not named like an error that is only compared or passed on (`e := f()`, `if e != nil`); an argument of
-  one of several, or of an `external` call other than `errors.Join`.
-
-In JavaScript and TypeScript the innermost `try` with a `catch` decides, passing over one whose `catch` always throws
-again. A `try` with only `finally` guards nothing, `catch` and `finally` are not guarded by their own `try`, and a
-function, arrow function, class field or static block not by what surrounds it. The generator rule above holds too.
-
-A call may give a promise unless its name ends in `Sync`, it is one of the language's own `Array`, `Boolean`, `console`,
-`Date`, `Error`, `JSON`, `Map`, `Math`, `Number`, `Object`, `Set` and `String` or a member of one (not
-`Array.fromAsync`), or what the repository's code says it gives is no promise. Such a call, and a chain with no handler,
-is `unclear`, guarded or not, unless it is awaited where it is written, or returned (`return x`, an arrow function's
-expression) outside any guard. A call of an outside function is therefore `unclear` when it is a statement of its own.
-
-RxJS is read by the names `pipe`, `subscribe`, `catchError`, `throwError`, `of`, `firstValueFrom` and `lastValueFrom`,
-along the call's own chain; the first link that decides, decides.
-
-- In `pipe`, an argument that is not a call of a plain name is `unclear`; operators other than `catchError` change
-  nothing.
-- The function given to `catchError` raises again when every return is `throwError(...)`, or it ends in `throw`; it takes
-  when every return is `of(...)`, `EMPTY`, `NEVER`, a written value, a member (`this.fallback$`) or a parameter after
-  the first. By name, or as the only call it returns, it is
-  judged by that one function of the repository. A handler that returns nothing, `null`, or on only some paths
-  `throwError` is `unclear`.
-- A returned observable passes to the caller, inside a `try` too. `firstValueFrom` and `lastValueFrom` make it a promise.
-- A call returned by a function that a flattening operator is given (`switchMap(() => this.api.get(u))`; `mergeMap`,
-  `concatMap`, `exhaustMap`, `flatMap`, `expand`, `catchError`, `retryWhen`) errors into that chain: it has what the rest
-  of the chain decides, and is `unclear` where that says nothing. Another operator (`map`, `tap`, `filter`, `finalize`)
-  subscribes to nothing, so only a call that gives no promise or observable has the chain's fate there; any other is
-  `unclear`.
-
-JavaScript limits, all of which can read as `caught` or as passing to the caller when the error is raised elsewhere:
-
-- a handler given by name to `subscribe`, or to `catch` or `then` when it is not a function of the repository, is taken
-  to handle the error, whatever it does;
-- an error a handler hands on by other means (`subject$.error(e)`, an observer of another name), stores, or throws
-  later;
-- an observable or another lazy value that fails after the `try` has ended;
-- a function that returns a promise on one path and a literal on another, with no type that says so.
-
-`stops` can be wrong where `subscribe` is not RxJS's (a store's listener), or where the chain's observable is never the
-one that runs (a call returned from `tap`); and where an operator of the repository's or another library's swallows the
-error, as only `catchError` is read.
+- Python: a generator, coroutine or future of a target outside the repository, used after the guard or not awaited; a
+  function that is not `async` and returns a coroutine; an exception stored by a handler and raised later.
+- JavaScript: a handler given by name that is not a function of the repository is taken to handle the error, and so is
+  any given by name to `subscribe`; an error handed on by other means (`subject$.error(e)`), stored or thrown later; an
+  observable that fails after the `try` has ended. `stops` can be wrong where `subscribe` is not RxJS's, where another
+  library's operator swallows the error, or where the observable never runs.
+- Go: a function of the repository, or an outside one, that is given the error may store it or hand it back; one that
+  ends the process only through an interface or an uncertain call is missed; a `return` of a value standing for success
+  reads as passing the failure on. A function named like an exit that does not end the process, or a `recover`
+  elsewhere, makes `stops` wrong. An error under a name not named like one may have no row.
 
 ### Callbacks
 
@@ -276,13 +186,15 @@ A row of `callbacks` says that the function `definition_id` is written as an arg
 its error may come out of that call. Such a function has no edge in `call_targets` from it. Which functions have a row:
 
 - Go: a function literal whose last declared result is `error`, given to a call whose result is used as one: not a
-  statement of its own, `defer`, `go`, a plain value or the receiver of another call. `g.Go(func() error {...})` has
-  none.
+  statement of its own, `defer`, `go`, a plain value, the receiver of another call, or a value of a `return` before the
+  last. `g.Go(func() error {...})` has none.
 - JavaScript and TypeScript: an arrow function or function expression given to a call that is, or starts a chain that
-  is, awaited or returned, or to one that is not a statement of its own and surely gives no promise (the rule under Call facts). Not the
-  functions of `then`, `catch`, `finally`, `pipe` and `subscribe`, nor of a `pipe` operator that is none of these.
+  is, awaited or returned, or to one that is not a statement of its own and surely gives no promise. Not one given to a
+  timer (`setTimeout`), nor the functions of `then`, `catch`, `finally`, `pipe` and `subscribe`, whose errors the fates
+  cover.
 - Python: a `lambda` given to a call that is not a statement of its own, unless it runs an `async def` of the
-  repository that is neither awaited nor returned.
+  repository that is neither awaited nor returned. Not one given to `Thread`, `Timer`, `submit`, `signal.signal` or
+  `atexit.register`, which runs elsewhere or later.
 
 ### What `resolved` and `external` assume
 

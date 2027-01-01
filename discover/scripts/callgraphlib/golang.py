@@ -1651,7 +1651,9 @@ class _Walker(Walker):
         self.program.calls.append(call)
         # what a helper's function returns may come out of the helper, unless nothing is read of what that gives
         arguments = node.child_by_field_name("arguments")
-        if not chained and arguments is not None and node.parent.type not in _UNREAD:
+        beside = node.parent.type == "expression_list" and node.parent.parent.type == "return_statement"
+        unread = node.parent.type in _UNREAD or (beside and node.next_named_sibling)  # `return f(...), nil`
+        if not chained and arguments is not None and not unread:
             for each in _named(arguments):
                 if each.type == "func_literal" and _last_result_is_error(each):
                     self.literals[each.id] = call.callbacks

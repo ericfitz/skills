@@ -142,6 +142,9 @@ a real repository has more`.
 
 It was 20 until the second sample: `tmi`'s GORM calls have 22 dropped errors, of which one was listed. It was 50 until
 #221 (raised by Eric, 2027-01-01): 41 of the 559 GORM calls were `limit`; they need 112 paths, and the whole run 157.
+Ends in files with the same content count as one path, shown in the first copy that the dependency's calls reach (#219):
+plugins that carry copies of a script used up the places. Following the errors stops with an error after 300 seconds or
+2 GiB, as building the graph does.
 Paths that can turn out `uncaught` or `ignored` come first, then those that end at a handler that names types.
 
 ## What the model does

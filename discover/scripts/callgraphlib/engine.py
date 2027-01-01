@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from tree_sitter import Language, Parser
+from watched import TooLarge
 
 from callgraphlib import ecmascript, golang, model, python
 from callgraphlib.model import Mark
@@ -39,13 +40,6 @@ _NO_CYCLE = float("inf")
 # shortcut: a graph with more target rows is refused (same-named methods times their calls); the largest measured
 # repository has 227,672. Raise it when a real one needs more
 _TARGETS = 5_000_000
-
-
-class TooLarge(BaseException):
-    """The build is over one of its limits; the message says which. Not an `Exception`: it may be raised at any
-    point of the build, by the caller's timer too, and no handler for what a file trips over may take it."""
-
-
 _LONGEST_PACKAGE = 300  # characters
 _OUTSIDE = (Mark.EXTERNAL, Mark.RESULT, Mark.MEMBER, Mark.INHERITED)
 

@@ -1921,6 +1921,28 @@ def test_what_a_try_does_with_an_error_of_its_body(handlers, fate):
             """,
             {"gather": ("caught", 6), "a": ("caught", 6), "b": ("caught", 6), "c": ("unclear", 5)},
         ),
+        # so is what `asyncio.run` and an awaited `wait_for` run
+        (
+            """
+            async def a(): pass
+            async def b(): pass
+            async def c(): pass
+            async def d(): pass
+            def f():
+                try:
+                    asyncio.run(a())
+                except Exception:
+                    pass
+                asyncio.run(wait_for(b(), 1))
+            async def g():
+                try:
+                    return await asyncio.wait_for(c(), timeout=1)
+                except Exception:
+                    t = wait_for(d(), 1)
+            """,
+            {"run": ("caught", 9), "a": ("caught", 9), "wait_for": ("caught", 15), "c": ("caught", 15)}
+            | {"d": ("unclear", 16)},
+        ),
         # a coroutine of the repository raises where it is awaited, which the source gives only for one in place
         (
             """
@@ -2088,6 +2110,12 @@ def packages(files):
         ("def f():\n    x = run(key=(lambda: g()))", True),
         ("async def f():\n    await run(lambda: g())", True),
         ("def f():\n    run(lambda: g())", False),
+        ("def f():\n    x = Thread(target=lambda: g())", False),
+        ("def f():\n    return threading.Timer(1, lambda: g())", False),
+        ("def f():\n    return pool.submit(lambda: g())", False),
+        ("def f():\n    x = signal.signal(2, lambda *_: g())", False),
+        ("def f():\n    return atexit.register(lambda: g())", False),
+        ("def f():\n    return app.register(lambda: g())", True),
         ("async def run(a):\n    pass\ndef f():\n    x = run(lambda: g())", False),
     ],
 )

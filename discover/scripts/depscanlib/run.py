@@ -20,6 +20,7 @@ from repowalk import GIT
 
 import runfiles
 
+_GIT_SECONDS = 300
 REFUSED_NAME = "refused.json"  # inside the snapshot's .git directory, which the scan never walks
 
 
@@ -80,10 +81,16 @@ def _extract(target, commit, destination):
     os.mkdir(staging, 0o700)
     process = subprocess.Popen([*GIT, "-C", str(target), "archive", commit], stdout=subprocess.PIPE)
     try:
-        with tarfile.open(fileobj=process.stdout, mode="r|") as tar:
-            tar.extractall(staging, filter=_inside_only(refused))
-        if process.wait(timeout=300) != 0:
-            raise RefError(f"git archive failed for {commit} in {target}")
+        try:
+            with tarfile.open(fileobj=process.stdout, mode="r|") as tar:
+                tar.extractall(staging, filter=_inside_only(refused))
+            failure = process.wait(timeout=_GIT_SECONDS) and f"exited {process.returncode}"
+        except subprocess.TimeoutExpired:
+            failure = f"did not exit within {_GIT_SECONDS} seconds of its last output"
+        except tarfile.TarError as exc:  # of an archive that is empty or cut off
+            failure = str(exc)
+        if failure:
+            raise RefError(f"git archive failed for {commit} in {target}: {failure}")
         # Recorded before the rename: a snapshot directory must never exist without it.
         (staging / ".git").mkdir(exist_ok=True)
         (staging / ".git" / REFUSED_NAME).write_text(json.dumps(sorted(refused)), encoding="utf-8")

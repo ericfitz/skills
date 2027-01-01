@@ -1380,6 +1380,8 @@ def test_a_repository_function_given_to_a_promise_by_name_is_judged(statement, f
         ("await new Promise((resolve) => resolve());", True),
         ("return run(() => 1).catch(log);", True),
         ("const a = Array.from(x, (y) => y);", True),
+        ("return setTimeout(() => 1);", False),
+        ("return window.setTimeout(() => 1, 5);", False),
         ("const a = run(() => 1);", False),
         ("run(() => 1);", False),
         ("run(() => 1).then(log);", False),

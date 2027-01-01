@@ -4,10 +4,13 @@ For each run-time dependency: the calls into its client package, and every end o
 handler in the syntax covers. Pure but for `classify_path`; it holds no verdict, which the model gives per path.
 """
 
+import hashlib
 import sys
 from collections import defaultdict
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import NamedTuple
+
+from watched import TooLarge, watched
 
 from depscanlib.pathclass import classify_path
 from resiliencelib.evidence import LINE_RE, EvidenceError
@@ -282,6 +285,19 @@ def _bits(mask: int):
         mask ^= low
 
 
+def _alike(ends: dict[int, tuple], definitions: dict, scan_root) -> dict[int, tuple]:
+    """Each end -> a key that it shares with the same end in the copies of its file."""
+    first, content = {}, {}  # file -> its lowest definition id, and a digest of what it holds
+    for number, definition in definitions.items():
+        first[definition.file] = min(number, first.get(definition.file, number))
+    for file in {file for _, file, _, _ in ends.values()}:
+        try:
+            content[file] = hashlib.sha256((Path(scan_root) / file).read_bytes()).digest()
+        except OSError:
+            content[file] = file
+    return {bit: (kind, content[file], line, at - first[file]) for bit, (kind, file, line, at) in ends.items()}
+
+
 def _cites(dependency: dict) -> list[str]:
     cites = list(dependency.get("evidence", []))
     for used in (dependency.get("details") or {}).get("used_by", []):
@@ -337,6 +353,15 @@ def _leave_to_services(synthesis: dict, worklist: dict, packages: dict[str, set[
 
 
 def build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> list[dict]:
+    """`_build_errors`, stopped when it takes too long or too much memory."""
+    try:
+        with watched("following the errors"):
+            return _build_errors(synthesis, worklist, tables, scan_root)
+    except TooLarge as exc:
+        raise EvidenceError(str(exc)) from exc
+
+
+def _build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> list[dict]:
     """One entry per dependency of ``worklist``: its client packages, its calls in groups and their open paths."""
     definitions, calls, targets, callbacks = _load(tables, scan_root)
     graph = _Graph(definitions, calls, targets, callbacks)
@@ -369,22 +394,30 @@ def build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> li
             sharers[name].append(identifier)
             cited[identifier, name] = files[identifier].union(*(files[r] for r in taken.get((identifier, name), ())))
 
-    client, counts = {}, {}  # dependency id -> [(call, ways, shared)]; end bit -> the calls that reach it
+    client = {}  # dependency id -> [(call, ways, whether the call is shared)]
     for identifier in sorted(dependencies):
-        rows, count = [], defaultdict(int)
+        rows = client[identifier] = []
         for name in sorted(packages[identifier]):
             for call in by_package[name]:
                 citing = [i for i in sharers[name] if call.file in cited[i, name]]
                 shared = len(sharers[name]) > 1 and len(citing) != 1
                 if len(sharers[name]) > 1 and not shared and citing != [identifier]:
                     continue
-                ways = 0 if shared else graph.ways(call)
-                rows.append((call, ways, shared))
-                for bit in _bits(ways):
-                    count[bit] += 1
-        client[identifier], counts[identifier] = rows, count
+                rows.append((call, 0 if shared else graph.ways(call), shared))
 
     ends = {bit: key for key, bit in graph.ends.items()}
+    alike = _alike(ends, definitions, scan_root)
+    stands, counts = {}, {}  # dependency id -> {end -> the first of those alike that it reaches}, {such -> its calls}
+    for identifier, rows in client.items():
+        reached, first = {bit for _, ways, _ in rows for bit in _bits(ways)}, {}
+        for bit in sorted(reached, key=ends.get):
+            first.setdefault(alike[bit], bit)
+        stands[identifier] = {bit: first[alike[bit]] for bit in reached}
+        count = counts[identifier] = defaultdict(int)
+        for _, ways, _ in rows:
+            for bit in {stands[identifier][bit] for bit in _bits(ways)}:
+                count[bit] += 1
+
     names, sharing = {}, defaultdict(int)  # end -> "kind:file:line", with ":2" and on for further ones on that line
     for key in sorted(graph.ends):
         sharing[key[:3]] += 1
@@ -412,7 +445,8 @@ def build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> li
             paths.append({"id": path, "kind": ends[bit][0], "through": through, "steps": steps})
         groups = defaultdict(int)
         for _, ways, shared in rows:
-            ids = tuple(sorted(kept[identifier][b] for b in _bits(ways) if b in kept[identifier]))
+            reached = {stands[identifier][bit] for bit in _bits(ways)}
+            ids = tuple(sorted(kept[identifier][b] for b in reached if b in kept[identifier]))
             reason = None
             if shared:
                 reason = "shared-package"
@@ -420,7 +454,7 @@ def build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> li
                 reason = "unclear-caller"
             elif ways & _HANDLING:
                 reason = "unclear-handling"
-            elif len(ids) < sum(1 for _ in _bits(ways)):
+            elif len(ids) < len(reached):
                 reason = "limit"
             groups[ids, "not_determined" if reason else "caught", reason] += 1
         if not rows and identifier not in counted_at:

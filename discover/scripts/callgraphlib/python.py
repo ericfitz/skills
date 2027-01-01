@@ -79,6 +79,8 @@ _EXITS = frozenset(["sys.exit", "exit", "quit", "os._exit", "os.abort"])
 # raised, they end the process or a generator: no handler for every error takes them
 _ENDS = frozenset(["SystemExit", "KeyboardInterrupt", "GeneratorExit"])
 _SPAWNERS = frozenset(["create_task", "ensure_future", "run_coroutine_threadsafe", "gather"])
+# a lambda given to one of these runs later or elsewhere, where the call does not get its error
+_DEFERS = frozenset(["Thread", "Timer", "submit", "signal.signal", "atexit.register"])
 # what an argument of a gathering may be written inside
 _HOLDERS = frozenset(
     ["parenthesized_expression", "list_splat", "keyword_argument", "list", "tuple", "list_comprehension"]
@@ -221,11 +223,25 @@ def _try_guard(node) -> tuple[str, int] | None:
     return "unclear", open_to[0]
 
 
-def _spawns(call) -> bool:
+def _name(call) -> str:
+    """The last part of what `call` calls."""
     function = call.child_by_field_name("function")
-    if function.type == "attribute":
-        function = function.child_by_field_name("attribute")
-    return _text(function) in _SPAWNERS
+    return _text(function.child_by_field_name("attribute") if function.type == "attribute" else function)
+
+
+def _is(call, names) -> bool:
+    """Whether `call` is of one of `names`: by its last part, or for a dotted one as written."""
+    name = _name(call)  # first, as a long chain of calls is not to be read for each of its links
+    dotted = any(each.endswith(f".{name}") for each in names)
+    return name in names or (dotted and _text(call.child_by_field_name("function")) in names)
+
+
+def _spawns(call) -> bool:
+    return _name(call) in _SPAWNERS
+
+
+def _defers(call) -> bool:
+    return _is(call, _DEFERS)
 
 
 def _keeps(call) -> bool:
@@ -235,7 +251,8 @@ def _keeps(call) -> bool:
 
 
 def _awaited(node) -> bool:
-    """Whether what `node` gives is awaited in place, by itself or in an awaited gathering."""
+    """Whether what `node` gives is awaited in place, by itself, in an awaited gathering or `wait_for`, or by
+    `asyncio.run`."""
     while True:
         outer = node.parent
         while outer.type in _HOLDERS:
@@ -243,7 +260,11 @@ def _awaited(node) -> bool:
         if outer.type == "await":
             return True
         node = outer.parent
-        if outer.type != "argument_list" or node.type != "call" or not _spawns(node) or _keeps(node):
+        if outer.type != "argument_list" or node.type != "call":
+            return False
+        if _is(node, {"asyncio.run"}):
+            return True
+        if _name(node) != "wait_for" and (not _spawns(node) or _keeps(node)):
             return False
 
 
@@ -876,7 +897,7 @@ class _Walker(Walker):
         outer = node.parent
         while outer.type == "parenthesized_expression":
             outer = outer.parent
-        if outer.type != "expression_statement":
+        if outer.type != "expression_statement" and not _defers(node):
             for each in _named(arguments):
                 if each.type == "keyword_argument":
                     each = each.child_by_field_name("value")

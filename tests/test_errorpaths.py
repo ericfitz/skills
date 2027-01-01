@@ -6,6 +6,7 @@ import contextlib
 import json
 import sqlite3
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -16,10 +17,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import callgraph
 import resilience_fixtures as fixtures
 import runfiles
+import watched
 from depscanlib.report import build_scan
 from pipeline_fixtures import elsewhere
 from repobuilder import git_commit_all, git_init
 from resilience_run import World
+from resiliencelib import errorpaths
 from resiliencelib.errorpaths import build_errors
 from resiliencelib.evidence import EvidenceError
 from runfiles_fixtures import install, new_run
@@ -374,6 +377,33 @@ def test_a_service_takes_over_the_files_of_the_records_whose_calls_it_counts(tmp
     assert told(one) == (["top port.py:2 port.py:1"], [shared, (1, 1, "caught", None)])
     assert told(two) == (["top two.py:2 two.py:1"], [shared, (1, 1, "caught", None)])
     assert told(port) == ([], [])
+
+
+def test_copies_of_a_file_share_their_paths(tmp_path):
+    for name in ("one.py", "two.py"):
+        (tmp_path / name).write_text("same")
+    (tmp_path / "other.py").write_text("different")
+    definitions = {name: (1, None, f"{name}.py") for name in ("one", "two", "other")}
+    made = [client("one", 2), client("two", 2), client("two", 3), client("other", 2)]
+    (entry,) = errors(definitions, made, tmp_path)
+    assert told(entry) == (
+        ["top one.py:2 one.py:1", "top other.py:2 other.py:1"],
+        [(3, 1, "caught", None), (1, 1, "caught", None)],
+    )
+    # the one shown is of a copy whose calls the dependency has
+    (entry,) = errors(definitions, made[1:], tmp_path)
+    assert told(entry)[0] == ["top other.py:2 other.py:1", "top two.py:2 two.py:1"]
+
+
+def test_following_the_errors_is_stopped_when_it_takes_too_long(tmp_path, monkeypatch):
+    def forever(*_args):
+        while True:
+            time.sleep(0.01)
+
+    monkeypatch.setattr(errorpaths, "_Graph", forever)
+    monkeypatch.setattr(watched, "_SECONDS", 0)
+    with pytest.raises(EvidenceError, match="following the errors ran longer than 0 seconds"):
+        errors({"f": 1}, [client("f", 2)], tmp_path)
 
 
 def test_paths_are_limited_per_dependency_and_per_run_by_the_calls_they_stand_for(tmp_path):

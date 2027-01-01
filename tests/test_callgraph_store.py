@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 import runfiles
+import watched
 import tree_sitter_python
 from runfiles_fixtures import new_run
 from schema_check import validate
@@ -49,7 +50,7 @@ def build(run, capsys, expected=0):
     code = callgraph.main(["--run", run.run_id])
     out, err = capsys.readouterr()
     assert code == expected, err
-    return json.loads(out) if code == 0 else json.loads(err)["error"]
+    return json.loads(out) if code == 0 else json.loads(err.splitlines()[-1])["error"]  # a note may come before it
 
 
 def query(run, sql):
@@ -313,31 +314,34 @@ def test_a_graph_over_a_limit_of_the_build_exits_2_and_stores_nothing(tmp_path, 
     assert not runfiles.database_path(run).exists()
 
 
+@pytest.mark.parametrize("ref", [None, "HEAD"])
 @pytest.mark.parametrize(("limit", "message"), [("_SECONDS", "0 seconds"), ("_BYTES", "0 GiB of memory")])
-def test_a_build_over_the_watchdogs_limits_is_stopped(tmp_path, capsys, monkeypatch, limit, message):
+def test_a_build_over_the_watchdogs_limits_is_stopped(tmp_path, capsys, monkeypatch, limit, message, ref):
     def forever(*_args):
         while True:
             with contextlib.suppress(Exception):  # as the engine does around each file
                 time.sleep(0.01)
 
     monkeypatch.setattr(python, "extract", forever)
-    monkeypatch.setattr(callgraph, limit, 0)
+    monkeypatch.setattr(watched, limit, 0)
     before = signal.getsignal(signal.SIGALRM)
-    run = new_run(repository(tmp_path, {"a.py": "f()\n"}), skill="discover:call-graph")
+    target = repository(tmp_path, {"a.py": "f()\n"})
+    commit(target)
+    run = new_run(target, skill="discover:call-graph", ref=ref)
     assert message in build(run, capsys, expected=2)
     assert not runfiles.database_path(run).exists()
     assert signal.getitimer(signal.ITIMER_REAL) == (0, 0) and signal.getsignal(signal.SIGALRM) == before
 
 
 def test_linux_counts_the_peak_memory_in_kib(monkeypatch):
-    monkeypatch.setattr(callgraph.sys, "platform", "linux")
-    monkeypatch.setattr(callgraph.resource, "getrusage", lambda _who: SimpleNamespace(ru_maxrss=3 * 1024**2))
-    with pytest.raises(engine.TooLarge, match="memory"), callgraph._watched():
+    monkeypatch.setattr(watched.sys, "platform", "linux")
+    monkeypatch.setattr(watched.resource, "getrusage", lambda _who: SimpleNamespace(ru_maxrss=3 * 1024**2))
+    with pytest.raises(engine.TooLarge, match="memory"), watched.watched("it"):
         time.sleep(3)
 
 
 def test_the_watchdog_stops_a_parse(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(callgraph, "_SECONDS", 0)
+    monkeypatch.setattr(watched, "_SECONDS", 0)
     # the parser takes time quadratic in this: about 20 seconds here
     run = new_run(repository(tmp_path, {"a.go": "a:\n case " * 3300}), skill="discover:call-graph")
     started = time.monotonic()

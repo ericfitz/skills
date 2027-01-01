@@ -488,6 +488,7 @@ function drawGraph() {
   mark();
   // The open inspector's T button follows what is drawn; the reader's place in the panel stays.
   if (current) { const at = $("detail").scrollTop; renderDetail(); $("detail").scrollTop = at; }
+  document.querySelectorAll("#detail [data-box]").forEach(b => { b.textContent = boxSay(b.dataset.box); });
   return whole;  // all of the graph is in view
 }
 // Where an item, or a box that grows as it opens, is held on screen.
@@ -695,6 +696,9 @@ function renderDetail() {
 function trailRow() {
   return trail.length ? h("div", { class: "trail" }, "You came from", trail.map(t => h("button", { class: "link", on: { click: () => select(t) } }, nameOf(t)))) : null;
 }
+// Says what it does to the box now; `drawGraph` says it again, as the graph's own buttons open and close boxes too.
+const boxSay = g => open.groups.has(g) ? "Close this box in the graph" : "Open this box in the graph";
+const boxButton = g => h("button", { class: "gbtn", "data-box": g, on: { click: () => toggleGroup(g) } }, boxSay(g));
 function showGroup(g) {
   current = null; mark();
   const pv = PIV[G], its = matching().filter(i => pv.key(i) === g);
@@ -703,7 +707,7 @@ function showGroup(g) {
     h("p", { class: "d-say" }, `${pv.desc(g)} ${plural(its.length, "condition")} here.`), G === "type" ? h("div", { class: "chips" }, scanChip(g)) : null),
     block("What is inside", h("dl", {}, countBy(its, G === "type" ? kindOf : i => CATS[i.type].label).map(([k, n]) => [h("dt", {}, k), h("dd", { class: "num" }, num(n))]))),
     its.some(i => i.protection) ? block("Protection inside", rollBlock(its)) : null,
-    h("div", { class: "frow" }, h("button", { class: "gbtn", on: { click: () => toggleGroup(g) } }, open.groups.has(g) ? "Close this box in the graph" : "Open this box in the graph"),
+    h("div", { class: "frow" }, boxButton(g),
       G === "type" ? h("button", { class: "gbtn", on: { click: () => { setFilter({ cat: g }); $("list").scrollIntoView(); } } }, "List these below") : null));
 }
 function showEdge(edge) {
@@ -713,7 +717,7 @@ function showEdge(edge) {
   if (d.t === "agg") {
     panel(h("div", { class: "d-block" }, h("div", { class: "d-kind" }, "Arrow to a box"), h("div", { class: "d-name" }, `${nameOf(d.source)} relies on ${num(d.n)} of “${PIV[G].name(d.g)}”`),
       h("p", { class: "d-say" }, "This counts everything in that box the part is linked to, plus anything those need in turn.")),
-      h("div", { class: "frow" }, h("button", { class: "gbtn", on: { click: () => toggleGroup(d.g) } }, open.groups.has(d.g) ? "Close this box in the graph" : "Open this box in the graph")));
+      h("div", { class: "frow" }, boxButton(d.g)));
     return;
   }
   const rel = d.t === "rel", from = PARTS.has(d.source), target = I.get(d.target), via = through(d.source, d.target);
