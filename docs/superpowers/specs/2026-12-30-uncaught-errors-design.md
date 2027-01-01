@@ -126,10 +126,11 @@ worklist to the run's scratch directory. A graph without `call_facts` exits 2 wi
    the packages of the external calls on the dependency's cited source lines, where a standard library package counts
    only from a short list of ones that reach outside the process (`net/http`, `database/sql`, `socket`, ...).
 4. **Client calls.** Every call into those packages looks up its own fate, then its function's outcome. A service owns
-   the calls over the `network`, `security` and `config` records that a `relates_to` edge, in either direction (#221),
-   ties to it: a package that both have counts for the service only, and the record's entry names the service in
-   `counted_at` (decided by Eric, 2027-01-01, #220: a full run records one system in several categories, which left
-   almost every call `shared-package`). For that package, the files those records cite count as the service's (#221).
+   the calls over the `network`, `security` and `config` records that a `relates_to` edge ties to it: a package
+   that both have counts for the service only, and the record's entry names the service in `counted_at` (decided by
+   Eric, 2027-01-01, #220: a full run records one system in several categories, which left almost every call
+   `shared-package`). The agent's, in #221: the edge counts in either direction, and for that package the files those
+   records cite count as the service's, so a file that another service cites too is then `shared-package`.
    A package of several dependencies otherwise ties a call to the one whose evidence cites that call's file and no
    other's; else it is `shared-package` for each.
 5. **Output.** Per dependency: the open paths, one per top function, each with an id and the shortest path as

@@ -56,12 +56,14 @@ def tables(definitions, calls):
     return rows
 
 
-def errors(definitions, calls, tmp_path, *dependencies):
-    """The entries for dependencies given as (id, client_library, cites); one of `lib` by default."""
+def errors(definitions, calls, tmp_path, *dependencies, edges=(), network=()):
+    """The entries for dependencies given as (id, client_library, cites); one of `lib` by default. Each is a service,
+    but for the ids in `network`."""
     dependencies = dependencies or [("d", "lib", [])]
     listed = [{"id": i, "evidence": cites, "details": {"client_library": lib}} for i, lib, cites in dependencies]
-    synthesis = {"inventory": {"categories": {"service": {"dependencies": listed}}}, "graph": {"edges": []}}
-    worklist = {"items": [{"dependency_id": i, "category": "service"} for i, _, _ in dependencies]}
+    synthesis = {"inventory": {"categories": {"service": {"dependencies": listed}}}, "graph": {"edges": edges}}
+    items = [{"dependency_id": i, "category": "network" if i in network else "service"} for i, _, _ in dependencies]
+    worklist = {"items": items}
     return build_errors(synthesis, worklist, tables(definitions, calls), tmp_path)
 
 
@@ -362,34 +364,16 @@ def test_a_service_owns_the_calls_over_the_records_that_relate_to_it(tmp_path):
 
 
 def test_a_service_takes_over_the_files_of_the_records_whose_calls_it_counts(tmp_path):
-    def calls_of(related):
-        cites = {"one": [], "two": ["two.py:9"], "port": ["port.py:9"]}
-        listed = {
-            i: {
-                "id": i,
-                "evidence": cites[i],
-                "details": {"client_library": "other" if i == "port" and not related else "lib"},
-            }
-            for i in cites
-        }
-        categories = {
-            "service": {"dependencies": [listed["one"], listed["two"]]},
-            "network": {"dependencies": [listed["port"]]},
-        }
-        graph = {"edges": [{"from": "port", "to": "one", "kind": "relates_to"}]}
-        category = {"one": "service", "two": "service", "port": "network"}
-        worklist = {"items": [{"dependency_id": i, "category": c} for i, c in category.items()]}
-        definitions = {"f": (1, None, "port.py"), "g": (1, None, "two.py")}
-        made = [client("f", 2), client("g", 2), client("g", 3, package="other")]
-        found = build_errors(
-            {"inventory": {"categories": categories}, "graph": graph}, worklist, tables(definitions, made), tmp_path
-        )
-        return {e["dependency_id"]: [(g["calls"], g["reason"]) for g in e["groups"]] for e in found}
-
-    assert calls_of(related=True) == {"one": [(1, None)], "port": [], "two": [(1, None)]}
-    # the record has another package, so its file does not tie this one's calls
-    shared = (1, "shared-package")
-    assert calls_of(related=False) == {"one": [shared], "port": [(1, None)], "two": [shared, (1, None)]}
+    definitions = {"f": (1, None, "port.py"), "g": (1, None, "two.py")}
+    made = [client("f", 2, package="lib/v5"), client("f", 3), client("g", 2)]
+    dependencies = ("one", "lib", []), ("port", "lib/v5", ["port.py:9"]), ("two", "lib", ["two.py:9"])
+    edge = {"from": "port", "to": "one", "kind": "relates_to"}
+    one, port, two = errors(definitions, made, tmp_path, *dependencies, edges=[edge], network=["port"])
+    # only for the package it took over: the call of `lib` in port.py stays shared
+    shared = (1, 0, "not_determined", "shared-package")
+    assert told(one) == (["top port.py:2 port.py:1"], [shared, (1, 1, "caught", None)])
+    assert told(two) == (["top two.py:2 two.py:1"], [shared, (1, 1, "caught", None)])
+    assert told(port) == ([], [])
 
 
 def test_paths_are_limited_per_dependency_and_per_run_by_the_calls_they_stand_for(tmp_path):
