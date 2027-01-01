@@ -1,6 +1,7 @@
 """Final-review fixes: unvalidated malformed input, the last-resort handler, abbreviations, raw controls."""
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -150,7 +151,8 @@ def test_every_loaded_input_has_a_whole_document_raw_control(tmp_path):
     assert set(seen) == expected
     stack = json.loads((FULL / "stack.json").read_text(encoding="utf-8"))
     shown = json.loads(seen["stack.json"])
-    assert shown.pop("run_id").startswith("2026") and shown == stack  # the file as the run holds it, stamped
+    # The file as the run holds it, stamped.
+    assert re.fullmatch(runfiles.RUN_ID_PATTERN, shown.pop("run_id")) and shown == stack
     # The fields that reach no other section are one click away.
     assert "sources_read" in seen["journeys.json"] and "assumptions" in seen["synthesis.json"]
 
