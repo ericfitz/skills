@@ -368,6 +368,7 @@ def _errors(entry):
     )
     return {
         "calls": sum(results.values()),
+        "counted_at": entry.get("counted_at", []),
         "results": results,
         "reasons": dict(sorted(reasons.items())),
         "paths": [

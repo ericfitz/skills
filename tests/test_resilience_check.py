@@ -745,6 +745,7 @@ class TestErrorPaths(Base):
             "another dependency": (entry(dependency_id="service:ghost"), "these, once each"),
             "a dependency twice": (lambda e: e["errors"].append(e["errors"][0]), "these, once each"),
             "packages": (entry(packages=["other"]), f"{PG}: errors: packages differs"),
+            "counted elsewhere": (entry(counted_at=[PG]), f"{PG}: errors: counted_at differs"),
             "groups": (entry(groups=[]), f"{PG}: errors: groups differs"),
             "a path left out": (lambda e: e["errors"][0]["paths"].pop(), f"{PG}: errors: the paths must be"),
             "kind": (path(2, kind="stops"), f"{top}: errors: kind differs"),

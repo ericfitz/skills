@@ -27,6 +27,9 @@ _FATES = {None, "caught", "ignored", "named", "stops", "unclear"}
 _ENDS = {"ignored": "ignored", "named": "handler", "stops": "stops"}
 _CONSTRUCTORS = {"__init__", "constructor"}
 
+# The categories whose records describe a service from another side: its port, its credential, its setting.
+_OF_A_SERVICE = ("network", "security", "config")
+
 # The standard library packages that reach outside the process; no other one is a dependency's client.
 _REACHES_OUTSIDE = {
     "go": {"net", "net/http", "net/smtp", "net/rpc", "database/sql", "crypto/tls", "os/exec"},
@@ -316,6 +319,29 @@ def _packages(dependency, by_package, by_line, definitions) -> set[str]:
     return found
 
 
+def _leave_to_services(synthesis: dict, packages: dict[str, set[str]]) -> dict[str, list[str]]:
+    """Take from each record's ``packages`` those that a service it relates to has too; record id -> these services."""
+    category_of = {
+        dependency["id"]: category
+        for category, block in synthesis["inventory"]["categories"].items()
+        for dependency in block.get("dependencies", [])
+    }
+    services = defaultdict(set)
+    for edge in synthesis["graph"]["edges"]:
+        record, service = edge["from"], edge["to"]
+        if edge["kind"] != "relates_to" or record not in packages or service not in packages:
+            continue
+        if category_of[record] in _OF_A_SERVICE and category_of[service] == "service":
+            services[record].add(service)
+    counted_at = {}
+    for record, its in services.items():
+        theirs = set().union(*(packages[service] for service in its))
+        if left := packages[record] & theirs:
+            counted_at[record] = sorted(service for service in its if packages[service] & left)
+            packages[record] -= left
+    return counted_at
+
+
 def build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> list[dict]:
     """One entry per dependency of ``worklist``: its client packages, its calls in groups and their open paths."""
     definitions, calls, targets, callbacks = _load(tables, scan_root)
@@ -337,6 +363,7 @@ def build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> li
             if call.outcome == "external":
                 by_line[call.file, call.line].append(call)
     packages = {i: _packages(d, by_package, by_line, definitions) for i, d in dependencies.items()}
+    counted_at = _leave_to_services(synthesis, packages)
     files = {i: {LINE_RE.sub(r"\1", cite) for cite in _cites(d)} for i, d in dependencies.items()}
     sharers = defaultdict(list)
     for identifier, names in packages.items():
@@ -397,17 +424,18 @@ def build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> li
             elif len(ids) < sum(1 for _ in _bits(ways)):
                 reason = "limit"
             groups[ids, "not_determined" if reason else "caught", reason] += 1
-        if not rows:
+        if not rows and identifier not in counted_at:
             groups[(), "not_determined", "no-client-call"] = 0
-        result.append(
-            {
-                "dependency_id": identifier,
-                "packages": sorted(packages[identifier]),
-                "groups": [
-                    {"calls": groups[key], "paths": list(key[0]), "rest": key[1], "reason": key[2]}
-                    for key in sorted(groups, key=lambda k: (k[0], k[1], k[2] or ""))
-                ],
-                "paths": sorted(paths, key=lambda p: p["id"]),
-            }
-        )
+        entry = {
+            "dependency_id": identifier,
+            "packages": sorted(packages[identifier]),
+            "groups": [
+                {"calls": groups[key], "paths": list(key[0]), "rest": key[1], "reason": key[2]}
+                for key in sorted(groups, key=lambda k: (k[0], k[1], k[2] or ""))
+            ],
+            "paths": sorted(paths, key=lambda p: p["id"]),
+        }
+        if identifier in counted_at:
+            entry["counted_at"] = counted_at[identifier]
+        result.append(entry)
     return result

@@ -653,6 +653,11 @@
             "items": { "type": "string" },
             "description": "The client packages whose calls were counted."
           },
+          "counted_at": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "The services this record relates to that use the same client packages: those calls are in their entries and not in this one. Absent when there are none."
+          },
           "groups": {
             "type": "array",
             "description": "The calls found, grouped by the open paths they reach and what holds for the rest.",

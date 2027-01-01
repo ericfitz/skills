@@ -600,7 +600,8 @@ function handlingLines(entries) {
 }
 function errorLines(e) {
   const why = Object.entries(e.reasons).map(([k, n]) => (WHY[k] ?? k) + (n ? ` (${plural(n, "call")})` : "")).join("; ");
-  if (!e.calls) return h("div", { class: "small" }, `Not determined: ${why || WHY["no-client-call"]}.`);
+  const elsewhere = e.counted_at.length ? h("div", { class: "small" }, `Calls through the same package are counted at ${list(e.counted_at.map(nameOf))}.`) : null;
+  if (!e.calls) return elsewhere ?? h("div", { class: "small" }, `Not determined: ${why || WHY["no-client-call"]}.`);
   const counts = Object.entries(e.results).filter(([, n]) => n).map(([k, n]) => `${num(n)} ${RESULTS[k]}`);
   return [h("div", { class: "small" }, `Of the ${plural(e.calls, "call")} found: ${list(counts)}.`),
     h("ul", { class: "ev small" }, e.paths.map(p => h("li", {},
@@ -608,7 +609,7 @@ function errorLines(e) {
       p.through.length ? `, through ${list(p.through.map(t => THROUGH[t]))}` : "", ") ",
       h("div", { class: "mono mute" }, p.steps.join(" \u2192 ")),
       p.cite === p.steps.at(-1) ? null : h("div", {}, "Shown at ", h("span", { class: "mono mute" }, p.cite))))),
-    why ? h("div", { class: "small" }, `Not determined: ${why}.`) : null];
+    why ? h("div", { class: "small" }, `Not determined: ${why}.`) : null, elsewhere];
 }
 function protectionBlock(it) {
   const grid = h("div", { class: "prot" }, it.protection.map((p, i) => [glyph(p.status), h("div", {}, h("b", {}, COLS[i]), " ",

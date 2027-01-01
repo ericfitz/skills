@@ -125,7 +125,11 @@ worklist to the run's scratch directory. A graph without `call_facts` exits 2 wi
 3. **Client packages.** The service contract's `details.client_library` when it matches a package in the graph. Else
    the packages of the external calls on the dependency's cited source lines, where a standard library package counts
    only from a short list of ones that reach outside the process (`net/http`, `database/sql`, `socket`, ...).
-4. **Client calls.** Every call into those packages looks up its own fate, then its function's outcome. A package of
+4. **Client calls.** Every call into those packages looks up its own fate, then its function's outcome. A service owns
+   the calls over the `network`, `security` and `config` records that have a `relates_to` edge to it: a package that
+   both have counts for the service only, and the record's entry names the service in `counted_at` (decided by Eric,
+   2027-01-01, #220: a full run records one system in several categories, which left almost every call
+   `shared-package`). A package of
    several dependencies ties a call to the one whose evidence cites that call's file and no other's; else it is
    `shared-package` for each.
 5. **Output.** Per dependency: the open paths, one per top function, each with an id and the shortest path as
@@ -156,12 +160,13 @@ The model does not judge what the script left as `not_determined`.
 
 `resilience.schema.json` gains an optional `errors` array; `contract_version` stays `1.0.0`. One entry per dependency:
 
-    {"dependency_id", "packages": [...],
+    {"dependency_id", "packages": [...], "counted_at": ["<service id>", ...],
      "groups": [{"calls": n, "paths": ["<path id>", ...], "rest": "caught" | "not_determined", "reason": null}],
      "paths": [{"id", "through": ["callback" | "interface"], "kind": "top" | "ignored" | "stops" | "handler", "steps": ["file:line", ...],
                 "result", "reason": null, "cite": "file:line", "stops": "request" | "job" | "process" | null}]}
 
 Everything but `result`, `reason`, `cite` and `stops` is copied from the worklist, and the report does the adding.
+`counted_at` is there only when a service has calls of this record; `groups` is empty when it has all of them.
 `kind` says what the last step of a path is: a function nothing calls, the line that drops the error or stops, or a
 handler for some error types.
 `resilience_check.py` requires `errors` in a draft when the run's graph has `call_facts`; a sealed contract without it

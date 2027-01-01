@@ -334,8 +334,8 @@ def _followed(got, followed, old_graph, scan_root, errors):
         dependency = entry["dependency_id"]
         if dependency not in want:
             continue
-        for key in ("packages", "groups"):
-            if entry[key] != want[dependency][key]:
+        for key in ("packages", "counted_at", "groups"):
+            if entry.get(key) != want[dependency].get(key):
                 errors.append(f"{dependency}: errors: {key} differs from errorpaths.py's")
         listed = {path["id"]: path for path in want[dependency]["paths"]}
         if [path["id"] for path in entry["paths"]] != list(listed):

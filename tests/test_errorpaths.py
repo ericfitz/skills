@@ -60,7 +60,7 @@ def errors(definitions, calls, tmp_path, *dependencies):
     """The entries for dependencies given as (id, client_library, cites); one of `lib` by default."""
     dependencies = dependencies or [("d", "lib", [])]
     listed = [{"id": i, "evidence": cites, "details": {"client_library": lib}} for i, lib, cites in dependencies]
-    synthesis = {"inventory": {"categories": {"service": {"dependencies": listed}}}}
+    synthesis = {"inventory": {"categories": {"service": {"dependencies": listed}}}, "graph": {"edges": []}}
     worklist = {"items": [{"dependency_id": i} for i, _, _ in dependencies]}
     return build_errors(synthesis, worklist, tables(definitions, calls), tmp_path)
 
@@ -316,6 +316,49 @@ def test_a_shared_package_is_tied_by_the_file_one_dependency_alone_cites(tmp_pat
     assert told(second) == ([], [(2, 0, "not_determined", "shared-package")])
 
 
+def test_a_service_owns_the_calls_over_the_records_that_relate_to_it(tmp_path):
+    def entries(*edges, **libraries):
+        """Each of `libraries` is a dependency, its category its name without the digit."""
+        categories = {}
+        for name, library in libraries.items():
+            record = {"id": name, "evidence": [], "details": {"client_library": library}}
+            categories.setdefault(name.rstrip("12"), {"dependencies": []})["dependencies"].append(record)
+        graph = {"edges": [dict(zip(("from", "to", "kind"), edge, strict=True)) for edge in edges]}
+        synthesis = {"inventory": {"categories": categories}, "graph": graph}
+        worklist = {"items": [{"dependency_id": name} for name in libraries]}
+        made = [client("f", 2), client("f", 3, "caught", "lib/v5")]
+        found = build_errors(synthesis, worklist, tables({"f": 1}, made), tmp_path)
+        return {
+            e["dependency_id"]: (e["packages"], sum(g["calls"] for g in e["groups"]), e.get("counted_at"))
+            for e in found
+            if all(g["reason"] != "shared-package" for g in e["groups"])
+        }
+
+    both, left = ["lib", "lib/v5"], ([], 0, ["service"])
+    related = [(name, "service", "relates_to") for name in ("network", "security", "config")]
+    assert entries(*related, service="lib", network="lib", security="lib", config="lib") == {
+        "service": (both, 2, None),
+        "network": left,
+        "security": left,
+        "config": left,
+    }
+    # a package the service does not have stays the record's
+    assert entries(related[0], service="lib/v5", network="lib") == {
+        "service": (["lib/v5"], 1, None),
+        "network": (["lib"], 1, ["service"]),
+    }
+    # two services stay shared, and the record of both names both
+    of_both = [("network", "service1", "relates_to"), ("network", "service2", "relates_to")]
+    assert entries(*of_both, service1="lib", service2="lib", network="lib") == {
+        "network": ([], 0, ["service1", "service2"])
+    }
+    # no edge, one the other way, one of another kind, one between services, one of another category
+    for edges in ([], [("service", "network", "relates_to")], [("network", "service", "depends_on")]):
+        assert entries(*edges, service="lib", network="lib") == {}
+    assert entries(("service1", "service2", "relates_to"), service1="lib", service2="lib") == {}
+    assert entries(("platform", "service", "relates_to"), service="lib", platform="lib") == {}
+
+
 def test_paths_are_limited_per_dependency_and_per_run_by_the_calls_they_stand_for(tmp_path):
     definitions = {f"f{n:02}": 10 * n + 10 for n in range(51)}
     made = [client(name, line + 1) for name, line in definitions.items()]
@@ -363,7 +406,7 @@ def test_a_graph_with_a_wrong_cell_is_refused(tmp_path, table, row):
     rows = tables({"f": 1}, [client("f", 2)])
     rows[table].append(row)
     with pytest.raises(EvidenceError, match="start a new run"):
-        build_errors({"inventory": {"categories": {}}}, {"items": []}, rows, tmp_path)
+        build_errors({"inventory": {"categories": {}}, "graph": {"edges": []}}, {"items": []}, rows, tmp_path)
 
 
 SOURCE = """import requests
