@@ -12,9 +12,9 @@ from typing import NamedTuple
 from depscanlib.pathclass import classify_path
 from resiliencelib.evidence import LINE_RE, EvidenceError
 
-# shortcut: at most 50 open paths per dependency and 200 per run go to the model, those that can be uncaught or ignored
-# first, the rest are "limit"; repositories with copied files reach this, so raise the limits when one needs it
-PATHS_PER_DEPENDENCY = 50
+# shortcut: at most 150 open paths per dependency and 200 per run go to the model, those that can be uncaught or ignored
+# first, the rest are "limit"; the most measured is 112 and 157 (tmi), so raise the limits when a repository needs more
+PATHS_PER_DEPENDENCY = 150
 PATHS_PER_RUN = 200
 
 # What can become of an error is one int: these flags, then one bit per open end.
@@ -319,19 +319,21 @@ def _packages(dependency, by_package, by_line, definitions) -> set[str]:
     return found
 
 
-def _leave_to_services(synthesis: dict, worklist: dict, packages: dict[str, set[str]]) -> dict[str, list[str]]:
-    """Take from each record's ``packages`` those that a service it relates to has too; record id -> these services."""
+def _leave_to_services(synthesis: dict, worklist: dict, packages: dict[str, set[str]]) -> dict[tuple[str, str], set]:
+    """Take from each record's ``packages`` those that a service related to it, either way, has too; (service id,
+    package) -> the records it was taken from."""
     category_of = {item["dependency_id"]: item["category"] for item in worklist["items"]}
-    counted_at, left = defaultdict(set), defaultdict(set)
+    taken = defaultdict(set)
     for edge in synthesis["graph"]["edges"]:
-        record, service = edge["from"], edge["to"]
-        of_a_service = category_of.get(record) in _OF_A_SERVICE and category_of.get(service) == "service"
-        if edge["kind"] == "relates_to" and of_a_service and (both := packages[record] & packages[service]):
-            counted_at[record].add(service)
-            left[record] |= both
-    for record, names in left.items():
-        packages[record] -= names
-    return {record: sorted(services) for record, services in counted_at.items()}
+        if edge["kind"] == "relates_to":
+            for record, service in ((edge["from"], edge["to"]), (edge["to"], edge["from"])):
+                if category_of.get(record) in _OF_A_SERVICE and category_of.get(service) == "service":
+                    for name in packages[record] & packages[service]:
+                        taken[service, name].add(record)
+    for (_, name), records in taken.items():
+        for record in records:
+            packages[record].discard(name)
+    return taken
 
 
 def build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> list[dict]:
@@ -355,19 +357,24 @@ def build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> li
             if call.outcome == "external":
                 by_line[call.file, call.line].append(call)
     packages = {i: _packages(d, by_package, by_line, definitions) for i, d in dependencies.items()}
-    counted_at = _leave_to_services(synthesis, worklist, packages)
+    taken = _leave_to_services(synthesis, worklist, packages)
+    counted_at = defaultdict(set)
+    for (service, _), records in taken.items():
+        for record in records:
+            counted_at[record].add(service)
     files = {i: {LINE_RE.sub(r"\1", cite) for cite in _cites(d)} for i, d in dependencies.items()}
-    sharers = defaultdict(list)
+    sharers, cited = defaultdict(list), {}  # cited: (dependency id, package) -> files, a service's with its records'
     for identifier, names in packages.items():
         for name in names:
             sharers[name].append(identifier)
+            cited[identifier, name] = files[identifier].union(*(files[r] for r in taken.get((identifier, name), ())))
 
     client, counts = {}, {}  # dependency id -> [(call, ways, shared)]; end bit -> the calls that reach it
     for identifier in sorted(dependencies):
         rows, count = [], defaultdict(int)
         for name in sorted(packages[identifier]):
             for call in by_package[name]:
-                citing = [i for i in sharers[name] if call.file in files[i]]
+                citing = [i for i in sharers[name] if call.file in cited[i, name]]
                 shared = len(sharers[name]) > 1 and len(citing) != 1
                 if len(sharers[name]) > 1 and not shared and citing != [identifier]:
                     continue
@@ -428,6 +435,6 @@ def build_errors(synthesis: dict, worklist: dict, tables: dict, scan_root) -> li
             "paths": sorted(paths, key=lambda p: p["id"]),
         }
         if identifier in counted_at:
-            entry["counted_at"] = counted_at[identifier]
+            entry["counted_at"] = sorted(counted_at[identifier])
         result.append(entry)
     return result

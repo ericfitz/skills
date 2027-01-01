@@ -352,37 +352,70 @@ def test_a_service_owns_the_calls_over_the_records_that_relate_to_it(tmp_path):
     assert entries(*of_both, service1="lib", service2="lib", network="lib") == {
         "network": ([], 0, ["service1", "service2"])
     }
-    # no edge, one the other way, one of another kind, one between services, one of another category
-    for edges in ([], [("service", "network", "relates_to")], [("network", "service", "depends_on")]):
+    # the service may name the record instead
+    assert entries(("service", "network", "relates_to"), service="lib", network="lib")["network"] == left
+    # no edge, one of another kind, one between services, one of another category
+    for edges in ([], [("network", "service", "depends_on")]):
         assert entries(*edges, service="lib", network="lib") == {}
     assert entries(("service1", "service2", "relates_to"), service1="lib", service2="lib") == {}
     assert entries(("platform", "service", "relates_to"), service="lib", platform="lib") == {}
 
 
+def test_a_service_takes_over_the_files_of_the_records_whose_calls_it_counts(tmp_path):
+    def calls_of(related):
+        cites = {"one": [], "two": ["two.py:9"], "port": ["port.py:9"]}
+        listed = {
+            i: {
+                "id": i,
+                "evidence": cites[i],
+                "details": {"client_library": "other" if i == "port" and not related else "lib"},
+            }
+            for i in cites
+        }
+        categories = {
+            "service": {"dependencies": [listed["one"], listed["two"]]},
+            "network": {"dependencies": [listed["port"]]},
+        }
+        graph = {"edges": [{"from": "port", "to": "one", "kind": "relates_to"}]}
+        category = {"one": "service", "two": "service", "port": "network"}
+        worklist = {"items": [{"dependency_id": i, "category": c} for i, c in category.items()]}
+        definitions = {"f": (1, None, "port.py"), "g": (1, None, "two.py")}
+        made = [client("f", 2), client("g", 2), client("g", 3, package="other")]
+        found = build_errors(
+            {"inventory": {"categories": categories}, "graph": graph}, worklist, tables(definitions, made), tmp_path
+        )
+        return {e["dependency_id"]: [(g["calls"], g["reason"]) for g in e["groups"]] for e in found}
+
+    assert calls_of(related=True) == {"one": [(1, None)], "port": [], "two": [(1, None)]}
+    # the record has another package, so its file does not tie this one's calls
+    shared = (1, "shared-package")
+    assert calls_of(related=False) == {"one": [shared], "port": [(1, None)], "two": [shared, (1, None)]}
+
+
 def test_paths_are_limited_per_dependency_and_per_run_by_the_calls_they_stand_for(tmp_path):
-    definitions = {f"f{n:02}": 10 * n + 10 for n in range(51)}
+    definitions = {f"f{n:03}": 10 * n + 10 for n in range(151)}
     made = [client(name, line + 1) for name, line in definitions.items()]
-    made.append(client("f50", 512))  # two calls reach the last one, so it is kept
+    made.append(client("f150", 1512))  # two calls reach the last one, so it is kept
     (entry,) = errors(definitions, made, tmp_path)
-    assert len(entry["paths"]) == 50
-    assert "d/top:app.py:510" in {path["id"] for path in entry["paths"]}
+    assert len(entry["paths"]) == 150
+    assert "d/top:app.py:1510" in {path["id"] for path in entry["paths"]}
     assert (1, 0, "not_determined", "limit") in told(entry)[1]
 
     libraries = [(f"d{n:02}", f"lib{n}", []) for n in range(11)]
     made = [client(name, line + 1, package=f"lib{n}") for n in range(11) for name, line in definitions.items()]
     entries = errors(definitions, made, tmp_path, *libraries)
     assert sum(len(e["paths"]) for e in entries) == 200
-    assert told(entries[-1]) == ([], [(51, 0, "not_determined", "limit")])
+    assert told(entries[-1]) == ([], [(151, 0, "not_determined", "limit")])
 
 
 def test_handlers_do_not_push_what_can_be_uncaught_past_the_limits(tmp_path):
-    definitions = {f"f{n:02}": 10 * n + 10 for n in range(51)}
+    definitions = {f"f{n:03}": 10 * n + 10 for n in range(151)}
     libraries = [(f"d{n:02}", f"lib{n}", []) for n in range(11)]
     made = []
-    for n in range(11):  # 50 handlers with two calls each, then a top with one
-        for name, line in list(definitions.items())[:50]:
+    for n in range(11):  # 150 handlers with two calls each, then a top with one
+        for name, line in list(definitions.items())[:150]:
             made += 2 * [client(name, line + 1, "named", f"lib{n}", at=line + 2)]
-        made.append(client("f50", 511, package=f"lib{n}"))
+        made.append(client("f150", 1511, package=f"lib{n}"))
     entries = errors(definitions, made, tmp_path, *libraries)
     kinds = [path["kind"] for entry in entries for path in entry["paths"]]
     assert (kinds.count("top"), kinds.count("handler")) == (11, 189)

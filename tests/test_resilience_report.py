@@ -424,6 +424,14 @@ def test_unreadable_checker_inputs_exit_2_and_keep_the_previous_report(key, dama
     assert page(run).read_bytes() == before
 
 
+def test_a_sealed_contract_the_rules_now_refuse_asks_for_a_new_run(cli, run, capsys):
+    data = json.loads(run.sealed("resilience.json").read_text(encoding="utf-8"))
+    run.replace("resilience.json", {**data, "findings": data["findings"][1:]})
+    assert main(cli, run) == 2
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert "fails resilience_check.py" in error and "start a new run" in error
+
+
 def test_malformed_checker_input_names_the_candidates(cli, run, capsys):
     synthesis = json.loads(run.sealed("synthesis.json").read_text(encoding="utf-8"))
     synthesis["inventory"]["categories"]["service"]["dependencies"] = [1]

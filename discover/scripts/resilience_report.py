@@ -74,7 +74,10 @@ def main(argv: list[str] | None = None) -> int:
             ) from exc
         if problems:
             shown = "; ".join(" ".join(p.split()) for p in problems[:5])
-            raise ReportInputError(f"{CONTRACT_KEY}: fails resilience_check.py ({len(problems)} errors): {shown}")
+            raise ReportInputError(
+                f"{CONTRACT_KEY}: fails resilience_check.py ({len(problems)} errors): {shown}; "
+                "a contract sealed by an earlier version can fail the rules of this one: start a new run"
+            )
         html = render_resilience(artifact, modes, args.title, checked=True)
         output = runfiles.write_text(run, REPORT_KEY, html)
     except (runfiles.RunFilesError, OSError, ValueError, RuntimeError) as exc:

@@ -97,6 +97,7 @@ def system():
         errors=[
             error_entry([(2, [HOSTILE], "caught", None)], error_path(HOSTILE, "uncaught", stops="job"), item=pg),
             error_entry([(0, [], "not_determined", r) for r in ("no-client-call", "a-new-reason")], item=cache),
+            {**error_entry([], item="security:role"), "counted_at": [pg]},
         ],
     )
     # The import site is the one of the route's first library, a, not of b.
@@ -251,6 +252,7 @@ DRIVER = r"""
     select("service:cache");
     out.nocall = [...document.querySelectorAll("#detail .d-block")].find(b => b.textContent.startsWith("What happens to its errors")).textContent;
     select("security:role");
+    out.elsewhere = text("#detail");
     out.untied = text("#detail .d-say").split(" This report")[0];
     select("package:b@1.0.0");
     out.named = text("#detail").includes("a is named in server.js:1");
@@ -394,6 +396,7 @@ def test_the_page_works_in_a_browser(tmp_path, monkeypatch):
     assert "Of the 2 calls found: 2 uncaught." in out["fate"]
     assert f"Uncaught: stops the job (2 calls) {HOSTILE}.go:1" in out["fate"]
     assert "Not determined: a-new-reason; no call to it was found." in out["nocall"] and "caught" not in out["nocall"]
+    assert "Calls through the same package are counted at pg." in out["elsewhere"]
     assert out["regrouped"] == ["Show in the graph the 2 libraries it brings in"]
     assert out["boxPanel"]
     assert out["parts"] == [True, True], out["stack"]

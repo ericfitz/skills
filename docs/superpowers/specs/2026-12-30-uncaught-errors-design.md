@@ -126,19 +126,21 @@ worklist to the run's scratch directory. A graph without `call_facts` exits 2 wi
    the packages of the external calls on the dependency's cited source lines, where a standard library package counts
    only from a short list of ones that reach outside the process (`net/http`, `database/sql`, `socket`, ...).
 4. **Client calls.** Every call into those packages looks up its own fate, then its function's outcome. A service owns
-   the calls over the `network`, `security` and `config` records that have a `relates_to` edge to it: a package that
-   both have counts for the service only, and the record's entry names the service in `counted_at` (decided by Eric,
-   2027-01-01, #220: a full run records one system in several categories, which left almost every call
-   `shared-package`). A package of several dependencies otherwise ties a call to the one whose evidence cites that
-   call's file and no other's; else it is `shared-package` for each.
+   the calls over the `network`, `security` and `config` records that a `relates_to` edge, in either direction (#221),
+   ties to it: a package that both have counts for the service only, and the record's entry names the service in
+   `counted_at` (decided by Eric, 2027-01-01, #220: a full run records one system in several categories, which left
+   almost every call `shared-package`). For that package, the files those records cite count as the service's (#221).
+   A package of several dependencies otherwise ties a call to the one whose evidence cites that call's file and no
+   other's; else it is `shared-package` for each.
 5. **Output.** Per dependency: the open paths, one per top function, each with an id and the shortest path as
    `file:line` steps; and the calls in groups that share the same open paths and the same `rest`, the result that holds
    when no open path turns out `uncaught` or `ignored`.
 
-`shortcut: at most 50 open paths per dependency and 200 per run go to the model; the rest are "limit". Raise them when
+`shortcut: at most 150 open paths per dependency and 200 per run go to the model; the rest are "limit". Raise them when
 a real repository has more`.
 
-It was 20 until the second sample: `tmi`'s GORM calls have 22 dropped errors, of which one was listed.
+It was 20 until the second sample: `tmi`'s GORM calls have 22 dropped errors, of which one was listed. It was 50 until
+#221 (raised by Eric, 2027-01-01): 41 of the 559 GORM calls were `limit`; they need 112 paths, and the whole run 157.
 Paths that can turn out `uncaught` or `ignored` come first, then those that end at a handler that names types.
 
 ## What the model does
