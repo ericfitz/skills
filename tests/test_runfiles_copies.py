@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -17,6 +18,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 GENERATOR = ROOT / "scripts" / "gen_runfiles.py"
 CANONICAL = ROOT / "scripts" / "runfiles.py"
+FILES = ["runfiles.py", "runshapes.json", "runtables.py"]
 
 
 def _plugins() -> tuple[str, ...]:
@@ -36,9 +38,12 @@ def generate(*args: str) -> subprocess.CompletedProcess:
 
 def fake_repo(tmp_path: Path) -> Path:
     (tmp_path / "scripts").mkdir()
-    (tmp_path / "scripts" / "runfiles.py").write_bytes(CANONICAL.read_bytes())
+    for name in ("runfiles.py", "runtables.py"):
+        (tmp_path / "scripts" / name).write_bytes((ROOT / "scripts" / name).read_bytes())
+    for schemas in [ROOT / "scripts" / "run-schemas", *ROOT.glob("*/references/contracts")]:
+        shutil.copytree(schemas, tmp_path / schemas.relative_to(ROOT))
     for plugin in PLUGINS:
-        (tmp_path / plugin / "scripts").mkdir(parents=True)
+        (tmp_path / plugin / "scripts").mkdir(parents=True, exist_ok=True)
     return tmp_path
 
 
@@ -72,7 +77,6 @@ def test_check_fails_when_the_canonical_module_is_missing(tmp_path):
 def test_generating_fails_naming_a_plugin_directory_that_is_missing(tmp_path):
     repo = fake_repo(tmp_path)
     (repo / "report/scripts").rmdir()
-    (repo / "report").rmdir()
     done = generate("--repo", str(repo))
     assert done.returncode != 0 and "report" in done.stderr
 
@@ -181,7 +185,7 @@ def test_generation_leaves_no_staged_file_beside_a_copy(tmp_path):
     repo = fake_repo(tmp_path)
     assert generate("--repo", str(repo)).returncode == 0
     for plugin in PLUGINS:
-        assert [p.name for p in (repo / plugin / "scripts").iterdir()] == ["runfiles.py"]
+        assert sorted(p.name for p in (repo / plugin / "scripts").iterdir()) == FILES
     again = generate("--repo", str(repo))
     assert again.returncode == 0 and again.stdout == "" and again.stderr == ""
 
@@ -235,7 +239,7 @@ def test_a_killed_run_leaves_a_staged_file_the_next_run_removes(tmp_path):
     _age(leftover, 120)
     assert generate("--repo", str(repo)).returncode == 0
     assert (repo / "discover/scripts/runfiles.py").read_bytes() == CANONICAL.read_bytes()
-    assert [p.name for p in (repo / "discover" / "scripts").iterdir()] == ["runfiles.py"]
+    assert sorted(p.name for p in (repo / "discover" / "scripts").iterdir()) == FILES
 
 
 def test_a_fresh_foreign_staging_file_is_left_alone(tmp_path):
@@ -255,7 +259,7 @@ def test_an_old_staging_file_is_removed(tmp_path):
         path.write_bytes(b"leftover")
         _age(path, 120)
     assert generate("--repo", str(repo)).returncode == 0
-    assert [p.name for p in scripts.iterdir()] == ["runfiles.py"]
+    assert sorted(p.name for p in scripts.iterdir()) == FILES
 
 
 def test_a_staging_glob_does_not_match_a_longer_file_name(tmp_path):

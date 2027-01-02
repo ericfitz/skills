@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "How run.json is stored, not a contract. Written by runfiles.py:open_run, the run's manifest.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "layout",
+    "run_id",
+    "target",
+    "ref",
+    "started_at",
+    "opened_by"
+  ],
+  "properties": {
+    "layout": {
+      "type": "integer"
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "target": {
+      "type": "string"
+    },
+    "ref": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "commit"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        }
+      }
+    },
+    "started_at": {
+      "type": "string"
+    },
+    "opened_by": {
+      "type": "string"
+    }
+  }
+}

@@ -143,6 +143,20 @@ declare -a SCRIPTS=(
   "report/scripts/runfiles.py"
   "test-api-workflows/scripts/runfiles.py"
   "test-api-fuzzing/scripts/runfiles.py"
+  "dependencies/scripts/runtables.py"
+  "dependencies/scripts/runshapes.json"
+  "discover/scripts/runtables.py"
+  "discover/scripts/runshapes.json"
+  "localization/scripts/runtables.py"
+  "localization/scripts/runshapes.json"
+  "report/scripts/runtables.py"
+  "report/scripts/runshapes.json"
+  "test-api-fuzzing/scripts/runtables.py"
+  "test-api-fuzzing/scripts/runshapes.json"
+  "test-api-workflows/scripts/runtables.py"
+  "test-api-workflows/scripts/runshapes.json"
+  "test-integration/scripts/runtables.py"
+  "test-integration/scripts/runshapes.json"
 )
 for s in "${SCRIPTS[@]}"; do
   if [ -f "$s" ]; then ok "$s exists"; else bad "$s missing"; fi

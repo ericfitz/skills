@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "How syft-image.json is stored, not a contract. Written by imagescan.py.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ref",
+    "digest",
+    "packages"
+  ],
+  "properties": {
+    "run_id": {
+      "type": "string"
+    },
+    "ref": {
+      "type": "string"
+    },
+    "digest": {
+      "type": "string"
+    },
+    "packages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "version",
+          "ecosystem",
+          "purl",
+          "depends_on"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "ecosystem": {
+            "type": "string"
+          },
+          "purl": {
+            "type": "string"
+          },
+          "depends_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}
