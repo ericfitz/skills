@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from .html import e
-from .model import anchor
-from .system import dicts, not_run, raw_at, row, shown, table
+from .model import _dicts, anchor
+from .system import not_run, raw_at, row, shown, table
 
 if TYPE_CHECKING:
     from .render import Context
@@ -98,7 +98,7 @@ def _chaos(ctx: Context) -> str:
         return "<h3>Chaos scenarios</h3>" + not_run("chaos-plan.json")
     seen: set[str] = set()
     rows = []
-    for i, scenario in dicts(chaos.get("scenarios")):
+    for i, scenario in _dicts(chaos.get("scenarios")):
         cid = scenario.get("id")
         ident = None
         if isinstance(cid, str) and cid not in seen:
@@ -131,7 +131,7 @@ def plans_section(ctx: Context) -> str:
     scenarios = ctx.model.bundle.data("scenarios")
     chaos = ctx.model.bundle.data("chaos-plan")
     count = len(scenarios["scenarios"]) if scenarios is not None else 0
-    chaos_count = len(dicts(chaos.get("scenarios"))) if isinstance(chaos, dict) else 0
+    chaos_count = len(_dicts(chaos.get("scenarios"))) if isinstance(chaos, dict) else 0
     parts = [ctx.summary("plans", f"{count} integration scenarios and {chaos_count} chaos scenarios.")]
     if scenarios is not None:
         parts += [

@@ -58,11 +58,9 @@ def graph_path(run):
 
 def _component_ids(topology, ids):
     """(components, conflicts): the topology's components deduplicated by name, each with the id ids.json lists."""
-    topo_components = dedupe_components(topology.get("components"))
-    conflicts = role_conflicts(topology.get("components"))
-    by_name = {}
-    for entry in ids.get("components") or []:
-        by_name[entry["name"]] = entry["id"]
+    topo_components = dedupe_components(topology["components"])
+    conflicts = role_conflicts(topology["components"])
+    by_name = {entry["name"]: entry["id"] for entry in ids["components"]}
     components = []
     for c in topo_components:
         if c["name"] not in by_name:
@@ -71,8 +69,8 @@ def _component_ids(topology, ids):
             {
                 "id": by_name[c["name"]],
                 "name": c["name"],
-                "role": c.get("role"),
-                "evidence": list(c.get("evidence") or []),
+                "role": c["role"],
+                "evidence": c["evidence"],
             }
         )
     return components, conflicts

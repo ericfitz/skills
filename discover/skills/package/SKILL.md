@@ -253,9 +253,7 @@ write into the target repo yourself; storing the contract writes only the run da
    `findings.os_package_gaps` has `first-party` records, record one assumption
    for all of them together, naming each `file:line` and saying that what those lines
    install is not listed. A gap gives only the file and the line: you may open the file
-   there, but never copy the command into the assumption, since it can hold a credential. A
-   missing `findings.os_packages` key means the index predates this finding: record one
-   assumption that Dockerfiles were not scanned for OS packages. A failed syft does not stop
+   there, but never copy the command into the assumption, since it can hold a credential. A failed syft does not stop
    these entries, but the envelope stays `failed`.
 5a2. Only with `--image <ref>`: add the OS packages of that image. It still runs after a
    failed directory scan (step 2), which the image scan does not depend on. `<ref>` is only
@@ -290,9 +288,7 @@ write into the target repo yourself; storing the contract writes only the run da
    `{kind, evidence}` to its `details.loading_sites`, with `evidence` the
    `file:line` strings. Never copy argument text. A computed argument, or a
    target that is not in the inventory, is one assumption naming the
-   `file:line` and why; never guess and never invent a package entry. A
-   missing `findings.dynamic_loads` key means the index predates this finding:
-   record one assumption that loading sites were not scanned, never "none".
+   `file:line` and why; never guess and never invent a package entry.
    Record one assumption per `coverage.skipped` language that
    `${CLAUDE_PLUGIN_ROOT}/references/dynamic-loading-signatures.md` does not list. When
    `coverage.confidence` is `partial` only because of skipped languages that

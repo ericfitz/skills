@@ -31,22 +31,20 @@ def merge_envelopes(envelopes):
     weakest = {}
     for envelope in envelopes:
         confidence = _stated_confidence(envelope)
-        for name, block in (envelope.get("categories") or {}).items():
-            target = categories.setdefault(
-                name, {"status": block.get("status", "discovered"), "dependencies": [], "assumptions": []}
-            )
+        for name, block in envelope["categories"].items():
+            target = categories.setdefault(name, {"status": block["status"], "dependencies": [], "assumptions": []})
             rank = CONFIDENCE_ORDER.index(confidence)
             weakest[name] = min(weakest.get(name, rank), rank)
-            if block.get("status") == "failed":
+            if block["status"] == "failed":
                 target["status"] = "failed"
-            seen = {d["id"] for d in target["dependencies"] if "id" in d}
-            for dep in block.get("dependencies") or []:
-                if dep.get("id") not in seen:
+            seen = {d["id"] for d in target["dependencies"]}
+            for dep in block["dependencies"]:
+                if dep["id"] not in seen:
                     target["dependencies"].append(dep)
-                    seen.add(dep.get("id"))
-            target["assumptions"].extend(block.get("assumptions") or [])
+                    seen.add(dep["id"])
+            target["assumptions"].extend(block["assumptions"])
     for block in categories.values():
-        block["dependencies"].sort(key=lambda d: d.get("id", ""))
+        block["dependencies"].sort(key=lambda d: d["id"])
     return {
         "categories": categories,
         "provenance": {name: {"confidence": CONFIDENCE_ORDER[weakest[name]]} for name in categories},

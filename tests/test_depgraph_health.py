@@ -37,7 +37,10 @@ def document(*deps, components=()):
     for d in deps:
         cats.setdefault(d["id"].split(":", 1)[0], []).append(d)
     merged = merge_envelopes(
-        [{"target": "t", "categories": {c: {"status": "discovered", "dependencies": v}}} for c, v in cats.items()]
+        [
+            {"target": "t", "categories": {c: {"status": "discovered", "dependencies": v, "assumptions": []}}}
+            for c, v in cats.items()
+        ]
     )
     graph, _ = link_graph(merged, [{"name": c} for c in components])
     return {"inventory": merged, "graph": graph}

@@ -15,9 +15,6 @@ if TYPE_CHECKING:
 _UNSAFE_CLASS = re.compile(r"[^a-z0-9_-]")
 
 
-_ACCESS_VALUES = ("allowed", "denied", "conditional", "unknown")
-
-
 def css_token(value: object) -> str:
     """A value usable as a CSS class suffix; anything else becomes 'other'."""
     text = value if isinstance(value, str) else ""
@@ -42,37 +39,30 @@ def _matrix_rows(ctx: Context, cells: list[tuple[int, dict]]) -> list[str]:
     personas = list(ctx.model.ids["persona"])
     if personas:
         return personas
-    seen: list[str] = []
-    for _, cell in cells:
-        pid = cell.get("persona_id")
-        if isinstance(pid, str) and pid not in seen:
-            seen.append(pid)
-    return seen
+    return list(dict.fromkeys(cell["persona_id"] for _, cell in cells))
 
 
 def _cell_html(cell: dict | None) -> str:
     if cell is None:
         return '<td class="access access-unknown">unknown (no cell recorded)</td>'
-    access = cell.get("access")
-    shown = access if isinstance(access, str) else "unknown"
-    parts = [f'<span class="access-value">{e(shown)}</span>']
-    if isinstance(cell.get("condition"), str) and cell["condition"].strip():
+    access = cell["access"]
+    parts = [f'<span class="access-value">{e(access)}</span>']
+    if (cell["condition"] or "").strip():
         parts.append(f'<span class="condition">{e(cell["condition"])}</span>')
-    if cell.get("doc_code_conflict") is not None:
+    if cell["doc_code_conflict"] is not None:
         parts.append('<span class="pill flag">conflict</span>')
-    known = access if access in _ACCESS_VALUES else "other"
-    return f'<td class="access access-{known}">{" ".join(parts)}</td>'
+    return f'<td class="access access-{access}">{" ".join(parts)}</td>'
 
 
 def _matrix(ctx: Context) -> tuple[str, bool]:
     bundle = ctx.model.bundle
     matrix = bundle.data("access-matrix")
-    if not isinstance(matrix, dict):
+    if matrix is None:
         return "<p>Not run: access-matrix.json was not supplied, so no access matrix is shown.</p>", False
-    cells = [(i, c) for i, c in enumerate(matrix.get("cells") or []) if isinstance(c, dict)]
+    cells = list(enumerate(matrix["cells"]))
     by_pair: dict[tuple[object, object], dict] = {}
     for _, cell in cells:
-        by_pair.setdefault((cell.get("persona_id"), cell.get("journey_id")), cell)
+        by_pair.setdefault((cell["persona_id"], cell["journey_id"]), cell)
     rows, journeys = _matrix_rows(ctx, cells), ctx.model.kept
     head = "".join(f'<th scope="col">{ctx.link("journey", j)}</th>' for j in journeys) + '<th scope="col">Raw data</th>'
     body = []
@@ -80,16 +70,14 @@ def _matrix(ctx: Context) -> tuple[str, bool]:
         persona = ctx.model.ids["persona"].get(pid)
         label = persona.get("name") if isinstance(persona, dict) and isinstance(persona.get("name"), str) else pid
         tds = "".join(_cell_html(by_pair.get((pid, j))) for j in journeys)
-        mine = [(i, c) for i, c in cells if c.get("persona_id") == pid]
-        evidence = [
-            x for _, c in mine for key in ("evidence", "doc_evidence") for x in c.get(key) or [] if isinstance(x, str)
-        ]
+        mine = [(i, c) for i, c in cells if c["persona_id"] == pid]
+        evidence = [x for _, c in mine for key in ("evidence", "doc_evidence") for x in c[key]]
         record = {"persona_id": pid, "cells": [c for _, c in mine], "evidence": evidence}
         pointer = ", ".join(f"/cells/{i}" for i, _ in mine) or "/cells"
         raw = ctx.raw.control(record, bundle.inputs["access-matrix"].name, pointer)
         who = ctx.link("persona", pid, label)
         body.append(f'<tr id="{e(matrix_id(pid))}"><th scope="row">{who}</th>{tds}<td>{raw}</td></tr>')
-    stray = sorted({str(c.get("persona_id")) for _, c in cells if c.get("persona_id") not in rows})
+    stray = sorted({c["persona_id"] for _, c in cells if c["persona_id"] not in rows})
     note = (
         f'<p class="note">Cells name personas that are not listed: {", ".join(e(s) for s in stray)}.</p>'
         if stray

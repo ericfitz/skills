@@ -12,10 +12,6 @@ if TYPE_CHECKING:
 KINDS = {"gap": "Gap", "drift": "Drift", "policy": "Policy", "tooling": "Tooling"}
 
 
-def _dicts(value: object) -> list[tuple[int, dict]]:
-    return [(i, v) for i, v in enumerate(value) if isinstance(v, dict)] if isinstance(value, list) else []
-
-
 def _finding(ctx: Context, index: int, finding: dict) -> str:
     kind = finding.get("kind") if finding.get("kind") in KINDS else "other"
     label = KINDS.get(str(kind), "Other")
@@ -33,30 +29,27 @@ def _conflicts(ctx: Context) -> list[str]:
     bundle = ctx.model.bundle
     out: list[str] = []
     scenarios = bundle.data("scenarios")
-    if isinstance(scenarios, dict):
+    if scenarios is not None:
         name = bundle.inputs["scenarios"].name
-        for i, c in _dicts(scenarios.get("doc_code_conflicts")):
-            rid = c.get("requirement_id")
+        for i, c in enumerate(scenarios.get("doc_code_conflicts", [])):
             out.append(
                 '<article class="conflict"><p class="k">Documentation and code disagree</p>'
-                f"<p>Requirement {ctx.link('requirement', str(rid))}: {e(c.get('doc_claim', ''))}</p>"
-                f"<p>Code: {e(c.get('code_evidence', ''))}</p><p>Authority: {e(c.get('authority', ''))}; "
-                f"verdict: {e(c.get('verdict', ''))}</p>"
-                + ctx.raw.control(c, name, f"/doc_code_conflicts/{i}")
-                + "</article>"
+                f"<p>Requirement {ctx.link('requirement', c['requirement_id'])}: {e(c['doc_claim'])}</p>"
+                f"<p>Code: {e(c['code_evidence'])}</p><p>Authority: {e(c['authority'])}; "
+                f"verdict: {e(c['verdict'])}</p>" + ctx.raw.control(c, name, f"/doc_code_conflicts/{i}") + "</article>"
             )
     matrix = bundle.data("access-matrix")
-    if isinstance(matrix, dict):
+    if matrix is not None:
         name = bundle.inputs["access-matrix"].name
-        for i, cell in _dicts(matrix.get("cells")):
-            conflict = cell.get("doc_code_conflict")
-            if not isinstance(conflict, dict):
+        for i, cell in enumerate(matrix["cells"]):
+            conflict = cell["doc_code_conflict"]
+            if conflict is None:
                 continue
             out.append(
                 '<article class="conflict"><p class="k">Access: documentation and code disagree</p>'
-                f"<p>{ctx.link('persona', str(cell.get('persona_id')))} on "
-                f"{ctx.link('journey', str(cell.get('journey_id')))}: docs say {e(conflict.get('docs_say', ''))}, "
-                f"code says {e(conflict.get('code_says', ''))}.</p><p>{e(conflict.get('note', ''))}</p>"
+                f"<p>{ctx.link('persona', cell['persona_id'])} on "
+                f"{ctx.link('journey', cell['journey_id'])}: docs say {e(conflict['docs_say'])}, "
+                f"code says {e(conflict['code_says'])}.</p><p>{e(conflict['note'])}</p>"
                 + ctx.raw.control(cell, name, f"/cells/{i}")
                 + "</article>"
             )

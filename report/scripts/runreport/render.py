@@ -43,22 +43,17 @@ def software_name(bundle: Bundle) -> str:
         if name := _recorded_name(bundle, key):
             return name
     docs = bundle.data("docs")
-    corpus = docs.get("corpus") if isinstance(docs, dict) else None
     readme_names = {
         name
-        for item in (corpus if isinstance(corpus, list) else [])
-        if isinstance(item, dict)
-        and item.get("doc_type") == "readme"
-        and (name := _name(item.get("title")))
-        and name.casefold() not in _GENERIC_TITLES
+        for item in (docs["corpus"] if docs is not None else [])
+        if item["doc_type"] == "readme" and (name := _name(item["title"])) and name.casefold() not in _GENERIC_TITLES
     }
     if len(readme_names) == 1:
         return next(iter(readme_names))
     if name := _recorded_name(bundle, "repo_name"):
         return name
     stack = bundle.data("stack")
-    inventory = stack.get("inventory") if isinstance(stack, dict) else None
-    if isinstance(inventory, dict) and (root := _name(inventory.get("root"))):
+    if stack is not None and (root := _name(stack["inventory"].get("root"))):
         basename = root.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
         if basename and basename not in {".", ".."} and not (len(basename) == 2 and basename[1] == ":"):
             return basename

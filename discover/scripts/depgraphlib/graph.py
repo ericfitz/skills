@@ -55,8 +55,8 @@ def component_nodes(components):
 
 def _build_nodes(merged, components=None):
     nodes = component_nodes(components)
-    for category, block in merged.get("categories", {}).items():
-        for d in block.get("dependencies") or []:
+    for category, block in merged["categories"].items():
+        for d in block["dependencies"]:
             nodes.append(
                 {
                     "id": d["id"],
@@ -126,12 +126,12 @@ def _build_edges(merged, nodes):
     resolve = _resolver(nodes)
     component_ids = {n["id"] for n in nodes if n["category"] == "component"}
     edges, unresolved = set(), set()
-    for category, block in merged.get("categories", {}).items():
-        for d in block.get("dependencies") or []:
+    for category, block in merged["categories"].items():
+        for d in block["dependencies"]:
             source = d["id"]
             lifecycle = d["lifecycle"]
-            links = [(t, "depends_on") for t in d.get("details", {}).get("depends_on") or []]
-            links += [(t, "relates_to") for t in d.get("related_ids") or []]
+            links = [(t, "depends_on") for t in d["details"].get("depends_on", [])]
+            links += [(t, "relates_to") for t in d.get("related_ids", [])]
             for target, kind in links:
                 node = resolve(target)
                 if node is None:
@@ -140,7 +140,7 @@ def _build_edges(merged, nodes):
                     edges.add((source, node, kind, lifecycle))
             if category != "service":
                 continue
-            for use in d.get("details", {}).get("used_by") or []:
+            for use in d["details"].get("used_by", []):
                 target = use["component_id"]
                 node = resolve(target)
                 if node in component_ids:

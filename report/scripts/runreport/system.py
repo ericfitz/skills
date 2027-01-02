@@ -16,10 +16,6 @@ _COL, _ROW, _PAD_X, _PAD_Y = 200, 72, -(-LABEL_MAX_PX // 2), 36
 _STATUS_ORDER = ("gap", "partial", "not_assessable", "covered")
 
 
-def dicts(value: object) -> list[tuple[int, dict]]:
-    return [(i, item) for i, item in enumerate(value) if isinstance(item, dict)] if isinstance(value, list) else []
-
-
 def shown(record: dict, key: str) -> str:
     """Absent, null and empty read as "not supplied", "no value recorded" and "none recorded"; the result is escaped."""
     if key not in record:
