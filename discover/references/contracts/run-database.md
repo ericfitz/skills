@@ -11,25 +11,54 @@ and a run keeps the database it has when the worktree gets a `.local/` later (tw
 to query it; change a document only through `runfiles.py`, which refuses a file over 512 MiB and sets mode 0600 when it
 stores. `runfiles.py open` prints a note when git would show the file as untracked.
 
-## Table
+## Tables
 
-    documents(key TEXT PRIMARY KEY, body TEXT NOT NULL)
+Every contract and index of the run, and its manifest `run.json`, is in tables generated from its JSON schema. They all
+exist from the first document on; those of a document the run lacks are empty. List them with
+`SELECT name FROM sqlite_master WHERE type = 'table'`, and see one's columns, checks and keys with `.schema <table>`.
 
-`key` is the file name without the run id, such as `synthesis.json`, and `body` is the JSON text. The run's manifest is
-the document `run.json`: `layout`, `run_id`, `target`, `ref`, `started_at`, `opened_by`. Fields that no view shows are
-reached with SQLite's JSON functions on `body`, under the contract's own schema.
+| In the contract | In the database |
+|---|---|
+| a document | a table named for the key, with at most one row: `access-matrix.json` is `access_matrix` |
+| a list of objects | a table named by its path: `resilience_findings_handling` |
+| a map | a table named by its path, with the map's key in `_key` |
+| an object in an object | columns with its name before theirs: `expectation_value` |
+| a text, number or boolean | one column; a boolean is 0 or 1 |
+| a list of plain values | one column with a JSON array, opened with `json_each` |
+| an object with no declared fields | one column with a JSON object |
+
+- `-` and `.` in a name become `_`. Quote names that are SQL keywords, such as `"from"`.
+- `_row` identifies a row. In a child table `_parent` is the `_row` of the object that holds the list, and `_at` the place
+  in the list, from 0.
+- An object that may be missing, and a list of objects or a map that may be, has a column of its own name: 1, or null when
+  it is missing. An empty list is 1 with no rows.
+- A field that may be null is null when the producer left it out, and comes back as null.
+- Foreign keys tie graph edges and health entries to graph nodes, package graph edges to their nodes and profiles, and
+  resilience findings and errors to the dependency's graph node. Other references are checked by the contract's validator
+  only.
+
+A document with a field its schema does not declare has no place for it, so storing it is refused, naming the field, even
+where the schema allows more fields.
 
 ## Version
 
-`PRAGMA user_version` is 2. `runfiles.py` refuses any other number: update the plugin or start a new run. Adding a table
-or a view does not change the number; changing or removing one does. `runfiles.py` also refuses a file whose
-`documents` table is not exactly the one above, that holds a trigger or any other entry that is not a table, index or
-view, or in which one of the view names or call graph table names below is anything but that view or table. A file made
-before the views existed is read, and has no views.
+`PRAGMA user_version` is 3, and `runfiles.py` refuses a file with any other number, or whose tables, indexes and views are
+not exactly those this version of the plugin makes: update the plugins or start a new run. So a change to a contract's
+fields makes earlier runs unreadable to `runfiles.py`, and plugins of different versions may refuse each other's runs.
+Any SQLite tool still opens such a file. Do not add a table or view to a run's database: attach it to a database of your
+own.
+
+Before version 3 a table `documents(key, body)` held the JSON text. A query on `body` becomes one on columns:
+
+| Before | Now |
+|---|---|
+| `json_extract(body, '$.scan_version')` of `depscan.json` | `SELECT scan_version FROM depscan` |
+| `json_each(body, '$.cells')` of `access-matrix.json` | `SELECT * FROM access_matrix_cells ORDER BY _at` |
+| the whole JSON text | the run directory's copy, which `runfiles.py join` writes again |
 
 ## Views
 
-They read `synthesis.json` and `resilience.json` only. A view over a document the run lacks is empty.
+They show `synthesis.json` and `resilience.json` only. A view over a document the run lacks is empty.
 
 | View | Columns |
 |---|---|
@@ -84,8 +113,8 @@ ORDER BY d.id;
 
 ## Call graph
 
-`discover:call-graph` stores five tables with the document `call-graph.json`, in one transaction, and only then. A run
-holds one graph.
+`discover:call-graph` fills five tables with the document `call-graph.json`, in one transaction. They are empty in a run
+without one. A run holds one graph.
 
     definitions(id INTEGER PRIMARY KEY, language, kind, name, file, line, end_line)
     calls(id INTEGER PRIMARY KEY, caller_id, file, line, "column", callee, outcome, reason)
@@ -131,8 +160,7 @@ An `ambiguous` call with one target stays ambiguous: one known implementation is
 
 ### Call facts
 
-`call_facts` says what a calling function does with an error of a call. A call with no fact has no row, and a graph
-stored by an earlier version of the plugin lacks `call_facts` or `callbacks`.
+`call_facts` says what a calling function does with an error of a call. A call with no fact has no row.
 
 - `package`: the outside package an `external` call goes to, as imported: in Python the first part of the module's
   name (`sqlalchemy`), the whole name for the standard library (`urllib.request`); in JavaScript and TypeScript

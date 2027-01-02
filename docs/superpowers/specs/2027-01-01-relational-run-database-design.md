@@ -137,8 +137,8 @@ or not at all.
 
 - Unknown fields are refused at the store instead of kept in a side column.
 - Lists of plain values are JSON array columns.
-- All tables are created up front, so a view or query over a contract the run lacks is empty, not an error. An empty
-  database grows from about 30 KB to about 0.5 MB.
+- All tables are created up front, so a view or query over a contract the run lacks is empty, not an error. A
+  database with almost nothing in it grows from 12 KB to 1.3 MB, mostly the indexes of `UNIQUE(_parent, _at)`.
 - Layout 2 databases are refused, not converted, and so is a database of another schema version.
 - A missing nullable field comes back as null.
 

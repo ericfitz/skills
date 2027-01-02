@@ -1128,6 +1128,7 @@ def _check_database(run: Run, db: sqlite3.Connection) -> None:
     if version != LAYOUT:
         raise refuse(f"is layout {version}, not {LAYOUT}")
     # before any table is read: nothing of a planted schema is queried or written
+    # shortcut: no migration; add one when a run must outlive a change to a contract's schema
     if _schema_in(db) != _own_schema():
         remedy = "update the plugins or start a new run"
         raise refuse("was made by another version of the plugin (its tables or views differ)")

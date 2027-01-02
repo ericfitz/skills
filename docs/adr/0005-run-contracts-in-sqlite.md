@@ -4,6 +4,9 @@ Status: accepted (human decisions, Eric Fitzgerald, 2026-12-28, #211). The secti
 other sections are calls made by the design and build agents. Design and rationale:
 `docs/superpowers/specs/2026-12-28-run-database-design.md` (approved by Eric, 2026-12-28).
 
+Partly replaced by [ADR-0006](0006-relational-run-database.md): contracts are stored in tables, not as JSON documents, and
+what counts as this plugin's database.
+
 ## Context
 A run's contracts were JSON files in the system temp directory (ADR-0004). A reboot could clear them, only the five
 newest runs of a target were sure to be kept, and a question that spanned contracts needed a script.
