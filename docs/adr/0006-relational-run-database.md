@@ -1,6 +1,6 @@
 # ADR-0006: a run's contracts are stored in generated tables
 
-Status: accepted (human decision, Eric Fitzgerald, 2027-01-01, #212). The section "Human decision" is Eric's; the other
+Status: accepted (human decision, Eric Fitzgerald, 2027-01-01, #212). The sections "Human decision" are Eric's; the other
 sections are calls made by the design and build agents. Design and rationale:
 `docs/superpowers/specs/2027-01-01-relational-run-database-design.md`.
 
@@ -11,6 +11,11 @@ ADR-0005 stored each contract as a JSON document, with views over two of them, a
 The tables are generated from the JSON schemas by one generic loader: one table per list of objects, typed columns, enum
 checks and parent keys, and a short hand-written list of foreign keys. Rejected: hand-written tables for each contract,
 and tables for `synthesis.json` and `resilience.json` only.
+
+## Human decision (Eric Fitzgerald, 2027-01-02)
+The access matrix has no foreign keys to personas and journeys, so both stay free to be revised. Its checker verifies the
+ids when it is sealed; an id that a later revision removes is listed in the report's input diagnostics. Rejected: keys
+that would refuse such a revision.
 
 ## Calls made by the design and build agents
 None of these is Eric's wording; each can be overruled.
