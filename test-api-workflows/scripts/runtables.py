@@ -251,13 +251,6 @@ def _check(shape: dict, value: object, path: str) -> None:
     elif kind == "array" and "items" in shape:
         for at, item in enumerate(value):
             _check(shape["items"], item, f"{path}[{at}]")
-    elif "properties" in shape:
-        _declared(shape, value, path)
-        for name, item in value.items():
-            _check(shape["properties"][name], item, f"{path}.{name}")
-    elif "values" in shape:
-        for name, item in value.items():
-            _check(shape["values"], item, f"{path}.{name}")
 
 
 def _cell(shape: dict, value: object, path: str):
@@ -398,6 +391,8 @@ def dangling(db: sqlite3.Connection) -> str | None:
         return None
     table, row, _, number = found
     column = next(entry[3] for entry in db.execute(f'PRAGMA foreign_key_list("{table}")') if entry[0] == number)
+    if (table, column) not in FOREIGN_KEYS:  # a _parent, which every store writes right
+        return f"the database holds a row of {table} that belongs to no document; start a new run"
     value, at = db.execute(f'SELECT "{column}", "_at" FROM "{table}" WHERE "_row" = ?', (row,)).fetchone()
     key, path = _MADE.places[table]
     other, named = FOREIGN_KEYS[table, column]

@@ -45,8 +45,8 @@ where the schema allows more fields.
 `PRAGMA user_version` is 3, and `runfiles.py` refuses a file with any other number, or whose tables, indexes and views are
 not exactly those this version of the plugin makes: update the plugins or start a new run. So a change to a contract's
 fields makes earlier runs unreadable to `runfiles.py`, and plugins of different versions may refuse each other's runs.
-Any SQLite tool still opens such a file. Do not add a table or view to a run's database: attach it to a database of your
-own.
+Any SQLite tool still opens such a file. Do not change a run's database: a table or view added to it, or an `ANALYZE` or `PRAGMA optimize` run in it, makes
+`runfiles.py` refuse it. Attach it to a database of your own.
 
 Before version 3 a table `documents(key, body)` held the JSON text. A query on `body` becomes one on columns:
 

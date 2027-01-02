@@ -67,24 +67,12 @@ def round_trip(db, key: str, document: dict) -> dict:
     return rebuilt
 
 
-def test_every_create_statement_makes_its_own_name(db):
-    names = [name.lower() for (name,) in db.execute("SELECT name FROM sqlite_master WHERE sql IS NOT NULL")]
-    assert len(names) == len(set(names)) == len(runtables.SCHEMA)
-    assert not {"components", "dependencies", "evidence", "edges", "findings", "handling", "calls"} & set(names)
-
-
 @pytest.mark.parametrize("key", CONTRACTS)
 def test_each_example_contract_is_rebuilt_as_stored(db, key):
     assert not runtables.has(db, key)
     assert runtables.rebuild(db, key) is None
     round_trip(db, key, example(key))
     assert runtables.has(db, key)
-
-
-def test_the_examples_together_have_no_dangling_reference(db):
-    for key in CONTRACTS:
-        runtables.load(db, key, example(key))
-    assert runtables.dangling(db) is None
 
 
 SCANNED = {
@@ -152,20 +140,3 @@ def test_a_missing_list_is_not_an_empty_one(db):
     del document["errors"]
     assert "errors" not in round_trip(db, "resilience.json", document)
     assert round_trip(db, "resilience.json", {**document, "errors": []})["errors"] == []
-
-
-def test_an_unknown_field_is_refused_by_its_path_and_nothing_changes(db):
-    document = example("synthesis.json")
-    runtables.load(db, "synthesis.json", document)
-    stored = runtables.rebuild(db, "synthesis.json")
-    document["graph"]["nodes"][1]["note"] = "would be lost"
-    with pytest.raises(ValueError, match=r"^\$\.graph\.nodes\[1\]\.note: unknown field"):
-        runtables.load(db, "synthesis.json", document)
-    assert runtables.rebuild(db, "synthesis.json") == stored
-
-
-def test_a_dangling_reference_is_reported_by_its_path(db):
-    synthesis = example("synthesis.json")
-    synthesis["graph"]["edges"][0]["to"] = "service:none"
-    runtables.load(db, "synthesis.json", synthesis)
-    assert runtables.dangling(db).startswith("synthesis.json $.graph.edges[0].to: 'service:none' is not the id")

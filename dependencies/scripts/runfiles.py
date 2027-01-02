@@ -1099,7 +1099,7 @@ def _body(run: Run, db: sqlite3.Connection, key: str) -> str | None:
     """The stored document ``key`` as the text its copy holds, rebuilt from the tables; None when not stored."""
     try:
         document = runtables.rebuild(db, key)
-        return None if document is None else json.dumps(document, indent=2, allow_nan=False) + "\n"
+        return None if document is None else json.dumps(document, indent=2, allow_nan=False, ensure_ascii=False) + "\n"
     except (ValueError, KeyError, TypeError, RecursionError) as exc:  # rows no store of this plugin leaves
         raise RunFilesError(
             f"run {run.run_id}: {key} in {database_path(run)} is unreadable ({type(exc).__name__}: {exc}); "
@@ -1119,7 +1119,7 @@ def _load(run: Run, db: sqlite3.Connection, key: str, document: object) -> None:
 def _check_database(run: Run, db: sqlite3.Connection) -> None:
     """Refuse a database of another layout, whose schema is not exactly the one this plugin makes (anything extra,
     missing or different: a trigger, a planted view), or of another run or target."""
-    remedy = "update the plugin or start a new run"
+    remedy = "update the plugins or start a new run"
 
     def refuse(reason: str) -> RunFilesError:  # the path is asked of git only when something is wrong
         return RunFilesError(f"run {run.run_id}: database {database_path(run)} {reason}; {remedy}")
@@ -1130,7 +1130,6 @@ def _check_database(run: Run, db: sqlite3.Connection) -> None:
     # before any table is read: nothing of a planted schema is queried or written
     # shortcut: no migration; add one when a run must outlive a change to a contract's schema
     if _schema_in(db) != _own_schema():
-        remedy = "update the plugins or start a new run"
         raise refuse("was made by another version of the plugin (its tables or views differ)")
     body = _body(run, db, _MANIFEST_KEY)
     manifest = None if body is None else parse_json(body)
@@ -1160,11 +1159,14 @@ def _create_tables(run: Run, db: sqlite3.Connection) -> None:
 
 @contextlib.contextmanager
 def _checked(run: Run, *, path: Path | None = None, lock: bool = False):
-    """The checked connection to the run's database, None while it holds nothing; ``lock`` keeps writers out."""
+    """The checked connection to the run's database, None while it holds nothing; ``lock`` keeps writers out.
+
+    What is read through it is of one moment: a document is rows of several tables, and no store commits in between.
+    """
     path = database_path(run) if path is None else path
     with _database(run, path=path, create=lock and os.path.lexists(path)) as db:
-        if db is not None and lock:
-            db.execute("BEGIN IMMEDIATE")
+        if db is not None:
+            db.execute("BEGIN IMMEDIATE" if lock else "BEGIN")
         if db is None or not _has_tables(db):
             yield None
             return
@@ -1211,9 +1213,8 @@ def _store(
         if taken is not None and (changes or (strict and old is not None)):
             raise RunFilesError(taken)
         if tables is not None:
-            if old is not None:
-                raise RunFilesError(f"run {run.run_id}: {row.key} already has its tables; start a new run")
             for name in _TABLES:
+                db.execute(f"DELETE FROM {name}")  # rows without a stored graph are not this resolver's
                 if rows := tables[name]:
                     db.executemany(f"INSERT INTO {name} VALUES ({', '.join('?' * len(rows[0]))})", rows)
         if (problem := runtables.dangling(db)) is not None:
@@ -1337,7 +1338,8 @@ def check_document(run: Run, row: Row, path: Path, text: str) -> None:
 
 
 def is_unchanged(run: Run, key: str, text: str) -> bool:
-    """True when ``text`` parses to the stored document ``key``, as a draft a crash left behind does."""
+    """True when ``text`` parses to the stored document ``key``. A draft that leaves out a nullable field does not:
+    the stored document has it as null."""
     body = _stored_body(run, key)
     try:
         return body is not None and parse_json(body) == parse_json(text)
@@ -1364,10 +1366,11 @@ def seal(run: Run, key: str, *, validated_by: str | None = None, text: str | Non
     """Rename the draft of ``key`` to its final name once it parses and carries this run's id.
 
     A JSON file is sealed from text: ``text`` when given (what a validator read and checked), else the draft read once
-    here and checked, so the final file holds exactly the text that was checked, whatever the draft has become since,
+    here and checked, so what is sealed is what was checked, whatever the draft has become since,
     and the draft is removed. That text is what a UTF-8 read with universal newlines returns, so a CRLF draft is sealed
     with LF. A draft that is a symlink or not a regular file is refused. ``text`` for a row that is not JSON is refused.
-    A stored key (``is_stored``) is sealed into the run's database, and the path returned is its copy's. A stored
+    A stored key (``is_stored``) is sealed into the run's database, and the path returned is that of its copy, which is
+    rebuilt from the tables. A stored
     document is changed only by a draft ``revise`` made, and not once something was derived from it; a rendering is
     replaced by any draft.
     """

@@ -139,6 +139,15 @@ def test_the_tables_and_the_document_appear_together_or_not_at_all(tmp_path, mon
     assert not runfiles.sealed_path(run, "call-graph.json").exists()
 
 
+def test_rows_planted_without_a_graph_do_not_join_the_one_built(tmp_path):
+    run = new_run(repository(tmp_path, {}), skill="discover:call-graph")
+    install(run, "ids.json", {})
+    with contextlib.closing(sqlite3.connect(str(runfiles.database_path(run)))) as db, db:
+        db.execute("INSERT INTO definitions VALUES (9, 'go', 'function', 'forged', 'x.go', 1, 1)")
+    runfiles.write_json(run, "call-graph.json", complete("call-graph.json"), tables=ROWS)
+    assert runfiles.read_tables(run) == ROWS
+
+
 def test_a_store_that_would_pass_the_size_limit_changes_nothing(tmp_path, monkeypatch):
     run = new_run(repository(tmp_path, {}), skill="discover:call-graph")
     install(run, "ids.json", {})

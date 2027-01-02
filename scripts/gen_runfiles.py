@@ -31,7 +31,6 @@ PLUGINS = (
     "dependencies",
     "localization",
 )
-CANONICAL = Path("scripts") / "runfiles.py"
 SHAPES = Path("scripts") / "runshapes.json"
 FILES = ("runfiles.py", "runtables.py", "runshapes.json")
 # the resolver's own modules, before discover's copies of them, and the one $ref merge
@@ -85,7 +84,7 @@ def _write_atomically(target: Path, content: bytes) -> None:
         raise
 
 
-def copy_path(plugin: str, name: str = "runfiles.py") -> Path:
+def copy_path(plugin: str, name: str) -> Path:
     return Path(plugin) / "scripts" / name
 
 

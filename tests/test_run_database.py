@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -137,11 +138,28 @@ def test_a_database_whose_manifest_names_another_run_or_target_is_refused(tmp_pa
     assert "another run or target" in refusal(runfiles.write_json, run, "stack.json", complete("stack.json"))
 
 
+def test_no_store_commits_while_a_document_is_read(tmp_path):
+    run = new_run(tmp_path)
+    install(run, "ids.json", {})
+    with runfiles._checked(run) as reading:
+        assert runfiles.runtables.has(reading, "ids.json")
+        other = sqlite3.connect(str(runfiles.database_path(run)), timeout=0)
+        with contextlib.closing(other), pytest.raises(sqlite3.OperationalError, match="locked"):
+            other.execute("DELETE FROM ids").connection.commit()
+
+
+def test_a_row_that_belongs_to_no_document_is_one_clean_refusal(tmp_path):
+    run = new_run(tmp_path)
+    install(run, "ids.json", {})
+    sql(run, "INSERT INTO ids_skipped VALUES (7, 99, 0, 'a', 'b')")
+    assert "start a new run" in refusal(install, run, "stack.json", {})
+
+
 def test_another_layout_is_refused_with_a_remedy(tmp_path):
     run = new_run(tmp_path)
     install(run, "ids.json", {})
     sql(run, "PRAGMA user_version = 2")
-    assert "update the plugin or start a new run" in refusal(runfiles.read_json, run, "ids.json")
+    assert "update the plugins or start a new run" in refusal(runfiles.read_json, run, "ids.json")
 
 
 def test_an_empty_database_file_left_by_a_crash_is_filled(tmp_path):
@@ -800,7 +818,10 @@ def test_a_document_that_is_refused_leaves_the_stored_one_and_its_copy(tmp_path)
     edge = {"from": "service:a", "to": "service:gone", "kind": "depends_on", "lifecycle": "run"}
     for document, said in (
         ({**synthesis, "surplus": 1}, r"synthesis\.json is not stored: \$\.surplus: unknown field"),
-        ({**synthesis, "graph": {**synthesis["graph"], "edges": [edge]}}, r"'service:gone' is not the id"),
+        (
+            {**synthesis, "graph": {**synthesis["graph"], "edges": [edge]}},
+            r"synthesis\.json \$\.graph\.edges\[0\]\.to: 'service:gone' is not the id",
+        ),
     ):
         with pytest.raises(runfiles.RunFilesError, match=said):
             runfiles.write_json(run, "synthesis.json", document, force=True)

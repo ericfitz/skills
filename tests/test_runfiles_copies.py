@@ -51,9 +51,9 @@ def snapshot(repo: Path) -> dict[str, tuple[bytes, int]]:
     return {str(p.relative_to(repo)): (p.read_bytes(), p.stat().st_mtime_ns) for p in repo.rglob("*") if p.is_file()}
 
 
-@pytest.mark.parametrize("plugin", PLUGINS)
-def test_every_copy_is_byte_identical(plugin):
-    assert (ROOT / plugin / "scripts" / "runfiles.py").read_bytes() == CANONICAL.read_bytes()
+def test_every_generated_file_of_this_repository_is_current():
+    done = generate("--check")
+    assert done.returncode == 0, done.stderr
 
 
 def test_check_names_a_stale_and_a_missing_copy(tmp_path):

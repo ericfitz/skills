@@ -115,7 +115,8 @@ A dangling foreign key is found with `PRAGMA foreign_key_check` before the copy 
 
 ### State
 
-Unchanged from #211: a second run is a new file; overlapping stores are serialized by SQLite; a document is stored whole
+Unchanged from #211, except that a read is one transaction, as a document is now rows of several tables. A second run is
+a new file; overlapping stores are serialized by SQLite; a document is stored whole
 or not at all.
 
 ## What else changes
