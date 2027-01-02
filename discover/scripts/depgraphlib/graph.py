@@ -15,20 +15,6 @@ import contextlib
 from depgraphlib.ids import assign_ids, slug
 
 
-class InvalidDependencyError(ValueError):
-    """A dependency entry in the merged inventory is missing a field
-    (`id`, `name`, or `lifecycle`) the graph requires."""
-
-
-def _require(d, field, category):
-    try:
-        return d[field]
-    except KeyError as exc:
-        raise InvalidDependencyError(
-            f"dependency in category {category!r} is missing required field {field!r}: {d!r}"
-        ) from exc
-
-
 def dedupe_components(components):
     """The topology's components with repeated names collapsed into the first,
     so the graph and ids.json agree on one node per name. A later duplicate's
@@ -73,10 +59,10 @@ def _build_nodes(merged, components=None):
         for d in block.get("dependencies") or []:
             nodes.append(
                 {
-                    "id": _require(d, "id", category),
-                    "name": _require(d, "name", category),
+                    "id": d["id"],
+                    "name": d["name"],
                     "category": category,
-                    "lifecycle": _require(d, "lifecycle", category),
+                    "lifecycle": d["lifecycle"],
                 }
             )
     nodes.sort(key=lambda n: n["id"])
@@ -142,8 +128,8 @@ def _build_edges(merged, nodes):
     edges, unresolved = set(), set()
     for category, block in merged.get("categories", {}).items():
         for d in block.get("dependencies") or []:
-            source = _require(d, "id", category)
-            lifecycle = _require(d, "lifecycle", category)
+            source = d["id"]
+            lifecycle = d["lifecycle"]
             links = [(t, "depends_on") for t in d.get("details", {}).get("depends_on") or []]
             links += [(t, "relates_to") for t in d.get("related_ids") or []]
             for target, kind in links:
@@ -155,9 +141,7 @@ def _build_edges(merged, nodes):
             if category != "service":
                 continue
             for use in d.get("details", {}).get("used_by") or []:
-                if not isinstance(use, dict):
-                    raise InvalidDependencyError(f"used_by entry of {source!r} is not an object: {use!r}")
-                target = _require(use, "component_id", category)
+                target = use["component_id"]
                 node = resolve(target)
                 if node in component_ids:
                     edges.add((node, source, "depends_on", "run"))

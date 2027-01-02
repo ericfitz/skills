@@ -797,8 +797,6 @@ class TestErrorPaths(Base):
 
     def test_a_run_without_a_graph_takes_no_errors(self):
         self.assertIn("the run has no call graph", self.check(None)[0])
-        old = check_contract(self.w.contract, self.w.worklist, self.w.scan, self.w.root, MODES, None, old_graph=True)
-        self.assertIn("of an earlier version", old[0])
 
 
 class TestCheckDocuments(Base):

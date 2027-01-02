@@ -208,8 +208,7 @@ two precedence rules apply: a `status` of `failed` is never downgraded, and
 the least confident scan confidence wins (`low`, `partial`, not stated,
 `high`, weakest first), so `high` survives only when every envelope stated it.
 The result is `inventory.provenance`, one `confidence` per category beside
-`inventory.categories`; an envelope whose `scan` is present but malformed is
-refused with `invalid scan provenance`. `scripts/depgraph.py`
+`inventory.categories`. `scripts/depgraph.py`
 implements exactly this union, plus the typed-edge graph and cycle detection
 built on top of it; `synthesize` invokes it rather than re-deriving the merge
 in prose.

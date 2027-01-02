@@ -39,9 +39,6 @@ def assign_ids(names, prefix):
     """Map each distinct name to `<prefix>:<slug>`. Names whose slugs collide
     fall back to `slug_keep_groups`; a collision that remains raises
     IdCollisionError naming both names."""
-    for n in names:
-        if not isinstance(n, str):
-            raise TypeError(f"name must be a string, got {n!r}")
     distinct = list(dict.fromkeys(names))
     slugs = {n: slug(n) for n in distinct}
     counts = {}

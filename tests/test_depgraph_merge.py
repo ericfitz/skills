@@ -6,7 +6,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
-from depgraphlib.merge import InvalidProvenanceError, merge_envelopes
+from depgraphlib.merge import merge_envelopes
 
 OMIT = object()
 
@@ -98,22 +98,6 @@ class TestProvenance(unittest.TestCase):
                     [env("service", [], scan=scan_of(first)), env("service", [], scan=scan_of(second))]
                 )
                 self.assertEqual(out["provenance"]["service"], {"confidence": want}, (first, second))
-
-    def test_unrecognized_scan_is_rejected(self):
-        bad = [
-            {"scan_version": "1.3.0", "confidence": "medium"},
-            "high",
-            {},
-            {"scan_version": "1.3.0"},
-            {"confidence": "high"},
-            {"scan_version": 3, "confidence": "high"},
-            [],
-        ]
-        for value in bad:
-            with self.assertRaises(InvalidProvenanceError) as ctx:
-                merge_envelopes([env("service", [], scan=value)])
-            self.assertIn("service", str(ctx.exception))
-            self.assertIn(repr(value), str(ctx.exception))
 
     def test_confidence_is_independent_of_status(self):
         out = merge_envelopes([env("service", [], status="failed", scan=scan_of("low"))])

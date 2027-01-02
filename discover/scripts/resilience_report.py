@@ -61,11 +61,8 @@ def main(argv: list[str] | None = None) -> int:
         modes = load_modes()
         synthesis, scan = load_run_inputs(run)
         tables = runfiles.read_tables(run) if "errors" in data else None
-        old = tables is None and runfiles.is_sealed(run, "call-graph.json")
         try:
-            problems = check_documents(
-                data, synthesis, scan, modes, scan_root=run.scan_root, tables=tables, old_graph=old
-            )
+            problems = check_documents(data, synthesis, scan, modes, scan_root=run.scan_root, tables=tables)
         except (ScanRootMissing, EvidenceError) as exc:
             raise ReportInputError(f"{CONTRACT_KEY}: cannot be checked: {exc}") from exc
         except (KeyError, TypeError, AttributeError) as exc:

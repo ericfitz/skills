@@ -26,12 +26,7 @@ Exit codes:
     0  graph document written. Links (`related_ids`, `depends_on`) whose target matches no node are listed in the
        document's `unresolved` and counted on stderr; they are not an error.
     2  no envelope is sealed, one is claimed but unsealed, or the run or one of its files was unusable (not
-       sealed, not valid JSON, or another run's), a dependency
-       entry is missing a required field (id, name, or lifecycle) or is otherwise malformed (e.g. a bare string
-       instead of an object, or a category value that isn't a dict), or a topology component id cannot be built
-       (the topology is not an object, a component lacks a string `name`, a name slugs to empty, `ids.json` does
-       not list it), or an envelope's `scan` is present but is not a valid scan provenance: "invalid scan
-       provenance"
+       sealed, or another run's), or `ids.json` does not list a topology component
 """
 
 import json
@@ -40,8 +35,8 @@ import sys
 import stagedwrite
 
 import runfiles
-from depgraphlib.graph import InvalidDependencyError, dedupe_components, link_graph, role_conflicts
-from depgraphlib.merge import InvalidProvenanceError, merge_envelopes
+from depgraphlib.graph import dedupe_components, link_graph, role_conflicts
+from depgraphlib.merge import merge_envelopes
 from depgraphlib.mermaid import to_mermaid
 from jsonargs import JsonErrorParser
 
@@ -70,8 +65,6 @@ def _component_ids(topology, ids):
         by_name[entry["name"]] = entry["id"]
     components = []
     for c in topo_components:
-        if not isinstance(c["name"], str):
-            raise TypeError(f"component name must be a string, got {c['name']!r}")
         if c["name"] not in by_name:
             raise ValueError(f"ids.json does not list component {c['name']!r}; run idmap.py --run again in a new run")
         components.append(
@@ -119,21 +112,10 @@ def main(argv=None):
         return _fail(str(exc))
     try:
         components, conflicts = _component_ids(topology, ids)
-    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+    except ValueError as exc:
         return _fail(f"component ids: {exc}")
-    try:
-        merged = merge_envelopes(loaded)
-        graph, unresolved = link_graph(merged, components)
-    except InvalidProvenanceError as exc:
-        return _fail(f"invalid scan provenance: {exc}")
-    except (InvalidDependencyError, TypeError, AttributeError, KeyError) as exc:
-        # Envelopes are produced by LLM agents; a malformed shape (a bare
-        # string where a dependency object belongs, a null details object, a
-        # category value that isn't a dict) is the realistic failure mode.
-        # Some of these crash in merge_envelopes before build_graph's own
-        # InvalidDependencyError ever gets a chance to fire, so both calls
-        # share this one handler.
-        return _fail(f"invalid dependency: {exc}")
+    merged = merge_envelopes(loaded)
+    graph, unresolved = link_graph(merged, components)
     for name, roles in sorted(conflicts.items()):
         sys.stderr.write(
             f"depgraph.py: component {name!r} is listed with roles {', '.join(map(repr, roles))}; kept {roles[0]!r}\n"

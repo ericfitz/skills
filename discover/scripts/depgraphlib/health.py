@@ -25,34 +25,19 @@ FIXED_PLATFORM = frozenset({"runtime-version", "os", "arch"})
 
 
 class InvalidLoadingSiteError(ValueError):
-    """A package's `details.loading_sites` is malformed."""
+    """A package's `details.loading_sites` cites something that is not `file:line`."""
 
 
-LOADING_KINDS = frozenset({"dynamic-import", "native-library", "reflective-class", "jdbc-driver"})
 _FILE_LINE = re.compile(r".+:\d+")
 
 
 def _loading_evidence(dep):
     """Sorted, unique file:line strings across the entry's loading sites;
     empty when none are recorded."""
-    sites = (dep.get("details") or {}).get("loading_sites")
-    if sites is None:
-        return []
-    if not isinstance(sites, list):
-        raise InvalidLoadingSiteError(f"{dep['id']}: loading_sites is not a list: {sites!r}")
-    if not sites:
-        return []
-    found = set()
-    for site in sites:
-        evidence = site.get("evidence") if isinstance(site, dict) else None
-        if not isinstance(evidence, list) or not evidence:
-            raise InvalidLoadingSiteError(f"{dep['id']}: loading site has no evidence list: {site!r}")
-        if site.get("kind") not in LOADING_KINDS:
-            raise InvalidLoadingSiteError(f"{dep['id']}: unknown loading site kind: {site.get('kind')!r}")
-        for item in evidence:
-            if not isinstance(item, str) or not _FILE_LINE.fullmatch(item):
-                raise InvalidLoadingSiteError(f"{dep['id']}: evidence is not file:line: {item!r}")
-            found.add(item)
+    found = {item for site in (dep.get("details") or {}).get("loading_sites") or [] for item in site["evidence"]}
+    for item in sorted(found):
+        if not _FILE_LINE.fullmatch(item):
+            raise InvalidLoadingSiteError(f"{dep['id']}: evidence is not file:line: {item!r}")
     return sorted(found)
 
 

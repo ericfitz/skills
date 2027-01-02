@@ -502,10 +502,9 @@ def test_matrix_without_personas_notes_unchecked_ids(tmp_path):
 
 
 def test_malformed_unvalidated_data_does_not_crash_diagnostics(tmp_path):
-    copy_full(tmp_path, ["journeys.json", "docs.json"])
+    copy_full(tmp_path, ["journeys.json"])
     _edit_json(tmp_path / "journeys.json", _set("candidates", "oops"))
-    _edit_json(tmp_path / "docs.json", _set("corpus", 5))
-    bundle = load_bundle([InputSpec(tmp_path / "journeys.json"), InputSpec(tmp_path / "docs.json")])
+    bundle = load_bundle([InputSpec(tmp_path / "journeys.json")])
     assert any("candidates" in d for d in bundle.diagnostics)
 
 

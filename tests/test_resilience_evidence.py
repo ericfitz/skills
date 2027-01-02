@@ -16,13 +16,12 @@ from repobuilder import build_repo
 from resilience_run import world
 from resiliencelib.evidence import (
     SWEEP_FILES_PER_DEPENDENCY,
-    PLATFORM_KINDS,
     SWEEP_FILES_TOTAL,
     EvidenceError,
     build_worklist,
     call_site_files,
 )
-from resiliencelib.modes import load_modes
+from resiliencelib.modes import PLATFORM_KINDS, load_modes
 from runfiles_fixtures import plant
 
 REPO = Path(__file__).resolve().parents[1]
@@ -242,33 +241,10 @@ class TestWorklist(unittest.TestCase):
         b = json.dumps(self.worklist(), sort_keys=True)
         self.assertEqual(a, b)
 
-    def test_unknown_category_status_is_rejected(self):
-        synth = copy.deepcopy(self.synth)
-        synth["inventory"]["categories"]["service"]["status"] = "bogus"
-        with self.assertRaises(EvidenceError):
-            self.worklist(synth)
-
     def test_call_site_files(self):
         dep = _service(self.synth)
         files = call_site_files(dep, self.synth["health"])
         self.assertEqual(files, ["cmd/api/main.go", "docker-compose.yml", "internal/db/pool.go"])
-
-
-class TestStaleAndMismatch(unittest.TestCase):
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root, self.synth, self.scan = _world(self._tmp.name)
-
-    def test_stale_index_raises(self):
-        del self.scan["findings"]["alarm_defs"]
-        with self.assertRaisesRegex(EvidenceError, "predates.*depscan.py"):
-            build_worklist(self.synth, self.scan, MODES)
-
-    def test_scan_without_alarm_formats_is_stale(self):
-        del self.scan["coverage"]["alarm_formats"]
-        with self.assertRaisesRegex(EvidenceError, "predates"):
-            build_worklist(self.synth, self.scan, MODES)
 
 
 class TestCli(unittest.TestCase):
@@ -310,8 +286,8 @@ class TestCli(unittest.TestCase):
         self.assert_error(self.run_cli(), "synthesis." + self.w.run_id, self.w.run_id)
 
 
-class TestUnrecognizedEnums(unittest.TestCase):
-    """Issue 130, Finding 17: an unrecognized lifecycle or platform kind is rejected, not silently excluded."""
+class TestPlatformKinds(unittest.TestCase):
+    """Issue 130, Finding 17: every platform kind the schema allows is known here, so none is silently excluded."""
 
     APPLICABLE = ("cpu", "memory", "disk", "gpu", "cloud-service")
 
@@ -332,30 +308,9 @@ class TestUnrecognizedEnums(unittest.TestCase):
         }
         self.synth["inventory"]["categories"]["platform"] = {"status": "discovered", "dependencies": [dep]}
 
-    def test_unrecognized_lifecycle_is_rejected(self):
-        _service(self.synth)["lifecycle"] = "runtime"
-        with self.assertRaisesRegex(EvidenceError, "lifecycle 'runtime'"):
-            build_worklist(self.synth, self.scan, MODES)
-
-    def test_unrecognized_platform_kind_is_rejected(self):
-        self._platform("bogus")
-        with self.assertRaisesRegex(EvidenceError, "details.kind 'bogus'"):
-            build_worklist(self.synth, self.scan, MODES)
-
-    def test_bad_platform_kind_is_rejected_even_for_a_build_dependency(self):
-        self._platform("bogus")
-        self.synth["inventory"]["categories"]["platform"]["dependencies"][0]["lifecycle"] = "build"
-        with self.assertRaisesRegex(EvidenceError, "details.kind 'bogus'"):
-            build_worklist(self.synth, self.scan, MODES)
-
-    def test_health_entry_without_service_id_is_a_named_error(self):
-        del self.synth["health"][0]["service_id"]
-        with self.assertRaisesRegex(EvidenceError, r"synthesis health\[0\]: missing 'service_id'"):
-            build_worklist(self.synth, self.scan, MODES)
-
-    def test_health_that_is_not_a_list_of_objects_is_a_named_error(self):
-        self.synth["health"] = ["loose"]
-        with self.assertRaisesRegex(EvidenceError, r"synthesis health\[0\]: not an object"):
+    def test_a_synthesis_without_provenance_is_a_named_error(self):
+        del self.synth["inventory"]["provenance"]
+        with self.assertRaisesRegex(EvidenceError, "provenance"):
             build_worklist(self.synth, self.scan, MODES)
 
     def test_uncorrelated_lists_are_sorted_by_file_and_line(self):

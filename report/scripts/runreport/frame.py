@@ -13,29 +13,20 @@ NOT_RUN = "not run"
 _INLINE_OPERATIONS = 10
 
 
-def _count(value: object) -> int:
-    return len(value) if isinstance(value, list) else 0
-
-
 def _counts(ctx: Context) -> list[tuple[str, int | None]]:
     """The six count figures in page order; None when the producing output was not supplied."""
     bundle, model = ctx.model.bundle, ctx.model
     synthesis = bundle.synthesis()
     scenarios = bundle.data("scenarios")
-    inventory = synthesis.get("inventory") if synthesis is not None else None
-    categories = inventory.get("categories") if isinstance(inventory, dict) else None
-    dependencies = sum(
-        _count(body.get("dependencies"))
-        for body in (categories if isinstance(categories, dict) else {}).values()
-        if isinstance(body, dict)
-    )
+    categories = synthesis["inventory"]["categories"] if synthesis is not None else {}
+    dependencies = sum(len(body["dependencies"]) for body in categories.values())
     has_journeys = bundle.journeys() is not None
     return [
         ("Journeys", len(model.kept) if has_journeys else None),
         ("Personas", len(model.ids["persona"]) if bundle.personas() is not None else None),
         ("Clusters", len(model.ids["cluster"]) if has_journeys else None),
         ("Dependencies", dependencies if synthesis is not None else None),
-        ("Scenarios", _count(scenarios.get("scenarios")) if isinstance(scenarios, dict) else None),
+        ("Scenarios", len(scenarios["scenarios"]) if scenarios is not None else None),
         ("Arazzo workflows", len(model.workflows) if "arazzo" in bundle.inputs else None),
     ]
 
@@ -70,24 +61,16 @@ def _list(items: list[str]) -> str:
 
 
 def _without_listed(synthesis: dict) -> dict:
-    """The synthesis without the records `dependencies_section` gives their own raw-data control. A list entry that is
-    not an object has no row there, so it stays."""
+    """The synthesis without the records `dependencies_section` gives their own raw-data control."""
 
-    def trimmed(holder: object, key: str) -> object:
-        if not isinstance(holder, dict) or not isinstance(holder.get(key), list):
-            return holder
-        rest = [item for item in holder[key] if not isinstance(item, dict)]
-        return {k: rest if k == key else v for k, v in holder.items() if k != key or rest}
+    def without(holder: dict, key: str) -> dict:
+        return {k: v for k, v in holder.items() if k != key}
 
-    out = dict(trimmed(synthesis, "components"))
-    if "graph" in out:
-        out["graph"] = trimmed(out["graph"], "edges")
-    if isinstance(out.get("health"), list):
-        out["health"] = [trimmed(entry, "conditions") for entry in out["health"]]
-    inventory = out.get("inventory")
-    if isinstance(inventory, dict) and isinstance(inventory.get("categories"), dict):
-        categories = {name: trimmed(body, "dependencies") for name, body in inventory["categories"].items()}
-        out["inventory"] = {**inventory, "categories": categories}
+    out = without(synthesis, "components")
+    out["graph"] = without(out["graph"], "edges")
+    out["health"] = [without(entry, "conditions") for entry in out["health"]]
+    categories = {name: without(body, "dependencies") for name, body in out["inventory"]["categories"].items()}
+    out["inventory"] = {**out["inventory"], "categories": categories}
     return out
 
 

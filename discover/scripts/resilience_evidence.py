@@ -17,8 +17,8 @@ directory of the run (`runfiles.py scratch`), replacing a previous one, and prin
 
 Exit codes:
     0  the worklist is written and its path is on stdout
-    2  an input is unreadable, stale (the scan predates the resilience scans), malformed or another run's, or the
-       run is unusable; {"error": ...} on stderr and no worklist left behind
+    2  an input is unreadable, malformed or another run's, or the run is unusable; {"error": ...} on stderr and no
+       worklist left behind
 """
 
 import json

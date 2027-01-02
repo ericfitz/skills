@@ -423,15 +423,11 @@ def _add_notes(bundle: Bundle) -> None:
         bundle.notes.append(f"personas: using the personas embedded in {doc.name} (confirmed)")
 
 
-def _identifier_diagnostics(records: object, filename: str, group: str, label: str) -> tuple[set[str], list[str]]:
+def _identifier_diagnostics(records: list[dict], filename: str, group: str, label: str) -> tuple[set[str], list[str]]:
     seen: dict[str, int] = {}
     diagnostics: list[str] = []
-    if not isinstance(records, list):
-        return set(), diagnostics
     for index, record in enumerate(records):
-        identifier = record.get("id") if isinstance(record, dict) else None
-        if not isinstance(identifier, str):
-            continue
+        identifier = record["id"]
         if identifier in seen:
             diagnostics.append(
                 f"{filename}:$.{group}[{index}].id: duplicate {label} identifier {identifier!r} "
@@ -443,22 +439,16 @@ def _identifier_diagnostics(records: object, filename: str, group: str, label: s
 
 
 def _docs_diagnostics(loaded: LoadedInput) -> list[str]:
-    docs = loaded.data
-    if not isinstance(docs, dict):
-        return []
-    name = loaded.name
-    corpus_ids, diagnostics = _identifier_diagnostics(docs.get("corpus"), name, "corpus", "corpus")
-    diagnostics.extend(_identifier_diagnostics(docs.get("requirements"), name, "requirements", "requirement")[1])
+    docs, name = loaded.data, loaded.name
+    corpus_ids, diagnostics = _identifier_diagnostics(docs["corpus"], name, "corpus", "corpus")
+    diagnostics.extend(_identifier_diagnostics(docs["requirements"], name, "requirements", "requirement")[1])
     for group in ("requirements", "journey_evidence", "glossary"):
-        records = docs.get(group, [])
-        for index, record in enumerate(records if isinstance(records, list) else []):
-            refs = record.get("source_refs", []) if isinstance(record, dict) else []
-            for ref_index, ref in enumerate(refs if isinstance(refs, list) else []):
-                corpus_id = ref.get("corpus_id") if isinstance(ref, dict) else None
-                if isinstance(corpus_id, str) and corpus_id not in corpus_ids:
+        for index, record in enumerate(docs.get(group, [])):
+            for ref_index, ref in enumerate(record.get("source_refs", [])):
+                if ref["corpus_id"] not in corpus_ids:
                     diagnostics.append(
                         f"{name}:$.{group}[{index}].source_refs[{ref_index}].corpus_id: "
-                        f"unresolved corpus identifier {corpus_id!r}"
+                        f"unresolved corpus identifier {ref['corpus_id']!r}"
                     )
     return diagnostics
 

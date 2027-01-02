@@ -16,8 +16,8 @@ synthesis is sealed, the ids it was derived from are frozen and even --force is 
 
 Exit codes:
     0  the ids file was written
-    2  nothing written: the run or its topology is unusable, a list entry lacks a string `name`, a name cannot
-       be slugged, two names collide even after the fallback, or the ids file already exists or is frozen
+    2  nothing written: the run or its topology is unusable, a name cannot be slugged, two names collide even
+       after the fallback, or the ids file already exists or is frozen
 """
 
 import json
@@ -37,19 +37,7 @@ def _fail(message):
 
 
 def _names(topology, key):
-    entries = topology.get(key)
-    if entries is None:
-        return []
-    if not isinstance(entries, list):
-        raise ValueError(f"{key} must be a list, got {type(entries).__name__}")
-    names = []
-    for i, entry in enumerate(entries):
-        if not isinstance(entry, dict):
-            raise ValueError(f"{key}[{i}] is not an object")
-        if not isinstance(entry.get("name"), str):
-            raise ValueError(f"{key}[{i}] has no string `name`")
-        names.append(entry["name"])
-    return names
+    return [entry["name"] for entry in topology.get(key, [])]
 
 
 def build_document(topology):
@@ -97,7 +85,7 @@ def main(argv=None):
     except runfiles.RunFilesError as exc:
         hint = " (pass --force to replace it)" if "already exists" in str(exc) else ""
         return _fail(f"{exc}{hint}")
-    except (ValueError, TypeError) as exc:
+    except ValueError as exc:
         return _fail(f"ids: {exc}")
     except OSError as exc:
         return _fail(f"file system error: {exc}")

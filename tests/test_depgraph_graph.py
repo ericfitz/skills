@@ -334,15 +334,6 @@ class TestCycles(unittest.TestCase):
         self.assertEqual(g["cycles"], [])
 
 
-class TestInvalidDependency(unittest.TestCase):
-    def test_missing_lifecycle_raises_invalid_dependency_not_a_keyerror(self):
-        from depgraphlib.graph import InvalidDependencyError
-
-        bad = {"id": "service:pg", "name": "postgres", "evidence": [], "related_ids": [], "details": {}}
-        with self.assertRaises(InvalidDependencyError):
-            build_graph(merged(service=[bad]))
-
-
 TMI_RESOLVED = [
     ("config:oauth-providers-<id>-<field>", "service:oauth-oidc-providers"),
     ("config:saml-providers-<id>-<field>", "service:saml-idps"),

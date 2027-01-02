@@ -57,27 +57,18 @@ def _list(items: list[str]) -> str:
     return '<ul class="tight">' + "".join(f"<li>{item}</li>" for item in items) + "</ul>"
 
 
-def _texts(value: object) -> list[str]:
-    return [e(v) for v in value if isinstance(v, str)] if isinstance(value, list) else []
-
-
 # ---- Stack and topology -------------------------------------------------------------------------------------
 
 
 def _stack_block(ctx: Context) -> str:
     stack = ctx.model.bundle.data("stack")
-    if not isinstance(stack, dict):
+    if stack is None:
         return "<h3>Stack</h3>" + not_run("stack.json")
-    languages = [
-        f"{e(lang.get('name', '?'))} ({e(round(lang['share'] * 100, 1))}%)"
-        if isinstance(lang.get("share"), int | float) and not isinstance(lang.get("share"), bool)
-        else e(lang.get("name", "?"))
-        for _, lang in dicts(stack.get("languages"))
-    ]
+    languages = [f"{e(lang['name'])} ({e(round(lang['share'] * 100, 1))}%)" for lang in stack["languages"]]
     mono = stack.get("monorepo")
-    if isinstance(mono, dict):
-        packages = _texts(mono.get("packages"))
-        monorepo = ("yes" if mono.get("is") is True else "no") + (f" ({', '.join(packages)})" if packages else "")
+    if mono is not None:
+        packages = [e(p) for p in mono.get("packages", [])]
+        monorepo = ("yes" if mono["is"] else "no") + (f" ({', '.join(packages)})" if packages else "")
     else:
         monorepo = shown(stack, "monorepo")
     facts = [
@@ -96,7 +87,7 @@ def _stack_block(ctx: Context) -> str:
 
 def _topology_block(ctx: Context) -> str:
     topology = ctx.model.bundle.data("topology")
-    if not isinstance(topology, dict):
+    if topology is None:
         return "<h3>Topology</h3>" + not_run("topology.json")
     parts = ["<h3>Topology</h3>"]
     parts.append(
@@ -111,7 +102,7 @@ def _topology_block(ctx: Context) -> str:
     )
 
     def named(heading: str, key: str, columns: list[tuple[str, str]]) -> None:
-        records = dicts(topology.get(key))
+        records = topology.get(key)
         if not records:
             parts.append(
                 f"<h4>{e(heading)}</h4><p>{shown(topology, key) if key not in topology else 'none recorded'}</p>"
@@ -119,7 +110,7 @@ def _topology_block(ctx: Context) -> str:
             return
         rows = [
             row([shown(rec, field) for _, field in columns] + [raw_at(ctx, "topology", rec, key, i)])
-            for i, rec in records
+            for i, rec in enumerate(records)
         ]
         parts.append(f"<h4>{e(heading)}</h4>" + table([c for c, _ in columns] + ["Raw data"], rows))
 
@@ -146,35 +137,30 @@ def _topology_block(ctx: Context) -> str:
 
 def _docs_block(ctx: Context) -> str:
     docs = ctx.model.bundle.data("docs")
-    if not isinstance(docs, dict):
+    if docs is None:
         return "<h3>Documentation and requirements</h3>" + not_run("docs.json")
-    corpus = dicts(docs.get("corpus"))
-    requirements = dicts(docs.get("requirements"))
-    authority = {c.get("id"): c.get("authority") for _, c in corpus if isinstance(c.get("id"), str)}
+    corpus, requirements = docs["corpus"], docs["requirements"]
+    authority = {c["id"]: c["authority"] for c in corpus}
     parts = [
         "<h3>Documentation and requirements</h3>",
         f"<p>{len(corpus)} documents read or listed; {len(requirements)} requirements extracted. "
         f"Coverage confidence: {shown(docs, 'coverage_confidence')}.</p>",
     ]
     rows, seen = [], set()
-    for i, req in requirements:
-        rid = req.get("id")
+    for i, req in enumerate(requirements):
+        rid = req["id"]
         ident = None
-        if isinstance(rid, str) and rid not in seen:
+        if rid not in seen:
             seen.add(rid)
             ident = anchor("requirement", rid)
-        refs = [
-            authority[r["corpus_id"]]
-            for _, r in dicts(req.get("source_refs"))
-            if isinstance(r.get("corpus_id"), str) and isinstance(authority.get(r["corpus_id"]), str)
-        ]
+        refs = [authority[r["corpus_id"]] for r in req["source_refs"] if r["corpus_id"] in authority]
         staleness = req.get("staleness")
-        status = shown(staleness, "stated_status") if isinstance(staleness, dict) else shown(req, "staleness")
+        status = shown(staleness, "stated_status") if staleness is not None else shown(req, "staleness")
         rows.append(
             row(
                 [
                     f"<code>{shown(req, 'id')}</code>",
-                    e(req.get("statement") or req.get("title") or "not supplied"),
+                    shown(req, "statement"),
                     shown(req, "modality"),
                     ", ".join(e(a) for a in dict.fromkeys(refs)) or "not supplied",
                     status,
@@ -190,17 +176,17 @@ def _docs_block(ctx: Context) -> str:
         parts.append("<p>No requirements recorded.</p>")
     unavailable = [
         f"{shown(rec, 'locator')}: {shown(rec, 'reason')}" + raw_at(ctx, "docs", rec, "unavailable_sources", i)
-        for i, rec in dicts(docs.get("unavailable_sources"))
+        for i, rec in enumerate(docs["unavailable_sources"])
     ]
     if unavailable:
         parts.append("<h4>Unavailable sources</h4>" + _list(unavailable))
     deferred = [
         f"{shown(rec, 'locator')}: {shown(rec, 'why_deferred')}" + raw_at(ctx, "docs", rec, "deferred", i)
-        for i, rec in dicts(docs.get("deferred"))
+        for i, rec in enumerate(docs.get("deferred", []))
     ]
     if deferred:
         parts.append("<h4>Deferred documents</h4>" + _list(deferred))
-    questions = _texts(docs.get("open_questions"))
+    questions = [e(q) for q in docs.get("open_questions", [])]
     if questions:
         parts.append("<h4>Open questions</h4>" + _list(questions))
     return "".join(parts)
@@ -292,11 +278,9 @@ def dependencies_section(ctx: Context) -> str:
     synthesis = ctx.model.bundle.synthesis()
     if synthesis is None:
         return ctx.summary("dependencies", "No dependency model was supplied.") + not_run("synthesis.json")
-    inventory = synthesis.get("inventory")
-    categories = inventory.get("categories") if isinstance(inventory, dict) else None
-    categories = categories if isinstance(categories, dict) else {}
-    components = dicts(synthesis.get("components"))
-    total = sum(len(dicts(b.get("dependencies"))) for b in categories.values() if isinstance(b, dict))
+    categories = synthesis["inventory"]["categories"]
+    components = synthesis.get("components", [])
+    total = sum(len(body["dependencies"]) for body in categories.values())
     parts = [
         ctx.summary(
             "dependencies",
@@ -308,8 +292,8 @@ def dependencies_section(ctx: Context) -> str:
         row(
             [
                 f"<code>{e(name)}</code>",
-                str(len(dicts(body.get("dependencies")))) if isinstance(body, dict) else "0",
-                shown(body, "status") if isinstance(body, dict) else "not supplied",
+                str(len(body["dependencies"])),
+                shown(body, "status"),
                 raw_at(
                     ctx,
                     "synthesis",
@@ -318,9 +302,7 @@ def dependencies_section(ctx: Context) -> str:
                     "categories",
                     name,
                     note="dependencies omitted; each is listed in its own row",
-                )
-                if isinstance(body, dict)
-                else "",
+                ),
             ]
         )
         for name, body in categories.items()
@@ -329,8 +311,8 @@ def dependencies_section(ctx: Context) -> str:
     # Components.
     seen: set[str] = set()
 
-    def ident_for(identifier: object) -> str | None:
-        if isinstance(identifier, str) and identifier not in seen:
+    def ident_for(identifier: str) -> str | None:
+        if identifier not in seen:
             seen.add(identifier)
             return anchor("dependency", identifier)
         return None
@@ -344,22 +326,20 @@ def dependencies_section(ctx: Context) -> str:
                     shown(c, "role"),
                     raw_at(ctx, "synthesis", c, "components", i),
                 ],
-                ident_for(c.get("id")),
+                ident_for(c["id"]),
             )
-            for i, c in components
+            for i, c in enumerate(components)
         ]
         parts.append("<h3>Components</h3>" + table(["Id", "Name", "Role", "Raw data"], crows))
     # Per-category dependencies.
     package_count = 0
-    drawn: list[tuple[str, str]] = [
-        (c["id"], str(c.get("name", c["id"]))) for _, c in components if isinstance(c.get("id"), str)
-    ]
+    drawn: list[tuple[str, str]] = [(c["id"], c["name"]) for c in components]
     for name, body in categories.items():
-        deps = dicts(body.get("dependencies")) if isinstance(body, dict) else []
+        deps = body["dependencies"]
         if name == "package":
             package_count += len(deps)
         else:
-            drawn.extend((d["id"], str(d.get("name", d["id"]))) for _, d in deps if isinstance(d.get("id"), str))
+            drawn.extend((d["id"], d["name"]) for d in deps)
         rows = [
             row(
                 [
@@ -368,14 +348,14 @@ def dependencies_section(ctx: Context) -> str:
                     shown(d, "lifecycle"),
                     raw_at(ctx, "synthesis", d, "inventory", "categories", name, "dependencies", i),
                 ],
-                ident_for(d.get("id")),
+                ident_for(d["id"]),
             )
-            for i, d in deps
+            for i, d in enumerate(deps)
         ]
         body_html = table(["Id", "Name", "Lifecycle", "Raw data"], rows) if rows else "<p>none recorded</p>"
         parts.append(f"<details><summary>{e(name)} ({len(deps)})</summary>{body_html}</details>")
     # Graph nodes that no other list carries still need their anchor.
-    graph = synthesis.get("graph") if isinstance(synthesis.get("graph"), dict) else {}
+    graph = synthesis["graph"]
     extra = [
         row(
             [
@@ -384,23 +364,20 @@ def dependencies_section(ctx: Context) -> str:
                 shown(n, "category"),
                 raw_at(ctx, "synthesis", n, "graph", "nodes", i),
             ],
-            ident_for(n.get("id")),
+            ident_for(n["id"]),
         )
-        for i, n in dicts(graph.get("nodes"))
-        if isinstance(n.get("id"), str) and n["id"] not in seen
+        for i, n in enumerate(graph["nodes"])
+        if n["id"] not in seen
     ]
     if extra:
         parts.append("<h3>Other graph nodes</h3>" + table(["Id", "Name", "Category", "Raw data"], extra))
     # Graph.
-    graph_edges = dicts(graph.get("edges"))
+    graph_edges = graph["edges"]
     drawn = list(dict.fromkeys(drawn))
     members = {n for n, _ in drawn}
-    pairs_ = [
-        (str(ed["from"]), str(ed["to"]), str(ed.get("kind")))
-        for _, ed in graph_edges
-        if isinstance(ed.get("from"), str) and isinstance(ed.get("to"), str)
+    drawn_edges = [
+        (ed["from"], ed["to"], ed["kind"]) for ed in graph_edges if ed["from"] in members and ed["to"] in members
     ]
-    drawn_edges = [(a, b, k) for a, b, k in pairs_ if a in members and b in members]
     parts.append("<h3>Dependency graph</h3>")
     parts.append(
         f"<p>The graph draws components and non-package dependencies; {package_count} packages are counted, "
@@ -417,7 +394,7 @@ def dependencies_section(ctx: Context) -> str:
                 raw_at(ctx, "synthesis", ed, "graph", "edges", i),
             ]
         )
-        for i, ed in graph_edges
+        for i, ed in enumerate(graph_edges)
     ]
     if erows:
         parts.append(
@@ -425,42 +402,21 @@ def dependencies_section(ctx: Context) -> str:
             + table(["From", "To", "Kind", "Lifecycle", "Raw data"], erows)
             + "</details>"
         )
-    cycles = graph.get("cycles")
-    cycle_items = [
-        " → ".join(e(n) for n in cycle)
-        for cycle in (cycles if isinstance(cycles, list) else [])
-        if isinstance(cycle, list)
-    ]
-    parts.append(
-        "<h3>Cycles</h3>"
-        + (
-            _list(cycle_items)
-            if cycle_items
-            else f"<p>{shown(graph, 'cycles') if 'cycles' not in graph else 'none recorded'}</p>"
-        )
-    )
+    cycle_items = [" → ".join(e(n) for n in cycle) for cycle in graph["cycles"]]
+    parts.append("<h3>Cycles</h3>" + (_list(cycle_items) if cycle_items else "<p>none recorded</p>"))
     # Health.
     hrows = []
-    for i, entry in dicts(synthesis.get("health")):
-        service = entry.get("service_id")
-        for j, cond in dicts(entry.get("conditions")):
-            expectation = cond.get("expectation")
-            if isinstance(expectation, dict):
-                expected = shown(expectation, "value")
-            elif "expectation" in cond and expectation is None:
-                expected = "no declaration found"
-            else:
-                expected = shown(cond, "expectation")
-            subject = cond.get("subject_id")
-            required = [
-                ctx.link("dependency", r) if isinstance(r, str) else e(r) for r in cond.get("required_for") or []
-            ]
+    for i, entry in enumerate(synthesis["health"]):
+        for j, cond in enumerate(entry["conditions"]):
+            expectation = cond["expectation"]
+            expected = "no declaration found" if expectation is None else shown(expectation, "value")
+            required = [ctx.link("dependency", r) for r in cond["required_for"]]
             hrows.append(
                 row(
                     [
-                        ctx.link("dependency", service) if isinstance(service, str) else shown(entry, "service_id"),
+                        ctx.link("dependency", entry["service_id"]),
                         shown(cond, "kind"),
-                        ctx.link("dependency", subject) if isinstance(subject, str) else shown(cond, "subject_id"),
+                        ctx.link("dependency", cond["subject_id"]),
                         expected,
                         " ".join(required) or "none recorded",
                         raw_at(ctx, "synthesis", cond, "health", i, "conditions", j),
@@ -485,36 +441,32 @@ def resilience_section(ctx: Context) -> str:
     supplied = "supplied" if "resilience" in ctx.model.bundle.inputs else "not supplied"
     summary = ctx.summary("resilience", f"Resilience: output {supplied}.")
     resilience = ctx.model.bundle.data("resilience")
-    if not isinstance(resilience, dict):
+    if resilience is None:
         return summary + not_run("resilience.json")
-    findings = dicts(resilience.get("findings"))
+    findings = resilience["findings"]
     groups: dict[str, list[tuple[int, dict]]] = {s: [] for s in _STATUS_ORDER}
-    for i, finding in findings:
-        status = finding.get("status")
-        groups.setdefault(status if isinstance(status, str) else "(no status)", []).append((i, finding))
+    for i, finding in enumerate(findings):
+        groups[finding["status"]].append((i, finding))
     parts = [summary, f"<p>{len(findings)} findings.</p>"]
     for status, members in groups.items():
         if not members:
             continue
-        label = status if status in _STATUS_ORDER else f"unrecognized status: {status}"
         rows = []
         for i, finding in members:
-            dep = finding.get("dependency_id")
-            remediation = finding.get("remediation")
             rows.append(
                 row(
                     [
                         f"<code>{shown(finding, 'id')}</code>",
-                        ctx.link("dependency", dep) if isinstance(dep, str) else shown(finding, "dependency_id"),
+                        ctx.link("dependency", finding["dependency_id"]),
                         shown(finding, "failure_mode"),
                         shown(finding, "confidence"),
-                        str(len(remediation)) if isinstance(remediation, list) else shown(finding, "remediation"),
+                        str(len(finding["remediation"])),
                         raw_at(ctx, "resilience", finding, "findings", i),
                     ]
                 )
             )
         parts.append(
-            f"<h3>{e(label)} ({len(members)})</h3>"
+            f"<h3>{e(status)} ({len(members)})</h3>"
             + table(["Finding", "Dependency", "Failure mode", "Confidence", "Remediations", "Raw data"], rows)
         )
     return "".join(parts)

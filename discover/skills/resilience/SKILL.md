@@ -74,9 +74,7 @@ directory holding this SKILL.md, two levels up).
    --run <run_id>` (skip it when `runfiles.py path [path] --run <run_id>
    depscan.json` already prints a scan). The scan is sealed in the run as
    `depscan.json`, and the tree to read is the `scan_root` that `open` or `join`
-   printed (the commit's snapshot for a `--ref` run). A saved index without
-   `findings.alarm_defs` predates this skill: run the scan again, never read the
-   gap as "none".
+   printed (the commit's snapshot for a `--ref` run).
 
 3. Build the worklist. The script writes `worklist.json` in the run's scratch
    directory (`runfiles.py scratch [path] --run <run_id> --skill
@@ -218,9 +216,9 @@ directory holding this SKILL.md, two levels up).
    one error per line. Fix the document and run it again (a sealed contract is
    re-checked in place). Never change a status only to satisfy the checker
    without re-reading the evidence. Exit 2 is not a contract error: an input is
-   unreadable, malformed or another run's, the scan index is stale, the
-   repository changed since the scan, or the scan root is gone. Read the
-   `{"error": ...}` line; for any of the last three, start a new run, then
+   unreadable, malformed or another run's, the repository changed since the
+   scan, or the scan root is gone. Read the
+   `{"error": ...}` line; for either of the last two, start a new run, then
    check again. When the document cannot pass without changing a status against
    the evidence, stop and report the checker's lines.
 

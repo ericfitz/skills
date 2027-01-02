@@ -16,7 +16,7 @@ resilience scratch directory of the run, replacing a previous one, and prints it
 
 Exit codes:
     0  errors.json is written and its path is on stdout
-    2  an input is unreadable, stale, malformed or another run's, the run has no usable call graph, following
+    2  an input is unreadable, malformed or another run's, the run has no usable call graph, following
        the errors takes over 300 seconds or 2 GiB, or the run is unusable; {"error": ...} on
        stderr and no errors.json left behind
 """
@@ -39,8 +39,6 @@ def _errors(run):
     worklist = build_worklist(synthesis, scan, load_modes())
     tables = runfiles.read_tables(run)
     if tables is None:
-        if runfiles.is_sealed(run, "call-graph.json"):
-            raise EvidenceError(f"run {run.run_id}: its call graph is of an earlier version; start a new run")
         raise EvidenceError(f"run {run.run_id}: it has no call graph; run discover:call-graph in this run first")
     return build_errors(synthesis, worklist, tables, run.scan_root)
 

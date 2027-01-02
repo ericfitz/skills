@@ -10,11 +10,6 @@ category the least confident value wins, in the order low, partial, not stated
 is never hidden by a stronger one.
 """
 
-
-class InvalidProvenanceError(ValueError):
-    """An envelope's scan is present but is not a recognized scan provenance."""
-
-
 # Weakest first; the weakest confidence stated for a category wins.
 CONFIDENCE_ORDER = ("low", "partial", None, "high")
 
@@ -22,18 +17,7 @@ CONFIDENCE_ORDER = ("low", "partial", None, "high")
 def _stated_confidence(envelope):
     """Return the envelope's scan confidence, or None when it states none."""
     scan = envelope.get("scan")
-    if scan is None:
-        return None
-    if (
-        not isinstance(scan, dict)
-        or not isinstance(scan.get("scan_version"), str)
-        or scan.get("confidence") not in ("high", "partial", "low")
-    ):
-        raise InvalidProvenanceError(
-            f"envelope for categories {sorted(envelope.get('categories') or {})} has scan {scan!r}; "
-            'expected {"scan_version": ..., "confidence": "high" | "partial" | "low"}'
-        )
-    return scan["confidence"]
+    return None if scan is None else scan["confidence"]
 
 
 def merge_envelopes(envelopes):

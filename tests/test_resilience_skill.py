@@ -35,7 +35,6 @@ PHRASES = (
     "`confidence: low`",
     "never counted as a gap",
     "`not_assessable`",
-    "predates",
     "does not concern this dependency",
     "never a secret value",
     "expected signal",

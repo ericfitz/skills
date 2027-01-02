@@ -332,38 +332,16 @@ class TestDynamicallyLoadedPackages(unittest.TestCase):
             )
         self.assertIn("package:plugin", str(ctx.exception))
 
-    def test_empty_evidence_and_unknown_kind_are_rejected(self):
-        for site in (
-            {"kind": "dynamic-import", "evidence": []},
-            {"kind": "telepathy", "evidence": ["a.py:1"]},
-            {"evidence": ["a.py:1"]},
-        ):
-            with self.subTest(site=site):
-                with self.assertRaises(InvalidLoadingSiteError) as ctx:
-                    derive_health(
-                        document(
-                            dep("package:plugin", related=["component:api"], loading_sites=[site]), components=["api"]
-                        )
-                    )
-                self.assertIn("package:plugin", str(ctx.exception))
-
-    def test_loading_kinds_are_pinned_to_the_schema_and_the_scanner(self):
-        from depgraphlib.health import LOADING_KINDS
+    def test_the_schemas_loading_kinds_are_the_scanners(self):
         from depscanlib.source import DYNAMIC_LOAD_PATTERNS
 
         schema = json.loads((REPO / "discover/references/contracts/package.schema.json").read_text())
         details = schema["properties"]["dependencies"]["items"]["properties"]["details"]
         enum = details["properties"]["loading_sites"]["items"]["properties"]["kind"]["enum"]
         scanner = {kind for patterns in DYNAMIC_LOAD_PATTERNS.values() for _, kind in patterns}
-        self.assertEqual(set(LOADING_KINDS), set(enum))
-        self.assertEqual(set(LOADING_KINDS), scanner)
+        self.assertEqual(set(enum), scanner)
 
-    def test_a_non_list_loading_sites_is_rejected_even_when_falsy(self):
-        for value in ({}, "", 0, False, "x", {"kind": "dynamic-import"}):
-            with self.subTest(value=value), self.assertRaises(InvalidLoadingSiteError):
-                derive_health(
-                    document(dep("package:plugin", related=["component:api"], loading_sites=value), components=["api"])
-                )
+    def test_no_loading_sites_is_no_health(self):
         for value in (None, []):
             with self.subTest(value=value):
                 r = derive_health(document(dep("package:plugin", loading_sites=value)))

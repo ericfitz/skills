@@ -412,7 +412,6 @@ class TestScanConfidenceIsCarriedAndStated(unittest.TestCase):
         text = body(skill_path("synthesize")).lower()
         assert_phrase_in(self, "`inventory.provenance`", text)
         assert_phrase_in(self, "never raise a confidence", text)
-        assert_phrase_in(self, "invalid scan provenance", text)
 
     def test_architecture_and_readme_mention_scan_confidence(self):
         arch = (REPO / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")

@@ -13,22 +13,18 @@ import re
 import runfiles
 from depgraphlib.ids import slug
 from depscanlib.source import OTHER_LANGUAGES, SOURCE_LANGUAGES
-from resiliencelib.modes import CATEGORIES, PLATFORM_KINDS, applicable_modes
+from resiliencelib.modes import CATEGORIES, applicable_modes
 
 SWEEP_FILES_PER_DEPENDENCY = 20
 SWEEP_FILES_TOTAL = 200
 
 SOURCE_KEYS = ("resilience_calls", "instrumentation_calls", "fallback_calls")
-REQUIRED_FINDINGS = (*SOURCE_KEYS, "alarm_defs", "health_checks")
-CATEGORY_STATUSES = ("discovered", "not-applicable", "failed", "not-run")
-LIFECYCLES = ("build", "run")
 MIN_NAME_SLUG = 3
 LINE_RE = re.compile(r"(.*):([0-9]{1,9})")
-STALE = "the scan index predates the resilience scans (missing {what}); re-run depscan.py to rebuild it"
 
 
 class EvidenceError(ValueError):
-    """An input is stale, mismatched or malformed; the message says how to fix it."""
+    """An input cannot be used; the message says why."""
 
 
 def _split(evidence: str) -> tuple[str, int | None]:
@@ -71,60 +67,6 @@ def _languages(sites: list[str]) -> dict:
         "scanned": sorted({SOURCE_LANGUAGES[s] for s in suffixes if s in SOURCE_LANGUAGES}),
         "skipped": sorted({OTHER_LANGUAGES[s] for s in suffixes if s in OTHER_LANGUAGES}),
     }
-
-
-def _check_health(health: object) -> None:
-    if not isinstance(health, list):
-        raise EvidenceError(f"synthesis 'health' must be a list, not {type(health).__name__}")
-    for i, entry in enumerate(health):
-        if not isinstance(entry, dict):
-            raise EvidenceError(f"synthesis health[{i}]: not an object")
-        if not isinstance(entry.get("service_id"), str):
-            raise EvidenceError(f"synthesis health[{i}]: missing 'service_id'")
-
-
-def _check_scan_records(findings: object) -> None:
-    """Reject alarm/health-check records the worklist sorts and correlates on when file or line is unusable."""
-    if not isinstance(findings, dict):
-        raise EvidenceError("not a depscan.py document: 'findings' must be an object")
-    for key in ("alarm_defs", "health_checks"):
-        rows = findings.get(key)
-        if rows is None:
-            continue  # reported as a stale index below
-        if not isinstance(rows, list):
-            raise EvidenceError(f"scan findings.{key} must be a list, not {type(rows).__name__}")
-        for i, rec in enumerate(rows):
-            if not isinstance(rec, dict):
-                raise EvidenceError(f"scan findings.{key}[{i}]: not an object")
-            if not isinstance(rec.get("file"), str) or type(rec.get("line")) is not int:
-                raise EvidenceError(f"scan findings.{key}[{i}]: needs a string 'file' and an integer 'line'")
-
-
-def _check_inputs(synthesis: dict, scan: dict) -> None:
-    try:
-        categories = synthesis["inventory"]["categories"]
-        synthesis["inventory"]["provenance"]
-        synthesis["contract_version"]
-        synthesis["health"]
-        synthesis["target"]
-    except (KeyError, TypeError) as exc:
-        raise EvidenceError(f"not a synthesis document: missing {exc}") from exc
-    for name, cat in categories.items():
-        if name not in (*CATEGORIES, "package") or cat.get("status") not in CATEGORY_STATUSES:
-            raise EvidenceError(f"synthesis category {name!r} has an unrecognized name or status")
-    _check_health(synthesis["health"])
-    try:
-        findings, coverage = scan["findings"], scan["coverage"]
-        scan["target"], scan["scan_version"]
-        coverage["skipped"], coverage["confidence"]
-    except (KeyError, TypeError) as exc:
-        raise EvidenceError(f"not a depscan.py document: missing {exc}") from exc
-    _check_scan_records(findings)
-    missing = [k for k in REQUIRED_FINDINGS if k not in findings]
-    if "alarm_formats" not in coverage:
-        missing.append("coverage.alarm_formats")
-    if missing:
-        raise EvidenceError(STALE.format(what=", ".join(missing)))
 
 
 def _correlate(dep: dict, sites: set[str], scan: dict, seen: set[int]) -> list[dict]:
@@ -213,8 +155,9 @@ def load_run_inputs(run) -> tuple[dict, dict]:
 
 
 def build_worklist(synthesis: dict, scan: dict, modes: list[dict]) -> dict:
-    """Return the worklist; raise EvidenceError for a stale, mismatched or malformed input."""
-    _check_inputs(synthesis, scan)
+    """Return the worklist; raise EvidenceError for a synthesis without scan provenance."""
+    if "provenance" not in synthesis["inventory"]:  # its schema lets it be left out
+        raise EvidenceError("not a synthesis document: missing 'provenance'")
     coverage = _coverage(synthesis, scan)
     health = synthesis["health"]
     items, seen = [], set()
@@ -222,14 +165,6 @@ def build_worklist(synthesis: dict, scan: dict, modes: list[dict]) -> dict:
         if cat["status"] != "discovered":
             continue
         for dep in cat.get("dependencies", []):
-            if dep["lifecycle"] not in LIFECYCLES:
-                raise EvidenceError(f"{dep['id']}: lifecycle {dep['lifecycle']!r} is not one of {list(LIFECYCLES)}")
-            if category == "platform":
-                kind = (dep.get("details") or {}).get("kind")
-                if kind not in PLATFORM_KINDS:
-                    raise EvidenceError(
-                        f"{dep['id']}: platform details.kind {kind!r} is not one of {list(PLATFORM_KINDS)}"
-                    )
             if category == "package":
                 coverage["excluded"]["package"] += 1
                 continue

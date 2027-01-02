@@ -14,29 +14,20 @@ if TYPE_CHECKING:
 _VERDICT_ORDER = ("contradicted", "misleading", "untested", "missing", "weak", "unobservable", "covered")
 
 
-def _strings(value: object) -> list[str]:
-    return [e(v) for v in value if isinstance(v, str)] if isinstance(value, list) else []
-
-
 def _boundary(ctx: Context, scenarios: dict) -> str:
-    boundary = scenarios.get("boundary")
-    if not isinstance(boundary, dict):
-        return "<h3>Integration boundary</h3><p>not supplied</p>"
-    real, stubbed = _strings(boundary.get("real")), _strings(boundary.get("stubbed"))
+    boundary = scenarios["boundary"]
     return (
         "<h3>Integration boundary</h3>"
         f"<p>{shown(boundary, 'description')}</p><p>{shown(boundary, 'rationale')}</p>"
-        f'<ul class="tight"><li>Real: {", ".join(real) or "none recorded"}</li>'
-        f"<li>Stubbed: {', '.join(stubbed) or 'none recorded'}</li></ul>"
-        + raw_at(ctx, "scenarios", boundary, "boundary")
+        f'<ul class="tight"><li>Real: {shown(boundary, "real")}</li>'
+        f"<li>Stubbed: {shown(boundary, 'stubbed')}</li></ul>" + raw_at(ctx, "scenarios", boundary, "boundary")
     )
 
 
 def _scenario_rows(ctx: Context, scenarios: dict) -> str:
     groups: dict[str | None, list[tuple[int, dict]]] = {}
-    for i, scenario in dicts(scenarios.get("scenarios")):
-        journey = scenario.get("journey_id")
-        groups.setdefault(journey if isinstance(journey, str) else None, []).append((i, scenario))
+    for i, scenario in enumerate(scenarios["scenarios"]):
+        groups.setdefault(scenario["journey_id"], []).append((i, scenario))
     known = list(ctx.model.ids["journey"])
     order = [j for j in known if j in groups] + [j for j in groups if j is not None and j not in known]
     order = list(dict.fromkeys(order)) + ([None] if None in groups else [])
@@ -53,14 +44,12 @@ def _scenario_rows(ctx: Context, scenarios: dict) -> str:
             heading = ctx.link("journey", journey_id, f"{journey_id} {name}" if name else journey_id)
         rows = []
         for i, scenario in groups[journey_id]:
-            sid = scenario.get("id")
+            sid = scenario["id"]
             ident = None
-            if isinstance(sid, str) and sid not in seen:
+            if sid not in seen:
                 seen.add(sid)
                 ident = anchor("scenario", sid)
-            requirements = [
-                ctx.link("requirement", r) for r in scenario.get("requirement_ids") or [] if isinstance(r, str)
-            ]
+            requirements = [ctx.link("requirement", r) for r in scenario["requirement_ids"]]
             rows.append(
                 row(
                     [
@@ -81,25 +70,19 @@ def _scenario_rows(ctx: Context, scenarios: dict) -> str:
 
 
 def _gaps(ctx: Context, scenarios: dict) -> str:
-    gaps = dicts(scenarios.get("coverage_gaps"))
+    gaps = list(enumerate(scenarios.get("coverage_gaps", [])))
     if not gaps:
         return "<h3>Coverage gaps</h3><p>No coverage gaps recorded.</p>"
 
     def rank(item: tuple[int, dict]) -> tuple[int, int]:
-        verdict = item[1].get("verdict")
-        return (_VERDICT_ORDER.index(verdict) if verdict in _VERDICT_ORDER else len(_VERDICT_ORDER), item[0])
+        return _VERDICT_ORDER.index(item[1]["verdict"]), item[0]
 
     rows = []
     for i, gap in sorted(gaps, key=rank):
-        gid, axis = gap.get("id"), gap.get("axis")
-        if isinstance(gid, str) and axis in ("journey", "requirement"):
-            ident = ctx.link(axis, gid)
-        else:
-            ident = e(gid) if gid is not None else "not supplied"
         rows.append(
             row(
                 [
-                    ident,
+                    ctx.link(gap["axis"], gap["id"]),
                     shown(gap, "axis"),
                     shown(gap, "verdict"),
                     raw_at(ctx, "scenarios", gap, "coverage_gaps", i),
@@ -147,10 +130,10 @@ def _chaos(ctx: Context) -> str:
 def plans_section(ctx: Context) -> str:
     scenarios = ctx.model.bundle.data("scenarios")
     chaos = ctx.model.bundle.data("chaos-plan")
-    count = len(dicts(scenarios.get("scenarios"))) if isinstance(scenarios, dict) else 0
+    count = len(scenarios["scenarios"]) if scenarios is not None else 0
     chaos_count = len(dicts(chaos.get("scenarios"))) if isinstance(chaos, dict) else 0
     parts = [ctx.summary("plans", f"{count} integration scenarios and {chaos_count} chaos scenarios.")]
-    if isinstance(scenarios, dict):
+    if scenarios is not None:
         parts += [
             _boundary(ctx, scenarios),
             "<h3>Scenarios</h3>",

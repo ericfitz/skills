@@ -113,10 +113,7 @@ yourself; storing the contract writes only the run database. A new run is a new 
    unchanged with the rest of `inventory` — never raise a confidence. If it
    exits 2 naming an envelope and two run ids, that file was copied from
    another run: seal a fresh one by running its discovery skill in this run, never
-   merge it. If it exits 2 with `invalid scan
-   provenance`, the named envelope's `scan` is malformed: correct it in the
-   saved envelope, as below, from the run's scan (`depscan.<run_id>.json`)
-   (`scan_version`, `coverage.confidence`) and re-run.
+   merge it.
 
    **To change a saved envelope**, here or in the reconciliation below (its
    file in `<run_dir>` is a read-only copy):

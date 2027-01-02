@@ -122,18 +122,14 @@ def _index_synthesis(model: Model) -> None:
     name = model.bundle.inputs["synthesis"].name
 
     def add(record: dict, pointer: str) -> None:
-        if isinstance(record.get("id"), str):
-            model._add("dependency", record["id"], record, name, pointer)
+        model._add("dependency", record["id"], record, name, pointer)
 
-    for i, component in _dicts(synthesis.get("components")):
+    for i, component in enumerate(synthesis.get("components", [])):
         add(component, _pointer("components", i))
-    inventory = synthesis.get("inventory")
-    categories = inventory.get("categories") if isinstance(inventory, dict) else None
-    for category, body in categories.items() if isinstance(categories, dict) else []:
-        for i, dep in _dicts(body.get("dependencies") if isinstance(body, dict) else None):
+    for category, body in synthesis["inventory"]["categories"].items():
+        for i, dep in enumerate(body["dependencies"]):
             add(dep, _pointer("inventory", "categories", category, "dependencies", i))
-    graph = synthesis.get("graph")
-    for i, node in _dicts(graph.get("nodes") if isinstance(graph, dict) else None):
+    for i, node in enumerate(synthesis["graph"]["nodes"]):
         add(node, _pointer("graph", "nodes", i))
 
 
@@ -178,16 +174,15 @@ def _index_workflows(model: Model) -> list[str]:
 
 
 def _index_scenarios(model: Model) -> None:
-    bundle = model.bundle
-    scenarios = bundle.data("scenarios")
-    for _, scenario in _dicts(scenarios.get("scenarios") if isinstance(scenarios, dict) else None):
-        if isinstance(scenario.get("journey_id"), str) and isinstance(scenario.get("id"), str):
+    scenarios = model.bundle.data("scenarios")
+    for scenario in scenarios["scenarios"] if scenarios is not None else []:
+        if scenario["journey_id"] is not None:
             model.scenarios_of_journey.setdefault(scenario["journey_id"], []).append(scenario["id"])
 
 
 def _input_diagnostics(model: Model) -> list[str]:
     """Diagnostics that need the built model: references into a contract that was supplied but does not hold the id
-    (absent targets are not checked), edges of an unknown kind, and coverage gaps on an unknown axis."""
+    (absent targets are not checked)."""
     bundle = model.bundle
     out: list[str] = []
 
@@ -196,53 +191,31 @@ def _input_diagnostics(model: Model) -> list[str]:
             out.append(f"{name}:{path}: unresolved {kind} identifier '{identifier}'")
 
     journeys_present = bundle.journeys() is not None
-    docs_present = isinstance(bundle.data("docs"), dict)
+    docs_present = "docs" in bundle.inputs
     deps_present = bundle.synthesis() is not None
     scenarios = bundle.data("scenarios")
-    if isinstance(scenarios, dict):
+    if scenarios is not None:
         name = bundle.inputs["scenarios"].name
-        for i, scenario in _dicts(scenarios.get("scenarios")):
-            check("journey", journeys_present, scenario.get("journey_id"), name, f"$.scenarios[{i}].journey_id")
-            for j, req in _strings(scenario.get("requirement_ids")):
+        for i, scenario in enumerate(scenarios["scenarios"]):
+            check("journey", journeys_present, scenario["journey_id"], name, f"$.scenarios[{i}].journey_id")
+            for j, req in enumerate(scenario["requirement_ids"]):
                 check("requirement", docs_present, req, name, f"$.scenarios[{i}].requirement_ids[{j}]")
-        for i, conflict in _dicts(scenarios.get("doc_code_conflicts")):
-            check(
-                "requirement",
-                docs_present,
-                conflict.get("requirement_id"),
-                name,
-                f"$.doc_code_conflicts[{i}].requirement_id",
-            )
-        for i, gap in _dicts(scenarios.get("coverage_gaps")):
-            axis = gap.get("axis")
-            kind = {"journey": "journey", "requirement": "requirement"}.get(axis) if isinstance(axis, str) else None
-            if kind is None:
-                out.append(f"{name}:$.coverage_gaps[{i}].axis: unknown axis {axis!r}; id not linked")
-            else:
-                check(
-                    kind,
-                    journeys_present if kind == "journey" else docs_present,
-                    gap.get("id"),
-                    name,
-                    f"$.coverage_gaps[{i}].id",
-                )
+        for i, conflict in enumerate(scenarios.get("doc_code_conflicts", [])):
+            path = f"$.doc_code_conflicts[{i}].requirement_id"
+            check("requirement", docs_present, conflict["requirement_id"], name, path)
+        for i, gap in enumerate(scenarios.get("coverage_gaps", [])):
+            present = journeys_present if gap["axis"] == "journey" else docs_present
+            check(gap["axis"], present, gap["id"], name, f"$.coverage_gaps[{i}].id")
     resilience = bundle.data("resilience")
-    if isinstance(resilience, dict):
+    if resilience is not None:
         name = bundle.inputs["resilience"].name
-        for i, finding in _dicts(resilience.get("findings")):
-            check("dependency", deps_present, finding.get("dependency_id"), name, f"$.findings[{i}].dependency_id")
+        for i, finding in enumerate(resilience["findings"]):
+            check("dependency", deps_present, finding["dependency_id"], name, f"$.findings[{i}].dependency_id")
     chaos = bundle.data("chaos-plan")
     if isinstance(chaos, dict):
         name = bundle.inputs["chaos-plan"].name
         for i, scenario in _dicts(chaos.get("scenarios")):
             check("dependency", deps_present, scenario.get("dependency_id"), name, f"$.scenarios[{i}].dependency_id")
-    synthesis = bundle.synthesis()
-    if synthesis is not None:
-        name = bundle.inputs["synthesis"].name
-        graph = synthesis.get("graph")
-        for i, edge in _dicts(graph.get("edges") if isinstance(graph, dict) else None):
-            if edge.get("kind") not in ("depends_on", "relates_to"):
-                out.append(f"{name}:$.graph.edges[{i}].kind: unknown edge kind {edge.get('kind')!r}; edge not drawn")
     arazzo = bundle.inputs.get("arazzo")
     if arazzo is not None:
         for workflow in model.workflows:
