@@ -8,7 +8,6 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from depgraph_fixtures import build_run, run_depgraph
-from stderr_json import last_error
 
 ENVELOPE = {"categories": {"service": {"status": "discovered", "assumptions": [], "dependencies": []}}}
 
@@ -23,14 +22,6 @@ class TopologyErrorsTest(unittest.TestCase):
         code, _, err = run(topology)
         self.assertEqual(code, 2)
         self.assertIn("component ids", json.loads(err)["error"])
-
-    def test_topology_not_an_object(self):
-        code, _, err = run([])
-        self.assertEqual(code, 2)
-        self.assertIn("topology", json.loads(err)["error"])
-
-    def test_component_name_null(self):
-        self.assert_exit_2({"components": [{"name": None}]})
 
     def test_component_name_empty_slug(self):
         self.assert_exit_2({"components": [{"name": "!!"}]})
@@ -59,16 +50,6 @@ class UsedByErrorsTest(unittest.TestCase):
         }
         code, _, err = run_depgraph(build_run([envelope]))
         return code, err
-
-    def test_bare_string_entry_rejected(self):
-        code, err = self.run_with(["component:api"])
-        self.assertEqual(code, 2)
-        last_error(err, only=True)
-
-    def test_missing_component_id_rejected(self):
-        code, err = self.run_with([{"evidence": ["a:1"]}])
-        self.assertEqual(code, 2)
-        self.assertIn("component_id", json.loads(err)["error"])
 
     def test_duplicate_component_names_agree_with_ids(self):
         code, out, _ = run({"components": [{"name": "api"}, {"name": "api"}]})
@@ -109,13 +90,6 @@ class ScanProvenanceTest(unittest.TestCase):
             "categories": {"service": {"status": "discovered", "assumptions": [], "dependencies": []}},
         }
         return run_depgraph(build_run([envelope]))
-
-    def test_invalid_scan_provenance_exits_2(self):
-        code, _, err = self.run_with({"scan_version": "1.3.0", "confidence": "medium"})
-        self.assertEqual(code, 2)
-        message = json.loads(err)["error"]
-        self.assertIn("invalid scan provenance", message)
-        self.assertIn("service", message)
 
     def test_provenance_reaches_the_document(self):
         code, out, _ = self.run_with({"scan_version": "1.3.0", "confidence": "partial"})

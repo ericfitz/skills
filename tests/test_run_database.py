@@ -1,4 +1,4 @@
-"""The run database (#211): a run's JSON contracts and indexes as documents in one SQLite file."""
+"""The run database (#211): a run's JSON contracts and indexes in the tables of one SQLite file."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import runfiles
 from journal_fixture import plant_journal
 from planted_fixture import plant_bare_shape
 from repobuilder import moved_submodule
-from runfiles_fixtures import install, new_run, plant
+from runfiles_fixtures import complete, install, new_run, plant
 
 
 def sql(run, statement, *values):
@@ -27,6 +27,14 @@ def sql(run, statement, *values):
             return db.execute(statement, values).fetchall()
     finally:
         db.close()
+
+
+# the field of each throwaway document that a test sets and reads back
+FIELD = {"stack.json": "primary_language", "topology.json": "config_mechanism"}
+
+
+def doc(key, value):
+    return complete(key, {FIELD[key]: value})
 
 
 def refusal(call, *args, **kwargs) -> str:
@@ -51,12 +59,13 @@ def test_only_run_json_that_is_not_tool_output_is_stored():
 def test_a_stored_document_is_in_the_database_and_has_a_read_only_copy(tmp_path):
     run = new_run(tmp_path)
     assert not runfiles.database_path(run).exists()
-    copy = runfiles.write_json(run, "ids.json", {"a": 1})
+    written = complete("ids.json", {"skipped": [{"name": "a", "reason": "r"}]})
+    copy = runfiles.write_json(run, "ids.json", written)
     assert stat.S_IMODE(copy.stat().st_mode) == 0o400
     assert stat.S_IMODE(runfiles.database_path(run).stat().st_mode) == 0o600
     copy.unlink()
     assert runfiles.is_sealed(run, "ids.json")
-    assert runfiles.read_json(run, "ids.json") == {"a": 1, "run_id": run.run_id}
+    assert runfiles.read_json(run, "ids.json") == {**written, "run_id": run.run_id}
 
 
 def test_a_run_that_stores_no_document_has_no_database(tmp_path):
@@ -71,28 +80,32 @@ def test_two_processes_storing_at_once_in_a_run_with_no_database_both_succeed(tm
     run = new_run(tmp_path)
     code = (
         "import sys; sys.path.insert(0, sys.argv[1]); import runfiles; "
-        "runfiles.write_json(runfiles.load_run(sys.argv[2]), sys.argv[3], {'k': sys.argv[3]})"
+        "import json; runfiles.write_json(runfiles.load_run(sys.argv[2]), sys.argv[3], json.loads(sys.argv[4]))"
     )
     scripts = str(runfiles.Path(runfiles.__file__).parent)
     keys = ("stack.json", "topology.json")
     writers = [
-        subprocess.Popen([sys.executable, "-c", code, scripts, run.run_id, key], stderr=subprocess.PIPE) for key in keys
+        subprocess.Popen(
+            [sys.executable, "-c", code, scripts, run.run_id, key, json.dumps(doc(key, key))], stderr=subprocess.PIPE
+        )
+        for key in keys
     ]
     for writer in writers:
         _, errors = writer.communicate()
         assert writer.returncode == 0, errors
-    assert [runfiles.read_json(run, key)["k"] for key in keys] == list(keys)
+    assert [runfiles.read_json(run, key)[FIELD[key]] for key in keys] == list(keys)
 
 
 def test_a_stored_key_is_replaced_only_by_force_and_never_once_something_was_derived_from_it(tmp_path):
     run = new_run(tmp_path)
-    runfiles.write_json(run, "topology.json", {"a": 1})
-    assert "already exists" in refusal(runfiles.write_json, run, "topology.json", {"a": 2})
-    runfiles.write_json(run, "topology.json", {"a": 2}, force=True)
-    assert runfiles.read_json(run, "topology.json")["a"] == 2
-    runfiles.write_json(run, "ids.json", {})
-    assert "ids.json was derived from it" in refusal(runfiles.write_json, run, "topology.json", {"a": 3}, force=True)
-    assert runfiles.read_json(run, "topology.json")["a"] == 2
+    first, second, third = (doc("topology.json", value) for value in "123")
+    runfiles.write_json(run, "topology.json", first)
+    assert "already exists" in refusal(runfiles.write_json, run, "topology.json", second)
+    runfiles.write_json(run, "topology.json", second, force=True)
+    assert runfiles.read_json(run, "topology.json")["config_mechanism"] == "2"
+    install(run, "ids.json", {})
+    assert "ids.json was derived from it" in refusal(runfiles.write_json, run, "topology.json", third, force=True)
+    assert runfiles.read_json(run, "topology.json")["config_mechanism"] == "2"
 
 
 def test_a_chaos_plan_file_freezes_the_stored_profile(tmp_path):
@@ -109,7 +122,7 @@ def test_a_database_that_is_a_symlink_is_refused_and_its_target_untouched(tmp_pa
     path = runfiles.database_path(run)
     path.parent.mkdir(parents=True)
     path.symlink_to(elsewhere)
-    assert str(path) in refusal(runfiles.write_json, run, "ids.json", {})
+    assert str(path) in refusal(runfiles.write_json, run, "ids.json", complete("ids.json"))
     assert str(path) in refusal(runfiles.is_sealed, run, "ids.json")
     assert elsewhere.read_bytes() == b""
 
@@ -118,16 +131,16 @@ def test_a_database_that_is_a_symlink_is_refused_and_its_target_untouched(tmp_pa
 def test_a_database_whose_manifest_names_another_run_or_target_is_refused(tmp_path, field, value):
     run = new_run(tmp_path)
     install(run, "ids.json", {})
-    manifest = json.loads(sql(run, "SELECT body FROM documents WHERE key = 'run.json'")[0][0])
-    plant(run, "run.json", json.dumps({**manifest, field: value}))
+    manifest = json.loads((run.directory / f"run.{run.run_id}.json").read_text(encoding="utf-8"))
+    plant(run, "run.json", {**manifest, field: value})
     assert "another run or target" in refusal(runfiles.read_json, run, "ids.json")
-    assert "another run or target" in refusal(runfiles.write_json, run, "stack.json", {})
+    assert "another run or target" in refusal(runfiles.write_json, run, "stack.json", complete("stack.json"))
 
 
 def test_another_layout_is_refused_with_a_remedy(tmp_path):
     run = new_run(tmp_path)
     install(run, "ids.json", {})
-    sql(run, "PRAGMA user_version = 3")
+    sql(run, "PRAGMA user_version = 2")
     assert "update the plugin or start a new run" in refusal(runfiles.read_json, run, "ids.json")
 
 
@@ -137,7 +150,7 @@ def test_an_empty_database_file_left_by_a_crash_is_filled(tmp_path):
     path.parent.mkdir(parents=True)
     path.write_bytes(b"")
     assert not runfiles.is_sealed(run, "ids.json")
-    runfiles.write_json(run, "ids.json", {})
+    install(run, "ids.json", {})
     assert runfiles.is_sealed(run, "ids.json")
 
 
@@ -148,7 +161,7 @@ def test_a_lock_that_is_not_released_is_one_error_naming_the_file(tmp_path, monk
     holder = sqlite3.connect(str(runfiles.database_path(run)), isolation_level=None)
     try:
         holder.execute("BEGIN EXCLUSIVE")
-        message = refusal(runfiles.write_json, run, "stack.json", {})
+        message = refusal(runfiles.write_json, run, "stack.json", complete("stack.json"))
     finally:
         holder.close()
     assert str(runfiles.database_path(run)) in message and "locked" in message
@@ -170,23 +183,23 @@ def test_open_says_when_git_would_show_the_database_and_nothing_else_does(tmp_pa
     hand_write(run, "profile.json")
     command = [sys.executable, runfiles.__file__, "seal", str(tmp_path), "--run", run.run_id, "profile.json"]
     assert subprocess.run(command, capture_output=True, text=True, check=True).stderr == ""
-    runfiles.write_json(run, "stack.json", {})
+    install(run, "stack.json", {})
     assert capsys.readouterr().err == ""
     assert "ignored" not in json.loads(cli("join", tmp_path, "--run", run.run_id))
 
 
 def test_an_existing_database_is_made_private_when_it_is_written(tmp_path):
     run = new_run(tmp_path)
-    runfiles.write_json(run, "ids.json", {})
+    install(run, "ids.json", {})
     path = runfiles.database_path(run)
     path.chmod(0o644)
-    runfiles.write_json(run, "stack.json", {})
+    install(run, "stack.json", {})
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 def test_a_database_over_the_size_limit_is_refused(tmp_path, monkeypatch):
     run = new_run(tmp_path)
-    runfiles.write_json(run, "ids.json", {})
+    install(run, "ids.json", {})
     monkeypatch.setattr(runfiles, "_MAX_DATABASE_BYTES", runfiles.database_path(run).stat().st_size - 1)
     assert "over the limit" in refusal(runfiles.read_json, run, "ids.json")
 
@@ -212,7 +225,9 @@ def test_a_journal_that_is_not_a_regular_file_is_refused_without_waiting(tmp_pat
 def test_overlapping_replaces_leave_the_copy_of_the_document_that_stays(tmp_path, monkeypatch):
     run = new_run(tmp_path)
     write = runfiles._write_atomic
-    second = threading.Thread(target=runfiles.write_json, args=(run, "stack.json", {"k": 2}), kwargs={"force": True})
+    second = threading.Thread(
+        target=runfiles.write_json, args=(run, "stack.json", doc("stack.json", "2")), kwargs={"force": True}
+    )
 
     def overtaken(path, data, **options):
         if second.ident is None:  # the first store's copy: give the second the time to get in ahead of it
@@ -221,7 +236,7 @@ def test_overlapping_replaces_leave_the_copy_of_the_document_that_stays(tmp_path
         write(path, data, **options)
 
     monkeypatch.setattr(runfiles, "_write_atomic", overtaken)
-    copy = runfiles.write_json(run, "stack.json", {"k": 1})
+    copy = runfiles.write_json(run, "stack.json", doc("stack.json", "1"))
     second.join()
     assert json.loads(copy.read_text(encoding="utf-8")) == runfiles.read_json(run, "stack.json")
 
@@ -237,7 +252,7 @@ def test_a_local_directory_made_in_a_linked_worktree_during_a_run_does_not_hide_
     before = runfiles.database_path(run)
     (linked / ".local").mkdir()
     assert runfiles.database_path(run) == before
-    assert runfiles.read_json(run, "stack.json")["k"] == "stack.json"
+    assert runfiles.read_json(run, "stack.json")["primary_language"] == "stack.json"
     shutil.rmtree(run.root)
     assert runfiles.join_run(linked, run.run_id) == run
     shutil.rmtree(run.root)
@@ -261,7 +276,7 @@ def test_a_copy_of_a_document_that_was_not_stored_is_not_handed_out_and_is_put_r
     done = subprocess.run(command, capture_output=True, text=True)
     assert done.returncode == 2 and "is not sealed" in done.stderr, done.stderr
     assert not orphan.exists()
-    assert json.loads(kept.read_text(encoding="utf-8"))["k"] == "stack.json"
+    assert json.loads(kept.read_text(encoding="utf-8"))["primary_language"] == "stack.json"
 
 
 def test_the_copy_of_a_first_store_that_was_killed_is_removed_by_join(tmp_path):
@@ -348,7 +363,8 @@ def test_latest_lists_the_index_once_and_reads_no_document_of_a_run_it_does_not_
     monkeypatch.setattr(runfiles.sqlite3, "connect", traced)
     assert "no run for" in refusal(runfiles.join_run, tmp_path, "latest", need=["synthesis.json"])
     assert listed == ["ls-files"]
-    assert not [text for text in statements if text.startswith("SELECT body") and "'run.json'" not in text]
+    read = [text for text in statements if text.startswith('SELECT "')]  # a document being rebuilt
+    assert read and all(text.endswith('FROM "run"') for text in read), read
 
 
 def test_lacks_considers_only_the_newest_runs_of_the_target(tmp_path, monkeypatch):
@@ -367,7 +383,7 @@ def test_lacks_considers_only_the_newest_runs_of_the_target(tmp_path, monkeypatc
 def stored_run(target, *, ref=None, keys=("stack.json", "topology.json")):
     run = new_run(target, ref=ref)
     for key in keys:
-        runfiles.write_json(run, key, {"k": key})
+        runfiles.write_json(run, key, doc(key, key))
     return run
 
 
@@ -450,7 +466,7 @@ def test_a_ref_run_is_restored_with_its_ref_and_without_its_snapshot(tmp_path):
     found = runfiles.join_run(tmp_path, "latest", ref="HEAD")
     assert found.ref == run.ref and found.scan_root == run.scan_root
     assert not found.scan_root.exists()
-    assert runfiles.read_json(found, "stack.json")["k"] == "stack.json"
+    assert runfiles.read_json(found, "stack.json")["primary_language"] == "stack.json"
 
 
 def test_join_prints_the_database_or_null(tmp_path):
@@ -471,7 +487,7 @@ def test_a_missing_copy_is_written_again(tmp_path, verb):
         assert cli("path", tmp_path, "--run", run.run_id, "stack.json").strip() == str(copy)
     else:
         runfiles.join_run(tmp_path, run.run_id)
-    assert json.loads(copy.read_text(encoding="utf-8"))["k"] == "stack.json"
+    assert json.loads(copy.read_text(encoding="utf-8"))["primary_language"] == "stack.json"
 
 
 @pytest.mark.parametrize("damage", [b"not a database", None])
@@ -526,10 +542,10 @@ def test_a_revision_is_sealed_over_the_stored_document(tmp_path):
     assert draft == runfiles.draft_path(run, "topology.json")
     document = json.loads(draft.read_text(encoding="utf-8"))
     assert document == runfiles.read_json(run, "topology.json")
-    draft.write_text(json.dumps({**document, "k": "revised"}), encoding="utf-8")
+    draft.write_text(json.dumps({**document, "config_mechanism": "revised"}), encoding="utf-8")
     copy = runfiles.seal(run, "topology.json", validated_by="validate.py")
-    assert runfiles.read_json(run, "topology.json")["k"] == "revised"
-    assert json.loads(copy.read_text(encoding="utf-8"))["k"] == "revised"
+    assert runfiles.read_json(run, "topology.json")["config_mechanism"] == "revised"
+    assert json.loads(copy.read_text(encoding="utf-8"))["config_mechanism"] == "revised"
     assert stat.S_IMODE(copy.stat().st_mode) == 0o400
     assert not draft.exists()
 
@@ -552,7 +568,7 @@ def test_revise_refuses_a_second_draft_and_a_key_a_script_writes(tmp_path):
     draft.write_text("edited", encoding="utf-8")
     assert "already exists" in refusal(runfiles.revise, run, "topology.json")
     assert draft.read_text(encoding="utf-8") == "edited"
-    runfiles.write_json(run, "ids.json", {})
+    install(run, "ids.json", {})
     assert "written by a script" in refusal(runfiles.revise, run, "ids.json")
 
 
@@ -561,11 +577,11 @@ def test_revise_is_refused_once_something_was_derived(tmp_path, derive):
     run = new_run(tmp_path)
     if derive == "stored document":
         key, derived = "topology.json", "ids.json"
-        runfiles.write_json(run, key, {})
-        runfiles.write_json(run, derived, {})
+        install(run, key, {})
+        install(run, derived, {})
     else:
         key, derived = "synthesis.json", "chaos-plan.json"
-        runfiles.write_json(run, key, {})
+        install(run, key, {})
         runfiles.write_project_json(run, derived, {})
     assert f"{derived} was derived from it" in refusal(runfiles.revise, run, key)
     assert not runfiles.draft_path(run, key).exists()
@@ -574,20 +590,20 @@ def test_revise_is_refused_once_something_was_derived(tmp_path, derive):
 def test_a_revision_is_not_sealed_once_something_was_derived_meanwhile(tmp_path):
     run = stored_run(tmp_path, keys=("topology.json",))
     draft = runfiles.revise(run, "topology.json")
-    draft.write_text(json.dumps({"k": "revised", "run_id": run.run_id}), encoding="utf-8")
-    runfiles.write_json(run, "ids.json", {})
+    draft.write_text(json.dumps({**doc("topology.json", "revised"), "run_id": run.run_id}), encoding="utf-8")
+    install(run, "ids.json", {})
     assert "ids.json was derived from it" in refusal(runfiles.seal, run, "topology.json", validated_by="validate.py")
-    assert runfiles.read_json(run, "topology.json")["k"] == "topology.json"
+    assert runfiles.read_json(run, "topology.json")["config_mechanism"] == "topology.json"
     assert draft.is_file()
 
 
 def test_sealing_an_unchanged_leftover_draft_changes_nothing(tmp_path):
     run = stored_run(tmp_path, keys=("topology.json",))
     draft = runfiles.revise(run, "topology.json")  # the same content a crash before the unlink leaves
-    runfiles.write_json(run, "ids.json", {})
+    install(run, "ids.json", {})
     runfiles.seal(run, "topology.json", validated_by="validate.py")
     assert not draft.exists()
-    assert runfiles.read_json(run, "topology.json")["k"] == "topology.json"
+    assert runfiles.read_json(run, "topology.json")["config_mechanism"] == "topology.json"
 
 
 # ---------- errors when the run directory is gone ----------
@@ -623,22 +639,23 @@ def test_join_from_another_checkout_says_to_join_from_the_one_that_made_the_run(
     assert "join it from the checkout that made it" in message and str(main.resolve()) in message
 
 
-def hand_write(run, key, **document):
+def hand_write(run, key, value=""):
+    document = doc(key, value) if key in FIELD else complete(key)
     runfiles.draft_path(run, key).write_text(json.dumps({**document, "run_id": run.run_id}), encoding="utf-8")
 
 
 def test_a_hand_written_draft_does_not_replace_a_stored_document(tmp_path):
     run = stored_run(tmp_path, keys=("topology.json",))
-    hand_write(run, "topology.json", k="by hand")
+    hand_write(run, "topology.json", "by hand")
     assert "already sealed" in refusal(runfiles.seal, run, "topology.json", validated_by="validate.py")
-    assert runfiles.read_json(run, "topology.json")["k"] == "topology.json"
+    assert runfiles.read_json(run, "topology.json")["config_mechanism"] == "topology.json"
 
 
 def test_the_marker_of_a_dropped_revision_does_not_authorize_a_hand_written_draft(tmp_path):
     run = stored_run(tmp_path, keys=("topology.json",))
     runfiles.revise(run, "topology.json").unlink()
     runfiles.load_run(run.run_id)  # any resolver command
-    hand_write(run, "topology.json", k="by hand")
+    hand_write(run, "topology.json", "by hand")
     assert "already sealed" in refusal(runfiles.seal, run, "topology.json", validated_by="validate.py")
 
 
@@ -646,10 +663,10 @@ def test_a_dropped_revision_can_be_revised_again(tmp_path):
     run = stored_run(tmp_path, keys=("topology.json",))
     runfiles.revise(run, "topology.json").unlink()
     runfiles.revise(run, "topology.json")
-    hand_write(run, "topology.json", k="revised")
+    hand_write(run, "topology.json", "revised")
     runfiles.seal(run, "topology.json", validated_by="validate.py")
-    assert runfiles.read_json(run, "topology.json")["k"] == "revised"
-    hand_write(run, "topology.json", k="again")  # a sealed revision leaves no marker
+    assert runfiles.read_json(run, "topology.json")["config_mechanism"] == "revised"
+    hand_write(run, "topology.json", "again")  # a sealed revision leaves no marker
     assert "already sealed" in refusal(runfiles.seal, run, "topology.json", validated_by="validate.py")
 
 
@@ -671,22 +688,22 @@ def test_a_journal_that_names_a_file_to_delete_is_refused(tmp_path):
 
 def test_the_journal_a_crashed_writer_left_is_rolled_back(tmp_path):
     run = new_run(tmp_path)
-    runfiles.write_json(run, "ids.json", {"a": 1})
+    written = complete("ids.json", {"skipped": [{"name": "a", "reason": "r"}]})
+    runfiles.write_json(run, "ids.json", written)
     path = runfiles.database_path(run)
     crash = """
 import os, sqlite3, sys
 db = sqlite3.connect(sys.argv[1], isolation_level=None)
 db.execute("PRAGMA cache_size = 1")
 db.execute("BEGIN")
-db.execute("UPDATE documents SET body = 'half written'")
-db.execute("INSERT INTO documents VALUES ('big', ?)", ("x" * 1000000,))
+db.execute("UPDATE ids_skipped SET name = 'half written', reason = ?", ("x" * 1000000,))
 os._exit(0)
 """
     size = path.stat().st_size
     subprocess.run([sys.executable, "-c", crash, str(path)], check=True, timeout=60)
     journal = path.with_name(path.name + "-journal")
     assert journal.is_file() and path.stat().st_size > size  # pages reached the file: the journal is hot
-    assert runfiles.read_json(run, "ids.json")["a"] == 1
+    assert runfiles.read_json(run, "ids.json") == {**written, "run_id": run.run_id}
     assert not journal.exists()
 
 
@@ -747,7 +764,7 @@ def test_a_runs_directory_shaped_like_a_repository_changes_nothing(tmp_path, tmp
     run = new_run(tmp_path)
     directory = runfiles.database_path(run).parent
     ran = plant_bare_shape(directory, tmp_path_factory.mktemp("outside"))
-    runfiles.write_json(run, "ids.json", {"a": 1})  # the first store asks git whether the database is ignored
+    install(run, "ids.json", {})  # the first store asks git whether the database is ignored
     assert not ran.exists()
     git(tmp_path, "add", "-f", ".local")
     shutil.rmtree(run.directory)
@@ -768,3 +785,31 @@ def test_a_schema_error_that_says_locked_is_not_taken_for_a_lock(tmp_path, monke
     said = refusal(runfiles.join_run, tmp_path, newer.run_id)
     assert "locked" in said and "move it aside" in said
     assert runfiles.join_run(tmp_path, "latest").run_id == older.run_id
+
+
+# ---------- what the tables refuse ----------
+
+
+def test_a_document_that_is_refused_leaves_the_stored_one_and_its_copy(tmp_path):
+    run = new_run(tmp_path)
+    node = {"id": "service:a", "category": "service", "name": "a"}
+    graph = {"nodes": [node], "edges": [], "cycles": []}
+    synthesis = complete("synthesis.json", {"graph": graph})
+    copy = runfiles.write_json(run, "synthesis.json", synthesis)
+    before = copy.read_bytes()
+    edge = {"from": "service:a", "to": "service:gone", "kind": "depends_on", "lifecycle": "run"}
+    for document, said in (
+        ({**synthesis, "surplus": 1}, r"synthesis\.json is not stored: \$\.surplus: unknown field"),
+        ({**synthesis, "graph": {**synthesis["graph"], "edges": [edge]}}, r"'service:gone' is not the id"),
+    ):
+        with pytest.raises(runfiles.RunFilesError, match=said):
+            runfiles.write_json(run, "synthesis.json", document, force=True)
+        assert runfiles.read_sealed_bytes(run, "synthesis.json") == before == copy.read_bytes()
+
+
+def test_a_stored_value_the_resolver_never_writes_says_to_start_a_new_run(tmp_path):
+    run = new_run(tmp_path)
+    install(run, "ids.json", {})
+    install(run, "stack.json", {})
+    sql(run, "UPDATE stack SET package_managers = 'not json'")
+    assert "start a new run" in refusal(runfiles.read_json, run, "stack.json")

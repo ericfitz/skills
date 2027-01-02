@@ -22,7 +22,7 @@ from resiliencelib.check import ScanRootMissing, check_contract, check_documents
 from resiliencelib.evidence import _split as evidence_split
 from resiliencelib.evidence import build_worklist
 from resiliencelib.modes import load_modes
-from runfiles_fixtures import plant
+from runfiles_fixtures import plant, without_nulls
 
 REPO = Path(__file__).resolve().parents[1]
 MODES = load_modes()
@@ -560,7 +560,9 @@ class TestCli(unittest.TestCase):
         os.chdir(self.run.cwd)
         with mock.patch.object(resilience_check, "check_documents", check_then_swap):
             self.assertEqual(resilience_check.main(["--run", self.run.run_id]), 0)
-        self.assertEqual(sealed.read_text(encoding="utf-8"), validated)
+        self.assertEqual(
+            without_nulls(json.loads(sealed.read_text(encoding="utf-8"))), without_nulls(json.loads(validated))
+        )
         self.assertFalse(draft.exists())
 
     def test_a_revision_is_checked_before_the_stored_contract(self):
@@ -618,13 +620,6 @@ class TestCli(unittest.TestCase):
         proc = self.run_cli(raw=b"\xff\xfe")
         self.assertEqual(proc.returncode, 2)
         self.assertIn("unreadable", json.loads(proc.stderr)["error"])
-
-    def test_failed_worklist_build_exits_2(self):
-        scan = copy.deepcopy(self.scan)
-        del scan["findings"]["alarm_defs"]
-        proc = self.run_cli(None, scan)
-        self.assertEqual(proc.returncode, 2)
-        self.assertIn("re-run depscan.py", json.loads(proc.stderr)["error"])
 
     def test_a_contract_that_is_not_an_object_exits_2_not_a_traceback(self):
         proc = self.run_cli(raw=b"[]")

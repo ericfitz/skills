@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import project_report as cli
 from run_report_fixtures import FULL, SUMMARIES, Document, copy_full, new_run, write_config
-from runfiles_fixtures import foreign, install, plant
+from runfiles_fixtures import foreign, install, plant, without_nulls
 
 
 @pytest.fixture(autouse=True)
@@ -120,7 +120,7 @@ def test_a_contract_of_another_run_is_rejected(target, capsys):
 
 def test_a_contract_with_no_run_id_is_rejected(target, capsys):
     run = new_run(target)
-    plant(run, "stack.json", (FULL / "stack.json").read_text(encoding="utf-8"))
+    plant(run, "stack.json", json.loads((FULL / "stack.json").read_text(encoding="utf-8")))
     assert report(run) == 2
     assert "no run_id" in error_of(capsys)
 
@@ -138,22 +138,15 @@ def test_schemas_come_from_plugin_records(target):
 
 
 def test_a_schema_violation_is_exit_2_and_keeps_the_old_report(target, capsys):
-    run = copy_full(new_run(target), ["stack.json"])
+    run = copy_full(new_run(target), ["journeys.json"])
     assert report(run) == 0
     before = page_of(run).read_bytes()
-    document = json.loads(runfiles.sealed_path(run, "stack.json").read_text())
-    document["primary_language"] = 5
-    plant(run, "stack.json", json.dumps(document))
+    document = json.loads(runfiles.sealed_path(run, "journeys.json").read_text())
+    cluster = {"id": "C1", "name": "c", "description": "d", "journey_ids": [], "rationale": "r", "evidence": []}
+    plant(run, "journeys.json", {**document, "clusters": [cluster]})
     assert report(run) == 2
-    assert "primary_language" in error_of(capsys)
+    assert "journey_ids" in error_of(capsys)
     assert page_of(run).read_bytes() == before
-
-
-def test_a_malformed_contract_is_exit_2(target, capsys):
-    run = copy_full(new_run(target), ["stack.json"])
-    plant(run, "stack.json", "{")
-    assert report(run) == 2
-    assert "not valid JSON" in error_of(capsys)
 
 
 def test_the_specs_come_from_local_config(target, capsys):
@@ -329,7 +322,8 @@ def test_check_summaries_seals_the_bytes_it_validated(full, monkeypatch, capsys)
 
     monkeypatch.setattr(cli, "unresolved_cites", cites_then_swap)
     assert report(full, "--check-summaries") == 0, capsys.readouterr()
-    assert runfiles.sealed_path(full, "summaries.json").read_text(encoding="utf-8") == validated
+    stored = json.loads(runfiles.sealed_path(full, "summaries.json").read_text(encoding="utf-8"))
+    assert without_nulls(stored) == without_nulls(json.loads(validated))
     assert not draft.exists()
 
 
@@ -393,12 +387,6 @@ def test_sealed_summaries_of_another_run_are_rejected(full, capsys):
     assert full.run_id in message and other.run_id in message
 
 
-def test_malformed_sealed_summaries_still_render(full):
-    install(full, "summaries.json", SUMMARIES / "malformed.json")
-    assert report(full) == 0
-    assert "Summaries were not used" in page_of(full).read_text(encoding="utf-8")
-
-
 def test_a_run_id_that_is_a_path_is_refused(full, capsys):
     for bad in ("../x", "/tmp/x", "", "20261206T141503Z-3FA9C1"):
         assert cli.main([str(full.target), "--run", bad]) == 2
@@ -440,7 +428,8 @@ def test_a_failed_render_never_opens_the_browser(target, monkeypatch, capsys):
     opener = Mock()
     monkeypatch.setattr(cli.webbrowser, "open", opener)
     run = copy_full(new_run(target), ["stack.json"])
-    plant(run, "stack.json", "{")
+    document = json.loads(runfiles.sealed_path(run, "stack.json").read_text())
+    plant(run, "stack.json", {**document, "run_id": "20200101T000000Z-000000"})
     assert report(run, "--open") == 2
     opener.assert_not_called()
 

@@ -40,39 +40,6 @@ def _render_unvalidated(tmp_path, name, edit, names=None):
     return render_report(model, load_summaries(None, model))
 
 
-@pytest.mark.parametrize("bad", [{"a": 1}, ["x"], 5])
-def test_unhashable_depends_on_entry_does_not_crash(tmp_path, bad):
-    def edit(data):
-        data["candidates"][0]["depends_on"] = [bad]
-
-    html = _render_unvalidated(tmp_path, "journeys.json", edit, ["journeys.json"])
-    assert html.lower().startswith("<!doctype html>")
-
-
-@pytest.mark.parametrize("bad", [["journey"], {"a": 1}])
-def test_unhashable_coverage_gap_axis_does_not_crash(tmp_path, bad):
-    def edit(data):
-        data["coverage_gaps"] = [{"axis": bad, "id": "J1"}]
-
-    assert _render_unvalidated(tmp_path, "scenarios.json", edit, ["scenarios.json", "journeys.json"])
-
-
-@pytest.mark.parametrize("bad", ["text", ["a"], 7])
-def test_non_mapping_synthesis_inventory_does_not_crash(tmp_path, bad):
-    def edit(data):
-        data["inventory"] = bad
-
-    assert _render_unvalidated(tmp_path, "synthesis.json", edit, ["synthesis.json"])
-
-
-@pytest.mark.parametrize("bad", ["text", ["a"], 7])
-def test_non_mapping_synthesis_categories_does_not_crash(tmp_path, bad):
-    def edit(data):
-        data["inventory"]["categories"] = bad
-
-    assert _render_unvalidated(tmp_path, "synthesis.json", edit, ["synthesis.json"])
-
-
 def _stack_run(tmp_path):
     target = tmp_path / "project"
     target.mkdir()

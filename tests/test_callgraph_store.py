@@ -19,7 +19,7 @@ import pytest
 import runfiles
 import watched
 import tree_sitter_python
-from runfiles_fixtures import new_run
+from runfiles_fixtures import complete, install, new_run
 from schema_check import validate
 from tree_sitter import Language, Parser
 
@@ -58,8 +58,8 @@ def query(run, sql):
         return db.execute(sql).fetchall()
 
 
-def names(run):
-    return {name for (name,) in query(run, "SELECT name FROM sqlite_master")}
+def rows_in(run):
+    return [query(run, f"SELECT count(*) FROM {table}")[0][0] for table in TABLES]
 
 
 def commit(target):
@@ -122,7 +122,7 @@ ROWS = {
 @pytest.mark.parametrize("failure", ["a row", "the copy"])
 def test_the_tables_and_the_document_appear_together_or_not_at_all(tmp_path, monkeypatch, failure):
     run = new_run(repository(tmp_path, {}), skill="discover:call-graph")
-    runfiles.write_json(run, "ids.json", {})
+    install(run, "ids.json", {})
     rows = ROWS
     if failure == "a row":
         rows = {**ROWS, "call_targets": [(1, 1), (1, 1)]}
@@ -133,23 +133,25 @@ def test_the_tables_and_the_document_appear_together_or_not_at_all(tmp_path, mon
 
         monkeypatch.setattr(runfiles, "_write_atomic", full)
     with pytest.raises(runfiles.RunFilesError):
-        runfiles.write_json(run, "call-graph.json", {}, tables=rows)
-    assert not names(run) & set(TABLES)
+        runfiles.write_json(run, "call-graph.json", complete("call-graph.json"), tables=rows)
+    assert rows_in(run) == [0] * len(TABLES)
     assert not runfiles.is_sealed(run, "call-graph.json")
     assert not runfiles.sealed_path(run, "call-graph.json").exists()
 
 
 def test_a_store_that_would_pass_the_size_limit_changes_nothing(tmp_path, monkeypatch):
     run = new_run(repository(tmp_path, {}), skill="discover:call-graph")
-    runfiles.write_json(run, "ids.json", {})
+    install(run, "ids.json", {})
     before = runfiles.sealed_path(run, "ids.json").read_bytes()
-    monkeypatch.setattr(runfiles, "_MAX_DATABASE_BYTES", 200_000)
+    limit = runfiles.database_path(run).stat().st_size + 200_000
+    monkeypatch.setattr(runfiles, "_MAX_DATABASE_BYTES", limit)
     rows = {**ROWS, "definitions": [(i, "python", "module", "x" * 200, "a.py", 1, 1) for i in range(1, 2000)]}
-    for key, kwargs in (("call-graph.json", {"tables": rows}), ("ids.json", {"force": True})):
+    big = complete("ids.json", {"skipped": [{"name": "a", "reason": "x" * 300_000}]})
+    for key, document, kwargs in (("call-graph.json", {}, {"tables": rows}), ("ids.json", big, {"force": True})):
         with pytest.raises(runfiles.RunFilesError, match=r"over the limit.*does not help.*subdirectory"):
-            runfiles.write_json(run, key, {"big": "x" * (300_000 if key == "ids.json" else 0)}, **kwargs)
+            runfiles.write_json(run, key, complete(key, document), **kwargs)
     assert runfiles.read_sealed_bytes(run, "ids.json") == before == runfiles.sealed_path(run, "ids.json").read_bytes()
-    assert not names(run) & set(TABLES)
+    assert rows_in(run) == [0] * len(TABLES)
     assert not runfiles.sealed_path(run, "call-graph.json").exists()
 
 
@@ -168,41 +170,17 @@ def test_links_that_loop_are_left_out_on_every_python(tmp_path, capsys):
     ]
 
 
-@pytest.mark.parametrize(
-    "planted",
-    [
-        "CREATE TABLE calls (id, caller_id)",
-        "CREATE VIEW Definitions AS SELECT 1 AS id",
-        "CREATE TABLE call_targets(call_id, target_id)",
-    ],
-)
-def test_a_table_of_these_names_that_is_not_ours_is_refused(tmp_path, capsys, planted):
-    run = new_run(repository(tmp_path, {"a.py": "f()\n"}), skill="discover:call-graph")
-    runfiles.write_json(run, "ids.json", {})
-    with contextlib.closing(sqlite3.connect(str(runfiles.database_path(run)))) as db:
-        db.execute(planted)
-    assert "start a new run" in build(run, capsys, expected=2)
-    with pytest.raises(runfiles.RunFilesError, match="start a new run"):
-        runfiles.read_json(run, "ids.json")
-
-
-def test_a_database_without_the_tables_still_opens(tmp_path):
-    run = new_run(repository(tmp_path, {}), skill="discover:call-graph")
-    runfiles.write_json(run, "ids.json", {})
-    assert not names(run) & set(TABLES)
-    assert runfiles.join_run(run.target, run.run_id).run_id == run.run_id
-
-
-def test_read_tables_gives_every_table_and_nothing_for_a_graph_without_one(tmp_path, capsys):
+def test_read_tables_gives_every_table_and_nothing_without_a_graph(tmp_path, capsys):
     source = "try:\n    f()\nexcept Exception:\n    pass\nf()\n"
     run, _document = graph_of(tmp_path, capsys, {"a.py": source})
     rows = runfiles.read_tables(run)
     assert rows == {table: query(run, f"SELECT * FROM {table}") for table in TABLES}
     assert rows["call_facts"] == [(1, None, "caught", 3)]
-    with contextlib.closing(sqlite3.connect(str(runfiles.database_path(run)))) as db:
-        db.execute("DROP TABLE callbacks")  # a graph stored before there were callbacks
-    assert runfiles.join_run(run.target, run.run_id).run_id == run.run_id
-    assert runfiles.read_tables(run) is None
+    (tmp_path / "other").mkdir()
+    other = new_run(tmp_path / "other")
+    assert runfiles.read_tables(other) is None  # no database
+    install(other, "ids.json", {})
+    assert runfiles.read_tables(other) is None  # a database without the graph
 
 
 def test_join_restores_the_copy_of_the_document(tmp_path, capsys):

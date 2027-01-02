@@ -101,6 +101,7 @@ def test_open_draft_seal_and_validate_run_under_the_old_python(tmp_path):
 _PRUNE_DRIVER = """
 import importlib.util, json, os, sys, time
 from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]).parent))
 spec = importlib.util.spec_from_file_location("runfiles", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)

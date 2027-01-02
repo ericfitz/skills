@@ -24,7 +24,7 @@ from runfiles_fixtures import install
 from runreport import render as render_module
 from runreport.model import anchor
 
-PINNED_FULL_SHA256 = "f3c127cb7a08e385cf52192a022c3602f6e7d6ad270ea1736e2271d631e2916c"
+PINNED_FULL_SHA256 = "cf2681659292f707c9339e41ea297e0f644758c78d8d89611267b96e9c30eeda"
 
 DISCOVERY_ONLY = ["stack.json", "docs.json", "personas.json", "journeys.json", "access-matrix.json", "topology.json"]
 SECTION_IDS = [
@@ -173,6 +173,8 @@ def test_worked_examples_render(tmp_path):
         target = tmp_path / source.stem
         target.mkdir()
         run = new_run(target)
+        if name == "resilience.json":  # its dependency ids name nodes of the synthesis graph
+            install(run, "synthesis.json", source.with_name("synthesis.example.json"))
         document = json.loads(source.read_text(encoding="utf-8"))
         if name == "chaos-plan.json":
             runfiles.write_project_json(run, name, document)
@@ -219,7 +221,6 @@ def test_summaries_valid_bad_cite_malformed_absent(tmp_path):
     cases = {
         "valid": (FULL / "summaries.json", 9),
         "bad-cite": (SUMMARIES / "bad-cite.json", 8),
-        "malformed": (SUMMARIES / "malformed.json", 0),
         "absent": (None, 0),
     }
     for label, (path, summarized) in cases.items():
@@ -229,8 +230,6 @@ def test_summaries_valid_bad_cite_malformed_absent(tmp_path):
         assert sum(p.attrs.get("data-source") == "summary" for p in paragraphs) == summarized, label
         if label == "bad-cite":
             assert Document(text).by_id("replaced-summaries") is not None
-        if label == "malformed":
-            assert "Summaries were not used" in text
         if label == "absent":
             assert "not generated" in text
 
@@ -263,23 +262,13 @@ def test_hostile_strings_are_inert(tmp_path):
         assert any(needle in text for text in visible), needle
 
 
-def _unvalidated_resilience(tmp_path):
+def test_a_section_that_raises_is_contained(tmp_path, monkeypatch):
     target = tmp_path / "project"
     target.mkdir()
-    run = copy_full(new_run(target, records=()))  # no plugin record: nothing is validated against its schema
-    resilience = json.loads(where(run, "resilience.json").read_text())
-    resilience["findings"] = [{}]
-    put(run, "resilience.json", json.dumps(resilience))
-    return [str(target), "--run", run.run_id], runfiles.sealed_path(run, "run-report.html")
+    run = copy_full(new_run(target, records=()))
+    argv, out = [str(target), "--run", run.run_id], runfiles.sealed_path(run, "run-report.html")
 
-
-def test_malformed_unvalidated_input_degrades_one_section(tmp_path, monkeypatch):
-    argv, out = _unvalidated_resilience(tmp_path)
-    # The section renderers tolerate every single-field type error in resilience.json, so the input renders.
-    assert cli.main(argv) == 0
-    assert failures(out.read_text(encoding="utf-8")) == []
-    # A renderer that does raise on such data is contained to its own section, end to end through main().
-
+    # A renderer that raises is contained to its own section, end to end through main().
     def boom(ctx):
         raise KeyError("dependency_id")
 

@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
-import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -518,18 +516,11 @@ def test_the_cli_writes_the_open_paths_of_a_built_graph(tmp_path):
     assert written.read_bytes() == first
 
 
-@pytest.mark.parametrize(
-    "built,expected", [(False, "run discover:call-graph"), (True, "of an earlier version; start a new run")]
-)
-def test_the_cli_refuses_a_run_without_a_usable_graph_and_leaves_nothing(tmp_path, built, expected):
+def test_the_cli_refuses_a_run_without_a_graph_and_leaves_nothing(tmp_path):
     w = world(tmp_path)
     stale = runfiles.scratch(w.run, "resilience") / "errors.json"
     stale.write_text("[]", encoding="utf-8")
-    if built:
-        assert callgraph.main(["--run", w.run_id]) == 0
-        with contextlib.closing(sqlite3.connect(runfiles.database_path(w.run))) as db, db:
-            db.execute("DROP TABLE callbacks")
     done = w.call("errorpaths.py", "--run", w.run_id)
     assert done.returncode == 2, (done.stdout, done.stderr)
-    assert expected in json.loads(done.stderr)["error"]
+    assert "run discover:call-graph" in json.loads(done.stderr)["error"]
     assert not stale.exists()

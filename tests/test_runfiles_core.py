@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 import runfiles
-from runfiles_fixtures import foreign, install, new_run, plant
+from runfiles_fixtures import complete, foreign, install, new_run, plant
 
 RUN_ID = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$")
 FIXED = datetime(2026, 12, 6, 14, 15, 3, tzinfo=UTC)
@@ -209,17 +209,17 @@ def test_seal_checks_parse_and_this_runs_id(content, target):
 def test_seal_with_text_writes_exactly_that_text_even_if_the_draft_changed(target):
     run = new_run(target)
     draft = runfiles.claim_draft(run, "profile.json")
-    validated = json.dumps({"run_id": run.run_id, "which": "validated"})
+    validated = json.dumps({"run_id": run.run_id, "name": "validated"})
     draft.write_text(validated, encoding="utf-8")
     text = runfiles.read_draft(run, "profile.json")
-    draft.write_text(json.dumps({"run_id": run.run_id, "which": "swapped"}), encoding="utf-8")
+    draft.write_text(json.dumps({"run_id": run.run_id, "name": "swapped"}), encoding="utf-8")
     final = runfiles.seal(run, "profile.json", text=text)
-    assert final.read_text(encoding="utf-8") == validated
+    assert json.loads(final.read_text(encoding="utf-8"))["name"] == "validated"
     assert not draft.exists()
     assert stat.S_IMODE(final.stat().st_mode) == 0o400
     draft.write_text(text, encoding="utf-8")  # a crash after storing leaves the draft beside the final
     assert runfiles.seal(run, "profile.json", text=text) == final
-    assert final.read_text(encoding="utf-8") == validated
+    assert json.loads(final.read_text(encoding="utf-8"))["name"] == "validated"
     assert not draft.exists()
 
 
@@ -251,7 +251,7 @@ def test_seal_needs_a_draft(target):
 def test_cli_seal_refuses_a_validator_row_and_names_the_command(target, key, validator, command):
     run = new_run(target)
     draft = runfiles.claim_draft(run, key)
-    draft.write_text(json.dumps({"run_id": run.run_id}), encoding="utf-8")
+    draft.write_text(json.dumps({**complete(key), "run_id": run.run_id}), encoding="utf-8")
     done = cli("seal", target, "--run", run.run_id, key)
     assert done.returncode == 2
     assert command.format(run.run_id) in json.loads(done.stderr)["error"]
@@ -268,8 +268,9 @@ def test_a_rendering_is_replaced_in_place(target):
 
 def test_write_json_stamps_the_id_and_leaves_no_temporary_file(target, monkeypatch):
     run = new_run(target)
-    path = runfiles.write_json(run, "stack.json", {"a": 1, "run_id": "ignored"})
-    assert json.loads(path.read_text(encoding="utf-8")) == {"a": 1, "run_id": run.run_id}
+    written = complete("stack.json", {"primary_language": "go"})
+    path = runfiles.write_json(run, "stack.json", {**written, "run_id": "ignored"})
+    assert json.loads(path.read_text(encoding="utf-8")) == {**written, "run_id": run.run_id}
     before = files_in(run.directory)
 
     def fail(*args, **kwargs):
@@ -277,24 +278,25 @@ def test_write_json_stamps_the_id_and_leaves_no_temporary_file(target, monkeypat
 
     monkeypatch.setattr(os, "replace", fail)
     with pytest.raises(runfiles.RunFilesError, match=r"not stored.*disk full.*then retry"):
-        runfiles.write_json(run, "stack.json", {"a": 2}, force=True)
-    assert runfiles.read_json(run, "stack.json") == {"a": 1, "run_id": run.run_id}  # nothing was stored
+        runfiles.write_json(run, "stack.json", {**written, "primary_language": "c"}, force=True)
+    assert runfiles.read_json(run, "stack.json") == {**written, "run_id": run.run_id}  # nothing was stored
     assert files_in(run.directory) == before - {path.name}  # ``join`` writes the copy again
 
 
 def test_second_write_needs_force(target):
     run = new_run(target)
-    runfiles.write_json(run, "stack.json", {"a": 1})
+    first, second = (complete("stack.json", {"primary_language": name}) for name in ("go", "c"))
+    runfiles.write_json(run, "stack.json", first)
     with pytest.raises(runfiles.RunFilesError, match=rf"{run.run_id}.*already exists.*start a new run"):
-        runfiles.write_json(run, "stack.json", {"a": 2})
-    assert runfiles.read_json(run, "stack.json")["a"] == 1
-    runfiles.write_json(run, "stack.json", {"a": 2}, force=True)
-    assert runfiles.read_json(run, "stack.json")["a"] == 2
+        runfiles.write_json(run, "stack.json", second)
+    assert runfiles.read_json(run, "stack.json")["primary_language"] == "go"
+    runfiles.write_json(run, "stack.json", second, force=True)
+    assert runfiles.read_json(run, "stack.json")["primary_language"] == "c"
 
 
 def test_read_rejects_another_runs_file(target):
     a, b = new_run(target), new_run(target)
-    install(b, "synthesis.json", {"x": 1})
+    install(b, "synthesis.json", {})
     foreign(a, b, "synthesis.json")
     with pytest.raises(runfiles.RunFilesError) as info:
         runfiles.read_json(a, "synthesis.json")
@@ -304,17 +306,19 @@ def test_read_rejects_another_runs_file(target):
 def test_read_rejects_a_file_without_run_id(target):
     run = new_run(target)
     path = runfiles.sealed_path(run, "synthesis.json")
-    plant(run, "synthesis.json", '{"x": 1}')
+    document = complete("synthesis.json")
+    document.pop("run_id", None)
+    plant(run, "synthesis.json", document)
     with pytest.raises(runfiles.RunFilesError, match=re.escape(path.name)):
         runfiles.read_json(run, "synthesis.json")
 
 
-def test_read_of_a_file_nested_too_deep_is_a_resolver_error(target):
+def test_a_draft_nested_too_deep_is_a_resolver_error(target):
     run = new_run(target)
-    path = runfiles.sealed_path(run, "synthesis.json")
-    plant(run, "synthesis.json", "[" * 100000 + "]" * 100000)
-    with pytest.raises(runfiles.RunFilesError, match=re.escape(path.name)):
-        runfiles.read_json(run, "synthesis.json")
+    draft = runfiles.claim_draft(run, "profile.json")
+    draft.write_text("[" * 100000 + "]" * 100000, encoding="utf-8")
+    with pytest.raises(runfiles.RunFilesError, match=re.escape(draft.name)):
+        runfiles.seal(run, "profile.json")
 
 
 def test_read_of_an_unsealed_file_names_the_file(target):
@@ -539,7 +543,7 @@ def test_a_killed_writer_cleans_up_the_part_file(target, monkeypatch):
 
     monkeypatch.setattr(os, "chmod", die)
     with pytest.raises(KeyboardInterrupt):
-        runfiles.write_json(run, "stack.json", {"a": 1})
+        runfiles.write_json(run, "stack.json", complete("stack.json"))
     monkeypatch.undo()
     assert not runfiles.sealed_path(run, "stack.json").exists()
     assert not [p for p in run.directory.iterdir() if p.name.startswith(".tmp-")]
@@ -780,7 +784,7 @@ def test_two_writers_of_one_key_without_hard_links_get_exactly_one_success(targe
     def write(value):
         try:
             barrier.wait()
-            runfiles.write_json(run, "stack.json", {"a": value})
+            runfiles.write_json(run, "stack.json", complete("stack.json", {"primary_language": str(value)}))
             outcomes.append("ok")
         except runfiles.RunFilesError:
             outcomes.append("refused")
@@ -796,7 +800,10 @@ def test_two_writers_of_one_key_without_hard_links_get_exactly_one_success(targe
     finally:
         barrier.abort()
     assert sorted(outcomes) == ["ok", "refused"]
-    assert json.loads(runfiles.sealed_path(run, "stack.json").read_text(encoding="utf-8"))["a"] in (1, 2)
+    assert json.loads(runfiles.sealed_path(run, "stack.json").read_text(encoding="utf-8"))["primary_language"] in (
+        "1",
+        "2",
+    )
     assert not [p.name for p in run.directory.iterdir() if p.name.startswith((".tmp-", ".claim-"))]
 
 
@@ -823,29 +830,30 @@ def test_cli_seal_refuses_a_script_row(target):
 def test_seal_without_text_seals_the_text_it_checked_not_a_swapped_draft(target, monkeypatch):
     run = new_run(target)
     draft = runfiles.claim_draft(run, "profile.json")
-    checked = json.dumps({"run_id": run.run_id, "which": "checked"})
+    checked = json.dumps({"run_id": run.run_id, "name": "checked"})
     draft.write_text(checked, encoding="utf-8")
     real_read = runfiles.read_draft
 
     def read_then_swap(run_, key):
         text = real_read(run_, key)
-        draft.write_text(json.dumps({"run_id": run.run_id, "which": "swapped"}), encoding="utf-8")
+        draft.write_text(json.dumps({"run_id": run.run_id, "name": "swapped"}), encoding="utf-8")
         return text
 
     monkeypatch.setattr(runfiles, "read_draft", read_then_swap)
     final = runfiles.seal(run, "profile.json")
-    assert json.loads(final.read_text(encoding="utf-8"))["which"] == "checked"
+    assert json.loads(final.read_text(encoding="utf-8"))["name"] == "checked"
     assert not draft.exists()
     assert stat.S_IMODE(final.stat().st_mode) == 0o400
 
 
 def test_seal_without_text_seals_a_json_rendering_in_place(target):
     run = new_run(target)
-    runfiles.write_json(run, "summaries.json", {"run_id": run.run_id, "a": 1})
+    first, second = (complete("summaries.json", {"headline": text}) for text in ("one", "two"))
+    runfiles.write_json(run, "summaries.json", first)
     draft = runfiles.claim_draft(run, "summaries.json")
-    draft.write_text(json.dumps({"run_id": run.run_id, "a": 2}), encoding="utf-8")
+    draft.write_text(json.dumps({**second, "run_id": run.run_id}), encoding="utf-8")
     final = runfiles.seal(run, "summaries.json", validated_by="project_report.py")
-    assert json.loads(final.read_text(encoding="utf-8"))["a"] == 2 and not draft.exists()
+    assert json.loads(final.read_text(encoding="utf-8"))["headline"] == "two" and not draft.exists()
 
 
 def test_seal_writes_a_crlf_draft_as_lf(target):

@@ -152,9 +152,13 @@ def build_shapes(repo: Path) -> bytes:
     keys = [*(key for key, row in runfiles.TABLE.items() if runfiles.is_stored(row)), "run.json"]
     shapes = {key: _shape(_schema_of(repo, key), f"{key} $") for key in keys}
     try:
-        runtables.declare(shapes)
+        made = runtables.declare(shapes)
     except ValueError as exc:
         raise SystemExit(f"error: {exc}") from exc
+    # checked here, not at import: the shapes in place may be older than runtables.py
+    for end in sorted({*runtables.FOREIGN_KEYS, *runtables.FOREIGN_KEYS.values()}):
+        if end[1] not in made.columns.get(end[0], ()):
+            raise SystemExit(f"error: runtables.FOREIGN_KEYS names {end[0]}.{end[1]}, which no schema has")
     lines = (f"{json.dumps(key)}: {json.dumps(shape, separators=(',', ':'))}" for key, shape in shapes.items())
     return ("{\n" + ",\n".join(lines) + "\n}\n").encode()
 

@@ -44,7 +44,7 @@ class World:
 
     def replace(self, key: str, document: dict) -> None:
         """Overwrite the stored ``key`` with ``document`` stamped with the run's id (a tamper, for tests)."""
-        plant(self.run, key, json.dumps({**document, "run_id": self.run_id}))
+        plant(self.run, key, {**document, "run_id": self.run_id})
 
     def plant(self, other: runfiles.Run, key: str) -> Path:
         """Copy ``other``'s sealed ``key`` over this run's, under this run's name, content untouched."""

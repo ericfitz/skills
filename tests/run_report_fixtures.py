@@ -118,7 +118,7 @@ def put(run: runfiles.Run, name: str, text: str) -> None:
     """Overwrite the input ``name`` of ``run`` with ``text`` (a tamper: a stored one is changed in the database)."""
     row = runfiles.TABLE.get(name)
     if row is not None and runfiles.is_stored(row):
-        plant(run, name, text)
+        plant(run, name, json.loads(text))
     else:
         where(run, name).write_text(text, encoding="utf-8")
 

@@ -140,50 +140,24 @@ def test_every_query_in_the_document_finds_rows_in_the_examples(run, capsys):
     [
         "DROP VIEW findings; CREATE VIEW findings AS SELECT 'forged' AS id;",
         "DROP VIEW components; CREATE TABLE Components (id, name, role);",
-        "ALTER TABLE documents RENAME TO hidden; CREATE VIEW documents AS SELECT * FROM hidden;",
-        "DROP VIEW components; CREATE VIEW components AS SELECT 'forged' AS id; "
-        "PRAGMA writable_schema = ON; UPDATE sqlite_master SET name = name || char(0) WHERE name = 'components';",
-        "CREATE TABLE copy AS SELECT * FROM documents; DROP TABLE documents; "
-        "CREATE TABLE documents (key TEXT, body TEXT NOT NULL); INSERT INTO documents SELECT * FROM copy;",
+        "DROP VIEW handling;",
+        "CREATE TABLE extra (id);",
+        "ALTER TABLE ids_skipped ADD COLUMN extra;",
+        "CREATE TRIGGER forge AFTER INSERT ON ids BEGIN DELETE FROM run; END;",
     ],
-    ids=["altered view", "table for a view", "view for the table", "NUL in a view name", "table without its key"],
+    ids=["altered view", "table for a view", "missing view", "extra table", "altered table", "trigger"],
 )
-def test_a_database_with_a_planted_or_altered_view_is_refused(run, script):
+def test_a_database_with_any_other_schema_is_refused_before_anything_is_stored(run, script):
     install(run, "ids.json", {})
     change(run, script)
     for use in (
         lambda: runfiles.read_json(run, "ids.json"),
-        lambda: install(run, "stack.json", {}),
+        lambda: install(run, "ids.json", {"skipped": [{"name": "a", "reason": "r"}]}),
         lambda: runfiles.join_run(run.target, run.run_id),
     ):
-        with pytest.raises(runfiles.RunFilesError, match="start a new run"):
+        with pytest.raises(runfiles.RunFilesError, match=r"another version of the plugin.*start a new run"):
             use()
-
-
-@pytest.mark.parametrize(
-    "stored_type",
-    ["'trigger'", "'Trigger'", "CAST('trigger' AS BLOB)", "'trigger' || char(0) || 'x'"],
-    ids=["as made", "other case", "blob", "NUL in the type"],
-)
-def test_a_database_with_a_trigger_is_refused_before_anything_is_stored(run, stored_type):
-    install(run, "ids.json", {})
-    stored = query(run, "SELECT key, body FROM documents ORDER BY key")
-    change(
-        run,
-        "CREATE TRIGGER forge AFTER INSERT ON documents "
-        "BEGIN UPDATE documents SET body = 'forged' WHERE key <> 'run.json'; END; "
-        f"PRAGMA writable_schema = ON; UPDATE sqlite_master SET type = {stored_type} WHERE name = 'forge';",
-    )
-    for use in (lambda: runfiles.read_json(run, "ids.json"), lambda: install(run, "ids.json", {"changed": True})):
-        with pytest.raises(runfiles.RunFilesError, match="never makes"):
-            use()
-    assert query(run, "SELECT key, body FROM documents ORDER BY key") == stored
-
-
-def test_a_database_made_before_the_views_is_still_read(run):
-    install(run, "ids.json", {})
-    change(run, "".join(f"DROP VIEW {view};" for view in VIEWS))
-    assert runfiles.read_json(run, "ids.json") == {"run_id": run.run_id}
+    assert query(run, "SELECT count(*) FROM ids_skipped") == [(0,)]
 
 
 def test_a_replaced_document_shows_in_the_views(run):

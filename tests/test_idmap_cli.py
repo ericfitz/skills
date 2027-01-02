@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(REPO / "discover" / "scripts"))
 
 import runfiles
-from runfiles_fixtures import foreign, install, new_run, plant
+from runfiles_fixtures import foreign, install, new_run
 from stderr_json import last_error
 
 SCRIPT = REPO / "discover" / "scripts" / "idmap.py"
@@ -37,15 +37,10 @@ def run_idmap(run, *flags):
 
 
 def run_doc(doc, *flags):
-    """Run idmap on a run whose sealed topology.json is ``doc`` (a string is planted raw, unparsed)."""
+    """Run idmap on a run whose sealed topology.json is ``doc``."""
     target = Path(tempfile.mkdtemp(prefix="idmap-target-"))
     run = new_run(target)
-    if isinstance(doc, str):
-        plant(run, "topology.json", doc)
-    elif isinstance(doc, dict):
-        install(run, "topology.json", doc)
-    else:
-        plant(run, "topology.json", json.dumps(doc))
+    install(run, "topology.json", doc)
     result = run_idmap(run, *flags)
     return result, sorted(p.name for p in run.directory.iterdir() if p.name.startswith(("ids", "topology")))
 
@@ -122,55 +117,12 @@ class IdmapCliTest(unittest.TestCase):
         self.assertIn("()", json.loads(result.stderr)["error"])
         self.only_topology(result, files)
 
-    def test_entry_without_name_exits_2(self):
-        for doc in (
-            {"components": [{"role": "x"}]},
-            {"real_dependencies": [{"name": 3}]},
-            {"external_third_parties": ["redis"]},
-        ):
-            with self.subTest(doc=doc):
-                result, _ = run_doc(doc)
-                self.assertEqual(result.returncode, 2)
-                last_error(result.stderr, only=True)
-
-    def test_list_that_is_not_a_list_exits_2(self):
-        for key in ("components", "real_dependencies", "external_third_parties"):
-            for value in ({"name": "x"}, 0, False, "", "redis"):
-                with self.subTest(key=key, value=value):
-                    result, _ = run_doc({key: value})
-                    self.assertEqual(result.returncode, 2)
-                    self.assertIn(key, json.loads(result.stderr)["error"])
-
-    def test_null_lists_are_empty(self):
-        result, _ = run_doc({"components": None, "real_dependencies": None, "external_third_parties": None})
-        doc = doc_of(result)
-        self.assertEqual(
-            {k: doc[k] for k in ("components", "services", "skipped")},
-            {"components": [], "services": [], "skipped": []},
-        )
-
-    def test_non_object_entry_says_so(self):
-        result, _ = run_doc({"external_third_parties": ["redis"]})
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("is not an object", result.stderr)
-
-    def test_invalid_json_exits_2(self):
-        result, files = run_doc("{not json")
-        self.assertEqual(result.returncode, 2)
-        last_error(result.stderr, only=True)
-        self.only_topology(result, files)
-
     def test_missing_topology_exits_2(self):
         run = new_run(Path(tempfile.mkdtemp(prefix="idmap-target-")))
         result = run_idmap(run)
         self.assertEqual(result.returncode, 2)
         last_error(result.stderr, only=True)
         self.assertIn(run.run_id, result.stderr)
-
-    def test_non_object_exits_2(self):
-        result, _ = run_doc([1, 2])
-        self.assertEqual(result.returncode, 2)
-        last_error(result.stderr, only=True)
 
     def test_missing_lists_are_empty(self):
         result, _ = run_doc({})

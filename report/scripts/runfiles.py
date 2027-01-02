@@ -9,8 +9,9 @@ A run lives in ``<tempfile.gettempdir()>/estack-<uid>/runs/<run_id>/``. A path c
 ``TABLE``. A file under its final name is complete; the draft name marks a producer still writing it. A consumer in
 run R reads input X only from the path derived for (R, X) and rejects it unless the content's ``run_id`` is R.
 
-A run's JSON contracts and indexes (``is_stored``) are documents in one SQLite file in the target's ``.local/runs/``,
-the only source of them; the run directory holds a read-only copy of each, which no script reads back.
+A run's JSON contracts and indexes (``is_stored``) are rows of the tables ``runtables`` makes, in one SQLite file in
+the target's ``.local/runs/``, the only source of them; the run directory holds a read-only copy of each, rebuilt from
+the tables, which no script reads back.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import errno
+import functools
 import json
 import os
 import re
@@ -33,7 +35,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
 
-LAYOUT = 2
+import runtables
+
+LAYOUT = 3
 EXAMPLE_RUN_ID = "20261206T141503Z-3fa9c1"
 
 RUN_ID_PATTERN = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}"
@@ -47,7 +51,7 @@ _RECORD_WAITS = 5  # pauses for a plugin record another session is writing
 _RECORD_PAUSE = 0.02
 _REMOVE_ATTEMPTS = 5  # walks of a tree another prune keeps deleting under
 _LOCK_WAIT = 10  # seconds a writer waits for another's transaction on a run's database
-_MANIFEST_KEY = "run.json"  # the run's manifest, as a document of its database
+_MANIFEST_KEY = "run.json"  # the run's manifest, as its database holds it
 _MAX_DATABASE_BYTES = 512 * 1024 * 1024  # far above any run's documents; a larger database is refused
 _JOURNAL_MAGIC = bytes.fromhex("d9d505f920a163d7")  # how a SQLite rollback journal's records start and end
 KEEP_RUNS = 5  # runs of one target that retention keeps, newest first
@@ -906,64 +910,48 @@ def not_ignored(path: Path) -> bool:
 
 # ---------- the run database ----------
 
-# The contract of these views is discover/references/contracts/run-database.md. Changing or removing one changes LAYOUT:
-# a database whose view of one of these names differs is refused.
-_DOCUMENTS = "CREATE TABLE documents (key TEXT PRIMARY KEY, body TEXT NOT NULL)"
-# Stored databases are compared with this text byte for byte, so any edit, even spacing, needs a LAYOUT change.
-_VIEWS = {
-    "components": (
-        "CREATE VIEW components AS SELECT json_extract(item.value, '$.id') AS id, "
-        "json_extract(item.value, '$.name') AS name, json_extract(item.value, '$.role') AS role "
-        "FROM documents AS doc, json_each(doc.body, '$.components') AS item WHERE doc.key = 'synthesis.json'"
-    ),
-    "dependencies": (
-        "CREATE VIEW dependencies AS SELECT json_extract(item.value, '$.id') AS id, category.key AS category, "
-        "json_extract(item.value, '$.name') AS name, json_extract(item.value, '$.lifecycle') AS lifecycle, "
-        "json_extract(item.value, '$.details') AS details "
-        "FROM documents AS doc, json_each(doc.body, '$.inventory.categories') AS category, "
-        "json_each(category.value, '$.dependencies') AS item WHERE doc.key = 'synthesis.json'"
-    ),
-    "evidence": (
-        "CREATE VIEW evidence AS SELECT json_extract(item.value, '$.id') AS subject_id, cite.value AS cite "
-        "FROM documents AS doc, json_each(doc.body, '$.components') AS item, "
-        "json_each(item.value, '$.evidence') AS cite WHERE doc.key = 'synthesis.json' "
-        "UNION ALL SELECT json_extract(item.value, '$.id') AS subject_id, cite.value AS cite "
-        "FROM documents AS doc, json_each(doc.body, '$.inventory.categories') AS category, "
-        "json_each(category.value, '$.dependencies') AS item, "
-        "json_each(item.value, '$.evidence') AS cite WHERE doc.key = 'synthesis.json'"
-    ),
-    "edges": (
-        "CREATE VIEW edges AS SELECT json_extract(item.value, '$.from') AS from_id, "
-        "json_extract(item.value, '$.to') AS to_id, json_extract(item.value, '$.kind') AS kind, "
-        "json_extract(item.value, '$.lifecycle') AS lifecycle "
-        "FROM documents AS doc, json_each(doc.body, '$.graph.edges') AS item WHERE doc.key = 'synthesis.json'"
-    ),
-    "health_conditions": (
-        "CREATE VIEW health_conditions AS SELECT json_extract(anchor.value, '$.service_id') AS service_id, "
-        "json_extract(item.value, '$.kind') AS kind, json_extract(item.value, '$.subject_id') AS subject_id, "
-        "json_extract(item.value, '$.expectation.value') AS expected_value "
-        "FROM documents AS doc, json_each(doc.body, '$.health') AS anchor, "
-        "json_each(anchor.value, '$.conditions') AS item WHERE doc.key = 'synthesis.json'"
-    ),
-    "findings": (
-        "CREATE VIEW findings AS SELECT json_extract(item.value, '$.id') AS id, "
-        "json_extract(item.value, '$.dependency_id') AS dependency_id, "
-        "json_extract(item.value, '$.failure_mode') AS failure_mode, "
-        "json_extract(item.value, '$.status') AS status, json_extract(item.value, '$.confidence') AS confidence, "
-        "json_extract(item.value, '$.proposed') AS proposed "
-        "FROM documents AS doc, json_each(doc.body, '$.findings') AS item WHERE doc.key = 'resilience.json'"
-    ),
-    "handling": (
-        "CREATE VIEW handling AS SELECT json_extract(item.value, '$.id') AS finding_id, "
-        "json_extract(record.value, '$.kind') AS kind, json_extract(record.value, '$.evidence') AS cite, "
-        "json_extract(record.value, '$.source') AS source, "
-        "json_extract(record.value, '$.description') AS description "
-        "FROM documents AS doc, json_each(doc.body, '$.findings') AS item, "
-        "json_each(item.value, '$.handling') AS record WHERE doc.key = 'resilience.json'"
-    ),
-}
 
-# The call graph's tables, made only with its document; the contract and the rules for changing them are the views'.
+# The contract of these views is discover/references/contracts/run-database.md. Changing or removing one changes the
+# database's schema, and a database with another schema is refused.
+def _views() -> dict[str, str]:
+    """name -> the statement that makes it. Built when first needed: importing this module reads no shape, so that
+    ``gen_runfiles.py`` can import it while the shapes it is about to write differ from those in place."""
+    inventory = [(c, f"synthesis_inventory_categories_{c}_dependencies") for c in _ENVELOPES]
+    cites = (
+        f'SELECT item."id" AS subject_id, cite.value AS cite FROM "{table}" AS item, json_each(item."evidence") AS cite'
+        for table in ("synthesis_components", *(table for _, table in inventory))
+    )
+    selects = {
+        "components": 'SELECT "id" AS id, "name" AS name, "role" AS role FROM "synthesis_components"',
+        "dependencies": " UNION ALL ".join(
+            f"""SELECT "id" AS id, '{category}' AS category, "name" AS name, "lifecycle" AS lifecycle, """
+            f"""{runtables.object_sql(table, "details")} AS details FROM "{table}\""""
+            for category, table in inventory
+        ),
+        "evidence": " UNION ALL ".join(cites),
+        "edges": (
+            'SELECT "from" AS from_id, "to" AS to_id, "kind" AS kind, "lifecycle" AS lifecycle '
+            'FROM "synthesis_graph_edges"'
+        ),
+        "health_conditions": (
+            'SELECT anchor."service_id" AS service_id, item."kind" AS kind, item."subject_id" AS subject_id, '
+            'item."expectation_value" AS expected_value FROM "synthesis_health" AS anchor '
+            'JOIN "synthesis_health_conditions" AS item ON item."_parent" = anchor."_row"'
+        ),
+        "findings": (
+            'SELECT "id" AS id, "dependency_id" AS dependency_id, "failure_mode" AS failure_mode, '
+            '"status" AS status, "confidence" AS confidence, "proposed" AS proposed FROM "resilience_findings"'
+        ),
+        "handling": (
+            'SELECT item."id" AS finding_id, record."kind" AS kind, record."evidence" AS cite, '
+            'record."source" AS source, record."description" AS description FROM "resilience_findings" AS item '
+            'JOIN "resilience_findings_handling" AS record ON record."_parent" = item."_row"'
+        ),
+    }
+    return {name: f"CREATE VIEW {name} AS {select}" for name, select in selects.items()}
+
+
+# The call graph's tables; the contract and the rules for changing them are the views'.
 _TABLES = {
     "definitions": (
         "CREATE TABLE definitions(id INTEGER PRIMARY KEY, language TEXT NOT NULL, kind TEXT NOT NULL, "
@@ -987,11 +975,27 @@ _TABLE_INDEXES = (
     "CREATE INDEX calls_caller ON calls(caller_id)",
     "CREATE INDEX call_targets_target ON call_targets(target_id)",
 )
-# name -> what the schema must hold under that name
-_DOCUMENTED = {
-    **{name: ("view", sql) for name, sql in _VIEWS.items()},
-    **{name: ("table", sql) for name, sql in _TABLES.items()},
-}
+
+
+def _make_schema(db: sqlite3.Connection) -> None:
+    """Every table, index and view of a run database."""
+    for statement in (*runtables.SCHEMA, *_TABLES.values(), *_TABLE_INDEXES, *_views().values()):
+        db.execute(statement)
+
+
+def _schema_in(db: sqlite3.Connection) -> set[tuple]:
+    return set(db.execute("SELECT type, name, sql FROM sqlite_master"))
+
+
+@functools.cache
+def _own_schema() -> frozenset[tuple]:
+    """What ``sqlite_master`` holds in a database this plugin made."""
+    db = sqlite3.connect(":memory:")
+    try:
+        _make_schema(db)
+        return frozenset(_schema_in(db))
+    finally:
+        db.close()
 
 
 def _database_in(places: list[Path], run_id: str) -> Path:
@@ -1075,6 +1079,7 @@ def _database(run: Run, *, create: bool = False, path: Path | None = None):
         db = sqlite3.connect(str(path), timeout=_LOCK_WAIT, isolation_level=None)
         try:
             db.execute("PRAGMA trusted_schema = OFF")
+            db.execute("PRAGMA foreign_keys = ON")  # outside a transaction, or it is ignored
             yield db
         finally:
             db.close()  # ``with db`` would not; closing rolls back what was not committed
@@ -1091,20 +1096,29 @@ def _has_tables(db: sqlite3.Connection) -> bool:
 
 
 def _body(run: Run, db: sqlite3.Connection, key: str) -> str | None:
-    found = db.execute("SELECT body FROM documents WHERE key = ?", (key,)).fetchone()
-    if found is None:
-        return None
-    if not isinstance(found[0], str):
+    """The stored document ``key`` as the text its copy holds, rebuilt from the tables; None when not stored."""
+    try:
+        document = runtables.rebuild(db, key)
+        return None if document is None else json.dumps(document, indent=2, allow_nan=False) + "\n"
+    except (ValueError, KeyError, TypeError, RecursionError) as exc:  # rows no store of this plugin leaves
         raise RunFilesError(
-            f"run {run.run_id}: {key} in {database_path(run)} is unreadable (not text); start a new run"
-        )
-    return found[0]
+            f"run {run.run_id}: {key} in {database_path(run)} is unreadable ({type(exc).__name__}: {exc}); "
+            "start a new run"
+        ) from exc
+
+
+def _load(run: Run, db: sqlite3.Connection, key: str, document: object) -> None:
+    try:
+        runtables.load(db, key, document)
+    except ValueError as exc:
+        raise RunFilesError(
+            f"run {run.run_id}: {key} is not stored: {exc}; correct the document and store it again"
+        ) from exc
 
 
 def _check_database(run: Run, db: sqlite3.Connection) -> None:
-    """Refuse a database of another layout, whose ``documents`` table is not ``_DOCUMENTS``, with a schema entry other
-    than a table, index or view (a trigger), with one of ``_DOCUMENTED``'s names on anything but that view or table,
-    or of another run or target. A database without the views or tables is accepted."""
+    """Refuse a database of another layout, whose schema is not exactly the one this plugin makes (anything extra,
+    missing or different: a trigger, a planted view), or of another run or target."""
     remedy = "update the plugin or start a new run"
 
     def refuse(reason: str) -> RunFilesError:  # the path is asked of git only when something is wrong
@@ -1113,24 +1127,14 @@ def _check_database(run: Run, db: sqlite3.Connection) -> None:
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if version != LAYOUT:
         raise refuse(f"is layout {version}, not {LAYOUT}")
-    # a planted view, virtual table or keyless table of that name must not be queried or written
-    if db.execute("SELECT type, sql FROM sqlite_master WHERE name = 'documents'").fetchone() != ("table", _DOCUMENTS):
-        raise refuse("has no documents table as this plugin makes it")
-    # SQLite names ignore case; someone querying the file must not get a planted object under a documented name
-    # SQLite builds an object from ``sql`` and matches ``type`` and ``name`` to it ignoring case and only up to a NUL,
-    # so both are taken only as written here. A trigger, which could rewrite a document as it is stored, is refused.
-    for name, kind, sql in db.execute("SELECT name, type, sql FROM sqlite_master"):
-        if kind not in ("table", "index", "view") or not isinstance(name, str) or "\0" in name:
-            raise refuse(f"holds a schema entry this plugin never makes ({kind!r} {name!r})")
-        made = _DOCUMENTED.get(name.lower())
-        if made is not None and (kind, sql) != made:
-            raise refuse(f"has a {kind} named {name} that is not the {made[0]} this plugin makes")
-    try:
-        manifest = parse_json(_body(run, db, _MANIFEST_KEY) or "null")
-    except (ValueError, RecursionError):
-        manifest = None
+    # before any table is read: nothing of a planted schema is queried or written
+    if _schema_in(db) != _own_schema():
+        remedy = "update the plugins or start a new run"
+        raise refuse("was made by another version of the plugin (its tables or views differ)")
+    body = _body(run, db, _MANIFEST_KEY)
+    manifest = None if body is None else parse_json(body)
     expected = (LAYOUT, run.run_id, str(run.target))
-    found = tuple(map(manifest.get, ("layout", "run_id", "target"))) if isinstance(manifest, dict) else None
+    found = None if manifest is None else tuple(map(manifest.get, ("layout", "run_id", "target")))
     if found == expected:
         return
     reason = "has a manifest that is unreadable or names another run or target"
@@ -1141,17 +1145,15 @@ def _check_database(run: Run, db: sqlite3.Connection) -> None:
 
 
 def _create_tables(run: Run, db: sqlite3.Connection) -> None:
-    """The table, the views and the run's manifest, inside the open transaction of the first document."""
+    """The schema and the run's manifest, inside the open transaction of the first document."""
     # shortcut: databases are never deleted; add retention when .local/runs grows too large
     manifest = run.directory / _manifest_name(run.run_id)
     try:
-        text = _read_regular(manifest)
-    except (OSError, UnicodeDecodeError) as exc:
+        document = parse_json(_read_regular(manifest))
+    except (OSError, ValueError, RecursionError) as exc:
         raise RunFilesError(f"run {run.run_id}: manifest {manifest} is unreadable ({exc}); start a new run") from exc
-    db.execute(_DOCUMENTS)
-    for view in _VIEWS.values():
-        db.execute(view)
-    db.execute("INSERT INTO documents (key, body) VALUES (?, ?)", (_MANIFEST_KEY, text))
+    _make_schema(db)
+    _load(run, db, _MANIFEST_KEY, document)
     db.execute(f"PRAGMA user_version = {LAYOUT}")
 
 
@@ -1176,12 +1178,9 @@ def _stored_body(run: Run, key: str) -> str | None:
 
 
 def read_tables(run: Run) -> dict[str, list[tuple]] | None:
-    """The rows of every call graph table of ``run`` by name, or None when the run lacks one of them."""
+    """The rows of every call graph table of ``run`` by name, or None when the run has no call graph."""
     with _checked(run) as db:
-        if db is None:
-            return None
-        there = {name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        if not _TABLES.keys() <= there:
+        if db is None or not runtables.has(db, "call-graph.json"):
             return None
         return {name: db.execute(f"SELECT * FROM {name}").fetchall() for name in _TABLES}
 
@@ -1191,10 +1190,10 @@ def _store(
 ) -> Path:
     """Store ``data`` as ``row``'s document and write its copy, both or neither; return the copy's path.
 
-    The copy is written under the write lock, so overlapping stores leave the copy of the document that stays. A stored
-    key is replaced, or refused with ``taken`` when that is given. A document another was derived from is not changed.
-    ``strict`` (a script's write) makes both refusals even when nothing would change. ``tables`` (the rows of each of
-    ``_TABLES``) are created and filled in the same transaction, so a database that has them refuses a second set.
+    The copy is the document as rebuilt from the tables. It is written under the write lock, so overlapping stores leave
+    the copy of the document that stays. A stored key is replaced, or refused with ``taken`` when that is given. A
+    document another was derived from is not changed. ``strict`` (a script's write) makes both refusals even when
+    nothing would change. ``tables`` (the rows of each of ``_TABLES``) are filled in the same transaction, once per run.
     """
     final = sealed_path(run, row.key)
     with _database(run, create=True) as db:
@@ -1203,19 +1202,21 @@ def _store(
             _create_tables(run, db)
         _check_database(run, db)
         old = _body(run, db, row.key)
-        changes = old not in (None, data.decode())
+        _load(run, db, row.key, parse_json(data))
+        new = _body(run, db, row.key)
+        changes = old is not None and old != new
         if strict or changes:
             _check_unfrozen(run, row, db)
         if taken is not None and (changes or (strict and old is not None)):
             raise RunFilesError(taken)
-        db.execute("INSERT OR REPLACE INTO documents (key, body) VALUES (?, ?)", (row.key, data.decode()))
         if tables is not None:
-            for name, create in _TABLES.items():
-                db.execute(create)
+            if old is not None:
+                raise RunFilesError(f"run {run.run_id}: {row.key} already has its tables; start a new run")
+            for name in _TABLES:
                 if rows := tables[name]:
                     db.executemany(f"INSERT INTO {name} VALUES ({', '.join('?' * len(rows[0]))})", rows)
-            for create in _TABLE_INDEXES:
-                db.execute(create)
+        if (problem := runtables.dangling(db)) is not None:
+            raise RunFilesError(f"run {run.run_id}: {row.key} is not stored: {problem}; correct the reference")
         # one over the limit would be refused by every later use, so it is rolled back and the old contents stay
         size = db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
         if size > _MAX_DATABASE_BYTES:
@@ -1225,7 +1226,7 @@ def _store(
                 "on a subdirectory of the repository"
             )
         try:
-            _write_atomic(final, data, mode=0o400)
+            _write_atomic(final, new.encode(), mode=0o400)
             db.execute("COMMIT")
         except BaseException as exc:
             with contextlib.suppress(OSError):
@@ -1242,7 +1243,8 @@ def _store(
 def is_sealed(run: Run, key: str) -> bool:
     """True when ``run`` holds ``key``: in its database for a stored key, else as a file under the final name."""
     if is_stored(_lookup(key)):
-        return _stored_body(run, key) is not None
+        with _checked(run) as db:
+            return db is not None and runtables.has(db, key)
     return sealed_path(run, key).exists()
 
 
@@ -1334,8 +1336,12 @@ def check_document(run: Run, row: Row, path: Path, text: str) -> None:
 
 
 def is_unchanged(run: Run, key: str, text: str) -> bool:
-    """True when ``text`` is exactly the stored document ``key``, as a draft a crash left behind is."""
-    return _stored_body(run, key) == text
+    """True when ``text`` parses to the stored document ``key``, as a draft a crash left behind does."""
+    body = _stored_body(run, key)
+    try:
+        return body is not None and parse_json(body) == parse_json(text)
+    except (ValueError, RecursionError):
+        return False
 
 
 def read_draft(run: Run, key: str) -> str:
@@ -1475,7 +1481,7 @@ def _check_unfrozen(run: Run, row: Row, db: sqlite3.Connection) -> None:
         for other in TABLE.values()
         if row.key in other.derived_from
         and other.kind != "rendering"
-        and (_body(run, db, other.key) is not None if is_stored(other) else sealed_path(run, other.key).exists())
+        and (runtables.has(db, other.key) if is_stored(other) else sealed_path(run, other.key).exists())
     )
     if frozen:
         raise RunFilesError(
@@ -1806,7 +1812,9 @@ def join_run(
             if not _same_ref(candidate, ref_record):
                 continue
             with _checked(candidate, path=path) as db:  # keys only: no document is read to qualify a run
-                stored = set() if db is None else {key for (key,) in db.execute("SELECT key FROM documents")}
+                stored = set()
+                if db is not None:
+                    stored = {row.key for row in TABLE.values() if is_stored(row) and runtables.has(db, row.key)}
         except _Locked:
             raise
         except RunFilesError as exc:  # not this resolver's run, or a database that cannot be used: skipped

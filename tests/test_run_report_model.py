@@ -91,7 +91,7 @@ def test_other_cross_references_are_diagnosed(tmp_path):
 
 
 def test_dangling_checks_run_only_when_the_target_is_supplied(tmp_path):
-    run = _run(tmp_path, ["scenarios.json", "resilience.json", "chaos-plan.json"])
+    run = _run(tmp_path, ["scenarios.json", "synthesis.json", "resilience.json", "chaos-plan.json"])
     built = build_model(load_run_bundle(run))
     assert built.diagnostics == []
 
@@ -167,11 +167,6 @@ DANGLING = [
         "scenarios.json",
         _assign(["coverage_gaps", 0, "id"], "J77"),
         "scenarios.json:$.coverage_gaps[0].id: unresolved journey identifier 'J77'",
-    ),
-    (
-        "resilience.json",
-        _assign(["findings", 0, "dependency_id"], "service:gone"),
-        "resilience.json:$.findings[0].dependency_id: unresolved dependency identifier 'service:gone'",
     ),
     (
         "chaos-plan.json",

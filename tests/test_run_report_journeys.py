@@ -12,14 +12,10 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "report" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from run_report_fixtures import FULL, Document, copy_full, new_run, put, render, where
+from run_report_fixtures import FULL, Document, render
 from run_report_fixtures import render_edited as shared_render_edited
 
 from runreport.layout import LABEL_MAX_PX, layered, track_path
-from runreport.model import build_model
-from runreport.render import render_report
-from runreport.runinputs import load_run_bundle
-from runreport.summaries import load_summaries
 
 JSON_NAMES = [
     "journeys.json",
@@ -150,22 +146,6 @@ def test_route_map_stations_and_tracks(tmp_path):
     assert len(tracks) == 2
     assert [t.classes & {"c0", "c1"} for t in tracks] == [{"c0"}, {"c1"}]
     assert not [t for t in tracks if "back" in t.classes]
-
-
-@pytest.mark.parametrize("bad_name", [7, None, ["x"]])
-def test_station_with_a_non_string_name_is_labeled_by_its_id(tmp_path, bad_name):
-    def edit(files):
-        next(c for c in files["journeys.json"]["candidates"] if c["id"] == "J2")["name"] = bad_name
-
-    svg = section(render_edited(tmp_path, edit, validate=False), "Journeys").all("svg")[0]
-    station = next(a for a in svg.all("a") if a.attrs.get("href") == "#journey-J2")
-    assert station.attrs["aria-label"] == "J2"
-    assert [t.text for t in station.all("title")] == ["J2"]
-    assert [t.text for t in station.all("text")] == ["J2"] and not [
-        t for t in station.all("text") if "name" in t.classes
-    ]
-    other = next(a for a in svg.all("a") if a.attrs.get("href") == "#journey-J1")
-    assert [t for t in other.all("text") if "name" in t.classes]
 
 
 def test_cycle_closing_tracks_are_dashed_and_bowed(tmp_path):
@@ -310,22 +290,6 @@ def test_unknown_cell_with_conflict_never_says_allowed(tmp_path):
 
     td = Document(render_edited(tmp_path, edit)).by_id("matrix-P2").all("td")[1]
     assert "access-unknown" in td.classes and "conflict" in td.text and "allowed" not in td.text
-
-
-def test_out_of_enum_access_value_is_colored_as_other(tmp_path):
-    # Without a schema (not validated) an out-of-enum value reaches the page; it must use the neutral class.
-    target = tmp_path / "project"
-    target.mkdir()
-    run = copy_full(new_run(target, records=()), JSON_NAMES)
-    path = where(run, "access-matrix.json")
-    data = json.loads(path.read_text())
-    cell = next(c for c in data["cells"] if (c["persona_id"], c["journey_id"]) == ("P2", "J2"))
-    cell["access"] = "partial"
-    put(run, "access-matrix.json", json.dumps(data))
-    model = build_model(load_run_bundle(run))
-    html = render_report(model, load_summaries(None, model))
-    td = Document(html).by_id("matrix-P2").all("td")[1]
-    assert "access-other" in td.classes and "access-partial" not in td.classes
 
 
 def test_matrix_missing_cell_and_missing_personas(tmp_path):

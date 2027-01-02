@@ -2,6 +2,7 @@
 import json
 import sys
 import unittest
+import runfiles
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -17,7 +18,6 @@ from depgraphlib.graph import (
     role_conflicts,
     slug,
 )
-from stderr_json import last_error
 
 
 def dep(id_, name, lifecycle="run", related=None, depends=None):
@@ -342,65 +342,6 @@ class TestInvalidDependency(unittest.TestCase):
         with self.assertRaises(InvalidDependencyError):
             build_graph(merged(service=[bad]))
 
-    def test_cli_reports_a_missing_lifecycle_as_a_clean_exit_2_not_a_traceback(self):
-        """A4: depgraph.py's own docstring documents only exit 0 and exit 2.
-        A dependency missing a required field must fail the same clean way
-        an unreadable envelope does, not crash with an uncaught KeyError."""
-        bad = {"id": "service:pg", "name": "postgres", "evidence": [], "related_ids": [], "details": {}}
-        envelope = {
-            "contract_version": "1.0.0",
-            "target": "/r",
-            "categories": {"service": {"status": "discovered", "dependencies": [bad], "assumptions": []}},
-        }
-        code, err = self._run_cli_with_envelope(envelope)
-        self.assertEqual(code, 2)
-        last_error(err, only=True)
-
-    def _run_cli_with_envelope(self, envelope):
-        """Run depgraph over a run holding the envelope; return (exit_code, stderr_text)."""
-        code, _, err = run_depgraph(build_run([envelope]))
-        return code, err
-
-    def test_a_bare_string_dependency_is_exit_2_not_a_traceback(self):
-        """I6: this shape crashes in merge.py before build_graph's own
-        InvalidDependencyError ever runs, so widening _require alone would
-        not catch it."""
-
-        envelope = {
-            "contract_version": "1.0.0",
-            "target": "/r",
-            "categories": {"service": {"status": "discovered", "dependencies": ["just-a-string"], "assumptions": []}},
-        }
-        code, err = self._run_cli_with_envelope(envelope)
-        self.assertEqual(code, 2)
-        last_error(err, only=True)
-
-    def test_a_null_details_object_is_exit_2_not_a_traceback(self):
-
-        bad = {
-            "id": "service:pg",
-            "name": "postgres",
-            "lifecycle": "run",
-            "evidence": [],
-            "related_ids": [],
-            "details": None,
-        }
-        envelope = {
-            "contract_version": "1.0.0",
-            "target": "/r",
-            "categories": {"service": {"status": "discovered", "dependencies": [bad], "assumptions": []}},
-        }
-        code, err = self._run_cli_with_envelope(envelope)
-        self.assertEqual(code, 2)
-        last_error(err, only=True)
-
-    def test_a_non_dict_category_value_is_exit_2_not_a_traceback(self):
-
-        envelope = {"contract_version": "1.0.0", "target": "/r", "categories": {"service": "oops"}}
-        code, err = self._run_cli_with_envelope(envelope)
-        self.assertEqual(code, 2)
-        last_error(err, only=True)
-
 
 TMI_RESOLVED = [
     ("config:oauth-providers-<id>-<field>", "service:oauth-oidc-providers"),
@@ -594,11 +535,13 @@ class TestCliOutputShape(unittest.TestCase):
                 "service": {"status": "discovered", "dependencies": [dep("service:pg", "postgres")], "assumptions": []}
             },
         }
-        code, out, err = run_depgraph(build_run([envelope]), "--indent", "0")
+        run = build_run([envelope])
+        stored = runfiles.read_json(run, "service.json")["categories"]["service"]["dependencies"]
+        code, out, err = run_depgraph(run, "--indent", "0")
         self.assertEqual(code, 0, err)
         self.assertEqual(set(out), {"target", "inventory", "components", "graph", "mermaid", "unresolved"})
         self.assertEqual(set(out["graph"]), {"nodes", "edges", "cycles"})
-        self.assertEqual(out["inventory"]["categories"]["service"]["dependencies"], [dep("service:pg", "postgres")])
+        self.assertEqual(out["inventory"]["categories"]["service"]["dependencies"], stored)
         self.assertEqual(out["components"], [])
 
     def test_topology_components_become_contract_shaped_components_and_nodes(self):

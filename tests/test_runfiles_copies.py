@@ -111,8 +111,9 @@ def test_a_copy_learns_its_plugin_from_the_manifest_above_scripts(plugin, tmp_pa
     assert Path(body["contracts_dir"]) == ROOT / plugin / "references" / "contracts"
 
 
-def test_the_module_imports_only_the_standard_library():
-    tree = ast.parse(CANONICAL.read_text(encoding="utf-8"))
+@pytest.mark.parametrize("module", ["runfiles.py", "runtables.py"])
+def test_the_module_imports_only_the_standard_library(module):
+    tree = ast.parse((ROOT / "scripts" / module).read_text(encoding="utf-8"))
     names = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -120,7 +121,7 @@ def test_the_module_imports_only_the_standard_library():
         elif isinstance(node, ast.ImportFrom):
             assert node.level == 0, "a relative import is not standard library"
             names.add((node.module or "").split(".")[0])
-    assert names and names <= set(sys.stdlib_module_names), names - set(sys.stdlib_module_names)
+    assert names and names <= set(sys.stdlib_module_names) | {"runtables"}, names - set(sys.stdlib_module_names)
 
 
 def test_no_plugin_script_declares_the_id_format_or_composes_a_run_path():

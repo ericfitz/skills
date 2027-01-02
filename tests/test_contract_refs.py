@@ -505,7 +505,7 @@ def test_embedded_personas_are_validated_in_a_run(tmp_path, J, P):
 
 
 def test_an_invalid_sealed_companion_is_prefixed_with_its_key(tmp_path, J, M):
-    del J["candidates"]
+    J["clusters"] = [{"id": "C1", "name": "c", "description": "d", "journey_ids": [], "rationale": "r", "evidence": []}]
     run_ = sealed_run(tmp_path, "personas")
     install(run_, "journeys.json", J)
     draft(run_, "access-matrix.json", M)
@@ -513,14 +513,6 @@ def test_an_invalid_sealed_companion_is_prefixed_with_its_key(tmp_path, J, M):
     assert r.returncode == 1
     errs = errors(r)
     assert errs and all(e.startswith("journeys.json: ") for e in errs)
-    bad_personas = sealed_run(tmp_path, "journeys")
-    broken = load("personas")
-    broken["personas"][0]["kind"] = "robot"
-    install(bad_personas, "personas.json", broken)
-    draft(bad_personas, "access-matrix.json", M)
-    r = run_validate(bad_personas, "access-matrix")
-    assert r.returncode == 1
-    assert all(e.startswith("personas.json: ") for e in errors(r))
 
 
 def test_persona_reference_rules_run_on_a_run_file(tmp_path, P):

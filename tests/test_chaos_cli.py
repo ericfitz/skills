@@ -195,7 +195,7 @@ def test_a_file_without_a_run_id_is_rejected(tmp_path):
     w = world(tmp_path)
     document = example("resilience.example.json")
     document.pop("run_id", None)
-    w.replace_bytes("resilience.json", json.dumps(document).encode())
+    plant(w.run, "resilience.json", document)
     message = assert_json_error(w.generate())
     assert "run_id" in message and w.run_id in message
 
@@ -439,16 +439,6 @@ HOSTILE = [
     (b'{"findings": ' + b"9" * 5000 + b"}", "huge-int"),
     (b"{}", "empty-object"),
 ]
-
-
-@pytest.mark.parametrize("key", ["resilience.json", "synthesis.json"])
-@pytest.mark.parametrize(("content", "label"), HOSTILE, ids=[label for _, label in HOSTILE])
-def test_hostile_input_is_one_json_error(tmp_path, key, content, label):
-    w = world(tmp_path)
-    w.replace_bytes(key, content)
-    assert_json_error(w.generate())
-    assert not w.plan.exists()
-    assert not [p for p in w.chaos_dir.rglob("*") if p.is_file()]
 
 
 @pytest.mark.parametrize(("content", "label"), [h for h in HOSTILE if h[1] != "empty-object"])

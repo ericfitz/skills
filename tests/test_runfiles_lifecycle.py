@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 import runfiles
-from runfiles_fixtures import install, new_run, plant
+from runfiles_fixtures import complete, install, new_run
 
 NEED = "synthesis.json"
 OWN = "resilience.json"
@@ -282,11 +282,11 @@ def test_a_sealed_file_appearing_between_two_calls_is_seen(repo):
 
 def test_script_write_is_refused_once_a_derived_contract_exists(repo):
     run = new_run(repo)
-    path = install(run, "depscan.json", {"a": 1})
+    path = install(run, "depscan.json", {})
     install(run, "resilience.json", {})
     before = path.read_bytes()
     with pytest.raises(runfiles.RunFilesError, match=r"resilience\.json"):
-        runfiles.write_json(run, "depscan.json", {"a": 2}, force=True)
+        runfiles.write_json(run, "depscan.json", complete("depscan.json", {"scan_version": "other"}), force=True)
     assert path.read_bytes() == before
 
 
@@ -297,19 +297,19 @@ def test_the_freeze_names_every_derived_file(repo):
     install(run, "resilience.json", {})
     install(run, "stack.json", {})  # nothing is derived from stack
     with pytest.raises(runfiles.RunFilesError) as caught:
-        runfiles.write_json(run, "depscan.json", {}, force=True)
+        runfiles.write_json(run, "depscan.json", complete("depscan.json"), force=True)
     assert "resilience.json" in str(caught.value) and "synthesis.json" in str(caught.value)
-    runfiles.write_json(run, "stack.json", {"again": True}, force=True)
+    runfiles.write_json(run, "stack.json", complete("stack.json", {"primary_language": "go"}), force=True)
 
 
 def test_renderings_freeze_nothing(repo):
     run = new_run(repo)
     runfiles.write_text(run, "resilience.html", "<html></html>")
-    runfiles.write_json(run, "resilience.json", {"first": True})
-    runfiles.write_json(run, "resilience.json", {"second": True}, force=True)
+    runfiles.write_json(run, "resilience.json", complete("resilience.json", {"target": "first"}))
+    runfiles.write_json(run, "resilience.json", complete("resilience.json", {"target": "second"}), force=True)
     # a rendering may always be rewritten, even with a derived contract present
-    runfiles.write_json(run, "summaries.json", {"a": 1})
-    runfiles.write_json(run, "summaries.json", {"a": 2})
+    runfiles.write_json(run, "summaries.json", complete("summaries.json", {"headline": "one"}))
+    runfiles.write_json(run, "summaries.json", complete("summaries.json", {"headline": "two"}))
 
 
 # ---------- retention ----------
@@ -783,10 +783,10 @@ def test_a_profile_name_is_never_a_path(repo, name, monkeypatch):
 
 def test_two_opens_of_one_target_do_not_interact(repo):
     first, second = new_run(repo), new_run(repo)
-    one = runfiles.write_json(first, "stack.json", {"which": 1})
-    two = runfiles.write_json(second, "stack.json", {"which": 2})
+    one = runfiles.write_json(first, "stack.json", complete("stack.json", {"primary_language": "go"}))
+    two = runfiles.write_json(second, "stack.json", complete("stack.json", {"primary_language": "c"}))
     assert one != two and one.parent != two.parent
-    assert runfiles.read_json(first, "stack.json")["which"] == 1
+    assert runfiles.read_json(first, "stack.json")["primary_language"] == "go"
     assert runfiles.read_json(second, "stack.json")["run_id"] == second.run_id
 
 
@@ -954,14 +954,10 @@ def test_read_project_json_rejects_non_finite_numbers(repo, constant):
 
 
 @pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
-def test_a_sealed_read_and_a_seal_reject_non_finite_numbers(repo, constant):
+def test_a_seal_rejects_non_finite_numbers(repo, constant):
     run = new_run(repo)
-    body = f'{{"run_id": "{run.run_id}", "x": {constant}}}'
-    plant(run, "stack.json", body)
-    with pytest.raises(runfiles.RunFilesError, match="not valid JSON"):
-        runfiles.read_json(run, "stack.json")
     draft = runfiles.claim_draft(run, "profile.json")
-    draft.write_text(body, encoding="utf-8")
+    draft.write_text(f'{{"run_id": "{run.run_id}", "x": {constant}}}', encoding="utf-8")
     with pytest.raises(runfiles.RunFilesError, match="not valid JSON"):
         runfiles.seal(run, "profile.json")
     assert draft.exists() and not runfiles.sealed_path(run, "profile.json").exists()

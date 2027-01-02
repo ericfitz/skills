@@ -47,7 +47,7 @@ def build_run(envelopes=(), topology=NO_COMPONENTS, ids=None, target=None):
     if isinstance(topology, dict):
         install(run, "topology.json", topology)
     else:  # a document the writer refuses, planted raw
-        plant(run, "topology.json", json.dumps(topology))
+        plant(run, "topology.json", topology)
     if ids is None:
         try:
             ids = (

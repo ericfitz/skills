@@ -4,7 +4,6 @@ import json
 import sys
 from pathlib import Path
 
-import pytest
 
 sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parents[1]
@@ -317,7 +316,9 @@ def _graph_svg(html):
 def test_dependency_graph_draws_each_node_and_edge_once(tmp_path):
     def edit(files):
         data = files["synthesis.json"]
-        data["components"].append({"id": "service:postgres-primary", "name": "PG again", "role": "x"})
+        data["components"].append(
+            {"id": "service:postgres-primary", "name": "PG again", "role": "x", "evidence": ["a:1"]}
+        )
         data["graph"]["edges"].append(dict(data["graph"]["edges"][0]))
 
     svg = _graph_svg(render_edited(tmp_path, edit))
@@ -416,12 +417,21 @@ def _bezier_points(d, steps=200):
 
 def test_relates_to_over_a_cycle_closing_pair_bows_to_the_opposite_side_of_the_dashed_arc(tmp_path):
     def close_cycle(files):
-        edges = files["synthesis.json"]["graph"]["edges"]
+        synthesis = files["synthesis.json"]
+        edges = synthesis["graph"]["edges"]
+        # without the network record the two cycle stations share a row, which the geometry below is measured from
+        synthesis["inventory"]["categories"].pop("network")
+        edges[:] = [ed for ed in edges if "network:postgres-5432" not in (ed["from"], ed["to"])]
+        synthesis["graph"]["nodes"] = [n for n in synthesis["graph"]["nodes"] if n["id"] != "network:postgres-5432"]
         edges.append(
             {"from": "service:postgres-primary", "to": "component:api", "kind": "depends_on", "lifecycle": "run"}
         )
 
-    tracks = [p for p in _graph_svg(render_edited(tmp_path, close_cycle)).all("path") if "track" in p.classes]
+    tracks = [
+        p
+        for p in _graph_svg(render_edited(tmp_path, close_cycle, names=["synthesis.json"])).all("path")
+        if "track" in p.classes
+    ]
     (back,) = [t for t in tracks if "back" in t.classes]
     ends = set(_endpoints(back.attrs["d"]))
     (dotted,) = [t for t in tracks if "relates" in t.classes and set(_endpoints(t.attrs["d"])) == ends]
@@ -449,25 +459,6 @@ def test_every_station_label_fits_inside_the_viewbox_in_the_first_and_last_colum
     assert min(centers) - half >= 0 and max(centers) + half <= width, (min(centers), max(centers), width)
 
 
-@pytest.mark.parametrize("kind", ["calls", 7, None])
-def test_an_edge_with_an_unknown_kind_is_diagnosed_listed_and_not_drawn(tmp_path, kind):
-    def edit(files):
-        graph = files["synthesis.json"]["graph"]
-        edge = {"from": "network:postgres-5432", "to": "component:api", "lifecycle": "run"}
-        if kind is not None:
-            edge["kind"] = kind
-        graph["edges"].append(edge)
-
-    base = render_edited(tmp_path / "a", lambda f: None)
-    html = render_edited(tmp_path / "b", edit)
-    count = lambda h: len([p for p in _graph_svg(h).all("path") if "track" in p.classes])  # noqa: E731
-    assert count(html) == count(base)
-    text = Document(html).root.text
-    assert f"synthesis.json:$.graph.edges[8].kind: unknown edge kind {kind!r}; edge not drawn" in text
-    assert "All edges (9)" in Document(html).section("Dependencies and health").text
-    assert "unknown edge kind" not in Document(base).root.text
-
-
 def _path_xs(d):
     return [float(n) for n in d.replace("M", " ").replace("C", " ").replace("L", " ").split()][0::2]
 
@@ -482,19 +473,3 @@ def test_every_track_fits_inside_the_viewbox_when_all_stations_share_a_column(tm
     xs = [x for p in svg.all("path") if "track" in p.classes for x in _path_xs(p.attrs["d"])]
     assert len(svg.all("path")) == 2 and max(xs) > 80 + 100  # the same-column runs leave the station column
     assert max(xs) <= width and min(xs) >= 0
-
-
-def test_an_unknown_coverage_gap_axis_is_diagnosed_and_still_listed(tmp_path):
-    def edit(files):
-        files["scenarios.json"]["coverage_gaps"][0]["axis"] = "persona"
-
-    html = render_edited(tmp_path, edit)
-    assert "scenarios.json:$.coverage_gaps[0].axis: unknown axis 'persona'" in Document(html).root.text
-    assert "persona" in Document(html).section("Test plans").text
-    gap_row = next(
-        tr
-        for tr in Document(html).section("Test plans").all("tr")
-        if len(tr.all("td")) > 1 and tr.all("td")[1].text == "persona"
-    )
-    id_cell = gap_row.all("td")[0]
-    assert id_cell.text == "J4" and not id_cell.all("a")  # the id stays plain text: nothing to link to

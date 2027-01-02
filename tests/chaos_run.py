@@ -58,14 +58,7 @@ class World:
 
     def install(self, key: str, document: dict) -> None:
         """Overwrite the stored ``key``, stamped with the run's id (a tamper: the freeze rule is bypassed)."""
-        plant(self.run, key, json.dumps({**document, "run_id": self.run_id}))
-
-    def replace_bytes(self, key: str, content: bytes) -> None:
-        """Overwrite the stored ``key`` with raw bytes (a tamper, for tests); bytes that are not text stay bytes."""
-        try:
-            plant(self.run, key, content.decode())
-        except UnicodeDecodeError:
-            plant(self.run, key, content)
+        plant(self.run, key, {**document, "run_id": self.run_id})
 
     def edit(self, key: str, mutate) -> None:
         document = runfiles.read_json(self.run, key)

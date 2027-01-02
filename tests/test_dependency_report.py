@@ -150,11 +150,7 @@ def rewrite(run, key, change):
     path = runfiles.sealed_path(run, key)
     data = json.loads(path.read_text(encoding="utf-8"))
     change(data)
-    plant(run, key, json.dumps(data))
-
-
-def invalid(run, key):
-    rewrite(run, key, lambda data: data.pop("contract_version"))
+    plant(run, key, data)
 
 
 def test_a_package_graph_edge_without_a_profile_is_an_error_object(run, capsys):
@@ -180,7 +176,7 @@ def missing(run, key):
 
 
 @pytest.mark.parametrize("key", ["synthesis.json", "resilience.json"])
-@pytest.mark.parametrize("damage", [invalid, other_run, missing])
+@pytest.mark.parametrize("damage", [other_run, missing])
 def test_a_bad_input_exits_2_and_leaves_the_earlier_report(run, capsys, key, damage):
     assert dependency_report.main(["--run", run.run_id]) == 0
     assert str(report(run)) in capsys.readouterr().out

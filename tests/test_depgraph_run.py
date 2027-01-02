@@ -102,7 +102,7 @@ def test_an_envelope_without_a_run_id_is_rejected():
     path = runfiles.sealed_path(run, "config.json")
     document = json.loads(path.read_text(encoding="utf-8"))
     del document["run_id"]
-    plant(run, "config.json", json.dumps(document))
+    plant(run, "config.json", document)
     code, _, err = run_depgraph(run)
     assert code == 2 and "config" in json.loads(err)["error"] and "run_id" in json.loads(err)["error"]
 
@@ -187,10 +187,7 @@ def test_a_claimed_but_unsealed_envelope_is_refused_not_skipped():
 def test_a_failed_rerun_removes_the_previous_graph_and_health():
     run = build_run(six(), example("topology"))
     assert run_depgraph(run)[0] == 0 and run_health(run)[0] == 0
-    path = runfiles.sealed_path(run, "service.json")
-    document = json.loads(path.read_text(encoding="utf-8"))
-    document["categories"]["service"]["dependencies"] = ["just-a-string"]
-    plant(run, "service.json", json.dumps(document))
+    plant(run, "ids.json", None)
     assert run_depgraph(run)[0] == 2
     assert not graph_path(run).exists()
     assert not (graph_path(run).parent / "health.json").exists()

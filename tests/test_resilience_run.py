@@ -77,10 +77,8 @@ def test_a_failed_evidence_run_leaves_no_stale_worklist(tmp_path):
     w = world(tmp_path)
     assert w.evidence().returncode == 0
     path = runfiles.scratch(w.run, "resilience") / "worklist.json"
-    scan = json.loads(w.sealed("depscan.json").read_text(encoding="utf-8"))
-    del scan["findings"]["alarm_defs"]
-    w.replace("depscan.json", scan)
-    assert "predates" in error_of(w.evidence())
+    plant(w.run, "synthesis.json", None)
+    assert "synthesis" in error_of(w.evidence())
     assert not path.exists()
 
 
@@ -108,17 +106,6 @@ def test_a_scan_of_another_run_is_rejected(tmp_path):
     w.claim(w.contract())
     message = error_of(w.check())
     assert w.run_id in message and other.run_id in message
-
-
-def test_the_scans_scan_root_is_the_runs_not_a_field_of_the_scan(tmp_path):
-    """The checker counts lines under the run's scan root; a scan naming some other root changes nothing."""
-    w = world(tmp_path)
-    scan = json.loads(w.sealed("depscan.json").read_text(encoding="utf-8"))
-    scan["scan_root"] = str(tmp_path / "elsewhere-root")
-    w.replace("depscan.json", scan)
-    w.claim(w.contract())
-    done = w.check()
-    assert done.returncode == 0, (done.stdout, done.stderr)
 
 
 def test_check_seals_a_passing_contract_and_only_then(tmp_path):
@@ -185,7 +172,7 @@ def test_the_report_refuses_a_contract_that_fails_the_checker_and_keeps_the_old_
     broken = json.loads(sealed.read_text(encoding="utf-8"))
     covered = next(f for f in broken["findings"] if f["status"] == "covered")
     covered["status"] = "gap"
-    plant(w.run, "resilience.json", json.dumps(broken))
+    plant(w.run, "resilience.json", broken)
     message = error_of(w.report())
     assert "fails resilience_check.py" in message
     assert page.read_bytes() == before

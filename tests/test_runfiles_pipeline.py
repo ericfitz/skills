@@ -981,11 +981,11 @@ def _overwritten(repo, run, key, change):
     if runfiles.is_stored(row):
         loaded = runfiles.load_run(run["run_id"])
         kept = runfiles.read_sealed_bytes(loaded, key)
-        plant(loaded, key, change(kept).decode())
+        plant(loaded, key, json.loads(change(kept)))
         try:
             yield
         finally:
-            plant(loaded, key, kept.decode())
+            plant(loaded, key, json.loads(kept))
         return
     path = _file_of(repo, run, key)
     kept, mode = path.read_bytes(), path.stat().st_mode & 0o777
@@ -1067,11 +1067,14 @@ def test_a_failed_runs_leftovers_are_never_picked_up(tmp_path):
 
 
 def test_a_truncated_sealed_file_is_refused_by_its_reader_with_one_json_error(tmp_path):
+    # a stored document cannot be torn: its tables hold whole rows
     repo, cwd = target(tmp_path), elsewhere(tmp_path)
     run = open_run(repo, cwd)
     _run_whole_chain(repo, cwd, run, publish=False)
     wrong = []
-    for plugin, args, key in PAIRS:
+    torn_pairs = [pair for pair in PAIRS if not runfiles.is_stored(runfiles.TABLE[pair[2]])]
+    assert torn_pairs
+    for plugin, args, key in torn_pairs:
         torn = _file_of(repo, run, key)
         with _overwritten(repo, run, key, lambda kept: kept[: len(kept) // 2]):
             done = script(plugin, *_argv(args, repo, run["run_id"]), cwd=cwd)

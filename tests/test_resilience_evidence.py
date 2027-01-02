@@ -11,7 +11,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "discover" / "scripts"))
 
 import resilience_fixtures as fixtures
-import runfiles
 from depscanlib.report import build_scan
 from repobuilder import build_repo
 from resilience_run import world
@@ -306,63 +305,9 @@ class TestCli(unittest.TestCase):
         self.assertEqual({i["id"] for i in json.loads(text)["items"]}, EIGHT)
         self.assertEqual(text, self.written(self.run_cli()))
 
-    def test_cli_worklist_carries_no_digest_however_the_synthesis_file_is_written(self):
-        plant(self.w.run, "synthesis.json", json.dumps({**self.synth, "run_id": self.w.run_id}, indent=3) + "\r\n")
-        first = self.written(self.run_cli())
-        self.assertNotIn("synthesis_sha256", json.loads(first)["inputs"])
-        self.assertEqual(first, self.written(self.run_cli()))
-
-    def test_stale_index_exits_2(self):
-        scan = copy.deepcopy(self.scan)
-        del scan["findings"]["alarm_defs"]
-        self.assert_error(self.run_cli(scan=scan), "predates", "depscan.py")
-
     def test_a_missing_input_exits_2_naming_the_file_and_the_run(self):
         plant(self.w.run, "synthesis.json", None)
         self.assert_error(self.run_cli(), "synthesis." + self.w.run_id, self.w.run_id)
-
-    def test_non_utf8_input_exits_2(self):
-        for key in ("synthesis.json", "depscan.json"):
-            with self.subTest(key):
-                original = runfiles.read_sealed_bytes(self.w.run, key).decode()
-                plant(self.w.run, key, b"\xff\xfe\x00")
-                self.assert_error(self.run_cli(), key.removesuffix(".json"), "unreadable")
-                plant(self.w.run, key, original)
-
-    def test_malformed_synthesis_exits_2(self):
-        self.assert_error(self.run_cli({"target": self.synth["target"]}), "synthesis")
-
-    def test_health_entry_without_service_id_exits_2_with_a_named_error(self):
-        synth = copy.deepcopy(self.synth)
-        del synth["health"][0]["service_id"]
-        proc = self.run_cli(synth)
-        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
-        self.assertEqual(json.loads(proc.stderr)["error"], "synthesis health[0]: missing 'service_id'")
-
-    def test_non_list_health_says_so_instead_of_claiming_it_is_missing(self):
-        synth = copy.deepcopy(self.synth)
-        synth["health"] = {"service_id": "x"}
-        proc = self.run_cli(synth)
-        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
-        self.assertEqual(json.loads(proc.stderr)["error"], "synthesis 'health' must be a list, not dict")
-
-    def test_scan_record_without_file_or_line_exits_2_with_a_named_error(self):
-        cases = {
-            "no file": {"line": 3},
-            "no line": {"file": "a.tf"},
-            "string line": {"file": "a.tf", "line": "3"},
-            "bool line": {"file": "a.tf", "line": True},
-            "not an object": "a.tf:3",
-        }
-        for key in ("alarm_defs", "health_checks"):
-            for label, record in cases.items():
-                with self.subTest(key=key, case=label):
-                    scan = copy.deepcopy(self.scan)
-                    scan["findings"][key].append(record)
-                    proc = self.run_cli(scan=scan)
-                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
-                    self.assertIn(f"scan findings.{key}[", json.loads(proc.stderr)["error"])
-                    self.assertNotIn("Traceback", proc.stderr)
 
 
 class TestUnrecognizedEnums(unittest.TestCase):
@@ -445,13 +390,6 @@ class TestUnrecognizedEnums(unittest.TestCase):
 
         walk(schema)
         self.assertEqual([sorted(e) for e in found], [sorted(PLATFORM_KINDS)])
-
-    def test_cli_exits_2_on_an_unrecognized_lifecycle(self):
-        _service(self.synth)["lifecycle"] = "runtime"
-        w = world(Path(self._tmp.name) / "cli", synthesis=self.synth, scan=self.scan)
-        proc = w.evidence()
-        self.assertEqual(proc.returncode, 2)
-        self.assertIn("lifecycle", json.loads(proc.stderr)["error"])
 
 
 if __name__ == "__main__":

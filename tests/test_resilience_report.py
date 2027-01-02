@@ -23,7 +23,6 @@ from resilience_run import ref_world, remove_scan_root, world
 from resiliencelib.modes import load_modes
 from resiliencelib.render import CHECKED_LINE, UNCHECKED_LINE
 from runfiles_fixtures import plant
-from stderr_json import last_error
 
 
 class Element:
@@ -324,31 +323,10 @@ def test_open_is_only_requested_after_a_successful_write(cli, run, monkeypatch):
     assert main(cli, run, "--open") == 0
     mock.assert_called_once()
     mock.reset_mock()
-    run.replace("resilience.json", {"coverage": {}})
+    data = json.loads(run.sealed("resilience.json").read_text(encoding="utf-8"))
+    run.replace("resilience.json", {**data, "findings": data["findings"][1:]})
     assert main(cli, run, "--open") == 2
     mock.assert_not_called()
-
-
-def test_schema_invalid_contract_exits_2_and_preserves_the_report(cli, run, capsys):
-    assert main(cli, run) == 0
-    before = page(run).read_bytes()
-    data = json.loads(run.sealed("resilience.json").read_text(encoding="utf-8"))
-    del data["coverage"]
-    run.replace("resilience.json", data)
-    assert main(cli, run) == 2
-    assert "coverage" in capsys.readouterr().err
-    assert page(run).read_bytes() == before
-
-
-@pytest.mark.parametrize("damage", [b"{", b"\xff\xfe\x00", b"[]"])
-def test_a_damaged_contract_exits_2_and_writes_no_report(cli, run, capsys, damage):
-    try:
-        plant(run.run, "resilience.json", damage.decode())
-    except UnicodeDecodeError:
-        plant(run.run, "resilience.json", damage)
-    assert main(cli, run) == 2
-    last_error(capsys.readouterr().err, only=True)
-    assert not page(run).exists()
 
 
 def test_report_says_it_was_not_checked_by_default(data):
@@ -377,12 +355,6 @@ def test_the_report_states_it_passed_the_checker(cli, run):
     assert CHECKED_LINE in Document(page(run).read_text(encoding="utf-8")).root.text
 
 
-def _stale_index(run):
-    scan = json.loads(run.sealed("depscan.json").read_text(encoding="utf-8"))
-    del scan["findings"]["alarm_defs"]
-    run.replace("depscan.json", scan)
-
-
 def _sealed_world(make, tmp_path):
     w = make(world(tmp_path))
     w.claim(w.contract() if w.run.ref is None else {**w.contract(), "ref": w.run.ref})
@@ -394,7 +366,6 @@ def _sealed_world(make, tmp_path):
 @pytest.mark.parametrize(
     ("make", "break_input", "expected"),
     [
-        (lambda w: w, _stale_index, "predates the resilience scans"),
         (ref_world, remove_scan_root, "no longer exists"),
     ],
 )
@@ -414,11 +385,10 @@ def test_refused_checked_input_keeps_the_previous_report_and_writes_nothing(
 
 
 @pytest.mark.parametrize("key", ["synthesis.json", "depscan.json"])
-@pytest.mark.parametrize("damage", ["missing", "not_json", "not_utf8"])
-def test_unreadable_checker_inputs_exit_2_and_keep_the_previous_report(key, damage, cli, run, capsys):
+def test_a_missing_checker_input_exits_2_and_keeps_the_previous_report(key, cli, run, capsys):
     assert main(cli, run) == 0
     before = page(run).read_bytes()
-    plant(run.run, key, {"missing": None, "not_json": "{not json", "not_utf8": b"\xff\xfe\x00"}[damage])
+    plant(run.run, key, None)
     assert main(cli, run) == 2
     assert run.run_id in json.loads(capsys.readouterr().err)["error"]
     assert page(run).read_bytes() == before
@@ -430,11 +400,3 @@ def test_a_sealed_contract_the_rules_now_refuse_asks_for_a_new_run(cli, run, cap
     assert main(cli, run) == 2
     error = json.loads(capsys.readouterr().err)["error"]
     assert "fails resilience_check.py" in error and "start a new run" in error
-
-
-def test_malformed_checker_input_names_the_candidates(cli, run, capsys):
-    synthesis = json.loads(run.sealed("synthesis.json").read_text(encoding="utf-8"))
-    synthesis["inventory"]["categories"]["service"]["dependencies"] = [1]
-    run.replace("synthesis.json", synthesis)
-    assert main(cli, run) == 2
-    assert "contract, synthesis or depscan index" in json.loads(capsys.readouterr().err)["error"]

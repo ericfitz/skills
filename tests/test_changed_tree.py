@@ -95,13 +95,6 @@ def test_a_listing_git_could_not_make_is_not_called_a_change(repo, monkeypatch):
         refuse_changed_tree(run)
 
 
-def test_a_scan_without_a_digest_is_refused_as_an_old_one(repo):
-    run = new_run(repo)
-    install(run, "depscan.json", {"listing_method": "git"})
-    with pytest.raises(runfiles.RunFilesError, match=r"older version.*start a new run"):
-        refuse_changed_tree(run)
-
-
 def test_a_forced_scan_is_refused_once_a_draft_exists(repo):
     run = new_run(repo)
     force = ("depscan.py", "--run", run.run_id, "--force")

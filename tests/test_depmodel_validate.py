@@ -15,7 +15,7 @@ sys.path.insert(0, str(REPO / "tests"))
 import pytest
 import runfiles
 from depscanlib.report import build_scan
-from runfiles_fixtures import foreign, install, new_run, plant
+from runfiles_fixtures import foreign, install, new_run, plant, without_nulls
 import validate as validate_module
 from validate import validate as validate_instance
 
@@ -176,7 +176,8 @@ def test_validate_seals_the_bytes_it_validated(tmp_path, monkeypatch, capsys):
     assert validate_module.main(["validate.py", "discovery", "service.json", "--run", run.run_id]) == 0, (
         capsys.readouterr()
     )
-    assert runfiles.sealed_path(run, "service.json").read_text(encoding="utf-8") == validated
+    stored = json.loads(runfiles.sealed_path(run, "service.json").read_text(encoding="utf-8"))
+    assert without_nulls(stored) == without_nulls(json.loads(validated))
     assert not draft.exists()
 
 
@@ -205,8 +206,10 @@ def test_validate_revalidates_a_sealed_file_in_place(tmp_path):
     sealed = runfiles.sealed_path(run, "service.json")
     assert vrun("discovery", "--run", run.run_id, "service.json").returncode == 0
     broken = json.loads(sealed.read_text())
-    broken["categories"]["service"]["dependencies"][0].pop("name")
-    plant(run, "service.json", json.dumps(broken))
+    broken["categories"]["service"]["dependencies"][0]["details"]["used_by"] = [
+        {"component_id": "component:api", "evidence": []}
+    ]
+    plant(run, "service.json", broken)
     before = sealed.read_bytes()
     done = vrun("discovery", "--run", run.run_id, "service.json")
     assert done.returncode == 1, done.stderr
@@ -308,13 +311,6 @@ def test_an_envelope_of_another_category_is_rejected_for_the_key(tmp_path):
     message = json.loads(done.stderr)["error"]
     assert "service" in message and "package" in message
     assert draft.is_file() and not runfiles.sealed_path(run, "service.json").exists()
-
-
-def test_a_sealed_envelope_of_another_category_is_rejected_in_place(tmp_path):
-    run = a_run(tmp_path)
-    install(run, "service.json", stamped("package", run))
-    done = vrun("discovery", "--run", run.run_id, "service.json")
-    assert done.returncode == 2 and "package" in json.loads(done.stderr)["error"]
 
 
 def test_an_envelope_with_two_categories_is_rejected(tmp_path):

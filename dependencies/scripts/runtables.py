@@ -93,6 +93,7 @@ class _Tables:
         self.columns: dict[str, list[str]] = {}
         self.places: dict[str, tuple[str, str]] = {}  # table -> (key, JSON path)
         self.keys: dict[str, list[str]] = {}  # key -> its tables, each after its parent
+        self.shapes: dict[str, dict] = {}  # table -> the shape of one of its rows
         self._names = set(_TAKEN)
 
     def _claim(self, name: str, taken: set) -> None:
@@ -103,6 +104,7 @@ class _Tables:
     def table(self, key: str, name: str, shape: dict, path: str, parent: str | None, keyed: bool = False) -> None:
         self._claim(name, self._names)
         self.places[name] = (key, path)
+        self.shapes[name] = shape
         self.keys.setdefault(key, []).append(name)
         columns = self.columns[name] = ["_row"]
         if parent is None:
@@ -164,6 +166,43 @@ def declare(shapes: dict) -> _Tables:
 
 _MADE = declare(SHAPES)
 SCHEMA = tuple(_MADE.statements)
+
+
+# ---------- the JSON of a stored object, in SQL ----------
+
+
+def _cell_sql(shape: dict, cell: str) -> str:
+    if shape["type"] == "boolean":
+        return f"json(CASE {cell} WHEN 1 THEN 'true' WHEN 0 THEN 'false' ELSE 'null' END)"
+    return f"json({cell})" if shape["type"] in ("array", "object") else cell
+
+
+def _object_sql(table: str, shape: dict, prefix: str) -> str:
+    required, optional = [], []
+    for name, sub in shape["properties"].items():
+        column, kind = _name(prefix, name), _kind(sub)
+        if kind == "column":
+            value = _cell_sql(sub, f'"{table}"."{column}"')
+        elif kind == "list":
+            child = f"{table}_{column}"
+            value = (
+                f"(SELECT json_group_array(json(item)) FROM (SELECT {_object_sql(child, sub['items'], '')} AS item "
+                f'FROM "{child}" WHERE "{child}"."_parent" = "{table}"."_row" ORDER BY "{child}"."_at"))'
+            )
+            if name not in shape["required"] or sub.get("null"):
+                value = f'CASE WHEN "{table}"."{column}" = 1 THEN {value} END'
+            value = f"json({value})"
+        else:  # shortcut: no object or map inside one of these; add it when a contract's details has one
+            raise ValueError(f"{table}.{column} is a {kind}, which the views cannot show")
+        # rebuild leaves out a missing field that cannot be null, which json_patch does for a null of its patch
+        (required if name in shape["required"] or sub.get("null") else optional).append(f"'{name}', {value}")
+    made = f"json_object({', '.join(required)})"
+    return f"json_patch({made}, json_object({', '.join(optional)}))" if optional else made
+
+
+def object_sql(table: str, field: str) -> str:
+    """The object ``field`` of ``table``'s rows as JSON, with the keys ``rebuild`` gives it."""
+    return _object_sql(table, _MADE.shapes[table]["properties"][field], field)
 
 
 # ---------- load ----------
