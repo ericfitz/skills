@@ -42,18 +42,30 @@ every CREATE statement runs on an empty database with no duplicate name.
 Files: `scripts/runfiles.py` and copies, `tests/runfiles_fixtures.py`, the tests that touch `documents`.
 
 - `LAYOUT = 3`. Drop `_DOCUMENTS`, `_DOCUMENTED`, `_TABLES` creation in `_store`, and `_body`'s text handling.
-- `_create_tables` makes `runtables.SCHEMA`, the call graph's tables and indexes, the views, and loads `run.json`.
+- `_make_schema(db)` makes the contract tables, the call graph's tables, the indexes and the views. `_create_tables` calls
+  it, then loads `run.json` and sets `user_version`. The in-memory reference database calls the same function.
 - `_check_database`: `user_version`, then the set of `(type, name, sql)` in `sqlite_master` against the same set read once
   from an in-memory database this plugin built (cached), then the manifest.
 - Views have the same names and columns, over the tables. `dependencies.details` stays a JSON object with the same keys.
-- `_store`: load, `dangling` and the size check, all before the copy is written. Foreign keys are turned on in `_database`.
+- `_store`: `old` is the rebuilt stored document; load; `new` is the rebuilt result; `changes` is `old` existing and
+  differing from `new`. Then the frozen and taken refusals, `dangling` and the size check, all before the copy, which is
+  written from `new`. Foreign keys are turned on in `_database`.
+- `is_unchanged`: the stored document equals the parsed draft. No separate normalizer: a draft that omits a nullable field
+  counts as changed, which only runs the checks again.
 - `read_tables` gives None when `call-graph.json` is not stored.
-- Comparison of documents (`is_unchanged`, `changes` in `_store`) is on the parsed, normalized document.
-- Producers and readers in the plugins that fail now are fixed at the cause: a field a script writes that its schema lacks is
-  reported, not silently dropped.
-- Tests keep what they assert. `install` completes a partial document from the shape, so that tests do not each repeat
-  required fields. Tests of states that can no longer exist (a body that is not text, a planted view under a name) are
-  replaced by one test that any schema difference is refused, or deleted; list each deleted test in the report.
+- A script that writes a field its schema lacks: when nothing reads the field, remove it from the producer and list it in
+  the report; when something reads it, stop and report.
+- Fixtures: `complete(key, partial)` adds the required fields of the shape, and never invents list items or ids. `install`
+  uses it, and so do the tests that call `write_json` with a throwaway document; one that needs two versions changes a
+  real field.
+- `plant(run, key, document)` takes a dict and loads it with foreign keys on. `plant(run, key, None)` deletes only the root
+  row with foreign keys off, for tests that only read afterwards. `foreign` passes the other run's document.
+  `World.replace_bytes` goes.
+- Tests keep what they assert. A test of a state the tables cannot hold (malformed JSON, CRLF, not UTF-8, a wrong type, a
+  missing required field, nesting, a planted view) is deleted, or calls the function directly when that function also
+  takes unsealed input. One test covers that any schema difference is refused. List each deleted test in the report, and
+  each reader guard that became unreachable; the guards stay in this change.
+- Measure one `runfiles.py join` before and after.
 
 ## Task 3: documents
 
