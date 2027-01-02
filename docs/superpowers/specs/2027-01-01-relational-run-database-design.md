@@ -78,9 +78,9 @@ refused. The build confirms both for each row and drops a row that fails:
 |---|---|
 | `synthesis.json` graph edges `from`, `to`; health `service_id` | graph node `id` |
 | `synthesis.json` package graph edges `from`, `to`; `profile` | package graph node `id`; profile `id` |
-| `resilience.json` `dependency_id` of findings, sweep and errors | `synthesis.json` graph node `id` |
+| `resilience.json` `dependency_id` of findings and errors | `synthesis.json` graph node `id` |
 
-Left out: a health condition's `subject_id`, which may be an identifier that is no graph node; and the access matrix's
+Left out: the sweep's `dependency_id`, which the resilience checker does not tie to a dependency; a health condition's `subject_id`, which may be an identifier that is no graph node; and the access matrix's
 persona and journey ids, which its checker verifies when it is sealed. A key there would refuse a later revision of
 `personas.json` or `journeys.json` that is allowed today.
 
@@ -106,7 +106,8 @@ unless a connection turns them on, so the resolver does, before any transaction.
 ### Refusals
 
 A document that does not fit its shape is refused through one error that names the path: an unknown field, a missing
-required field, a wrong type or enum value, an integer over 64 bits. Most schemas allow unknown fields today, and a
+required field, a wrong type or enum value, an integer over 64 bits, a duplicate referenced id,
+text that is not Unicode (a file name in another encoding). Most schemas allow unknown fields today, and a
 validator passes them. They would have no column, so the store now refuses them, before the draft is deleted; the
 producer removes the field and seals again.
 
