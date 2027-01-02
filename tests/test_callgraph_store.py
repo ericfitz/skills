@@ -17,7 +17,6 @@ from types import SimpleNamespace
 
 import pytest
 import runfiles
-import watched
 import tree_sitter_python
 from runfiles_fixtures import complete, install, new_run
 from schema_check import validate
@@ -32,6 +31,7 @@ sys.path.insert(0, str(SCRIPTS))
 import callgraph
 import depscan
 import repowalk
+import watched
 from callgraphlib import engine, python
 
 TABLES = ("definitions", "calls", "call_targets", "call_facts", "callbacks")
